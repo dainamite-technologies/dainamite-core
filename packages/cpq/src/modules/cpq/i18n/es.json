@@ -1280,7 +1280,6 @@
   "cpq.specifications.offerings.fields.isSellable": "¿Se vende por separado?",
   "cpq.specifications.offerings.fields.lifecycleStatus": "Estado del ciclo de vida",
   "cpq.specifications.offerings.fields.name": "Nombre",
-  "cpq.specifications.offerings.fields.selectAttribute": "Seleccionar {name}...",
   "cpq.specifications.offerings.form.editTitle": "Editar oferta comercial",
   "cpq.specifications.offerings.form.newTitle": "Nueva oferta comercial",
   "cpq.specifications.offerings.noDesignTimeAttributes": "Esta especificación no tiene atributos de diseño. Todos los atributos son de ejecución.",

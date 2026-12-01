@@ -178,6 +178,9 @@ errors carry `details: [{ rule, attribute, message }]`. New DI service
 `assertSpecTypeChangeAllowed`); `cpqProductService` gains
 `assertDesignTimeValues`; `cpqBundleService` gains
 `requiredSlotGroupsWithoutComponents` and `assertBundleCanBeActive`.
+`GET /attribute-options` takes `specId` as an alternative to `productId`
+(no AI tool: it is editor plumbing; agents read options with
+`cpq.get_configurable_attributes` and `cpq.get_specification`).
 
 **Behaviour changes (consumers must act).** Requests that used to succeed are
 now refused with 400 (409 for duplicates):

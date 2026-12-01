@@ -263,8 +263,10 @@ PUT    /api/cpq/orders/<id>/status             { status: "active" }
 Part 1 (Verify / Define the bundle — seed data creates all of this):
   1.1  Specifications → Verify/Create → specType = bundle
   1.2  Bundle Slots tab → Verify/Add slots pointing to child specs
-  1.3  Offerings → Verify/Create → offeringType = bundle
+  1.3  Offerings → Verify/Create → offeringType = bundle (a new one is saved as draft)
   1.4  Components tab → Verify/Link child offerings to slots
+       → Edit → Lifecycle Status = active (V-OFF-8: only once every required
+         slot group has a component; earlier it is refused)
 
 Part 2 (Use in a quote):
   2.1  CPQ Quotes → New Quote → select customer

@@ -585,10 +585,16 @@ export class DefaultCpqBundleService {
   }
 
   /**
-   * The required slot groups (some active slot of the group has
-   * `cardinalityMin >= 1`) of a bundle specification that have no live, active
-   * component on the offering. Pass `offeringId: null` for an offering that
-   * does not exist yet: every required group is then missing.
+   * The required slot groups (`cardinalityMin >= 1`) of a bundle
+   * specification that have no live, active component on the offering. Pass
+   * `offeringId: null` for an offering that does not exist yet: every required
+   * group is then missing.
+   *
+   * XD-223 defines cardinality per component group and V-SLOT-3 keeps it
+   * identical across the group's slots, so a group's minimum is read from its
+   * first slot, as the quote-time check (V-QBUN-1 in `validateBundleSlots`)
+   * does. Data written around V-SLOT-3 (the Puffin seeds) is judged the same
+   * way in both places.
    */
   async requiredSlotGroupsWithoutComponents(
     specId: string,
@@ -603,10 +609,9 @@ export class DefaultCpqBundleService {
     })
     const groups = new Map<string, { min: number; slotIds: Set<string> }>()
     for (const slot of slots) {
-      const group = groups.get(slot.componentGroup) ?? { min: 0, slotIds: new Set<string>() }
-      group.min = Math.max(group.min, slot.cardinalityMin)
-      group.slotIds.add(slot.id)
-      groups.set(slot.componentGroup, group)
+      const group = groups.get(slot.componentGroup)
+      if (group) group.slotIds.add(slot.id)
+      else groups.set(slot.componentGroup, { min: slot.cardinalityMin, slotIds: new Set([slot.id]) })
     }
     const required = [...groups].filter(([, g]) => g.min > 0)
     if (required.length === 0) return []

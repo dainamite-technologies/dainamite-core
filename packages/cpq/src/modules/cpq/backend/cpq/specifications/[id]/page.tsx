@@ -6,6 +6,8 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { NumberInput } from '../../../../components/NumberInput'
+import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
+import { activeDesignTimeAttributes } from '../../../../lib/designTimeAttributes'
 import {
   formatStatusLabel,
   lifecycleStatusMap,
@@ -745,7 +747,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
     return <div className="text-sm text-muted-foreground">{t('cpq.common.loading', 'Loading...')}</div>
   }
 
-  const designTimeAttrs = attributes.filter((a) => a.resolutionTime === 'design_time')
+  const designTimeAttrs = activeDesignTimeAttributes(attributes)
 
   return (
     <div className="space-y-6">
@@ -1385,54 +1387,12 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
               {designTimeAttrs.length > 0 ? (
                 <div className="space-y-3">
                   <label className="block text-xs font-medium">{t('cpq.specifications.offerings.fields.designTimeValues', 'Design-Time Values')}</label>
-                  <div className="grid grid-cols-2 gap-3">
-                    {designTimeAttrs.map((attr) => (
-                      <div key={attr.code}>
-                        <label className="block text-xs font-medium mb-1">
-                          {attr.name}
-                          {attr.isRequired && <span className="text-destructive ml-0.5">*</span>}
-                        </label>
-                        {(attr.attributeType === 'select' || attr.attributeType === 'enum') && attr.options ? (
-                          <select
-                            value={String(editingDtValues[attr.code] ?? '')}
-                            onChange={(e) => setEditingDtValues({ ...editingDtValues, [attr.code]: e.target.value || null })}
-                            className="w-full rounded-md border px-2 py-1.5 text-sm"
-                          >
-                            <option value="">{t('cpq.specifications.offerings.fields.selectAttribute', 'Select {name}...', { name: attr.name })}</option>
-                            {attr.options.map((opt) => (
-                              <option key={opt.value} value={opt.value}>{opt.label}</option>
-                            ))}
-                          </select>
-                        ) : attr.attributeType === 'number' ? (
-                          <NumberInput
-                            value={typeof editingDtValues[attr.code] === 'number' ? (editingDtValues[attr.code] as number) : null}
-                            onChange={(n) => setEditingDtValues({ ...editingDtValues, [attr.code]: n })}
-                          />
-                        ) : attr.attributeType === 'boolean' ? (
-                          <div className="pt-1">
-                            <label className="flex items-center gap-1.5 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={!!editingDtValues[attr.code]}
-                                onChange={(e) => setEditingDtValues({ ...editingDtValues, [attr.code]: e.target.checked })}
-                                className="rounded border"
-                              />
-                              {attr.name}
-                            </label>
-                          </div>
-                        ) : (
-                          <input
-                            type="text"
-                            value={String(editingDtValues[attr.code] ?? '')}
-                            onChange={(e) => setEditingDtValues({ ...editingDtValues, [attr.code]: e.target.value || null })}
-                            className="w-full rounded-md border px-2 py-1.5 text-sm"
-                            placeholder={attr.helpText ?? undefined}
-                          />
-                        )}
-                        {attr.helpText && <p className="text-xs text-muted-foreground mt-0.5">{attr.helpText}</p>}
-                      </div>
-                    ))}
-                  </div>
+                  <DesignTimeValuesEditor
+                    attributes={designTimeAttrs}
+                    values={editingDtValues}
+                    onChange={setEditingDtValues}
+                    specId={isNew ? null : specId}
+                  />
                 </div>
               ) : (
                 <div className="text-xs text-muted-foreground py-1">

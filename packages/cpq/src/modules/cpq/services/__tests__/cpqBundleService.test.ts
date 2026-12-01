@@ -732,15 +732,32 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
     await expect(service.assertBundleCanBeActive('spec-1', null, SCOPE)).resolves.toBeUndefined()
   })
 
-  it('treats a group as required when any of its slots has cardinalityMin >= 1', async () => {
-    // Seeded data can hold slots of one group with different minimums (V-SLOT-3
-    // is enforced by the API only); the group is still required.
+  it('reads a group minimum from its first slot, like the quote-time V-QBUN-1 check', async () => {
+    // XD-223 keeps one cardinality per group (V-SLOT-3, API only). For seeded
+    // data that differs within a group, the first slot decides, everywhere.
     const { em, service } = makeService()
     em.find.mockResolvedValueOnce([
       { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
       { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
     ])
+    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
+    expect(em.find).toHaveBeenCalledTimes(1)
+
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
+      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
+    ])
     em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }])
     expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
+  })
+
+  it('validateBundleCompleteness keeps the first-slot minimum for a mixed group', async () => {
+    const { em, service } = makeService()
+    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
+      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
+    ])
+    expect(await service.validateBundleCompleteness('o', SCOPE)).toEqual({ valid: true, errors: [] })
   })
 })

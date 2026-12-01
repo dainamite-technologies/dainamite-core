@@ -6,7 +6,9 @@ name: Claude knowledge upkeep
 #      7 days in packages/cpq, packages/billing and the connector, and adds the
 #      new knowledge to the CPQ / billing skills, context maps, lessons and
 #      spec status (a safety net for PRs that skipped it in pre-pr-verify).
-#   2. `docs-drift-auditor` fixes docs that no longer match the code (CLAUDE.md,
+#   2. `spec-keeper` audits every spec against main (status block,
+#      Implementation Status, As-built notes); spec-driven development.
+#   3. `docs-drift-auditor` fixes docs that no longer match the code (CLAUDE.md,
 #      AGENTS.md, .ai/skills, .ai/lessons/, specs, manuals, package READMEs).
 # Docs only, never source code. Changes go to one docs-only PR.
 # Auth: same CLAUDE_CODE_OAUTH_TOKEN secret as claude-review.yml.
@@ -49,7 +51,13 @@ jobs:
             limited to changes under packages/cpq, packages/billing and
             packages/cpq-billing-connector.
 
-            Step 2: run the `docs-drift-auditor` agent on this repository in
+            Step 2: run the `spec-keeper` agent in AUDIT mode over every spec
+            in .ai/specs/ (not briefs/, capabilities/, app-spec-notes/) and
+            specs/implementation/: status block, Implementation Status and
+            As-built notes must match the code on main. List UNRESOLVED
+            items in the PR body.
+
+            Step 3: run the `docs-drift-auditor` agent on this repository in
             FIX mode.
 
             Rules:
@@ -61,7 +69,7 @@ jobs:
             - Do not rewrite style or reflow text; fix only what is wrong.
             - No em dash or en dash characters.
 
-            If neither step changed anything, print "Knowledge up to date." and stop.
+            If no step changed anything, print "Knowledge up to date." and stop.
 
             If there are fixes and no open PR with the label-free title prefix
             "docs: knowledge upkeep" exists (`gh pr list --search "docs: knowledge upkeep in:title" --state open`):

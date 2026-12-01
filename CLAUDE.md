@@ -77,6 +77,28 @@ file per area: `framework.md`, `mikro-orm-zod.md`, `cpq.md`, `billing.md`,
   [`.ai/skills/lessons/SKILL.md`](.ai/skills/lessons/SKILL.md).
 - Fix or delete a lesson that turns out to be wrong.
 
+## Spec-driven development
+
+We work spec first. The spec is the contract; the code implements it; the spec
+stays true after the code lands.
+
+1. **Before code**: a large change (entities, events, ACL, API contract, 2+
+   packages, >10 files) needs an **Approved** spec. None yet? Write it
+   (`spec-writing` skill, or `jira-to-spec` from a ticket), present it, and wait
+   for the user's approval. Small fixes need no spec.
+2. **During code**: decisions that differ from the spec are recorded in the
+   spec's `## As-built notes`, not only in commits.
+3. **Before the PR**: `spec-keeper` (step 0 of `pre-pr-verify`) syncs the spec:
+   status block, Implementation Status, As-built notes, changed contracts. The
+   PR gate refuses a large product change whose report does not name its spec,
+   or whose named spec is not part of the diff.
+4. **After merge**: the weekly CI job audits every spec against `main`.
+
+Status block on every spec (all three conventions):
+`**Status**: Draft | Approved | In progress | Implemented | Superseded by <link>` and
+`**Last synced with code**: <date>, <branch or PR>`. Details:
+`.ai/skills/spec-writing/SKILL.md` → "Spec lifecycle".
+
 ## Agents, skills and automation: what fires when
 
 Agents and skills here are meant to fire on their own. Match the situation, do
@@ -91,7 +113,9 @@ Windows run it once after cloning, because git checks the link out as a plain fi
 | Entity changed in `packages/*` | `package-migration-writer` agent |
 | Question, investigation or plan about CPQ | `cpq-expert` agent |
 | Question, investigation or plan about billing or the connector | `billing-expert` agent |
+| New feature or large change and no Approved spec | `spec-writing` skill (or `jira-to-spec` for a ticket); stop for the user's approval before coding |
 | Jira ticket (XD-NNN) handed over for new work | `jira-to-spec` agent |
+| Change implements or touches a spec; "update the spec", "is the spec current" | `spec-keeper` agent (also step 0 of `pre-pr-verify`, and weekly in CI) |
 | Code in `packages/cpq`, `packages/billing` or the connector grew or changed behaviour (new entity, service, route, event, ACL, AI tool, page, invariant; spec phase done) | `knowledge-keeper` agent: updates the CPQ / billing skills, context maps, lessons and spec status in the same PR (step 0 of `pre-pr-verify`, plus weekly in CI) |
 | After a large merge, package move, or "are the docs up to date?" | `docs-drift-auditor` agent |
 | Learned something non-obvious and verified (trap, root cause, user correction) | `lessons` skill: add it to the area file in `.ai/lessons/` |
@@ -108,8 +132,9 @@ Hooks in `.claude/settings.json` enforce the critical parts:
   migration; route: openApi + MCP tool; UI: names not ids; events/ACL: impact).
 
 CI: `claude-review.yml` reviews every ready PR with the same rules;
-`claude-knowledge-upkeep.yml` runs `knowledge-keeper` (last 7 days on main) and
-`docs-drift-auditor` weekly and opens one docs-only PR.
+`claude-knowledge-upkeep.yml` runs `knowledge-keeper` (last 7 days on main),
+`spec-keeper` (audit of all specs) and `docs-drift-auditor` weekly and opens
+one docs-only PR.
 
 ## Engineering bar — applies to ALL contributors
 

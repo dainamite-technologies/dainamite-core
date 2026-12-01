@@ -87,11 +87,31 @@ test('pr-gate: evidence rules', () => {
   writeReport(small.dir, `head: ${small.head}\nverdict: PASS\n`)
   assert.equal(gate(small.dir, 'gh pr create'), 0, 'PASS for HEAD')
 
-  const large = tempRepo({ 'packages/billing/src/modules/billing/data/entities.ts': 'x\n' })
-  const out = writeReport(large.dir, `head: ${large.head}\nverdict: PASS\n`)
+  const large = tempRepo({
+    'packages/billing/src/modules/billing/data/entities.ts': 'x\n',
+    '.ai/specs/2026-12-01-billing-x.md': '# spec\n',
+  })
+  const out = writeReport(large.dir, `head: ${large.head}\nverdict: PASS\nspec: .ai/specs/2026-12-01-billing-x.md\n`)
   assert.equal(gate(large.dir, 'gh pr create'), 2, 'contract change needs impact.md')
   writeFileSync(join(out, 'impact.md'), '# Impact\n')
-  assert.equal(gate(large.dir, 'gh pr create'), 0, 'with impact.md')
+  assert.equal(gate(large.dir, 'gh pr create'), 0, 'with impact.md and an updated spec')
+
+  writeReport(large.dir, `head: ${large.head}\nverdict: PASS\nspec: none - refactor\n`)
+  assert.equal(gate(large.dir, 'gh pr create'), 2, 'large product change cannot skip the spec')
+  writeReport(large.dir, `head: ${large.head}\nverdict: PASS\n`)
+  assert.equal(gate(large.dir, 'gh pr create'), 2, 'missing spec line on a large product change')
+
+  const stale = tempRepo({ 'packages/cpq/src/modules/cpq/data/entities.ts': 'x\n' })
+  mkdirSync(join(stale.dir, 'specs', 'implementation'), { recursive: true })
+  writeFileSync(join(stale.dir, 'specs', 'implementation', 'xd-1-a.md'), '# old\n')
+  const staleOut = writeReport(stale.dir, `head: ${stale.head}\nverdict: PASS\nspec: specs/implementation/xd-1-a.md\n`)
+  writeFileSync(join(staleOut, 'impact.md'), '# Impact\n')
+  assert.equal(gate(stale.dir, 'gh pr create'), 2, 'named spec not updated in the diff')
+
+  const tooling = tempRepo(Object.fromEntries([...Array(12).keys()].map((n) => [`scripts/s${n}.mjs`, 'x\n'])))
+  const toolingOut = writeReport(tooling.dir, `head: ${tooling.head}\nverdict: PASS\nspec: none - tooling\n`)
+  writeFileSync(join(toolingOut, 'impact.md'), '# Impact\n')
+  assert.equal(gate(tooling.dir, 'gh pr create'), 0, 'large tooling change may declare no spec')
 
   const docs = tempRepo({ 'manuals/x.md': 'x\n', '.ai/skills/a/SKILL.md': 'x\n' })
   assert.equal(gate(docs.dir, 'gh pr create'), 0, 'docs-only')

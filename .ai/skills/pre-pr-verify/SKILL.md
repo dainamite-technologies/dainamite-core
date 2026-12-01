@@ -12,13 +12,19 @@ HEAD, no PR. Draft PRs (`gh pr create --draft`) are allowed earlier.
 
 ## Steps
 
-### 0. Update the domain knowledge
+### 0. Update the spec and the domain knowledge (in parallel)
 
-If the diff touches `packages/cpq/`, `packages/billing/` or
-`packages/cpq-billing-connector/` source, run the `knowledge-keeper` agent on the
-diff first. It updates the CPQ / billing skills, context maps, lessons and spec
-status for what the change added. Review its edits and commit them with the
-change, so the knowledge ships in the same PR as the code.
+- `spec-keeper` agent, always: finds the spec(s) the change implements and
+  updates the status block, Implementation Status, As-built notes and changed
+  contracts. It returns the `spec:` line for the report. `spec: MISSING` on a
+  large change means stop: a spec must be written and approved first
+  (spec-driven development, see the spec-writing skill).
+- `knowledge-keeper` agent, when the diff touches `packages/cpq/`,
+  `packages/billing/` or `packages/cpq-billing-connector/` source: updates the
+  CPQ / billing skills, context maps and lessons.
+
+Review their edits and commit them with the change, so spec and knowledge ship
+in the same PR as the code.
 
 ### 1. Freeze the change
 
@@ -83,6 +89,7 @@ backend change that a route or page exposes is NOT N/A.
 ```markdown
 head: <full sha of HEAD>
 verdict: PASS
+spec: <path>[, <path>] | none - <reason>
 date: <ISO date>
 
 | Level | Result | Evidence |
@@ -93,6 +100,7 @@ date: <ISO date>
 | ui | PASS | ui.md: pages ..., screenshots ... |
 | review | PASS | review.md: 0 High/Medium |
 | impact | done / not required | impact.md |
+| spec | synced / none (small change) | spec-keeper summary, UNRESOLVED items |
 | knowledge | updated / up to date / not a package change | knowledge-keeper summary |
 ```
 

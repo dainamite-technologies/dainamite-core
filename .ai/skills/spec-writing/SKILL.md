@@ -36,11 +36,41 @@ Header block for a dated feature spec:
 # <Package>: <Title>
 
 **Date**: YYYY-MM-DD
-**Status**: Draft | Ready for implementation | Implemented
+**Status**: Draft | Approved | In progress | Implemented | Superseded by <link>
+**Last synced with code**: YYYY-MM-DD, <branch or PR #N>
 **Package**: `@dainamite/<pkg>` (+ other packages touched)
 **Jira**: XD-nnn (if any)
 **Related**: links to related specs / manuals
 ```
+
+### Spec lifecycle (spec-driven development)
+
+This repo is spec-driven: the spec comes first and stays true after the code.
+Every spec, in all three conventions, carries the status block above (Jira specs
+and SPEC-NNN specs too, right under the title).
+
+| Status | Meaning | Who moves it |
+|---|---|---|
+| Draft | Being written; open questions exist | author |
+| Approved | The user approved it; code may start | the user (agent records it) |
+| In progress | At least one phase merged or in a PR | `spec-keeper` |
+| Implemented | All phases in the code, with tests | `spec-keeper` |
+| Superseded by <link> | Replaced by another spec or by different code | `spec-keeper` / author |
+
+Once code starts, the spec also has:
+
+- `## Implementation Status`: `Phase | Status | PR / commit | Date | Notes`.
+- `## As-built notes`: where the code differs from the spec (what the spec said,
+  what the code does, why, date). Decisions made during implementation land here,
+  not only in commits.
+
+Rules:
+- A large change (entities, events, ACL, API contract, 2+ packages, >10 files)
+  needs an Approved spec before the first code edit. No spec? Write one (this
+  skill, or `jira-to-spec` from a ticket) and stop for the user's approval.
+- `spec-keeper` updates the spec in the same PR as the code (step 0 of
+  `pre-pr-verify`); the PR gate checks that a large change names its spec and
+  that the spec file is part of the diff.
 
 ## 2. Workflow
 
@@ -71,6 +101,8 @@ Header block for a dated feature spec:
    tasks), each with its tests.
 9. **Review**: apply the [Spec Checklist](references/spec-checklist.md).
 10. **Output**: finalize the file and add a Changelog entry.
+11. **Approval**: present the spec to the user. Set `**Status**: Approved` only
+    after the user approves it; implementation starts from Approved.
 
 ## 3. Output formats
 

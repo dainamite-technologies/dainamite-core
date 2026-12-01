@@ -368,6 +368,13 @@ jobs:
                 or demo code goes to `src/modules/<module>/`, never into
                 `packages/`. CPQ and billing talk only through events and
                 the connector package.
+              - **Spec-driven development**: a PR that implements a spec
+                (`.ai/specs/`, `specs/implementation/`) updates it in the
+                same PR: status block (`**Status**`, `**Last synced with
+                code**`), Implementation Status table, As-built notes for
+                every deviation. A large product change (entities, events,
+                ACL, API contract, 2+ packages) with no spec, or a spec that
+                now contradicts the code, is Medium.
               - **Show names, not ids**: no raw id/UUID shown to users
                 where the record has a name, title or autonumber
                 (quote/order/invoice number): tables incl. FK columns,

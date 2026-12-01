@@ -1,6 +1,6 @@
 ---
 name: knowledge-keeper
-description: Use PROACTIVELY whenever code in packages/cpq, packages/billing or packages/cpq-billing-connector grows or changes behaviour - new or changed entity, service, command, route, event, subscriber, worker, ACL feature, AI tool, backend page, status or invariant, or a spec phase implemented. Runs as step 0 of pre-pr-verify and weekly in CI. Updates the CPQ and billing knowledge base (skills and sub-skills, CLAUDE.md context maps, lessons, spec status headers, manual pointers) so agents keep knowing the packages as they grow. Docs only, never source code.
+description: Use PROACTIVELY whenever code in packages/cpq, packages/billing or packages/cpq-billing-connector grows or changes behaviour - new or changed entity, service, command, route, event, subscriber, worker, ACL feature, AI tool, backend page, status or invariant, or a spec phase implemented. Runs as step 0 of pre-pr-verify and weekly in CI. Updates the CPQ and billing knowledge base (skills and sub-skills, CLAUDE.md context maps, lessons, manual pointers; specs are the spec-keeper's job) so agents keep knowing the packages as they grow. Docs only, never source code.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: opus
 skills:
@@ -28,7 +28,6 @@ Optionally the task brief, spec or ticket.
 | Billing areas | `.ai/skills/billing/<area>/SKILL.md` (bill-runs, documents, payments, prepaid, item-schedules, connector) |
 | Task to context routing | `CLAUDE.md` "CPQ → Task → Context Map" and "Billing → Task → Context Map" |
 | Verified pitfalls | `.ai/lessons/cpq.md`, `.ai/lessons/billing.md`, `.ai/lessons/packaging.md` |
-| Spec status | status header of the spec the diff implements (`.ai/specs/`, `specs/implementation/`) |
 
 Never edit source code, tests, migrations, manuals' product decisions, or
 `MIGRATION.md` / changesets (those belong to the change author).
@@ -50,8 +49,7 @@ Never edit source code, tests, migrations, manuals' product decisions, or
 4. Something non-obvious was learned in the task (a trap, a root cause, a framework
    behaviour): add a lesson in the right `.ai/lessons/` file (rules in the
    preloaded `lessons` skill).
-5. The diff implements a spec phase: update that spec's status header and
-   implementation table to match the code.
+5. Specs are not yours: the `spec-keeper` agent runs next to you and owns them.
 6. Remove knowledge the diff made false (deleted files, renamed routes). Removing
    is as important as adding.
 

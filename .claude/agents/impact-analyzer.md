@@ -24,7 +24,10 @@ Method:
    `module:entity` ids, event ids, `cpq.*` / `billing.*` feature ids.
 3. Read the `.ai/lessons/` files for the touched area; flag any invariant the
    task would break.
-4. Verify every claim by opening the file. No guessed paths.
+4. Name the governing spec(s) (`.ai/specs/`, `specs/implementation/`) and say
+   whether they are Approved. A large change without an Approved spec is a High
+   risk: spec-driven development requires the spec first.
+5. Verify every claim by opening the file. No guessed paths.
 
 Output: write `.ai/.verification/<branch-slug>/impact.md` (branch slug = branch
 name with `/` replaced by `-`; create the folder) in the format the skill defines,

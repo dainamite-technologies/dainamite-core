@@ -10,6 +10,8 @@
 // Evidence lives in .ai/.verification/<branch-slug>/ (gitignored):
 //   report.md  first lines `head: <sha>` and `verdict: PASS`
 //   impact.md  required when the change is large (see isLargeChange)
+//   report.md  `spec: <path>[, <path>]` for a large PRODUCT change (packages/ or src/):
+//              spec-driven development, every named spec must be part of the diff
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { block, branchSlug, git, readHookInput, repoRoot } from './lib.mjs'
@@ -79,6 +81,28 @@ export function isLargeChange(files) {
   return AREAS.filter((area) => code.some((f) => area.test(f))).length >= 2
 }
 
+/** Large change that touches product code: it must name its spec(s). */
+export function needsSpec(files) {
+  return isLargeChange(files) && files.some((f) => /^(packages|src)\//.test(f) && !DOCS_ONLY.test(f))
+}
+
+/** Problems with the `spec:` line of the report, given the changed files. */
+export function specProblems(report, files, root) {
+  const line = report.match(/^spec:\s*(.*)$/m)?.[1]?.trim() ?? ''
+  const declaresNone = !line || /^(none|missing)\b/i.test(line)
+  if (declaresNone) {
+    return needsSpec(files)
+      ? ['Large product change without a spec: report.md needs `spec: <path>` (spec-driven development). Write and approve a spec first, or name the one this implements.']
+      : []
+  }
+  const problems = []
+  for (const path of line.split(',').map((p) => p.trim()).filter(Boolean)) {
+    if (!existsSync(join(root, path))) problems.push(`Spec ${path} named in report.md does not exist.`)
+    else if (!files.includes(path)) problems.push(`Spec ${path} is not updated in this PR (status block, Implementation Status, As-built notes). Run the spec-keeper agent.`)
+  }
+  return problems
+}
+
 function changedFiles(root) {
   for (const base of ['origin/main', 'main']) {
     const mergeBase = git(root, ['merge-base', base, 'HEAD'])
@@ -114,6 +138,7 @@ if (!existsSync(reportPath)) {
     problems.push(`Verification report is for ${reportedHead ?? 'an unknown commit'}, but HEAD is ${head.slice(0, 12)}. New commits need a new verification.`)
   }
   if (!/^verdict:\s*PASS\b/m.test(report)) problems.push('Verification verdict is not PASS.')
+  if (files) problems.push(...specProblems(report, files, root))
 }
 
 if (files && isLargeChange(files) && !existsSync(join(dir, 'impact.md'))) {
@@ -125,7 +150,7 @@ if (problems.length) {
     [
       'PR gate: the pull request cannot be opened yet.',
       ...problems.map((p) => `- ${p}`),
-      'Commit your work, then run the `pre-pr-verify` skill (unit + API + UI workers, plus `impact-analysis` for large changes). Retry after it writes verdict: PASS.',
+      'Commit your work, then run the `pre-pr-verify` skill (spec-keeper, unit + API + UI workers, plus `impact-analysis` for large changes). Retry after it writes verdict: PASS.',
       'A draft PR (`gh pr create --draft`) is allowed without verification.',
     ].join('\n'),
   )

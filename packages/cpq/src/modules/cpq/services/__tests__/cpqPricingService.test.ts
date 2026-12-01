@@ -906,6 +906,7 @@ describe('DefaultCpqPricingService.calculateCharge - inactive or soft-deleted pr
     expect(result).toEqual(await priceWithMissingTable(flatCharge(), { dc: 'frankfurt' }))
     expect(result.unitPrice).toBe(0)
     expect(result.totalPrice).toBe(0)
+    expect(result.pricingUnavailable).toBe('pricing_table_unavailable')
   })
 
   it.each([
@@ -920,6 +921,36 @@ describe('DefaultCpqPricingService.calculateCharge - inactive or soft-deleted pr
     expect(em.find).not.toHaveBeenCalled()
     expect(result).toEqual(await priceWithMissingTable(tieredCharge(), { seats: 15 }))
     expect(result.totalPrice).toBe(0)
+    expect(result.pricingUnavailable).toBe('pricing_table_unavailable')
+  })
+
+  it('flags a charge whose table does not exist at all', async () => {
+    const result = await priceWithMissingTable(flatCharge(), { dc: 'frankfurt' })
+    expect(result.pricingUnavailable).toBe('pricing_table_unavailable')
+  })
+
+  it('does not flag a charge priced from an active table', async () => {
+    storeTable({ id: 'table-1', dimensions: [{ key: 'dc' }], isActive: true, deletedAt: null })
+    em.find.mockResolvedValueOnce(ENTRIES)
+    const result = await service.calculateCharge({ charge: flatCharge(), configuration: { dc: 'frankfurt' }, currencyCode: 'USD', ...SCOPE })
+    expect(result.pricingUnavailable).toBeUndefined()
+  })
+
+  it('does not let a price rule turn an unpriceable charge into a price', async () => {
+    storeTable({ id: 'table-1', dimensions: [{ key: 'dc' }], isActive: false, deletedAt: null })
+    em.find.mockImplementation(async (entity) => {
+      if (entity === CpqProductCharge) return [flatCharge()]
+      if (entity === CpqPriceRule) {
+        return [{ code: 'override', name: 'Override', ruleType: 'price_override', value: '50', applicabilityCondition: null, chargeCodeFilter: null, chargeTypeFilter: null }]
+      }
+      return []
+    })
+
+    const [resolved] = await service.resolveProductCharges({ offeringId: 'off-1', configuration: {}, currencyCode: 'USD', ...SCOPE })
+
+    expect(resolved.pricingUnavailable).toBe('pricing_table_unavailable')
+    expect(resolved.unitPrice).toBe(0)
+    expect(resolved.adjustments).toEqual([])
   })
 
   it('resolveProductCharges (quote price, recalculation, ARC re-rate) prices a charge on a deleted table at 0', async () => {
@@ -938,6 +969,7 @@ describe('DefaultCpqPricingService.calculateCharge - inactive or soft-deleted pr
     })
 
     expect(em.find).not.toHaveBeenCalledWith(CpqPricingTableEntry, expect.anything())
+    expect(resolved.pricingUnavailable).toBe('pricing_table_unavailable')
     expect(resolved.unitPrice).toBe(0)
     expect(resolved.listUnitPrice).toBe(0)
     expect(resolved.totalPrice).toBe(0)

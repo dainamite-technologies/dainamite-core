@@ -54,6 +54,7 @@ type CalculatePriceApi = {
   primaryCharges?: unknown[]
   childItems?: unknown[]
   totals?: { nrcTotal?: number; mrcTotal?: number; usageCharges?: unknown[] }
+  pricingErrors?: unknown[]
   currencyCode?: string
 }
 
@@ -62,13 +63,14 @@ type CalculatePriceOutput = {
   totals: { nrcTotal: number; mrcTotal: number; usageCharges: unknown[] }
   primaryCharges: unknown[]
   childItems: unknown[]
+  pricingErrors: unknown[]
 }
 
 const calculatePriceTool = defineCpqApiTool<CalculatePriceInput, CalculatePriceApi, CalculatePriceOutput>({
   name: 'cpq.calculate_price',
   displayName: 'Calculate CPQ price',
   description:
-    'Calculate the price of one or more configured offerings without saving anything: resolves pricing tables, tiers and active price rules. Returns { currencyCode, totals: { nrcTotal, mrcTotal, usageCharges }, primaryCharges, childItems } where each charge carries unitPrice, quantity, totalPrice (per the charge billingPeriod for MRC; absent = per month) and the applied rule adjustments; totals.mrcTotal is the monthly equivalent. A price rule with a month range (e.g. first month free) gives the recurring charge a `schedule` (month ranges → price, returned with includeWaterfall: true); the charge price itself is the regular price after it. Rules outside their campaign dates (validFrom / validUntil) are not applied. This is the only source of truth for prices; never estimate a price yourself.',
+    'Calculate the price of one or more configured offerings without saving anything: resolves pricing tables, tiers and active price rules. Returns { currencyCode, totals: { nrcTotal, mrcTotal, usageCharges }, primaryCharges, childItems } where each charge carries unitPrice, quantity, totalPrice (per the charge billingPeriod for MRC; absent = per month) and the applied rule adjustments; totals.mrcTotal is the monthly equivalent. A price rule with a month range (e.g. first month free) gives the recurring charge a `schedule` (month ranges → price, returned with includeWaterfall: true); the charge price itself is the regular price after it. pricingErrors lists charges that could not be priced (V-LINE-2: pricing table missing, inactive or deleted); such a charge shows 0 but has no real price and is left out of totals, so say it cannot be priced instead of quoting 0. Rules outside their campaign dates (validFrom / validUntil) are not applied. This is the only source of truth for prices; never estimate a price yourself.',
   inputSchema: calculatePriceInput,
   requiredFeatures: ['cpq.quotes.view'],
   toOperation: (input) => {
@@ -99,6 +101,7 @@ const calculatePriceTool = defineCpqApiTool<CalculatePriceInput, CalculatePriceA
       },
       primaryCharges: Array.isArray(data.primaryCharges) ? data.primaryCharges : [],
       childItems: Array.isArray(data.childItems) ? data.childItems : [],
+      pricingErrors: Array.isArray(data.pricingErrors) ? data.pricingErrors : [],
     }
   },
 })

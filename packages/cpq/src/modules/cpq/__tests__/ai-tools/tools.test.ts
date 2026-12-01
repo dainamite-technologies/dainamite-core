@@ -234,6 +234,7 @@ const cases: ToolCase[] = [
         primaryCharges: [{ chargeCode: 'MRC', totalPrice: 50 }],
         childItems: [],
         totals: { nrcTotal: 100, mrcTotal: 50, usageCharges: [] },
+        pricingErrors: [{ code: 'V-LINE-2', chargeCode: 'PORT', chargeName: 'Port', message: 'V-LINE-2: ...' }],
         currencyCode: 'EUR',
       }),
     expectedOutput: {
@@ -241,6 +242,7 @@ const cases: ToolCase[] = [
       totals: { nrcTotal: 100, mrcTotal: 50, usageCharges: [] },
       primaryCharges: [{ chargeCode: 'MRC', totalPrice: 50 }],
       childItems: [],
+      pricingErrors: [{ code: 'V-LINE-2', chargeCode: 'PORT', chargeName: 'Port', message: 'V-LINE-2: ...' }],
     },
   },
   {

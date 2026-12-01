@@ -36,3 +36,20 @@ it('rejects malformed waterfall flags and documents the request contract', async
   expect(resolveProductCharges).not.toHaveBeenCalled()
   expect(openApi.methods.POST?.requestBody).toBeDefined()
 })
+it('reports an unpriceable charge in pricingErrors and leaves it out of totals (V-LINE-2)', async () => {
+  const unavailable = { chargeCode: 'port', chargeName: 'Port', chargeType: 'usage', pricingMethod: 'flat', quantity: 1,
+    unitPrice: 0, totalPrice: 0, currencyCode: 'USD', pricingUnavailable: 'pricing_table_unavailable' }
+  resolveProductCharges.mockResolvedValue([charge, unavailable])
+  const result = await (await POST(request({ primaryItem: body.primaryItem, childItems: [], currencyCode: 'USD' }))).json()
+  expect(result.primaryCharges[1].pricingUnavailable).toBe('pricing_table_unavailable')
+  expect(result.totals.mrcTotal).toBe(90)
+  expect(result.totals.usageCharges).toEqual([])
+  expect(result.pricingErrors).toEqual([{
+    code: 'V-LINE-2', chargeCode: 'port', chargeName: 'Port',
+    message: 'V-LINE-2: Charge "Port" (port) cannot be priced: its pricing table is missing, inactive or deleted',
+  }])
+})
+it('returns an empty pricingErrors list when every charge priced', async () => {
+  const result = await (await POST(request(body))).json()
+  expect(result.pricingErrors).toEqual([])
+})

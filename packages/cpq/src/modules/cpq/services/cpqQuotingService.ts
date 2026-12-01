@@ -56,6 +56,7 @@ import {
   ARC_QUOTE_TYPES,
   LIVE_ASSET_STATUSES,
   getBaseCurrencyCode,
+  isPricedCharge,
   type InventoryAssetStatus,
 } from './types'
 import {
@@ -1205,6 +1206,9 @@ export class DefaultCpqQuotingService {
         lineId: lineConfig.quoteLineId,
         attributeErrors: validationErrors,
         chargeCount: charges.length,
+        unavailableCharges: charges
+          .filter((charge) => !isPricedCharge(charge))
+          .map(({ chargeCode, chargeName }) => ({ chargeCode, chargeName })),
         hasChargeDefinitions: true, // resolved below, in one batch, only where it matters
         isBundleOffering: offering?.offeringType === 'bundle',
         isArcMirrored,
@@ -1718,6 +1722,8 @@ function computeLineTotals(
   quantity: number,
   usageEstimateInputs?: Array<{ chargeCode: string; estimatedQuantity: number }>,
 ) {
+  // An unpriceable charge (V-LINE-2) is not a valid 0: it adds nothing.
+  charges = charges.filter(isPricedCharge)
   const nrcPerInstance = charges.filter((c) => c.chargeType === 'nrc').reduce((s, c) => s + (c.totalPrice ?? 0), 0)
   const mrcPerInstance = sumMonthlyRecurring(charges)
 
@@ -1788,7 +1794,7 @@ function computePricingSummary(lineConfigs: CpqQuoteLineConfiguration[], currenc
     const charges = (lc.charges ?? []) as unknown as ResolvedCharge[]
     allCharges.push(...charges)
     for (const charge of charges) {
-      if (charge.chargeType === 'usage') {
+      if (charge.chargeType === 'usage' && isPricedCharge(charge)) {
         usageCharges.push({
           chargeCode: charge.chargeCode,
           chargeName: charge.chargeName,
@@ -1838,7 +1844,7 @@ function computePricingSummaryFromComputed(
 
     allCharges.push(...charges)
     for (const charge of charges) {
-      if (charge.chargeType === 'usage') {
+      if (charge.chargeType === 'usage' && isPricedCharge(charge)) {
         usageCharges.push({
           chargeCode: charge.chargeCode,
           chargeName: charge.chargeName,

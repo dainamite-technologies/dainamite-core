@@ -7,6 +7,17 @@ import type { ValidationError } from '../services/types'
  */
 export const NO_APPLICABLE_CHARGE_CODE = 'V-LINE-1'
 
+/**
+ * V-LINE-2: a charge of the line could not be priced because its pricing
+ * table is missing, inactive or soft-deleted (xd-186 G-PT-7). Without it the
+ * charge would be quoted at 0 as if that were its price.
+ */
+export const PRICING_TABLE_UNAVAILABLE_CODE = 'V-LINE-2'
+
+export function pricingUnavailableMessage(charge: { chargeCode: string; chargeName: string }): string {
+  return `${PRICING_TABLE_UNAVAILABLE_CODE}: Charge "${charge.chargeName}" (${charge.chargeCode}) cannot be priced: its pricing table is missing, inactive or deleted`
+}
+
 export type LineCompletenessInput = {
   lineId: string
   /** Attribute validation errors for the line's configuration. */
@@ -15,6 +26,8 @@ export type LineCompletenessInput = {
   bundleSlotErrors?: ValidationError[]
   /** Number of charges the pricing engine resolved for the line. */
   chargeCount: number
+  /** Resolved charges the engine flagged `pricingUnavailable` (V-LINE-2). */
+  unavailableCharges?: Array<{ chargeCode: string; chargeName: string }>
   /**
    * Whether the line's offering (or, without an offering, its product)
    * defines any active charge. `false` means the item is intentionally
@@ -49,7 +62,16 @@ export type LineCompletenessResult = {
 export function evaluateLineCompleteness(input: LineCompletenessInput): LineCompletenessResult {
   if (input.isArcCancelled) return { isConfigured: true, errors: [] }
 
-  const errors: ValidationError[] = [...input.attributeErrors, ...(input.bundleSlotErrors ?? [])]
+  const errors: ValidationError[] = [
+    ...input.attributeErrors,
+    ...(input.bundleSlotErrors ?? []),
+    ...(input.unavailableCharges ?? []).map((charge) => ({
+      lineId: input.lineId,
+      type: 'charge' as const,
+      attribute: charge.chargeCode,
+      message: pricingUnavailableMessage(charge),
+    })),
+  ]
   if (errors.length > 0) return { isConfigured: false, errors }
 
   const priced =

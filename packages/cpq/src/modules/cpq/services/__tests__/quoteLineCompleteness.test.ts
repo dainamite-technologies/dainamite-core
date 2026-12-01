@@ -112,6 +112,47 @@ describe('quote line completeness (#125)', () => {
   })
 })
 
+describe('quote line with an unpriceable charge (V-LINE-2, xd-186 G-PT-7)', () => {
+  const offering = { id: 'off-port', offeringType: 'simple', name: 'Port', code: 'PORT' }
+  const unavailable = {
+    chargeCode: 'port-mrc', chargeName: 'Port MRC', chargeType: 'mrc', pricingMethod: 'flat',
+    unitPrice: 0, quantity: 1, totalPrice: 0, currencyCode: 'USD', pricingUnavailable: 'pricing_table_unavailable',
+  }
+  const priced = { chargeCode: 'setup', chargeName: 'Setup', chargeType: 'nrc', pricingMethod: 'flat', unitPrice: 100, quantity: 1, totalPrice: 100, currencyCode: 'USD' }
+
+  it('marks the line incomplete with V-LINE-2 naming the charge, and the quote incomplete', async () => {
+    const { service } = setup({
+      lines: [line({ offeringId: 'off-port' })],
+      offerings: [offering],
+      chargeDefinitions: [],
+      resolvedCharges: [priced, unavailable],
+    })
+    const result = await service.recalculate('cpq-1', { save: false }, SCOPE)
+    expect(result.lines[0].isConfigured).toBe(false)
+    expect(result.cpqStatus).toBe('incomplete')
+    expect(result.validationResult.errors).toEqual([
+      expect.objectContaining({
+        lineId: 'line-1',
+        type: 'charge',
+        attribute: 'port-mrc',
+        message: 'V-LINE-2: Charge "Port MRC" (port-mrc) cannot be priced: its pricing table is missing, inactive or deleted',
+      }),
+    ])
+  })
+
+  it('leaves the unpriceable charge out of the line totals', async () => {
+    const { service } = setup({
+      lines: [line({ offeringId: 'off-port' })],
+      offerings: [offering],
+      chargeDefinitions: [],
+      resolvedCharges: [priced, { ...unavailable, totalPrice: 7 }],
+    })
+    const result = await service.recalculate('cpq-1', { save: false }, SCOPE)
+    expect(result.lines[0].nrcTotal).toBe(100)
+    expect(result.lines[0].mrcTotal).toBe(0)
+  })
+})
+
 describe('bundle slot validation scope (#124)', () => {
   const bundleOffering = { id: 'off-b', offeringType: 'bundle', name: 'Fiber Home', code: 'FH' }
 

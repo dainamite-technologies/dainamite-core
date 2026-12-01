@@ -37,6 +37,8 @@ type CpqResolvedCharge = {
   quantity?: number
   totalPrice: number | null
   note?: string
+  /** CPQ could not price the charge (V-LINE-2); its 0 is not a price. */
+  pricingUnavailable?: string
 }
 
 type CpqPriceResponse = {
@@ -66,6 +68,7 @@ function sumCharges(charges: CpqResolvedCharge[]): { nrc: number; mrc: number; u
   let mrc = 0
   const usage: LineResult['usageCharges'] = []
   for (const c of charges) {
+    if (c.pricingUnavailable) continue
     if (c.chargeType === 'nrc' && typeof c.totalPrice === 'number') nrc += c.totalPrice
     else if (c.chargeType === 'mrc' && typeof c.totalPrice === 'number') mrc += c.totalPrice
     else if (c.chargeType === 'usage') {

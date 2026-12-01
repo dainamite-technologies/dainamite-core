@@ -100,7 +100,8 @@ export interface ValidationError {
   lineId?: string
   adjustmentId?: string
   /**
-   * `charge` — V-LINE-1 (offering has charges but none applies).
+   * `charge`: V-LINE-1 (offering has charges but none applies) or V-LINE-2
+   * (a charge's pricing table is missing, inactive or deleted; `attribute` is the charge code).
    * `bundle_slot` — V-QBUN-* (bundle slot cardinality / membership).
    */
   type?: 'attribute' | 'relationship' | 'charge' | 'bundle_slot'
@@ -271,6 +272,20 @@ export interface ResolvedCharge {
    * Absent = one price for every month (`lib/priceSchedule.ts`).
    */
   schedule?: import('../lib/priceSchedule').ChargeScheduleSegment[]
+  /**
+   * Set when the engine could not price the charge (xd-186 G-PT-7): its pricing
+   * table is missing, inactive or soft-deleted. The charge carries 0, but that
+   * is not a price: totals skip it, price rules do not apply to it, and the
+   * quote line is incomplete with V-LINE-2.
+   */
+  pricingUnavailable?: PricingUnavailableReason
+}
+
+export type PricingUnavailableReason = 'pricing_table_unavailable'
+
+/** A charge the engine priced (not flagged `pricingUnavailable`). */
+export function isPricedCharge(charge: Pick<ResolvedCharge, 'pricingUnavailable'>): boolean {
+  return !charge.pricingUnavailable
 }
 
 // ─── Inventory status constants ──────────────────────────────────

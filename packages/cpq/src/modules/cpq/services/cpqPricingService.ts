@@ -234,6 +234,8 @@ export class DefaultCpqPricingService {
       if (!evaluateApplicability(rule.applicabilityCondition, configuration)) continue
 
       for (const charge of charges) {
+        // No price to adjust: a rule must not turn an unpriceable charge into a price.
+        if (charge.pricingUnavailable) continue
         if (rule.chargeCodeFilter && rule.chargeCodeFilter !== charge.chargeCode) continue
         if (rule.chargeTypeFilter && rule.chargeTypeFilter !== charge.chargeType) continue
 
@@ -346,6 +348,7 @@ export class DefaultCpqPricingService {
     // A soft-deleted or inactive table is treated exactly like a missing one
     // (G-PT-7): no global soft-delete filter exists, so both are filtered here.
     // Its entries are never loaded, so they need no cascade on table delete.
+    // The 0 result is flagged, so it never passes as a real price (V-LINE-2).
     const table = await this.em.findOne(CpqPricingTable, {
       id: charge.pricingTableId,
       tenantId,
@@ -353,7 +356,7 @@ export class DefaultCpqPricingService {
       isActive: true,
       deletedAt: null,
     })
-    if (!table) return base
+    if (!table) return { ...base, pricingUnavailable: 'pricing_table_unavailable' }
 
     const entryFilters: Record<string, unknown> = {
       pricingTableId: table.id,

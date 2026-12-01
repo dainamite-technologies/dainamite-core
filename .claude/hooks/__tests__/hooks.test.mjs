@@ -153,6 +153,15 @@ test('pr-gate: evidence rules', () => {
   assert.equal(gate(qa.dir, 'gh pr create'), 2, '.ai/qa code is not docs')
 })
 
+test('pr-gate: checks the repository the command cd-s into', () => {
+  const verified = tempRepo({ 'src/a.ts': 'x\n' })
+  writeReport(verified.dir, `head: ${verified.head}\nverdict: PASS\n`)
+  const unverified = tempRepo({ 'src/b.ts': 'x\n' })
+  assert.equal(gate(verified.dir, `cd ${unverified.dir} && gh pr create`), 2, 'cd into an unverified repo is blocked')
+  assert.equal(gate(unverified.dir, `cd ${verified.dir} && gh pr create`), 0, 'cd into a verified repo passes')
+  assert.equal(gate(unverified.dir, `cd "${verified.dir}" && gh pr create`), 0, 'quoted cd target')
+})
+
 test('guard-generated: blocks generated and vendored paths only', () => {
   const { dir } = tempRepo({ 'src/a.ts': 'x\n' })
   const edit = (p) => run('guard-generated.mjs', { cwd: dir, tool_input: { file_path: join(dir, p) } }).code

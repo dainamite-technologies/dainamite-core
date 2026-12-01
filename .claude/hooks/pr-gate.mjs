@@ -13,7 +13,8 @@
 //   report.md  `spec: <path>[, <path>]` for a large PRODUCT change (packages/ or src/):
 //              spec-driven development, every named spec must be part of the diff
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { block, branchSlug, git, readHookInput, repoRoot } from './lib.mjs'
 
 // Markdown anywhere, plus doc-only folders. Not `.ai/` as a whole: `.ai/qa/tests` holds Playwright code.
@@ -28,14 +29,36 @@ const AREAS = [/^packages\/cpq\//, /^packages\/billing\//, /^packages\/cpq-billi
  * segment split on newlines, `&&`, `||`, `;`, `|` must START with `gh pr ...`.
  */
 export function isGatedCommand(command) {
+  return gatedCommandDir(command) !== null
+}
+
+function segmentsOf(command) {
   const stripped = command
     .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, ' ')
-    // Keep a quoted path to the gh binary ("/opt/homebrew/bin/gh") as a command word.
+    // Keep a quoted path to the gh binary ("/opt/homebrew/bin/gh") or a quoted cd target.
     .replace(/(['"])([^'"\s]*\/gh)\1/g, '$2')
+    .replace(/\bcd\s+(['"])([^'"]+)\1/g, (_, _q, dir) => `cd ${dir.replace(/\s/g, '\u0000')}`)
     .replace(/'[^']*'|"[^"]*"/g, ' ')
-  return stripped
-    .split(/\n|&&|\|\||;|\||&|\(|\)|`|\$\(/)
-    .some((segment) => isGatedSegment(segment.trim().split(/\s+/).filter(Boolean)))
+  return stripped.split(/\n|&&|\|\||;|\||&|\(|\)|`|\$\(/).map((s) => s.trim().split(/\s+/).filter(Boolean))
+}
+
+/**
+ * For a gated command, the directory it runs in: the target of the last `cd` before
+ * the gated `gh` segment (relative to the session cwd), or '' for the session cwd.
+ * null when the command is not gated. The gate must check THAT repository, not the
+ * one the session started in (`cd .claude/worktrees/x && gh pr create`).
+ */
+export function gatedCommandDir(command) {
+  let dir = ''
+  for (const tokens of segmentsOf(command)) {
+    if (tokens[0] === 'cd' && tokens[1]) {
+      const target = tokens[1].replace(/\u0000/g, ' ')
+      dir = target.startsWith('/') || target.startsWith('~') || !dir ? target : `${dir}/${target}`
+      continue
+    }
+    if (isGatedSegment(tokens)) return dir
+  }
+  return null
 }
 
 const WRAPPERS = new Set(['env', 'command', 'time', 'exec', 'nohup', 'sudo'])
@@ -151,9 +174,14 @@ function changedFiles(root) {
 
 const input = await readHookInput()
 const command = input.tool_input?.command
-if (typeof command !== 'string' || !isGatedCommand(command)) process.exit(0)
+const commandDir = typeof command === 'string' ? gatedCommandDir(command) : null
+if (commandDir === null) process.exit(0)
 
-const root = repoRoot(input.cwd ?? process.cwd())
+const sessionCwd = input.cwd ?? process.cwd()
+const runDir = !commandDir
+  ? sessionCwd
+  : resolve(sessionCwd, commandDir.startsWith('~') ? join(homedir(), commandDir.slice(1)) : commandDir)
+const root = repoRoot(runDir)
 const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
 const head = git(root, ['rev-parse', 'HEAD'])
 if (!branch || !head) process.exit(0)

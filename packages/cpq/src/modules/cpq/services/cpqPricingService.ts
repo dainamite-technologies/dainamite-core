@@ -343,10 +343,15 @@ export class DefaultCpqPricingService {
     }
 
     // ── Table lookup ──
+    // A soft-deleted or inactive table is treated exactly like a missing one
+    // (G-PT-7): no global soft-delete filter exists, so both are filtered here.
+    // Its entries are never loaded, so they need no cascade on table delete.
     const table = await this.em.findOne(CpqPricingTable, {
       id: charge.pricingTableId,
       tenantId,
       organizationId,
+      isActive: true,
+      deletedAt: null,
     })
     if (!table) return base
 

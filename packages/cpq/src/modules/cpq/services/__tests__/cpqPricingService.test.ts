@@ -803,6 +803,147 @@ describe('DefaultCpqPricingService.calculateCharge — charge model × pricing s
   })
 })
 
+describe('DefaultCpqPricingService.calculateCharge - inactive or soft-deleted pricing table (G-PT-7)', () => {
+  let em: MockEm
+  let service: DefaultCpqPricingService
+
+  const ENTRIES = [
+    { dimensionValues: { dc: 'frankfurt' }, prices: { list: 100 }, currencyCode: 'USD', rangeFrom: null, rangeTo: null, tierNumber: null },
+  ]
+
+  const TIER_ENTRIES = [
+    { tierNumber: 1, rangeFrom: 1, rangeTo: 10, prices: { rate: 10 }, currencyCode: 'USD', dimensionValues: {} },
+    { tierNumber: 2, rangeFrom: 11, rangeTo: null, prices: { rate: 5 }, currencyCode: 'USD', dimensionValues: {} },
+  ]
+
+  type TableRow = { id: string; dimensions: Array<{ key: string }>; isActive: boolean; deletedAt: Date | null }
+
+  // The mock applies the `where` like the database would: every key must
+  // equal the stored value. That is what makes the engine's filter matter.
+  function storeTable(row: TableRow) {
+    em.findOne.mockImplementation(async (entity, where) => {
+      if (entity !== CpqPricingTable) return null
+      const matches = Object.entries(where).every(([key, value]) => {
+        if (key === 'tenantId' || key === 'organizationId') return true
+        return (row as unknown as Record<string, unknown>)[key] === value
+      })
+      return matches ? row : null
+    })
+  }
+
+  const flatCharge = () =>
+    makeCharge({
+      code: 'port',
+      name: 'Port',
+      chargeType: 'mrc',
+      pricingMethod: 'flat',
+      pricingTableId: 'table-1',
+      priceColumnKey: 'list',
+    }) as unknown as never
+
+  const tieredCharge = () =>
+    makeCharge({
+      code: 'seats',
+      name: 'Seats',
+      chargeType: 'mrc',
+      pricingMethod: 'tiered',
+      pricingTableId: 'table-1',
+      priceColumnKey: 'rate',
+      quantityAttributeCode: 'seats',
+    }) as unknown as never
+
+  async function priceWithMissingTable(charge: never, configuration: Record<string, unknown>) {
+    const fresh = createMockEm()
+    fresh.findOne.mockResolvedValueOnce(null)
+    const result = await new DefaultCpqPricingService(fresh as unknown as never).calculateCharge({
+      charge,
+      configuration,
+      currencyCode: 'USD',
+      ...SCOPE,
+    })
+    expect(fresh.find).not.toHaveBeenCalled()
+    return result
+  }
+
+  beforeEach(() => {
+    em = createMockEm()
+    service = new DefaultCpqPricingService(em as unknown as never)
+  })
+
+  it('looks the table up with isActive: true and deletedAt: null', async () => {
+    storeTable({ id: 'table-1', dimensions: [{ key: 'dc' }], isActive: true, deletedAt: null })
+    em.find.mockResolvedValueOnce(ENTRIES)
+
+    await service.calculateCharge({ charge: flatCharge(), configuration: { dc: 'frankfurt' }, currencyCode: 'USD', ...SCOPE })
+
+    expect(em.findOne).toHaveBeenCalledWith(
+      CpqPricingTable,
+      expect.objectContaining({ id: 'table-1', ...SCOPE, isActive: true, deletedAt: null }),
+    )
+  })
+
+  it('still prices from an active, not deleted table', async () => {
+    storeTable({ id: 'table-1', dimensions: [{ key: 'dc' }], isActive: true, deletedAt: null })
+    em.find.mockResolvedValueOnce(ENTRIES)
+
+    const result = await service.calculateCharge({ charge: flatCharge(), configuration: { dc: 'frankfurt' }, currencyCode: 'USD', ...SCOPE })
+
+    expect(result.unitPrice).toBe(100)
+    expect(result.totalPrice).toBe(100)
+  })
+
+  it.each([
+    ['soft-deleted', { isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') }],
+    ['inactive', { isActive: false, deletedAt: null }],
+  ])('ignores a %s table exactly like a missing one (flat)', async (_label, state) => {
+    storeTable({ id: 'table-1', dimensions: [{ key: 'dc' }], ...state })
+    em.find.mockResolvedValue(ENTRIES)
+
+    const result = await service.calculateCharge({ charge: flatCharge(), configuration: { dc: 'frankfurt' }, currencyCode: 'USD', ...SCOPE })
+
+    // Entries are never loaded, so the table's entries need no cascade delete.
+    expect(em.find).not.toHaveBeenCalled()
+    expect(result).toEqual(await priceWithMissingTable(flatCharge(), { dc: 'frankfurt' }))
+    expect(result.unitPrice).toBe(0)
+    expect(result.totalPrice).toBe(0)
+  })
+
+  it.each([
+    ['soft-deleted', { isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') }],
+    ['inactive', { isActive: false, deletedAt: null }],
+  ])('ignores a %s table exactly like a missing one (tiered)', async (_label, state) => {
+    storeTable({ id: 'table-1', dimensions: [], ...state })
+    em.find.mockResolvedValue(TIER_ENTRIES)
+
+    const result = await service.calculateCharge({ charge: tieredCharge(), configuration: { seats: 15 }, currencyCode: 'USD', ...SCOPE })
+
+    expect(em.find).not.toHaveBeenCalled()
+    expect(result).toEqual(await priceWithMissingTable(tieredCharge(), { seats: 15 }))
+    expect(result.totalPrice).toBe(0)
+  })
+
+  it('resolveProductCharges (quote price, recalculation, ARC re-rate) prices a charge on a deleted table at 0', async () => {
+    storeTable({ id: 'table-1', dimensions: [{ key: 'dc' }], isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') })
+    em.find.mockImplementation(async (entity) => {
+      if (entity === CpqProductCharge) return [flatCharge()]
+      if (entity === CpqPricingTableEntry) return ENTRIES
+      return []
+    })
+
+    const [resolved] = await service.resolveProductCharges({
+      offeringId: 'off-1',
+      configuration: { dc: 'frankfurt' },
+      currencyCode: 'USD',
+      ...SCOPE,
+    })
+
+    expect(em.find).not.toHaveBeenCalledWith(CpqPricingTableEntry, expect.anything())
+    expect(resolved.unitPrice).toBe(0)
+    expect(resolved.listUnitPrice).toBe(0)
+    expect(resolved.totalPrice).toBe(0)
+  })
+})
+
 describe('DefaultCpqPricingService — price rules application', () => {
   let em: MockEm
   let service: DefaultCpqPricingService

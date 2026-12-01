@@ -273,7 +273,7 @@ Only applicable charges proceed to price calculation.
 For each applicable charge:
 
 - If `charge.pricingTableId` is `null`, return the base charge immediately with `unitPrice: 0`, `quantity: 1`, `totalPrice: 0`. This covers charges that have no pricing table assigned yet (misconfiguration or in-progress setup). The `resolved: boolean` enhancement (item 11) will make this state explicit.
-- If `charge.pricingTableId` is set but the table record is not found (deleted or cross-tenant), treat the same as null: return zeros.
+- If `charge.pricingTableId` is set but the table record is not found (soft-deleted, inactive (`isActive: false`), or cross-tenant), treat the same as null: return zeros (xd-186 G-PT-7).
 - Otherwise, load the pricing table and its non-deleted entries (`deletedAt: null`), then evaluate using the matching pricing method:
 
 #### Flat (`pricingMethod = 'flat'`)

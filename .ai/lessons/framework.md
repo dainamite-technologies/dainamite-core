@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **There is no global soft-delete filter: a plain `em.find` / `em.findOne` returns soft-deleted rows.** (2026-12-01, `fix/cpq-pricing-table-soft-delete`)
+  Open Mercato registers no MikroORM `@Filter` for `deletedAt`; only `makeCrudRoute` adds `deletedAt: null` (`softDeleteField`). Every hand-written query must filter `deletedAt: null` itself. The CPQ price engine missed it on the pricing-table lookup, so charges on a deleted table kept their prices.
+
 - **An `apiCallOrThrow` error has no `.body`: the response JSON is spread onto the error itself (`err.code`, `err.error`, `err.status`).** (2026-12-01, PR #153 review fixes)
   `raiseCrudError` (`@open-mercato/ui/backend/utils/serverErrors.ts`) builds the thrown Error with `...data`. Code that reads `err.body.code` never matches, so every translated message keyed on an API error code silently falls back to the raw English server text. Read `err.code` (billing: `lib/apiErrors.ts`) and unit-test the reader against the real `raiseCrudError`.
 - **A CRUD list's `$ilike` filter can miss a row created a moment ago: the query engine answers it from `search_tokens`.** (2026-11-28, PR #153 CI, TC-BILL-004)

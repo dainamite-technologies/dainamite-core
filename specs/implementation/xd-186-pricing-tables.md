@@ -1,7 +1,7 @@
 ﻿# Price Engine — Pricing Tables
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, fix/cpq-pricing-table-soft-delete
 
 ## Objective
 
@@ -33,7 +33,7 @@ Stores the structure (schema) of a pricing matrix. Does not store price values d
 | `dimensions` | jsonb | yes | Ordered array of dimension definitions: `[{ key, label }]`. Keys must match `dimensionValues` keys in entries |
 | `priceColumns` | jsonb | yes | Array of price column definitions: `[{ key, label }]`. Keys must match the `prices` map keys in entries |
 | `currencyCodeList` | jsonb | yes | Array of ISO 4217 currency codes supported by this table (e.g. `["USD", "EUR"]`). Each entry carries its own `currencyCode` matching one of these values |
-| `isActive` | boolean | yes | Soft-enable flag. Intended to mark a table as inactive. **Note**: the engine does not currently filter by this field — see [G-PT-7](#g-pt-7-table-isactive-not-enforced-by-engine). Inactive tables are excluded from admin list responses only. |
+| `isActive` | boolean | yes | Soft-enable flag. The price engine skips an inactive table exactly like a missing one (see [G-PT-7](#g-pt-7-table-isactive-not-enforced-by-engine-resolved)). The admin list and the charge editor still show inactive tables (the list can filter with `?isActive=`). |
 | `createdAt` | timestamp | auto | |
 | `updatedAt` | timestamp | auto | |
 | `deletedAt` | timestamp | no | Soft-delete timestamp |
@@ -268,7 +268,7 @@ DELETE /api/cpq/pricing-tables
 
 Body: `{ id: string }`. Sets `deletedAt`. Returns `{ success: true }`.
 
-> **Warning**: Soft-deleting a table that is still referenced by active `CpqProductCharge` records will cause those charges to return `unitPrice: 0` silently (the engine cannot find the table). No referential integrity check is performed at delete time. See [Planned Enhancements](#planned-enhancements) item 2.
+> **Warning**: Soft-deleting a table that is still referenced by active `CpqProductCharge` records makes those charges price at `unitPrice: 0` silently (the engine treats the deleted table as not found). No referential integrity check is performed at delete time, but such a charge can no longer be saved with that `pricingTableId` (V-CHG-2, see G-PT-7). The entries are not soft-deleted with the table; the engine never reads them. See [Planned Enhancements](#planned-enhancements) item 2.
 
 ---
 
@@ -530,7 +530,7 @@ Engine resolves `{ region: "eu-west" }` → `unitPrice: 0.12`, `quantity: null`,
 No database-level uniqueness check exists for `(pricingTableId, dimensionValues, tierNumber)`. Duplicate entries for the same dimension combination will cause non-deterministic pricing (the engine uses `find().find()` which returns the first match in query order). See [Planned Enhancements](#planned-enhancements) item 1.
 
 ### G-PT-2: No referential integrity on delete
-Soft-deleting a `CpqPricingTable` does not cascade to `CpqPricingTableEntry` records, nor check for referencing `CpqProductCharge` records. Orphaned entries and broken charges are possible. See item 2.
+Soft-deleting a `CpqPricingTable` does not cascade to `CpqPricingTableEntry` records, nor check for referencing `CpqProductCharge` records. Orphaned entries and broken charges are possible. See item 2. Since the G-PT-7 fix the orphaned entries are never used for pricing (the engine only reads entries of a table it found), and a charge cannot be saved with a deleted table (V-CHG-2); the delete-time check on referencing charges is still open.
 
 ### G-PT-3: No versioned pricing (effectiveFrom/To)
 `CpqPricingTable` has no date-range fields. All active entries are always in scope regardless of when the quote is created. Versioned pricing (R-PRICE-6 in the domain spec) is not implemented. See item 3.
@@ -544,8 +544,12 @@ Resolved by PR #57 (XD-295, 2026-06-02): `calculateTiered` now filters entries b
 
 The `calculateTiered` method in `DefaultCpqPricingService` loads all active entries for a table and sorts them globally by `tierNumber`. It does **not** pre-filter entries by matching `dimensionValues` against the request configuration. As a result, a tiered table that contains entries for more than one dimension group (e.g. `region=eu-west` rows and `region=us-east` rows) will produce incorrect pricing, quantity will be distributed across the mixed set. Until this is fixed, tiered tables must contain entries with uniform (or empty) `dimensionValues`. See item 9 and [Planned Enhancements item 16 in Calculate Price API](xd-187-calculate-price-api.md).
 
-### G-PT-7: Table `isActive` not enforced by engine
-The price engine resolves a pricing table with `findOne({ id, tenantId, organizationId })` and does not add an `isActive: true` filter. An inactive table (one with `isActive: false` but `deletedAt: null`) is still used for price resolution. The `isActive` flag on `CpqPricingTable` currently has no effect on the engine. To truly prevent a table from being used, it must be soft-deleted. See item 10.
+### G-PT-7: Table `isActive` not enforced by engine (resolved)
+Resolved on branch `fix/cpq-pricing-table-soft-delete` (2026-12-01). `DefaultCpqPricingService.calculateCharge` now looks the table up with `findOne({ id, tenantId, organizationId, isActive: true, deletedAt: null })`. A soft-deleted table and an inactive table both take the existing "table not found" path: the charge resolves to the base result (`unitPrice: 0`, `quantity: 1`, `totalPrice: 0`, no error) and the table's entries are not loaded. Every pricing path goes through `calculateCharge` (`POST /api/cpq/quotes/price`, quote line add / update / recalculate, and ARC lines that are re-priced), so all of them behave the same. Frozen ARC Amend mirror lines are not re-priced and keep the subscription item's stored charges (`arcPriceFreeze.ts`). Re-activating the table (or restoring `deletedAt`) restores pricing on the next calculation. Already priced quote lines keep their stored prices until they are recalculated.
+
+Charge writes are guarded too: `POST` / `PUT /api/cpq/product-charges` answer `400 { error: 'V-CHG-2: pricing table not found or deleted' }` when the request sends a `pricingTableId` that does not exist in the tenant or is soft-deleted. An inactive table is accepted, because it can be re-activated. A `PUT` that does not send `pricingTableId` is not checked, so a charge whose table was deleted can still be deactivated or renamed through a partial update.
+
+Original text, kept for history: the price engine resolved a pricing table with `findOne({ id, tenantId, organizationId })` and did not add an `isActive: true` filter, so an inactive table was still used for price resolution. See item 10.
 
 
 ---
@@ -561,6 +565,7 @@ Paths relative to `packages/cpq/src/modules/cpq/`.
 | G-PT-6 fix: tiered dimension pre-filter (Planned Enhancement 9) | Implemented | PR #57 (2806c45, XD-295) | 2026-06-02 | `entryMatchesDimensions` filter in `calculateTiered` (`services/cpqPricingService.ts`) |
 | Charge model split (XD-297) | Implemented | PR #59 (255135a) | 2026-06-03 | See As-built notes |
 | AI / MCP tools | Implemented | PR #110 (9370e52) | 2026-11-16 | `ai-tools/pricing-pack.ts` |
+| G-PT-7 fix: engine skips soft-deleted and inactive tables, V-CHG-2 on charge save (Planned Enhancement 10) | Implemented | branch `fix/cpq-pricing-table-soft-delete` | 2026-12-01 | `services/cpqPricingService.ts` (`calculateCharge` table lookup), `api/product-charges/route.ts` (V-CHG-2); tests `services/__tests__/cpqPricingService.test.ts`, `api/__tests__/chargePricingTableReference.test.ts` |
 
 ## As-built notes
 
@@ -568,7 +573,8 @@ Paths relative to `packages/cpq/src/modules/cpq/`.
 - XD-297 (PR #59) split the charge "shape" into two columns on `CpqProductCharge`: `chargeModel` (`flat | per_unit | volume | tiered`, how quantity drives the charge) and `pricingMethod` (`fixed | table`, where the unit price comes from). Legacy combined `pricingMethod` values are backfilled by the migration and normalised by the pricing service. The table under "Relationship to CpqProductCharge" was updated accordingly.
 - `CpqPricingTableEntry` also has an `isActive` column (default `true`); the engine reads only entries with `isActive: true` and `deletedAt: null` (`services/cpqPricingService.ts`). Not listed in the entity table above.
 - Planned Enhancement 7 (import / export) is partly done as XLSX, not CSV: the table detail page imports and exports entries (`backend/cpq/pricing/[id]/xlsxImport.ts`, `xlsxExport.ts`, `ImportPreview.tsx`, PR #39).
-- UNRESOLVED: G-PT-7 says soft-deleting a table is the way to stop the engine from using it, but the engine's table lookup (`em.findOne(CpqPricingTable, { id, tenantId, organizationId })` in `services/cpqPricingService.ts`) filters neither `isActive` nor `deletedAt`, and table DELETE (`api/pricing-tables/route.ts`) does not soft-delete the entries. A charge that still references a soft-deleted table therefore keeps resolving prices from its entries.
+- G-PT-7 is resolved (2026-12-01): before the fix the engine's table lookup filtered neither `isActive` nor `deletedAt`. Open Mercato registers no global MikroORM soft-delete filter (only `makeCrudRoute` adds `deletedAt: null`), so a charge on a soft-deleted table kept resolving prices from its entries. The engine now filters both on the table lookup. Table DELETE still does not soft-delete the entries, on purpose: entries are only reached through a table the engine found, so filtering the table is enough, and a later restore of the table needs no entry restore. `GET /api/cpq/pricing-table-entries?pricingTableId=` still lists the entries of a deleted table (admin read only, no pricing effect).
+- Not covered by the G-PT-7 fix: configurator option lists sourced from a table (`dynamicOptionsSource`). `DefaultCpqValidationService.getAttributeOptions` (`GET /api/cpq/attribute-options`) looks the table up by code without `deletedAt: null`, so a deleted table can still feed option values there; `cpqProductService.resolveDynamicOptions` already filters it. Neither path affects prices.
 
 ## Planned Enhancements
 
@@ -582,4 +588,4 @@ Paths relative to `packages/cpq/src/modules/cpq/`.
 | 6 | **Bulk update and delete** - entries API currently supports bulk create only. Add bulk PUT and bulk DELETE for efficient table editing | _(usability)_ |
 | 7 | **Import/export** - support CSV import for pricing tables to allow bulk data entry from spreadsheets | _(usability)_ |
 | 9 | **Tiered dimension pre-filter** - add dimension matching step in `calculateTiered` to filter entries by `dimensionValues` before distributing quantity across tiers. Until then, tiered tables must have uniform dimensionValues | G-PT-6 |
-| 10 | **Enforce table isActive in engine** - add `isActive: true` to the `findOne` query in `calculateCharge` so that deactivating a table immediately removes it from price resolution without requiring soft-deletion | G-PT-7 |
+| 10 | **Enforce table isActive in engine** - add `isActive: true` to the `findOne` query in `calculateCharge` so that deactivating a table immediately removes it from price resolution without requiring soft-deletion. Done 2026-12-01 (`deletedAt: null` added too) | G-PT-7 |

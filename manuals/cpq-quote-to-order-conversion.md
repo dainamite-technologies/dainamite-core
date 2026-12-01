@@ -98,6 +98,8 @@ The status badge next to the quote title is clickable. It opens a dropdown with 
 | "Activate Order" button | Green, prominent, top right corner |
 | "Cancel Order" button | Red border, next to Activate |
 
+> **Refused conversion.** If a line has a charge whose pricing table is missing, inactive or deleted (the quote shows `V-LINE-2: Charge "<name>" (<code>) cannot be priced ...`), conversion is refused with `PRICING_UNAVAILABLE` and the error names each charge. Re-activate the table (or point the charge at a live table), recalculate the quote, then convert. Activating an order refuses the same way. An incomplete bundle refuses with `BUNDLE_INCOMPLETE`; other incomplete states (e.g. V-LINE-1, attribute errors) still convert.
+
 ---
 
 ## Step 7 — Inspect Order Line Items

@@ -1,5 +1,5 @@
 ---
-"@dainamite/cpq": patch
+"@dainamite/cpq": minor
 ---
 
-The price engine no longer prices from soft-deleted or inactive pricing tables: such a charge is flagged `pricingUnavailable`, left out of totals, and makes the quote line incomplete with V-LINE-2 (`POST /api/cpq/quotes/price` lists it in `pricingErrors`); product charges can no longer be saved with a deleted pricing table (400 V-CHG-2).
+Inactive and soft-deleted pricing tables no longer price: such a charge is flagged `pricingUnavailable` and left out of totals, the quote line turns incomplete with V-LINE-2, and conversion and activation refuse with 422 `PRICING_UNAVAILABLE` (`POST /api/cpq/quotes/price` lists it in `pricingErrors`); product charges can no longer be saved with a changed pricing table that is deleted (400 V-CHG-2). See MIGRATION.md.

@@ -196,6 +196,52 @@ describe('POST /api/demo_puffin/cloud-pricing-calculator/price', () => {
     })
   })
 
+  it('marks a line with an unpriceable charge, leaves it out of totals, and returns pricingErrors', async () => {
+    installFetchMock({
+      capturePriceRequest: () => undefined,
+      priceResponse: {
+        primaryCharges: [
+          { chargeCode: 'mrc_flat', chargeName: 'MRC', chargeType: 'mrc', pricingMethod: 'flat', unitPrice: 0, totalPrice: 0, pricingUnavailable: 'pricing_table_unavailable' },
+          { chargeCode: 'nrc_setup', chargeName: 'Setup', chargeType: 'nrc', pricingMethod: 'flat', unitPrice: 5, totalPrice: 5 },
+        ],
+        childItems: [
+          {
+            offeringId: CDN_ID,
+            productId: null,
+            charges: [{ chargeCode: 'cdn_mrc', chargeName: 'CDN', chargeType: 'mrc', pricingMethod: 'flat', unitPrice: 10, totalPrice: 10 }],
+          },
+        ],
+        totals: { nrcTotal: 5, mrcTotal: 10, usageCharges: [] },
+        pricingErrors: [{ code: 'V-LINE-2', chargeCode: 'mrc_flat', chargeName: 'MRC', message: 'V-LINE-2: ...' }],
+        currencyCode: 'USD',
+      },
+    })
+
+    const { POST } = await import('../api/cloud-pricing-calculator/price/route')
+    const response = await POST(
+      postBody({
+        currencyCode: 'USD',
+        items: [
+          { lineKey: 'l-vps', offeringId: VPS_ATLANTIC_ID, configuration: {} },
+          { lineKey: 'l-cdn', offeringId: CDN_ID, configuration: {} },
+        ],
+      }),
+    )
+
+    expect(response.status).toBe(200)
+    const json = (await response.json()) as {
+      lines: Array<{ lineKey: string; mrcTotal: number; nrcTotal: number; priceUnavailable: boolean }>
+      totals: { mrcTotal: number; nrcTotal: number }
+      pricingErrors: unknown[]
+    }
+    expect(json.lines[0]).toMatchObject({ lineKey: 'l-vps', mrcTotal: 0, nrcTotal: 5, priceUnavailable: true })
+    expect(json.lines[1]).toMatchObject({ lineKey: 'l-cdn', mrcTotal: 10, priceUnavailable: false })
+    expect(json.totals).toMatchObject({ mrcTotal: 10, nrcTotal: 5 })
+    expect(json.pricingErrors).toEqual([
+      { lineKey: 'l-vps', chargeCode: 'mrc_flat', chargeName: 'MRC', reason: 'price_unavailable' },
+    ])
+  })
+
   it('rejects unlisted offerings with validationErrors instead of forwarding them', async () => {
     let capturedBody: unknown = null
     installFetchMock({

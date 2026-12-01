@@ -198,13 +198,17 @@ export async function PUT(req: Request) {
         details: [{ code: 'custom', path: ['billingPeriodInterval'], message: CHARGE_BILLING_PERIOD_LIMIT_MESSAGE }],
       }, { status: 400 })
     }
-    // Only a pricingTableId sent in this request is checked, so a partial
-    // update (e.g. isActive only) of a charge whose table was deleted still works.
-    const tableError = await pricingTableReferenceError(ctx.em, normalizedUpdates.pricingTableId, {
-      organizationId: ctx.organizationId,
-      tenantId: ctx.tenantId,
-    })
-    if (tableError) return tableError
+    // Only a pricingTableId that changes is checked. The backoffice form
+    // resends the whole charge, so a charge whose table was deleted can still
+    // be renamed or deactivated; it stays unpriceable (V-LINE-2) until a live
+    // table is picked.
+    if (normalizedUpdates.pricingTableId !== entity.pricingTableId) {
+      const tableError = await pricingTableReferenceError(ctx.em, normalizedUpdates.pricingTableId, {
+        organizationId: ctx.organizationId,
+        tenantId: ctx.tenantId,
+      })
+      if (tableError) return tableError
+    }
     ctx.em.assign(entity, { ...normalizedUpdates, ...periodUpdates })
     await ctx.em.flush()
 
@@ -287,7 +291,7 @@ export const openApi: OpenApiRouteDoc = {
     PUT: {
       summary: 'Update a product charge',
       description: 'Changing `pricingMethod` or `chargeModel` re-normalizes the charge and clears the fields of the other pricing source (fixedPrice vs pricingTableId and priceColumnKey). ' +
-        'A billing period change is checked on the charge it results in (V-CHG-3, 400): up to every 24 months, 36, 48 or 60 months, or up to every 5 years, also when only the unit or only the interval is sent. A `pricingTableId` sent in the request must name a pricing table that is not soft-deleted (V-CHG-2); an inactive table is accepted.',
+        'A billing period change is checked on the charge it results in (V-CHG-3, 400): up to every 24 months, 36, 48 or 60 months, or up to every 5 years, also when only the unit or only the interval is sent. A `pricingTableId` that differs from the stored one must name a pricing table that is not soft-deleted (V-CHG-2); an inactive table is accepted. Resending the stored id is not checked.',
       requestBody: { schema: cpqProductChargeUpdateSchema },
       responses: [{ status: 200, description: 'Updated charge' }],
       errors: [

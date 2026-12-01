@@ -1,7 +1,7 @@
 # XD-275: Public Pricing Calculator — Implementation Spec
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, docs/spec-sync
+**Last synced with code**: 2026-12-01, fix/cpq-pricing-table-soft-delete
 
 ## Summary
 
@@ -833,6 +833,7 @@ The XD-275 deliverable is done when:
 
 ## As-built notes
 
+- **Unpriceable charges (2026-12-01, fix/cpq-pricing-table-soft-delete, xd-186 G-PT-7)**: when CPQ flags a charge `pricingUnavailable` (pricing table missing, inactive or deleted), `/price` leaves it out of the line and cart totals, sets the line's `priceUnavailable`, and returns `pricingErrors: [{ lineKey, chargeCode, chargeName, reason: 'price_unavailable' }]`; the storefront shows "Price unavailable" instead of $0. `/quotes` checks the cart with `POST /api/cpq/quotes/price` before creating anything and refuses an unpriceable cart with 422 `{ error: 'price_unavailable', message }` (nonce released), since it forces the quote to `with_customer`.
 - Shipped in PR #11 (merged 2026-05-07; commits c085f88, f002896, 1aaf6b7). Later edits to `demo_puffin` came with the CPQ package extraction (41c8b6d, PR #25) and seed changes; the calculator surface is unchanged.
 - Frontend path: the page lives at `src/modules/demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/page.tsx` (the extra `demo_puffin/` segment produces the `/demo_puffin/cloud-pricing-calculator` URL). The spec text is updated.
 - Extra lib files not in section 3.1: `catalog-cache.ts`, `offering-allowlist.ts`, `rate-limit.ts`, `tenant-context.ts`, `openapi.ts` under `src/modules/demo_puffin/lib/public-calculator/`.

@@ -120,9 +120,17 @@ describe('POST /api/cpq/product-charges pricing table reference (V-CHG-2)', () =
 describe('PUT /api/cpq/product-charges pricing table reference (V-CHG-2)', () => {
   const storedCharge = () => ({ id: CHARGE_ID, ...tableCharge, chargeModel: 'flat', pricingMethod: 'table' })
 
-  it('rejects re-saving a charge with a soft-deleted table id', async () => {
+  it('accepts the whole form resent with an unchanged, soft-deleted table id (rename, deactivate)', async () => {
     mockStore({ id: TABLE_ID, isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') }, storedCharge())
-    const response = await PUT(request('PUT', { id: CHARGE_ID, name: 'Port (renamed)', pricingTableId: TABLE_ID }))
+    const response = await PUT(request('PUT', { ...tableCharge, id: CHARGE_ID, name: 'Port (renamed)', isActive: false }))
+    expect(response.status).toBe(200)
+    expect(em.findOne).not.toHaveBeenCalledWith(CpqPricingTable, expect.anything())
+  })
+
+  it('rejects changing the table to a soft-deleted one', async () => {
+    const OTHER_TABLE_ID = '44444444-4444-4444-8444-444444444444'
+    mockStore({ id: OTHER_TABLE_ID, isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') }, storedCharge())
+    const response = await PUT(request('PUT', { id: CHARGE_ID, pricingTableId: OTHER_TABLE_ID }))
     expect(response.status).toBe(400)
     expect((await response.json()).error).toMatch(/^V-CHG-2/)
     expect(em.assign).not.toHaveBeenCalled()
@@ -136,9 +144,10 @@ describe('PUT /api/cpq/product-charges pricing table reference (V-CHG-2)', () =>
     expect(em.findOne).not.toHaveBeenCalledWith(CpqPricingTable, expect.anything())
   })
 
-  it('accepts a live table id', async () => {
-    mockStore({ id: TABLE_ID, isActive: true, deletedAt: null }, storedCharge())
-    const response = await PUT(request('PUT', { id: CHARGE_ID, pricingTableId: TABLE_ID }))
+  it('accepts changing to a live table', async () => {
+    const OTHER_TABLE_ID = '44444444-4444-4444-8444-444444444444'
+    mockStore({ id: OTHER_TABLE_ID, isActive: true, deletedAt: null }, storedCharge())
+    const response = await PUT(request('PUT', { id: CHARGE_ID, pricingTableId: OTHER_TABLE_ID }))
     expect(response.status).toBe(200)
   })
 })

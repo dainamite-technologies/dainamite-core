@@ -1,4 +1,11 @@
-import { CpqOrderLineConfiguration, CpqProductOffering, CpqQuoteLineConfiguration } from '../../data/entities'
+import {
+  CpqOrderConfiguration,
+  CpqOrderLineConfiguration,
+  CpqProductOffering,
+  CpqQuoteConfiguration,
+  CpqQuoteLineConfiguration,
+  CpqQuoteTargetSubscription,
+} from '../../data/entities'
 import { DefaultCpqOrderService, OrderError } from '../cpqOrderService'
 import type { TenantScope } from '../types'
 
@@ -746,5 +753,87 @@ describe('getOrderCustomerFields', () => {
     const fields = await service.getOrderCustomerFields('order', SCOPE)
     expect(fields.customerName).toBe('Snapshot Co')
     expect(em.findOne.mock.calls.some(([entity]) => (entity as { name?: string }).name === 'CustomerEntity')).toBe(false)
+  })
+})
+
+describe('unpriceable charges block conversion and activation (PRICING_UNAVAILABLE, xd-186 G-PT-7)', () => {
+  const flagged = {
+    chargeCode: 'port-mrc', chargeName: 'Port MRC', chargeType: 'mrc', pricingMethod: 'flat', quantity: 1,
+    unitPrice: 0, totalPrice: 0, currencyCode: 'USD', pricingUnavailable: 'pricing_table_unavailable',
+  }
+  const priced = { ...flagged, chargeCode: 'setup', chargeName: 'Setup', chargeType: 'nrc', unitPrice: 100, totalPrice: 100, pricingUnavailable: undefined }
+  const expectedError = {
+    lineId: 'L1',
+    chargeCode: 'port-mrc',
+    chargeName: 'Port MRC',
+    message: 'V-LINE-2: Charge "Port MRC" (port-mrc) cannot be priced: its pricing table is missing, inactive or deleted',
+  }
+
+  it('refuses conversion with 422 PRICING_UNAVAILABLE naming the charge, and creates nothing', async () => {
+    const { em, service } = createService()
+    em.findOne.mockResolvedValueOnce({
+      id: 'quote', quoteId: 'sales', cpqStatus: 'accepted', currencyCode: 'USD', customerId: 'customer',
+      pricingSummary: { nrcTotal: 100, mrcTotal: 0 }, validationResult: { valid: false, errors: [] },
+    }).mockResolvedValueOnce(null) // no existing order
+    em.find.mockResolvedValueOnce([
+      { quoteLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '100', mrcTotal: '0', charges: [priced, flagged], configuration: {}, offeringId: null },
+    ]).mockResolvedValueOnce([])
+
+    await expect(service.convertQuoteToOrder('quote', SCOPE)).rejects.toMatchObject({
+      status: 422,
+      message: 'PRICING_UNAVAILABLE',
+      details: { errors: [expectedError] },
+    })
+    expect(em.create).not.toHaveBeenCalled()
+  })
+
+  function arrangeActivation(opts: { orderLineCharges: unknown[]; sourceQuote?: Record<string, unknown>; quoteLineCharges?: unknown[] }) {
+    const ctx = createService()
+    const order = {
+      id: 'oc1', orderId: 'o1', cpqStatus: 'draft', customerId: 'cust', currencyCode: 'USD',
+      pricingSummary: { nrcTotal: 0, mrcTotal: 0, currencyCode: 'USD' }, sourceQuoteId: opts.sourceQuote ? 'quote' : null,
+      activatedAt: null, createdAt: new Date(),
+    }
+    ctx.em.findOne.mockImplementation(async (entity) => {
+      if (entity === CpqOrderConfiguration) return order
+      if (entity === CpqQuoteConfiguration) return opts.sourceQuote ?? null
+      return { id: 'o1', status: 'draft', orderNumber: 'ORD-1' } // SalesOrder
+    })
+    ctx.em.find.mockImplementation(async (entity) => {
+      if (entity === CpqOrderLineConfiguration) {
+        return [{ orderLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '0', charges: opts.orderLineCharges, configuration: {} }]
+      }
+      if (entity === CpqQuoteTargetSubscription) return [{ id: 't1', subscriptionId: 'sub-1' }]
+      if (entity === CpqQuoteLineConfiguration) {
+        return [{ quoteLineId: 'L1', quantity: 1, action: 'modify', nrcTotal: '0', mrcTotal: '0', charges: opts.quoteLineCharges ?? [], configuration: {}, targetSubscriptionId: 'sub-1' }]
+      }
+      return []
+    })
+    return ctx
+  }
+
+  it('refuses activation of a new-sale order line with an unpriceable charge (defence in depth)', async () => {
+    const { em, inventoryService, service } = arrangeActivation({ orderLineCharges: [flagged] })
+    await expect(service.activateOrder('oc1', SCOPE)).rejects.toMatchObject({
+      status: 422,
+      message: 'PRICING_UNAVAILABLE',
+      details: { errors: [expectedError] },
+    })
+    expect(inventoryService.createSubscription).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+  })
+
+  it('refuses ARC activation when a source quote line (the re-rate input) carries an unpriceable charge', async () => {
+    const { em, service } = arrangeActivation({
+      orderLineCharges: [priced],
+      sourceQuote: { id: 'quote', quoteType: 'renew' },
+      quoteLineCharges: [flagged],
+    })
+    await expect(service.activateOrder('oc1', SCOPE)).rejects.toMatchObject({
+      status: 422,
+      message: 'PRICING_UNAVAILABLE',
+      details: { errors: [expectedError] },
+    })
+    expect(em.flush).not.toHaveBeenCalled()
   })
 })

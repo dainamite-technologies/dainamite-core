@@ -140,6 +140,37 @@ describe('quote line with an unpriceable charge (V-LINE-2, xd-186 G-PT-7)', () =
     ])
   })
 
+  it('a frozen Amend mirror line is not re-priced, so it cannot pick up V-LINE-2', async () => {
+    // Its stored charges come from the subscription item. A flagged charge can
+    // never reach an item: conversion and activation refuse it (PRICING_UNAVAILABLE).
+    const { service } = setup({
+      quoteType: 'amend',
+      lines: [line({
+        offeringId: 'off-port', action: 'modify', sourceSubscriptionItemId: 'item-1',
+        configuration: { _arcMirroredFromItemId: 'item-1', _arcMirroredName: 'Port', _arcPriceFrozen: true },
+        charges: [priced], nrcTotal: '100',
+      })],
+      offerings: [offering],
+      chargeDefinitions: [],
+      resolvedCharges: [unavailable],
+    })
+    const result = await service.recalculate('cpq-1', { save: false }, SCOPE)
+    expect(result.lines[0].isConfigured).toBe(true)
+    expect(result.validationResult.errors).toEqual([])
+  })
+
+  it('leaves an unpriceable usage charge out of the quote usage summary', async () => {
+    const usage = { ...unavailable, chargeCode: 'egress', chargeName: 'Egress', chargeType: 'usage', totalPrice: null }
+    const { service } = setup({
+      lines: [line({ offeringId: 'off-port' })],
+      offerings: [offering],
+      chargeDefinitions: [],
+      resolvedCharges: [priced, usage],
+    })
+    const result = await service.recalculate('cpq-1', { save: false }, SCOPE)
+    expect(result.pricingSummary.usageCharges).toEqual([])
+  })
+
   it('leaves the unpriceable charge out of the line totals', async () => {
     const { service } = setup({
       lines: [line({ offeringId: 'off-port' })],

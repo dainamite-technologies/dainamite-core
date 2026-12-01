@@ -1312,8 +1312,9 @@ export class DefaultCpqQuotingService {
               tenantId: scope.tenantId,
             })
             if (salesLine) {
-              const perInstanceNrc = charges.filter((charge) => charge.chargeType === 'nrc').reduce((sum, charge) => sum + (charge.totalPrice ?? 0), 0)
-              const perInstanceMrc = sumMonthlyRecurring(charges)
+              const pricedCharges = charges.filter(isPricedCharge)
+              const perInstanceNrc = pricedCharges.filter((charge) => charge.chargeType === 'nrc').reduce((sum, charge) => sum + (charge.totalPrice ?? 0), 0)
+              const perInstanceMrc = sumMonthlyRecurring(pricedCharges)
               const unitPriceNet = perInstanceNrc + perInstanceMrc
               em.assign(salesLine, {
                 quantity: String(lineConfig.quantity),

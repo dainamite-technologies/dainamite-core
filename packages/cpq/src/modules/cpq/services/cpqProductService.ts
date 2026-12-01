@@ -216,7 +216,9 @@ export class DefaultCpqProductService {
     context: Record<string, unknown>,
     scope: { organizationId: string; tenantId: string; deletedAt: null },
   ): Promise<Array<{ value: string; label: string }>> {
-    const table = await this.em.findOne(CpqPricingTable, { code: source.tableCode, ...scope })
+    // Same rule as the price engine (xd-186 G-PT-7): a soft-deleted or
+    // inactive table supplies no options.
+    const table = await this.em.findOne(CpqPricingTable, { code: source.tableCode, ...scope, isActive: true })
     if (!table) return []
 
     const entries = await this.em.find(CpqPricingTableEntry, {

@@ -1,7 +1,7 @@
 # Price Engine — Calculate Price API
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, fix/cpq-pricing-table-soft-delete
 
 ## Objective
 
@@ -86,6 +86,12 @@ Defined in `packages/cpq/src/modules/cpq/data/validators.ts` as `cpqPricePreview
       // chargeName is intentionally absent — known gap, see Planned Enhancement 10
     }>
   }
+  pricingErrors: Array<{                // Charges flagged pricingUnavailable (xd-186 G-PT-7); [] when all priced
+    code: 'V-LINE-2'
+    chargeCode: string
+    chargeName: string
+    message: string                     // 'V-LINE-2: Charge "<name>" (<code>) cannot be priced: its pricing table is missing, inactive or deleted'
+  }>
   currencyCode: string                  // Echoes request currencyCode; defaults to 'USD' if omitted
 }
 ```
@@ -272,8 +278,8 @@ Only applicable charges proceed to price calculation.
 
 For each applicable charge:
 
-- If `charge.pricingTableId` is `null`, return the base charge immediately with `unitPrice: 0`, `quantity: 1`, `totalPrice: 0`. This covers charges that have no pricing table assigned yet (misconfiguration or in-progress setup). The `resolved: boolean` enhancement (item 11) will make this state explicit.
-- If `charge.pricingTableId` is set but the table record is not found (deleted or cross-tenant), treat the same as null: return zeros.
+- If `charge.pricingTableId` is `null`, the charge prices at its `fixedPrice` (0 when unset; per_unit multiplies by the quantity attribute), see As-built notes. It is not flagged.
+- If `charge.pricingTableId` is set but no live table is found (missing, soft-deleted, inactive (`isActive: false`), or cross-tenant), return the base charge (`unitPrice: 0`, `quantity: 1`, `totalPrice: 0`) flagged `pricingUnavailable: 'pricing_table_unavailable'`. Price rules skip it, totals leave it out, and the response lists it in `pricingErrors` (xd-186 G-PT-7).
 - Otherwise, load the pricing table and its non-deleted entries (`deletedAt: null`), then evaluate using the matching pricing method:
 
 #### Flat (`pricingMethod = 'flat'`)
@@ -381,7 +387,7 @@ Usage charges (`chargeType: 'usage'`) must be returned with `quantity: null` and
 ### R-CPRICE-6: Graceful Missing Entry
 If no pricing table entry matches the configuration dimensions for a charge, return that charge with `unitPrice: 0` and `totalPrice: 0`. Do not throw an error. The UI is responsible for surfacing the issue to the user.
 
-> **Known ambiguity**: `unitPrice: 0` is indistinguishable from a genuine $0 charge. A future version should add a `resolved: boolean` field to `ResolvedCharge` so the UI can differentiate a failed lookup from a legitimately zero-priced charge. See Planned Enhancement 11.
+> **Known ambiguity**: `unitPrice: 0` is indistinguishable from a genuine $0 charge. A future version should add a `resolved: boolean` field to `ResolvedCharge` so the UI can differentiate a failed lookup from a legitimately zero-priced charge. See Planned Enhancement 11. Partly resolved (2026-12-01): an unavailable pricing table is now explicit (`pricingUnavailable`, `pricingErrors`, V-LINE-2); a found table with no matching entry is still an unflagged 0.
 
 ### R-CPRICE-7: Context is Caller-Provided
 The pricing engine receives a flat, pre-merged `configuration` bag per item. Any attribute values derived from parent items, customer context, deal context, or other sources must be merged by the **caller** (the quoting domain) before the request is sent. The pricing engine does not resolve, look up, or inject any context on behalf of the caller. See [XD-201 — Quote Context](xd-201-quoting.md#quote-context).
@@ -781,6 +787,7 @@ Note: `mrcTotal: 700` is the sum of all MRC charges across both primary (`500`) 
 ## As-built notes
 
 - **Charge shape split (XD-297, 255135a)**: the spec models one `pricingMethod`. The code splits a charge into `chargeModel` (`flat | per_unit | volume | tiered`) and `pricingSource` (`fixed | table`), with `fixedPrice` on `CpqProductCharge` (`packages/cpq/src/modules/cpq/data/charge-pricing.ts`). A `fixed` charge, or a `table` charge with no `pricingTableId`, prices at `fixedPrice` (per_unit multiplies by the quantity attribute) instead of returning zeros. `ResolvedCharge.pricingMethod` carries the charge model, so it can be `volume`. Legacy combined `pricingMethod` values are normalised by `normalizeChargePricing`.
+- **Unavailable pricing table (2026-12-01, fix/cpq-pricing-table-soft-delete)**: see xd-186 G-PT-7. A charge whose table is missing, inactive or deleted is flagged `pricingUnavailable`, excluded from `totals` and `totals.usageCharges`, and listed in the new top-level `pricingErrors`. A missing entry (R-CPRICE-6) is unchanged.
 - **Default currency**: the spec says `currencyCode` defaults to `'USD'`. The route defaults to the tenant base currency (`getBaseCurrencyCode`), and entries are filtered by that currency.
 - **Usage note**: the note is `charge.description` when set, else the hard-coded usage text (PE-13 partly done, using `description`, not a new `note` field).
 - **Price rules**: implemented as data (`CpqPriceRule` rows, global plus offering-scoped, ordered by `sortOrder`) inside `resolveProductCharges`, not as DI-registered rule classes. Each `RuleAdjustment` carries `origin: 'rule'`.

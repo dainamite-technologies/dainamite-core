@@ -315,6 +315,38 @@ describe('DefaultCpqProductService.getConstrainedAttributes', () => {
     expect(result[0].options).toEqual([])
   })
 
+  it('looks the dynamic source table up only when active and not deleted (xd-186 G-PT-7)', async () => {
+    em.find.mockResolvedValueOnce([
+      {
+        code: 'datacenter',
+        name: 'Datacenter',
+        attributeType: 'select',
+        resolutionTime: 'run_time',
+        isRequired: false,
+        options: null,
+        constraints: {
+          dynamicOptionsSource: { type: 'pricing_table', tableCode: 'dc-pricing', dimensionKey: 'dc' },
+        },
+        dependsOn: null,
+      },
+    ])
+    // An inactive or deleted table does not match the filter, so the lookup misses.
+    em.findOne.mockResolvedValueOnce(null)
+
+    const result = await service.getConstrainedAttributes({
+      specId: 'spec-1',
+      organizationId: SCOPE.organizationId,
+      tenantId: SCOPE.tenantId,
+      currentConfig: {},
+    })
+
+    expect(em.findOne).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: 'dc-pricing', isActive: true, deletedAt: null }),
+    )
+    expect(result[0].options).toEqual([])
+  })
+
   it('does NOT call dynamic options resolver when type is not "pricing_table"', async () => {
     em.find.mockResolvedValueOnce([
       {

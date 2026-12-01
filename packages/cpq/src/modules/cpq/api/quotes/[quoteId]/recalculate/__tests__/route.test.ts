@@ -93,4 +93,15 @@ describe('POST /api/cpq/quotes/{quoteId}/recalculate', () => {
     expect(res.status).toBe(423)
     expect(recalculate).not.toHaveBeenCalled()
   })
+
+  it('answers 400, not 500, for an empty or non-JSON body', async () => {
+    for (const body of [undefined, 'not json']) {
+      const res = await POST(
+        new Request('http://localhost/api/cpq/quotes/cpq-1/recalculate', { method: 'POST', body }),
+        params,
+      )
+      expect(res.status).toBe(400)
+    }
+    expect(recalculate).not.toHaveBeenCalled()
+  })
 })

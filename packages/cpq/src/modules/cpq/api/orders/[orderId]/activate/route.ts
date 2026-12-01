@@ -42,7 +42,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
     return NextResponse.json(result)
   } catch (err) {
     if (isOrderError(err)) {
-      return NextResponse.json({ error: err.message }, { status: err.status })
+      return NextResponse.json({ error: err.message, ...err.details }, { status: err.status })
     }
     // XD-250 ARC: optimistic-lock collision on subscription.version when two
     // ARC orders touching the same sub race to activate. Spec § Risks:
@@ -89,7 +89,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(401, 'Unauthorized'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Order cannot be activated in its status, or concurrent modification detected'),
-        cpqErrorDoc(422, 'Blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
+        cpqErrorDoc(422, 'A line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with V-LINE-2 `errors`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

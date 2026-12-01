@@ -37,6 +37,8 @@ type CpqResolvedCharge = {
   quantity?: number
   totalPrice: number | null
   note?: string
+  /** CPQ could not price the charge (V-LINE-2); its 0 is not a price. */
+  pricingUnavailable?: string
 }
 
 type CpqPriceResponse = {
@@ -59,13 +61,18 @@ type LineResult = {
   nrcTotal: number
   mrcTotal: number
   usageCharges: Array<{ chargeCode: string; chargeName: string; unitPrice: number | null; note: string }>
+  /** A charge of the line could not be priced (CPQ V-LINE-2): its totals are incomplete. */
+  priceUnavailable: boolean
 }
+
+type PublicPricingError = { lineKey: string; chargeCode: string; chargeName: string; reason: 'price_unavailable' }
 
 function sumCharges(charges: CpqResolvedCharge[]): { nrc: number; mrc: number; usage: LineResult['usageCharges'] } {
   let nrc = 0
   let mrc = 0
   const usage: LineResult['usageCharges'] = []
   for (const c of charges) {
+    if (c.pricingUnavailable) continue
     if (c.chargeType === 'nrc' && typeof c.totalPrice === 'number') nrc += c.totalPrice
     else if (c.chargeType === 'mrc' && typeof c.totalPrice === 'number') mrc += c.totalPrice
     else if (c.chargeType === 'usage') {
@@ -124,6 +131,7 @@ export async function POST(req: Request) {
       lines: [],
       totals: { nrcTotal: 0, mrcTotal: 0, usageCharges: [] },
       validationErrors,
+      pricingErrors: [],
     })
   }
 
@@ -236,6 +244,7 @@ export async function POST(req: Request) {
     nrcTotal: primarySum.nrc,
     mrcTotal: primarySum.mrc,
     usageCharges: primarySum.usage,
+    priceUnavailable: primaryCharges.some((c) => !!c.pricingUnavailable),
   })
   for (let i = 0; i < rest.length; i += 1) {
     const item = rest[i]
@@ -250,6 +259,7 @@ export async function POST(req: Request) {
       nrcTotal: sums.nrc,
       mrcTotal: sums.mrc,
       usageCharges: sums.usage,
+      priceUnavailable: childCharges.some((c) => !!c.pricingUnavailable),
     })
   }
 
@@ -267,6 +277,15 @@ export async function POST(req: Request) {
     },
   )
 
+  // CPQ could not price these charges (pricing table missing, inactive or
+  // deleted). Their 0 is left out of the totals; the storefront shows
+  // "price unavailable" instead of a fake price.
+  const pricingErrors: PublicPricingError[] = lines.flatMap((line) =>
+    line.charges
+      .filter((c) => !!c.pricingUnavailable)
+      .map((c) => ({ lineKey: line.lineKey, chargeCode: c.chargeCode, chargeName: c.chargeName, reason: 'price_unavailable' as const })),
+  )
+
   const durationMs = Date.now() - startedAt
 
   return NextResponse.json({
@@ -274,6 +293,7 @@ export async function POST(req: Request) {
     lines,
     totals,
     validationErrors,
+    pricingErrors,
     meta: {
       durationMs,
       lineCount: lines.length,
@@ -288,6 +308,7 @@ const lineResponseSchema = z.object({
   quantity: z.number(),
   nrcTotal: z.number(),
   mrcTotal: z.number(),
+  priceUnavailable: z.boolean().describe('A charge of the line could not be priced; its totals leave it out.'),
 })
 
 export const openApi: OpenApiRouteDoc = {
@@ -308,6 +329,12 @@ export const openApi: OpenApiRouteDoc = {
               nrcTotal: z.number(),
               mrcTotal: z.number(),
             }),
+            pricingErrors: z.array(z.object({
+              lineKey: z.string(),
+              chargeCode: z.string(),
+              chargeName: z.string(),
+              reason: z.literal('price_unavailable'),
+            })).describe('Charges CPQ could not price (pricing table missing, inactive or deleted); left out of totals.'),
           }),
         },
       ],

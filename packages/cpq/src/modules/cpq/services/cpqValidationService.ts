@@ -362,10 +362,14 @@ export class DefaultCpqValidationService {
         dimensionKey: string
         filterByDimension?: Record<string, string>
       }
+      // Same visibility as the price engine: a soft-deleted or inactive table
+      // supplies no options (xd-186 G-PT-7).
       const table = await this.em.findOne(CpqPricingTable, {
         code: source.tableCode,
         tenantId,
         organizationId,
+        isActive: true,
+        deletedAt: null,
       })
       if (table) {
         const entries = await this.em.find(CpqPricingTableEntry, {

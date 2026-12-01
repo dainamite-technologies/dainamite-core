@@ -1,5 +1,12 @@
 import { isCpqCatalogRuleError } from '../catalogRuleError'
 import { DefaultCpqBundleService } from '../cpqBundleService'
+import {
+  CpqBundleSlot,
+  CpqOfferingComponent,
+  CpqProductOffering,
+  CpqProductSpecification,
+} from '../../data/entities'
+import { fakeCatalogEm, type Row } from './_helpers/fakeCatalogEm'
 
 interface MockEm {
   findOne: jest.MockedFunction<(entity: unknown, where: Record<string, unknown>) => Promise<unknown>>
@@ -261,6 +268,7 @@ describe('DefaultCpqBundleService.updateSlot', () => {
       cardinalityMax: null,
     }
     em.findOne.mockResolvedValueOnce(slot)
+    em.find.mockResolvedValueOnce([]) // V-OFF-8: no active bundle offerings on the spec
     const groupMate = { id: 's2', cardinalityMin: 0, cardinalityMax: null }
     em.find.mockResolvedValueOnce([groupMate])
     // getSlot at the end:
@@ -282,6 +290,7 @@ describe('DefaultCpqBundleService.updateSlot', () => {
 
     expect(groupMate.cardinalityMin).toBe(1)
     expect(groupMate.cardinalityMax).toBe(3)
+    expect(em.find.mock.calls[0][1]).toMatchObject({ specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'active' })
     expect(em.flush).toHaveBeenCalledTimes(2) // assign + group propagation
   })
 
@@ -759,5 +768,163 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
       { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
     ])
     expect(await service.validateBundleCompleteness('o', SCOPE)).toEqual({ valid: true, errors: [] })
+  })
+})
+
+describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
+  // spec-1 is a bundle spec with a required "access" group (two slots) and an
+  // optional "extras" group. Fiber Home and Fiber Pro are active, Fiber Draft
+  // is a draft.
+  function setup(extra: { slots?: Row[]; components?: Row[] } = {}) {
+    const offerings: Row[] = [
+      { id: 'home', name: 'Fiber Home', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'active' },
+      { id: 'pro', name: 'Fiber Pro', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'active' },
+      { id: 'draft', name: 'Fiber Draft', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'draft' },
+    ]
+    const slots: Row[] = [
+      { id: 'slot-access', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
+      { id: 'slot-access-2', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
+      { id: 'slot-extras', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'extras', cardinalityMin: 0, cardinalityMax: null, isActive: true },
+      ...(extra.slots ?? []),
+    ]
+    const components: Row[] = [
+      { id: 'home-access', offeringId: 'home', slotId: 'slot-access', isActive: true },
+      { id: 'home-extras', offeringId: 'home', slotId: 'slot-extras', isActive: true },
+      { id: 'pro-access', offeringId: 'pro', slotId: 'slot-access', isActive: true },
+      { id: 'pro-access-2', offeringId: 'pro', slotId: 'slot-access-2', isActive: true },
+      { id: 'draft-access', offeringId: 'draft', slotId: 'slot-access', isActive: true },
+      ...(extra.components ?? []),
+    ]
+    const specs: Row[] = [
+      { id: 'spec-1', specType: 'bundle' },
+      { id: 'spec-t', specType: 'simple' },
+    ]
+    const em = fakeCatalogEm(new Map<unknown, Row[]>([
+      [CpqProductOffering, offerings],
+      [CpqBundleSlot, slots],
+      [CpqOfferingComponent, components],
+      [CpqProductSpecification, specs],
+    ]))
+    return { em, service: new DefaultCpqBundleService(em as never), components, slots, offerings }
+  }
+
+  async function ruleError(promise: Promise<unknown>) {
+    const err = await promise.then(() => null, (e: unknown) => e)
+    return isCpqCatalogRuleError(err) ? { code: err.code, status: err.status, message: err.message, details: err.details } : err
+  }
+
+  const newSlot = (componentGroup: string, cardinalityMin: number) => ({
+    specId: 'spec-1',
+    targetSpecId: 'spec-t',
+    componentGroup,
+    name: `Slot ${componentGroup}`,
+    cardinalityMin,
+  })
+
+  describe('removing a component', () => {
+    it('refuses the last component of a required group of an active bundle and names the group', async () => {
+      const { em, service, components } = setup()
+      const err = await ruleError(service.removeComponent('home-access', SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
+      expect((err as { message: string }).message).toMatch(/^V-OFF-8: The active bundle offering Fiber Home .*"access"/)
+      expect(components.find((c) => c.id === 'home-access')?.deletedAt).toBeUndefined()
+      expect(em.flush).not.toHaveBeenCalled()
+    })
+
+    it('allows it while another slot of the same group still has a component', async () => {
+      const { service, components } = setup()
+      expect(await service.removeComponent('pro-access', SCOPE)).toBe(true)
+      expect(components.find((c) => c.id === 'pro-access')?.deletedAt).toBeInstanceOf(Date)
+    })
+
+    it('allows removing a component of an optional group', async () => {
+      const { service } = setup()
+      expect(await service.removeComponent('home-extras', SCOPE)).toBe(true)
+    })
+
+    it('does not guard a draft bundle', async () => {
+      const { service } = setup()
+      expect(await service.removeComponent('draft-access', SCOPE)).toBe(true)
+    })
+
+    it('allows removing a component that is already switched off', async () => {
+      const { service } = setup({ components: [{ id: 'home-old', offeringId: 'home', slotId: 'slot-access-2', isActive: false }] })
+      expect(await service.removeComponent('home-old', SCOPE)).toBe(true)
+    })
+
+    it('switching the last component off counts as removing it; other updates are not checked', async () => {
+      const { service, components } = setup()
+      expect(await ruleError(service.updateComponent('home-access', { isActive: false }, SCOPE))).toMatchObject({ code: 'V-OFF-8' })
+      expect(components.find((c) => c.id === 'home-access')?.isActive).toBe(true)
+      await service.updateComponent('home-access', { sortOrder: 3 }, SCOPE)
+      expect(components.find((c) => c.id === 'home-access')?.sortOrder).toBe(3)
+    })
+  })
+
+  describe('adding or raising a required slot', () => {
+    it('refuses a new required group and lists the active bundle offerings by name (not the draft)', async () => {
+      const { em, service } = setup()
+      const err = await ruleError(service.createSlot(newSlot('cpe', 1), SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
+      const { message, details } = err as { message: string; details: Array<{ rule: string; message: string }> }
+      expect(message).toContain('"cpe"')
+      expect(message).toContain('Fiber Home, Fiber Pro')
+      expect(message).not.toContain('Fiber Draft')
+      expect(details).toEqual([
+        { rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"' },
+        { rule: 'V-OFF-8', message: 'Fiber Pro: no component for "cpe"' },
+      ])
+      expect(em.create).not.toHaveBeenCalled()
+    })
+
+    it('accepts a new optional slot, and a required slot in a group the bundles already fill', async () => {
+      const { em, service } = setup()
+      await service.createSlot(newSlot('cpe', 0), SCOPE)
+      await service.createSlot(newSlot('access', 1), SCOPE)
+      expect(em.create).toHaveBeenCalledTimes(2)
+    })
+
+    it('accepts a new required group while the spec has only draft bundles', async () => {
+      const { em, service, offerings } = setup()
+      for (const offering of offerings) offering.lifecycleStatus = 'draft'
+      await service.createSlot(newSlot('cpe', 1), SCOPE)
+      expect(em.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('refuses raising an optional group to required and lists only the offerings without a component', async () => {
+      const { em, service, slots } = setup()
+      const err = await ruleError(service.updateSlot('slot-extras', { cardinalityMin: 1 }, SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8' })
+      expect((err as { message: string }).message).toContain('these active bundle offerings: Fiber Pro.')
+      expect(slots.find((s) => s.id === 'slot-extras')?.cardinalityMin).toBe(0)
+      expect(em.flush).not.toHaveBeenCalled()
+    })
+
+    it('refuses switching a required slot of a new group back on', async () => {
+      const { service } = setup({
+        slots: [{ id: 'slot-cpe', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'cpe', cardinalityMin: 1, cardinalityMax: null, isActive: false }],
+      })
+      expect(await ruleError(service.updateSlot('slot-cpe', { isActive: true }, SCOPE))).toMatchObject({ code: 'V-OFF-8' })
+    })
+
+    it('refuses moving a required slot into a new group the bundles have no component for', async () => {
+      // Fiber Home fills "access" only through slot-access; moving slot-access-2
+      // (Fiber Pro's second access component) to "cpe" leaves Home without "cpe".
+      const { service } = setup()
+      const err = await ruleError(service.updateSlot('slot-access-2', { componentGroup: 'cpe' }, SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8' })
+      expect((err as { message: string }).message).toContain('these active bundle offerings: Fiber Home.')
+    })
+
+    it('does not blame a slot edit for a group that was already missing', async () => {
+      // Fiber Pro has no "extras" component, but extras is optional; a stored
+      // gap elsewhere must not block an unrelated rename or a lowered minimum.
+      const { service, slots } = setup({
+        slots: [{ id: 'slot-legacy', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'legacy', cardinalityMin: 1, cardinalityMax: null, isActive: true }],
+      })
+      await service.updateSlot('slot-legacy', { name: 'Legacy' }, SCOPE)
+      await service.updateSlot('slot-extras', { cardinalityMin: 0, cardinalityMax: 2 }, SCOPE)
+      expect(slots.find((s) => s.id === 'slot-extras')?.cardinalityMax).toBe(2)
+    })
   })
 })

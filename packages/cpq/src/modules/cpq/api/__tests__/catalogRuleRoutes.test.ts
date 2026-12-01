@@ -43,6 +43,8 @@ jest.mock('../context', () => ({
 import { POST as postRelationship, PUT as putRelationship } from '../product-relationships/route'
 import { POST as postOffering, PUT as putOffering } from '../product-offerings/route'
 import { PUT as putSpecification } from '../product-specifications/route'
+import { DELETE as deleteComponent, PUT as putComponent } from '../offering-components/route'
+import { POST as postSlot } from '../bundle-slots/route'
 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001'
 const B = 'aaaaaaaa-0000-4000-8000-000000000002'
@@ -123,7 +125,7 @@ describe('POST / PUT /api/cpq/product-relationships', () => {
     await expectRule(await post({ sourceSpecId: A, targetSpecId: B, relationshipType: 'requires' }), 409, 'RELATIONSHIP_EXISTS')
   })
 
-  it('409 RELATIONSHIP_EXISTS when the unique index still fires (removed twin or a race)', async () => {
+  it('409 RELATIONSHIP_EXISTS when the live-rows unique index still fires (a concurrent create)', async () => {
     em.flush.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }))
     const response = await post({ sourceSpecId: A, targetSpecId: B, relationshipType: 'requires' })
     expect(response.status).toBe(409)
@@ -291,6 +293,12 @@ describe('PUT /api/cpq/product-specifications (XD-223 V-SPEC-5)', () => {
     await expectRule(await put({ id: BUNDLE_SPEC, specType: 'simple' }), 400, 'V-SPEC-5')
   })
 
+  it('400 when the type changes and a slot of another bundle targets the spec (decided 2026-12-01)', async () => {
+    tables.set(CpqBundleSlot, [{ id: 'slot-1', specId: BUNDLE_SPEC, targetSpecId: A }])
+    const body = await expectRule(await put({ id: A, specType: 'bundle' }), 400, 'V-SPEC-5')
+    expect(body.error).toContain('1 slot(s) of other bundles target it')
+  })
+
   it('200 when the detail page resends the stored type of a spec in use', async () => {
     tables.set(CpqProductOffering, [{ id: OFFERING_ID, specId: A }])
     expect((await put({ id: A, specType: 'simple', name: 'Renamed' })).status).toBe(200)
@@ -298,5 +306,41 @@ describe('PUT /api/cpq/product-specifications (XD-223 V-SPEC-5)', () => {
 
   it('200 when an unused spec changes type', async () => {
     expect((await put({ id: A, specType: 'bundle' })).status).toBe(200)
+  })
+})
+
+describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', () => {
+  const ACTIVE_BUNDLE = { id: OFFERING_ID, name: 'Fiber Home', specId: BUNDLE_SPEC, offeringType: 'bundle', lifecycleStatus: 'active' }
+  const SLOT = { id: 'slot-1', specId: BUNDLE_SPEC, targetSpecId: A, componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true }
+  const COMPONENT_ID = 'ffffffff-0000-4000-8000-000000000001'
+
+  beforeEach(() => {
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }])
+    tables.set(CpqBundleSlot, [{ ...SLOT }])
+    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: 'slot-1', isActive: true }])
+  })
+
+  it('DELETE /offering-components: 400 V-OFF-8 naming the group for the last component of a required group', async () => {
+    const body = await expectRule(await deleteComponent(request('offering-components', 'DELETE', { id: COMPONENT_ID })), 400, 'V-OFF-8')
+    expect(body.error).toContain('"access"')
+  })
+
+  it('PUT /offering-components: switching it off is refused the same way', async () => {
+    await expectRule(await putComponent(request('offering-components', 'PUT', { id: COMPONENT_ID, isActive: false })), 400, 'V-OFF-8')
+  })
+
+  it('DELETE /offering-components: a draft bundle is not guarded', async () => {
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE, lifecycleStatus: 'draft' }])
+    expect((await deleteComponent(request('offering-components', 'DELETE', { id: COMPONENT_ID }))).status).toBe(200)
+  })
+
+  it('POST /bundle-slots: 400 V-OFF-8 listing the active bundle offerings for a new required group', async () => {
+    const body = await expectRule(
+      await postSlot(request('bundle-slots', 'POST', { specId: BUNDLE_SPEC, targetSpecId: B, componentGroup: 'cpe', name: 'CPE', cardinalityMin: 1 })),
+      400,
+      'V-OFF-8',
+    )
+    expect(body.error).toContain('Fiber Home')
+    expect(body.details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"' }])
   })
 })

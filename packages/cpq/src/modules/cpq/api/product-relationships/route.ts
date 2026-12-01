@@ -195,7 +195,7 @@ export async function DELETE(req: Request) {
 }
 
 const RELATIONSHIP_RULES_DESCRIPTION =
-  'Rules (XD-187): V-REL-1 source and target differ; V-REL-2 no circular `parent_child` chain; V-REL-3 no `requires` together with `excludes` for the same pair (`excludes` counts in both directions); V-REL-4 `cardinalityMin >= 0`; V-REL-5 `cardinalityMax >= cardinalityMin` when set. Both specifications must exist in the organization.'
+  'Rules (XD-187): V-REL-1 source and target differ; V-REL-2 no circular `parent_child` chain; V-REL-3 no `excludes` together with `requires` or `parent_child` for the same pair, in either direction; V-REL-4 `cardinalityMin >= 0`; V-REL-5 `cardinalityMax >= cardinalityMin` when set. Both specifications must exist in the organization. Only live relationships count: a removed (soft-deleted) relationship does not block creating it again.'
 
 export const openApi: OpenApiRouteDoc = {
   tag: 'CPQ Products',
@@ -219,7 +219,7 @@ export const openApi: OpenApiRouteDoc = {
       responses: [{ status: 201, description: 'Created relationship' }],
       errors: [
         cpqErrorDoc(400, 'Validation error, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; the body carries `code`'),
-        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: the same source, target and type already exist'),
+        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: a live relationship with the same source, target and type already exists'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
@@ -231,7 +231,7 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         cpqErrorDoc(400, 'Validation error, missing id, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; the body carries `code`'),
         cpqErrorDoc(404, 'Record not found'),
-        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: the same source, target and type already exist'),
+        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: a live relationship with the same source, target and type already exists'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

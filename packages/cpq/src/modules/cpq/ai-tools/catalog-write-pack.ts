@@ -218,7 +218,7 @@ removeBundleComponentTool = defineCpqApiTool<RemoveBundleComponentInput, Record<
   name: 'cpq.remove_bundle_component',
   displayName: 'Remove bundle component',
   description:
-    'Remove a component (child offering) from a bundle offering. Quotes already priced keep their lines; new quotes no longer offer it. Goes through the operator approval card before anything is saved. Returns { removed, componentId }.',
+    'Remove a component (child offering) from a bundle offering. Quotes already priced keep their lines; new quotes no longer offer it. Goes through the operator approval card before anything is saved. Returns { removed, componentId }. The last component of a required slot group of an active bundle cannot be removed: the server refuses it with V-OFF-8 naming the group; report it and suggest adding another component to the group first, or having the operator set the offering to draft at /backend/cpq/offerings/<id>.',
   inputSchema: removeBundleComponentInput,
   requiredFeatures: ['cpq.offerings.manage', 'cpq.offerings.view'],
   isMutation: true,

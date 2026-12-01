@@ -150,10 +150,15 @@ export class CpqProductOffering {
 
 // ─── CpqProductRelationship ─────────────────────────────────────
 
+// One live relationship per (source, target, type). Removal soft-deletes, so
+// the unique index covers live rows only, or a removed relationship could
+// never be created again (XD-187, decided 2026-12-01).
 @Entity({ tableName: 'cpq_product_relationships' })
-@Unique({
+@Index({
   name: 'cpq_product_relationships_unique',
   properties: ['organizationId', 'tenantId', 'sourceSpecId', 'targetSpecId', 'relationshipType'],
+  expression:
+    'CREATE UNIQUE INDEX "cpq_product_relationships_unique" ON "cpq_product_relationships" ("organization_id", "tenant_id", "source_spec_id", "target_spec_id", "relationship_type") WHERE "deleted_at" IS NULL',
 })
 @Index({ name: 'cpq_product_relationships_source_idx', properties: ['organizationId', 'tenantId', 'sourceSpecId'] })
 @Index({ name: 'cpq_product_relationships_target_idx', properties: ['organizationId', 'tenantId', 'targetSpecId'] })

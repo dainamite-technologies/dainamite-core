@@ -11,11 +11,12 @@ import { uniq } from './_helpers/cpqArcFixtures'
  * with `{ error: '<code>: ...', code }` instead of saving them or answering
  * 500 from the unique index:
  * - a valid relationship is created (201), a duplicate is 409 RELATIONSHIP_EXISTS
- * - V-REL-1 self-reference, V-REL-2 parent_child cycle, V-REL-3 requires next
- *   to excludes (excludes counts in both directions), V-REL-5 max below min: 400
+ * - V-REL-1 self-reference, V-REL-2 parent_child cycle, V-REL-3 excludes next
+ *   to requires or parent_child (in either direction), V-REL-5 max below min: 400
  * - a cardinality-only update is accepted; delete works
- * - re-creating a removed relationship is 409, not 500: the unique constraint
- *   still covers soft-deleted rows (UNRESOLVED in xd-187, needs a migration)
+ * - a removed relationship can be created again (201): the unique index covers
+ *   live rows only (decided 2026-12-01, `Migration20261201100000`); a live
+ *   duplicate of it is 409 again
  */
 
 type Json = Record<string, unknown>
@@ -95,6 +96,9 @@ test.describe('TC-CPQ-016: product relationship rules (API)', () => {
     expect(parentChild.status, JSON.stringify(parentChild.body)).toBe(201)
     expectRule(await createRelationship(request, { sourceSpecId: c, targetSpecId: a, relationshipType: 'parent_child' }), 400, 'V-REL-2')
 
+    // V-REL-3: C excludes A conflicts with A parent_child C (either direction).
+    expectRule(await createRelationship(request, { sourceSpecId: c, targetSpecId: a, relationshipType: 'excludes' }), 400, 'V-REL-3')
+
     // A cardinality-only update is accepted; a bad one is refused.
     const updated = await call(request, token, 'PUT', RELATIONSHIPS, { id: parentChild.body.id, cardinalityMax: 3 })
     expect(updated.status, JSON.stringify(updated.body)).toBe(200)
@@ -109,9 +113,10 @@ test.describe('TC-CPQ-016: product relationship rules (API)', () => {
     const items = ((await list.json()) as { items: Json[] }).items
     expect(items.map((item) => item.id)).not.toContain(created.body.id)
 
-    // Re-creating the removed key: 409, never 500 (see the header note).
+    // Re-creating the removed key works: only live rows are unique.
     const recreated = await createRelationship(request, { sourceSpecId: a, targetSpecId: b, relationshipType: 'requires' })
-    expect(recreated.status, JSON.stringify(recreated.body)).toBe(409)
-    expect(recreated.body.code).toBe('RELATIONSHIP_EXISTS')
+    expect(recreated.status, JSON.stringify(recreated.body)).toBe(201)
+    expect(recreated.body.id).not.toBe(created.body.id)
+    expectRule(await createRelationship(request, { sourceSpecId: a, targetSpecId: b, relationshipType: 'requires' }), 409, 'RELATIONSHIP_EXISTS')
   })
 })

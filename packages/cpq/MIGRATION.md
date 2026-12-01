@@ -166,6 +166,46 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-01 - Catalog rule decisions: active bundles, slot targets, relationships, quote status (XD-187, XD-223)
+
+**Migration.** `Migration20261201100000_cpq_product_relationships_partial_unique`:
+drops the full unique constraint `cpq_product_relationships_unique` and creates
+a partial unique index of the same name on `(organization_id, tenant_id,
+source_spec_id, target_spec_id, relationship_type) WHERE deleted_at IS NULL`.
+`down()` keeps one row per key (the live one, else the newest) before it
+restores the full constraint.
+
+**API (behaviour tightening, no shape change).** Errors keep the catalog
+rule shape `{ error: '<code>: ...', code, details? }`.
+
+**Behaviour changes (consumers must act).**
+
+- `DELETE /offering-components` (and `PUT /offering-components` with
+  `isActive: false`): refused with 400 `V-OFF-8` when the component is the last
+  one of a required slot group of an `active` bundle offering; the message
+  names the group. Add another component first, or set the offering to draft.
+- `POST` / `PUT /bundle-slots`: refused with 400 `V-OFF-8` when the change
+  makes a slot group required (new required group, `cardinalityMin` raised
+  from 0, slot switched back on, moved to another group) while an `active`
+  bundle offering of the specification has no component for it. The message
+  lists the offerings by name; `details` has one `{ rule, message }` per
+  offering. Add the slot as optional, add the components, then raise the
+  minimum (or set the bundles to draft). Draft bundles are not checked.
+- `PUT /product-specifications`: `specType` is also fixed while a live slot of
+  another bundle targets the specification (V-SPEC-5).
+- `POST` / `PUT /product-relationships`: `parent_child` next to `excludes` for
+  the same pair, in either direction, is refused with 400 `V-REL-3`. A removed
+  relationship no longer blocks creating the same one again: 201 instead of
+  409. A live duplicate still answers 409 `RELATIONSHIP_EXISTS`.
+- `POST /quotes/{id}/status`: an unknown `targetStatus` answers 400
+  `Validation error` (Zod enum of `CPQ_STATUSES`) before mutation guards and
+  transition logic; it used to answer 409.
+- Unchanged by decision: V-OFF-2 still lets a `draft` specification get
+  offerings.
+
+**Upgrade.** `yarn mercato db migrate`. Existing data cannot break it: the
+full constraint it replaces already kept every key unique.
+
 ### 2026-12-01 - Catalog validation rules enforced (XD-187, XD-223)
 
 **Migration.** None. Seed and import code that writes entities directly with

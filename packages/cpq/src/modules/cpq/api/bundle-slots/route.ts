@@ -4,6 +4,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqBundleSlotCreateSchema, cpqBundleSlotUpdateSchema } from '../../data/validators'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
+import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
@@ -59,7 +60,7 @@ export async function POST(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
-    const mapped = bundleErrorResponse(err)
+    const mapped = catalogRuleErrorResponse(err) ?? bundleErrorResponse(err)
     if (mapped) return mapped
     console.error('[cpq/bundle-slots.POST]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
@@ -85,6 +86,8 @@ export async function PUT(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     if (err instanceof Error && err.message.startsWith('V-')) {
       return NextResponse.json({ error: err.message }, { status: 400 })
     }
@@ -118,6 +121,9 @@ export async function DELETE(req: Request) {
   }
 }
 
+const V_OFF_8_SLOT_DESCRIPTION =
+  'V-OFF-8 (XD-223): a slot change that makes a component group required (`cardinalityMin >= 1`) is refused with 400 `V-OFF-8` while an `active` bundle offering of the specification has no component for that group; the message lists those offerings by name. Draft bundles are not checked. Add the components first, set the offerings to draft, or create the slot as optional and raise the minimum once the components are in place.'
+
 export const openApi: OpenApiRouteDoc = {
   tag: 'CPQ Bundles',
   summary: 'CPQ bundle slots',
@@ -135,20 +141,22 @@ export const openApi: OpenApiRouteDoc = {
     },
     POST: {
       summary: 'Create a slot on a bundle specification',
+      description: V_OFF_8_SLOT_DESCRIPTION,
       requestBody: { schema: cpqBundleSlotCreateSchema },
       responses: [{ status: 201, description: 'Created slot' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code)'),
+        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, details }` with one detail per affected active bundle offering'),
         cpqErrorDoc(404, 'Specification not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
     PUT: {
       summary: 'Update a bundle slot',
+      description: `${V_OFF_8_SLOT_DESCRIPTION} On update this applies when the slot minimum rises, the slot is switched back on, or it moves to another component group.`,
       requestBody: { schema: cpqBundleSlotUpdateSchema },
       responses: [{ status: 200, description: 'Updated slot' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code)'),
+        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, details }` with one detail per affected active bundle offering'),
         cpqErrorDoc(404, 'Slot not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],

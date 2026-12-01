@@ -72,6 +72,10 @@ Each slot defines a "place" in the bundle filled by a child specification.
 
 **To add a new slot manually:** click **"+ Add Slot"**, fill in the fields, save.
 
+**Required slots and active bundles.** While the specification has **active** bundle offerings, a slot change that makes a component group required (a new group with *Min* 1 or more, raising *Min* from 0, switching a required slot back on, or moving it to another group) is refused when one of those offerings has no component for the group: `V-OFF-8: Required slot group "<group>" would have no component on these active bundle offerings: <names>. ...`. Add the components to those offerings first (or set them to draft), or add the slot with *Min* 0, add the components, then raise *Min*. Draft bundles are not checked.
+
+**Specification type.** The type (simple / bundle) of a specification is fixed once it has offerings or bundle slots, or once a slot of another bundle points at it as the target (`V-SPEC-5`).
+
 > **Cardinality cheat sheet:**
 > - `1:1` = required, exactly one
 > - `0:1` = optional, at most one
@@ -120,6 +124,8 @@ Components link child offerings to the bundle's slots.
 **To add components manually:** click **"+ Add"** in the relevant slot section, select the child offering, save.
 
 **Activate the bundle.** A new bundle offering starts as **draft**. Once every required slot group (a slot with *Min* 1 or more) has at least one component, edit the offering and set **Lifecycle Status** to **active**. Saving it as active earlier, or creating it as active while the specification has a required group, is refused with `V-OFF-8: A bundle offering can be active only when every required slot group has a component; missing: <groups>`.
+
+**Removing components from an active bundle.** The last component of a required slot group cannot be removed (or switched off) while the bundle offering is **active**: `V-OFF-8: The active bundle offering <name> needs a component in every required slot group; removing this component would leave "<group>" without one. ...`. Add another component to the group first, or set the offering to draft. Draft bundles are not checked.
 
 > **Default? = Yes** means the component is added automatically when the bundle is added to a quote (Step 2.2). A component you removed can be added again. Only child offerings that are active with lifecycle status **Active** are added as defaults.
 

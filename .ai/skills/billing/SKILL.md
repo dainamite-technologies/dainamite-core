@@ -128,7 +128,6 @@ has none on `main` today; CPQ does). Confirm with the user before
 **Untested code** (no unit test imports it):
 - lib: `usageRunner.ts` (201 lines), `commandRoute.ts`, `balanceEvents.ts`, `paymentGateway.ts`, `prepaidConfig.ts`, `topupTransition.ts`, `allocationEvents.ts`, `documentParties.ts`, `billRunLabel.ts`.
 - commands: `settings.ts` (only the scheduled-run part is tested, `__tests__/commands/settingsSchedule.test.ts`), `statements.ts`, `usage.ts`.
-- workers: `reconcile-prepaid-balances.ts` (the reaper and the scheduled run have tests under `__tests__/workers/`).
 - subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`, the four `prepaid-topup-*`. Connector: `cpq-subscription-merged`.
 - API routes: none has a direct test.
 - No Playwright coverage for top-ups, statements, item price change, account export, convert-to-topup, or the connector (`CN` has no `__integration__`).

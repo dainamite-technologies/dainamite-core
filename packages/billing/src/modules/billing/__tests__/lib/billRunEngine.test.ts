@@ -1,4 +1,4 @@
-import { runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
+import { BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
 import { BILL_RUN_LOCK_NAME, TenantLockBusyError, buildLockKey } from '../../lib/tenantLock'
 import {
@@ -847,5 +847,45 @@ describe('runBillRun - scheduled and manual runs share one tenant lock (xd-249)'
       runBillRun(em as never, container as never, params({ triggeredBy: 'schedule' })),
     ).rejects.toBeInstanceOf(TenantLockBusyError)
     expect(captured.persisted).toHaveLength(0)
+  })
+})
+
+describe('runBillRun - precheck under the lock (xd-249 scheduled-run idempotency)', () => {
+  it('runs the precheck after the advisory lock is taken, inside the run transaction', async () => {
+    const { em, container } = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    const order: string[] = []
+    ;(em as { execute: jest.Mock }).execute.mockImplementationOnce(async () => {
+      order.push('lock')
+      return [{ acquired: true }]
+    })
+    const precheck = jest.fn(async () => {
+      order.push('precheck')
+    })
+    await runBillRun(em as never, container as never, params({ triggeredBy: 'schedule', precheck }))
+    expect(order).toEqual(['lock', 'precheck'])
+    expect(precheck).toHaveBeenCalledWith(em)
+  })
+
+  it('a precheck skip aborts before anything is written', async () => {
+    const { em, container, captured } = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    await expect(
+      runBillRun(em as never, container as never, params({
+        triggeredBy: 'schedule',
+        precheck: async () => {
+          throw new BillRunSkippedError('already_ran', 'run-0')
+        },
+      })),
+    ).rejects.toMatchObject({ reason: 'already_ran', existingRunId: 'run-0' })
+    expect(captured.persisted).toHaveLength(0)
+    expect(captured.flushes).toBe(0)
+  })
+
+  it('the precheck never runs while another run holds the lock', async () => {
+    const { em, container } = createEnvironment({ accounts: [], itemsByAccount: new Map(), lockAcquired: false })
+    const precheck = jest.fn(async () => undefined)
+    await expect(
+      runBillRun(em as never, container as never, params({ triggeredBy: 'schedule', precheck })),
+    ).rejects.toBeInstanceOf(TenantLockBusyError)
+    expect(precheck).not.toHaveBeenCalled()
   })
 })

@@ -81,6 +81,27 @@ export type RunBillRunParams = {
   mode: RunMode
   scopedAccountIds?: string[]
   parentRunId?: string | null
+  /**
+   * Runs inside the run's transaction right after the tenant advisory lock
+   * is taken, before anything is written. Throw `BillRunSkippedError` to
+   * abort without creating a run (the transaction rolls back). The scheduled
+   * run uses it for its once-per-day check: only under the lock is a run
+   * that just finished elsewhere guaranteed to be visible.
+   */
+  precheck?: (tem: EntityManager) => Promise<void>
+}
+
+/** Thrown by a `precheck` to skip the run; nothing is written. */
+export class BillRunSkippedError extends Error {
+  readonly reason: string
+  readonly existingRunId: string | null
+
+  constructor(reason: string, existingRunId: string | null = null) {
+    super(`Bill Run skipped: ${reason}`)
+    this.name = 'BillRunSkippedError'
+    this.reason = reason
+    this.existingRunId = existingRunId
+  }
 }
 
 export type RunBillRunResult = {
@@ -180,6 +201,7 @@ async function executeRunWithinLock(
   container: AwilixContainer,
   params: RunBillRunParams,
 ): Promise<RunOutput> {
+  if (params.precheck) await params.precheck(em)
   const now = new Date()
   const billRun = em.create(BillingRun, {
     organizationId: params.organizationId,

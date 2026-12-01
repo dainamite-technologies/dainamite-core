@@ -10,6 +10,7 @@ import {
   maintenanceScheduleRegistrations,
 } from '../../lib/billingSchedules'
 import { BillingRun, BillingSettings } from '../../data/entities'
+import type { RunBillRunParams } from '../../lib/billRunEngine'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -68,11 +69,17 @@ describe('handleScheduledBillRun', () => {
     expect(runBillRun).not.toHaveBeenCalled()
   })
 
-  it('is idempotent: a second job on the same day does not run again', async () => {
+  it('is idempotent: a second job on the same day aborts in the precheck under the lock', async () => {
     const em = createEm(true, { id: 'run-1' })
-    const runBillRun = jest.fn()
+    const created: string[] = []
+    const runBillRun = jest.fn(async (tem: unknown, _c: unknown, params: RunBillRunParams) => {
+      await params.precheck?.(tem as never) // the engine calls it right after taking the lock
+      created.push('run-2')
+      return { billRun: { id: 'run-2', status: 'completed' }, outcomes: [] }
+    })
     await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never })
-    expect(runBillRun).not.toHaveBeenCalled()
+    expect(runBillRun).toHaveBeenCalledTimes(1)
+    expect(created).toEqual([])
   })
 
   it('skips a job without a scope', async () => {

@@ -1,7 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
 import { BillingRun } from '../data/entities'
-import { runBillRun, type RunBillRunParams, type RunBillRunResult } from './billRunEngine'
+import { BillRunSkippedError, runBillRun, type RunBillRunParams, type RunBillRunResult } from './billRunEngine'
 import { getBillingSettings } from './billingSettings'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
 import { TenantLockBusyError } from './tenantLock'
@@ -19,7 +19,11 @@ import { TenantLockBusyError } from './tenantLock'
  *   1. The organization's `scheduled_run_enabled` must be true at run time
  *      (opt-in; the setting wins over a scheduler row toggled by hand).
  *   2. Idempotent per day: if a scheduled run with today's as-of date already
- *      exists for the organization (a retried or duplicate job), nothing runs.
+ *      exists for the organization (a retried or duplicate job, a CLI
+ *      `--run`), nothing runs. Checked as a `precheck` INSIDE the run's lock
+ *      transaction, on every attempt: a run in flight elsewhere is invisible
+ *      (uncommitted) until it releases the lock, so a check before the lock
+ *      would let a duplicate job wait for it and then bill a second time.
  *   3. Lock busy (a manual run or another organization of the tenant is
  *      running): wait and retry a few times, then skip. The next day's run
  *      catches up whatever was due.
@@ -71,14 +75,10 @@ export async function runScheduledBillRun(
   if (settings.scheduledRunEnabled !== true) return { status: 'disabled' }
 
   const asOfDate = toUtcMidnight((deps.now ?? (() => new Date()))())
-  const existing = await em.findOne(BillingRun, {
-    tenantId: scope.tenantId,
-    organizationId: scope.organizationId,
-    triggeredBy: 'schedule',
-    asOfDate: toIsoDate(asOfDate),
-    deletedAt: null,
-  } as never)
-  if (existing) return { status: 'already_ran', billRunId: existing.id }
+  const precheck = async (tem: EntityManager): Promise<void> => {
+    const existing = await findScheduledRunForDay(tem, scope, asOfDate)
+    if (existing) throw new BillRunSkippedError('already_ran', existing.id)
+  }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -88,12 +88,31 @@ export async function runScheduledBillRun(
         asOfDate,
         triggeredBy: 'schedule',
         mode: 'real',
+        precheck,
       })
       return { status: 'ran', billRunId: billRun.id, runStatus: billRun.status, outcomesCount: outcomes.length }
     } catch (err) {
+      if (err instanceof BillRunSkippedError && err.reason === 'already_ran') {
+        return { status: 'already_ran', billRunId: err.existingRunId ?? '' }
+      }
       if (!(err instanceof TenantLockBusyError)) throw err
       if (attempt < maxAttempts) await sleep(retryDelayMs)
     }
   }
   return { status: 'lock_busy', attempts: maxAttempts }
+}
+
+/** A scheduled run of this organization with this as-of day (any mode, not deleted). */
+export async function findScheduledRunForDay(
+  em: EntityManager,
+  scope: ScheduledRunScope,
+  asOfDate: Date,
+): Promise<BillingRun | null> {
+  return em.findOne(BillingRun, {
+    tenantId: scope.tenantId,
+    organizationId: scope.organizationId,
+    triggeredBy: 'schedule',
+    asOfDate: toIsoDate(asOfDate),
+    deletedAt: null,
+  } as never)
 }

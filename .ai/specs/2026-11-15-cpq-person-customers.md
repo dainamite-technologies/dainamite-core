@@ -1,6 +1,7 @@
 # CPQ — Quotes, Orders and Subscriptions for Persons (B2C)
 
-**Status**: Draft
+**Status**: Approved
+**Decision**: Approved 2026-12-01 by Kamil (delegated); Q1-Q4 as recorded in the Changelog.
 **Last synced with code**: 2026-12-01, main (bafe00d)
 
 **Date**: 2026-11-15
@@ -208,7 +209,7 @@ Validation: unknown values are dropped, and an empty or invalid list falls back 
 
 ### Phase 3 — Integration test and docs
 
-1. `TC-CPQ-013` (Playwright): create a person via the customers API → create the CPQ quote through the UI picker (Person tab) → price → accept → convert → activate → assert:
+1. `TC-CPQ-017` (Playwright): create a person via the customers API → create the CPQ quote through the UI picker (Person tab) → price → accept → convert → activate → assert:
    - the order and subscription detail pages show the person's name and link to `/backend/customers/people/<id>`;
    - when billing is installed, `GET /api/billing/accounts?customerId=` returns `customer_kind: 'person'`.
 2. Manuals:
@@ -251,11 +252,12 @@ Validation: unknown values are dropped, and an empty or invalid list falls back 
 
 ## As-built notes
 
-- 2026-12-01: The header said "Draft (ready for implementation)". The Changelog records Q1 to Q4 as accepted, but no explicit approval is recorded, so the status stays Draft until the user approves it.
-- 2026-12-01: The integration test id `TC-CPQ-013` planned in Phase 3 is already used by the bundle setup test (`packages/cpq/src/modules/cpq/__integration__/TC-CPQ-013.spec.ts`, commit a09cdee). Pick the next free id when Phase 3 starts.
+- 2026-12-01: The header said "Draft (ready for implementation)". The Changelog records Q1 to Q4 as accepted; approval is now recorded in the status block (Approved 2026-12-01 by Kamil, delegated). Not implemented yet.
+- 2026-12-01: The integration test id planned in Phase 3 was `TC-CPQ-013`, already used by the bundle setup test (`packages/cpq/src/modules/cpq/__integration__/TC-CPQ-013.spec.ts`, commit a09cdee). Renamed to `TC-CPQ-017`, the next free id (`TC-CPQ-001..016` exist).
 - 2026-12-01: The line references in "Current state" (e.g. `getOrderCustomerFields` at `:756`) are from 2026-11-15; the method is now at `cpqOrderService.ts:795`. The behaviour described there is unchanged.
 
 ## Changelog
 
 - 2026-11-15 — Skeleton drafted. The backend is kind-agnostic, and the gap is UI and name resolution. Q1–Q4 raised.
 - 2026-11-15 — Q1a (resolve, no column), Q2a (kind switch), Q3 (`allowedKinds`, default both) and Q4 (defer B2C pricing, contact person, Puffin leads) accepted. Verification found that conversion does not copy `customerSnapshot` to the sales order, so the activation event never carries `customerKind` → added D5 (copy + live fallback). The full spec is written.
+- 2026-12-01 - Approved by Kamil (delegated), Q1-Q4 as recorded above. The planned integration test id changed from `TC-CPQ-013` (taken) to `TC-CPQ-017`. No implementation yet.

@@ -108,6 +108,23 @@ test('pr-gate: evidence rules', () => {
   writeFileSync(join(staleOut, 'impact.md'), '# Impact\n')
   assert.equal(gate(stale.dir, 'gh pr create'), 2, 'named spec not updated in the diff')
 
+  const fix = tempRepo({ 'packages/billing/src/modules/billing/subscribers/invoice-auto-send.ts': 'x\n' })
+  const fixOut = writeReport(fix.dir, `head: ${fix.head}\nverdict: PASS\nspec: none - one-line fix\n`)
+  writeFileSync(join(fixOut, 'impact.md'), '# Impact\n')
+  assert.equal(gate(fix.dir, 'gh pr create'), 0, 'small subscriber fix needs no spec')
+  writeReport(fix.dir, `head: ${fix.head}\nverdict: PASS\nspec: N/A\n`)
+  assert.equal(gate(fix.dir, 'gh pr create'), 0, 'N/A is accepted like none')
+
+  const fake = tempRepo({ 'packages/cpq/src/modules/cpq/data/entities.ts': 'x\n', 'CLAUDE.md': 'x\n' })
+  const fakeOut = writeReport(fake.dir, `head: ${fake.head}\nverdict: PASS\nspec: CLAUDE.md\n`)
+  writeFileSync(join(fakeOut, 'impact.md'), '# Impact\n')
+  assert.equal(gate(fake.dir, 'gh pr create'), 2, 'a non-spec file does not count as the spec')
+
+  const quoted = tempRepo({ 'packages/cpq/src/modules/cpq/data/entities.ts': 'x\n', '.ai/specs/2026-12-01-cpq-x.md': 'x\n' })
+  const quotedOut = writeReport(quoted.dir, `head: ${quoted.head}\nverdict: PASS\nspec: \`./.ai/specs/2026-12-01-cpq-x.md\`\n`)
+  writeFileSync(join(quotedOut, 'impact.md'), '# Impact\n')
+  assert.equal(gate(quoted.dir, 'gh pr create'), 0, 'backticks and ./ are accepted')
+
   const tooling = tempRepo(Object.fromEntries([...Array(12).keys()].map((n) => [`scripts/s${n}.mjs`, 'x\n'])))
   const toolingOut = writeReport(tooling.dir, `head: ${tooling.head}\nverdict: PASS\nspec: none - tooling\n`)
   writeFileSync(join(toolingOut, 'impact.md'), '# Impact\n')

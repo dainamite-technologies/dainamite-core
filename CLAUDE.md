@@ -82,16 +82,21 @@ file per area: `framework.md`, `mikro-orm-zod.md`, `cpq.md`, `billing.md`,
 We work spec first. The spec is the contract; the code implements it; the spec
 stays true after the code lands.
 
-1. **Before code**: a large change (entities, events, ACL, API contract, 2+
-   packages, >10 files) needs an **Approved** spec. None yet? Write it
+1. **Before code**: a **feature-scale product change** needs an **Approved**
+   spec. That is a change that touches `packages/` or `src/` AND changes an
+   entity, migration, `events.ts` or `acl.ts`, or more than 10 product files,
+   or 2+ of the packages (cpq, billing, connector). None yet? Write it
    (`spec-writing` skill, or `jira-to-spec` from a ticket), present it, and wait
-   for the user's approval. Small fixes need no spec.
+   for the user's approval. Smaller fixes and tooling / CI / docs changes need
+   no spec (`spec: none - <reason>`). This is the one definition; the PR gate
+   implements it (`needsSpec` in `.claude/hooks/pr-gate.mjs`). The broader
+   "large change" rule for impact analysis is separate.
 2. **During code**: decisions that differ from the spec are recorded in the
    spec's `## As-built notes`, not only in commits.
 3. **Before the PR**: `spec-keeper` (step 0 of `pre-pr-verify`) syncs the spec:
    status block, Implementation Status, As-built notes, changed contracts. The
-   PR gate refuses a large product change whose report does not name its spec,
-   or whose named spec is not part of the diff.
+   PR gate refuses a feature-scale product change whose report does not name its
+   spec, and any named spec that is not a spec file or not part of the diff.
 4. **After merge**: the weekly CI job audits every spec against `main`.
 
 Status block on every spec (all three conventions):
@@ -113,7 +118,7 @@ Windows run it once after cloning, because git checks the link out as a plain fi
 | Entity changed in `packages/*` | `package-migration-writer` agent |
 | Question, investigation or plan about CPQ | `cpq-expert` agent |
 | Question, investigation or plan about billing or the connector | `billing-expert` agent |
-| New feature or large change and no Approved spec | `spec-writing` skill (or `jira-to-spec` for a ticket); stop for the user's approval before coding |
+| Feature-scale product change (see Spec-driven development) and no Approved spec | `spec-writing` skill (or `jira-to-spec` for a ticket); stop for the user's approval before coding |
 | Jira ticket (XD-NNN) handed over for new work | `jira-to-spec` agent |
 | Change implements or touches a spec; "update the spec", "is the spec current" | `spec-keeper` agent (also step 0 of `pre-pr-verify`, and weekly in CI) |
 | Code in `packages/cpq`, `packages/billing` or the connector grew or changed behaviour (new entity, service, route, event, ACL, AI tool, page, invariant; spec phase done) | `knowledge-keeper` agent: updates the CPQ / billing skills, context maps, lessons and spec status in the same PR (step 0 of `pre-pr-verify`, plus weekly in CI) |

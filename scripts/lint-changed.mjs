@@ -70,8 +70,13 @@ let errors = 0
 let skipped = 0
 for (const entry of report) {
   const rel = relative(root, entry.filePath).split('\\').join('/')
-  // A linted file missing from the diff map means the path mapping failed: fail safe and
-  // report every error in it rather than silently treating them as pre-existing.
+  // In the file list but not in the line map: renamed or mode-only, no changed lines.
+  if (files.includes(rel) && !lines.has(rel)) {
+    skipped += entry.messages.filter((m) => m.severity === 2).length
+    continue
+  }
+  // Not in the file list at all means the path mapping failed: fail safe and report
+  // every error rather than silently treating them as pre-existing.
   const touched = lines.get(rel)
   for (const m of entry.messages) {
     if (m.severity !== 2) continue

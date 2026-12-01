@@ -81,23 +81,39 @@ export function isLargeChange(files) {
   return AREAS.filter((area) => code.some((f) => area.test(f))).length >= 2
 }
 
-/** Large change that touches product code: it must name its spec(s). */
+const PRODUCT = /^(packages|src)\//
+const SCHEMA_OR_CONTRACT = /(\/data\/entities\.ts$|\/migrations\/|\/events\.ts$|\/acl\.ts$)/
+const PACKAGES = [/^packages\/cpq\//, /^packages\/billing\//, /^packages\/cpq-billing-connector\//]
+const SPEC_PATH = /^(\.ai\/specs|specs\/implementation)\/(?!briefs\/|capabilities\/|app-spec-notes\/).+\.md$/
+
+/**
+ * Feature-scale product change: must name an Approved spec (spec-driven development).
+ * Deliberately narrower than isLargeChange (which only asks for an impact analysis):
+ * a one-line fix in a subscriber, validator or AI tool does not need a spec.
+ * Same rule as CLAUDE.md "Spec-driven development".
+ */
 export function needsSpec(files) {
-  return isLargeChange(files) && files.some((f) => /^(packages|src)\//.test(f) && !DOCS_ONLY.test(f))
+  const product = files.filter((f) => PRODUCT.test(f) && !DOCS_ONLY.test(f))
+  if (!product.length) return false
+  if (product.some((f) => SCHEMA_OR_CONTRACT.test(f))) return true
+  if (product.length > 10) return true
+  return PACKAGES.filter((pkg) => product.some((f) => pkg.test(f))).length >= 2
 }
 
 /** Problems with the `spec:` line of the report, given the changed files. */
 export function specProblems(report, files, root) {
   const line = report.match(/^spec:\s*(.*)$/m)?.[1]?.trim() ?? ''
-  const declaresNone = !line || /^(none|missing)\b/i.test(line)
+  const declaresNone = !line || /^(none|missing|n\/a)\b/i.test(line)
   if (declaresNone) {
     return needsSpec(files)
-      ? ['Large product change without a spec: report.md needs `spec: <path>` (spec-driven development). Write and approve a spec first, or name the one this implements.']
+      ? ['Feature-scale product change (entity, migration, events, ACL, >10 product files or 2+ packages) without a spec: report.md needs `spec: <path>` (spec-driven development). Write and approve a spec first, or name the one this implements.']
       : []
   }
   const problems = []
-  for (const path of line.split(',').map((p) => p.trim()).filter(Boolean)) {
-    if (!existsSync(join(root, path))) problems.push(`Spec ${path} named in report.md does not exist.`)
+  const paths = line.split(',').map((p) => p.trim().replace(/^`|`$/g, '').replace(/^\.\//, '')).filter(Boolean)
+  for (const path of paths) {
+    if (!SPEC_PATH.test(path)) problems.push(`${path} is not a spec: specs live in .ai/specs/ or specs/implementation/ (not briefs/, capabilities/, app-spec-notes/).`)
+    else if (!existsSync(join(root, path))) problems.push(`Spec ${path} named in report.md does not exist.`)
     else if (!files.includes(path)) problems.push(`Spec ${path} is not updated in this PR (status block, Implementation Status, As-built notes). Run the spec-keeper agent.`)
   }
   return problems

@@ -65,12 +65,13 @@ Once code starts, the spec also has:
   not only in commits.
 
 Rules:
-- A large change (entities, events, ACL, API contract, 2+ packages, >10 files)
-  needs an Approved spec before the first code edit. No spec? Write one (this
+- A feature-scale product change: it touches `packages/` or `src/` AND changes an entity, migration, `events.ts` or `acl.ts`, or more than 10 product files, or 2+ of the packages (cpq, billing, connector) needs an Approved spec before the first code edit
+  (the one definition is in CLAUDE.md "Spec-driven development"). Smaller fixes and
+  tooling / CI / docs changes need none. No spec? Write one (this
   skill, or `jira-to-spec` from a ticket) and stop for the user's approval.
 - `spec-keeper` updates the spec in the same PR as the code (step 0 of
-  `pre-pr-verify`); the PR gate checks that a large change names its spec and
-  that the spec file is part of the diff.
+  `pre-pr-verify`); the PR gate checks that a feature-scale change names its spec
+  and that every named spec is a spec file and part of the diff.
 
 ## 2. Workflow
 

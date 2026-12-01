@@ -27,9 +27,10 @@ if the caller knows it.
    branch, commits, `.ai/runs/*/PLAN.md` or the PR body, and specs whose
    "File changes" / data model / API sections name the changed files. Check the
    Jira id (XD-nnn) too.
-2. None found and the change is large (entities, events, ACL, API contract, 2+
-   packages, >10 files)? Report "NO SPEC" with what the spec should cover. Do not
-   invent one: writing a spec needs the user's decisions (spec-writing skill).
+2. None found? If it is a feature-scale product change: it touches `packages/` or `src/` AND changes an entity, migration, `events.ts` or `acl.ts`, or more than 10 product files, or 2+ of the packages (cpq, billing, connector) (CLAUDE.md "Spec-driven development"), report
+   `spec: MISSING` with what the spec should cover. Do not invent one: writing a
+   spec needs the user's decisions (spec-writing skill). Anything smaller, and
+   tooling / CI / docs changes, get `spec: none - <reason>`.
 3. For each governing spec, compare it with the code and update:
    - **Status block** (top of file):
      `**Status**: Draft | Approved | In progress | Implemented | Superseded by <link>`
@@ -69,5 +70,6 @@ minimal; one spec per commit-sized change is fine.
 
 Return a table: spec, status before -> after, what changed, UNRESOLVED items.
 In change mode, also the line for the verification report:
-`spec: <path>[, <path>]` or `spec: none - <reason>` (small change without spec)
-or `spec: MISSING` (large change without spec).
+`spec: <path>[, <path>]` (repo-relative spec files you updated), or
+`spec: none - <reason>` (below the feature-scale bar, or not product code), or
+`spec: MISSING` (feature-scale product change without a spec).

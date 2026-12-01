@@ -16,9 +16,10 @@ HEAD, no PR. Draft PRs (`gh pr create --draft`) are allowed earlier.
 
 - `spec-keeper` agent, always: finds the spec(s) the change implements and
   updates the status block, Implementation Status, As-built notes and changed
-  contracts. It returns the `spec:` line for the report. `spec: MISSING` on a
-  large change means stop: a spec must be written and approved first
-  (spec-driven development, see the spec-writing skill).
+  contracts. It returns the `spec:` line for the report. `spec: MISSING` (a
+  feature-scale product change, definition in CLAUDE.md "Spec-driven
+  development") means stop: a spec must be written and approved first.
+  Smaller fixes and tooling changes get `spec: none - <reason>`.
 - `knowledge-keeper` agent, when the diff touches `packages/cpq/`,
   `packages/billing/` or `packages/cpq-billing-connector/` source: updates the
   CPQ / billing skills, context maps and lessons.

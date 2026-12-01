@@ -305,7 +305,8 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
     const service = designTimeService(
       [{ code: 'tier', name: 'Tier', attributeType: 'select', options: null, constraints: { dynamicOptionsSource: { type: 'pricing_table', tableCode: 'T', dimensionKey: 'tier' } } }],
       [
-        [CpqPricingTable, [{ id: 'pt', code: 'T' }]],
+        // A live table: the option lookup ignores inactive and deleted tables (xd-186 G-PT-7, #159).
+        [CpqPricingTable, [{ id: 'pt', code: 'T', isActive: true, deletedAt: null }]],
         [CpqPricingTableEntry, [{ pricingTableId: 'pt', dimensionValues: { tier: 'gold' } }, { pricingTableId: 'pt', dimensionValues: { tier: 'silver' } }]],
       ],
     )

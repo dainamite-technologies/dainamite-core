@@ -112,8 +112,20 @@ export interface ValidationError {
   relationshipType?: string
   sourceSpec?: string
   targetSpec?: string
+  /**
+   * Stable code of a coded error, for clients that translate it
+   * (`V-LINE-1`, `V-LINE-2`). Absent on other errors and on errors stored
+   * before the code was added: show `message` then.
+   */
+  code?: ValidationErrorCode
+  /** Values a translated text needs. V-LINE-2: the charge that could not be priced. */
+  params?: { chargeName: string; chargeCode: string }
+  /** English text. Unchanged for API and AI consumers. */
   message: string
 }
+
+/** Codes a `ValidationError` can carry in `code`. */
+export type ValidationErrorCode = 'V-LINE-1' | 'V-LINE-2'
 
 /** XD-250 ARC: snapshot of the source subscription item's *current* state.
  * Surfaced on quote / order lines so the operator can compare "before" (this

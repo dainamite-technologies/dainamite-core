@@ -89,7 +89,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(401, 'Unauthorized'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Order cannot be activated in its status, or concurrent modification detected'),
-        cpqErrorDoc(422, 'A line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with V-LINE-2 `errors`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
+        cpqErrorDoc(422, 'A line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

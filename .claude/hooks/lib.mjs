@@ -51,7 +51,7 @@ export function editedPath(input) {
   const cwd = input.cwd ?? process.cwd()
   const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path
   if (typeof file !== 'string' || !file) return null
-  return relative(realish(repoRoot(cwd)), realish(resolve(cwd, file))).split('\\').join('/')
+  return relative(realish(repoRoot(cwd)), realish(resolve(cwd, file)))
 }
 
 /** Branch name as a folder-safe slug: `feat/xd-1-foo` -> `feat-xd-1-foo`. */

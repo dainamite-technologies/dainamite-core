@@ -77,7 +77,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(400, 'Validation error'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Transition not allowed'),
-        cpqErrorDoc(422, 'Activation refused because a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with `message` and V-LINE-2 `errors` `{ lineId, chargeCode, chargeName, message }`), or blocked by a mutation guard (body passed through from the guard)'),
+        cpqErrorDoc(422, 'Activation refused because a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`), or blocked by a mutation guard (body passed through from the guard)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

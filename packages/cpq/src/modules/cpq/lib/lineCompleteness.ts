@@ -5,14 +5,14 @@ import type { ValidationError } from '../services/types'
  * line's configuration (every applicability condition evaluated false). The
  * line would otherwise be quoted at 0 without saying why.
  */
-export const NO_APPLICABLE_CHARGE_CODE = 'V-LINE-1'
+export const NO_APPLICABLE_CHARGE_CODE = 'V-LINE-1' as const
 
 /**
  * V-LINE-2: a charge of the line could not be priced because its pricing
  * table is missing, inactive or soft-deleted (xd-186 G-PT-7). Without it the
  * charge would be quoted at 0 as if that were its price.
  */
-export const PRICING_TABLE_UNAVAILABLE_CODE = 'V-LINE-2'
+export const PRICING_TABLE_UNAVAILABLE_CODE = 'V-LINE-2' as const
 
 export function pricingUnavailableMessage(charge: { chargeCode: string; chargeName: string }): string {
   return `${PRICING_TABLE_UNAVAILABLE_CODE}: Charge "${charge.chargeName}" (${charge.chargeCode}) cannot be priced: its pricing table is missing, inactive or deleted`
@@ -69,6 +69,8 @@ export function evaluateLineCompleteness(input: LineCompletenessInput): LineComp
       lineId: input.lineId,
       type: 'charge' as const,
       attribute: charge.chargeCode,
+      code: PRICING_TABLE_UNAVAILABLE_CODE,
+      params: { chargeName: charge.chargeName, chargeCode: charge.chargeCode },
       message: pricingUnavailableMessage(charge),
     })),
   ]
@@ -87,6 +89,7 @@ export function evaluateLineCompleteness(input: LineCompletenessInput): LineComp
       {
         lineId: input.lineId,
         type: 'charge',
+        code: NO_APPLICABLE_CHARGE_CODE,
         message: `${NO_APPLICABLE_CHARGE_CODE}: No charge of this offering applies to the line's configuration`,
       },
     ],

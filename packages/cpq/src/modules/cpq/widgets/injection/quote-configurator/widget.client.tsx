@@ -4,6 +4,7 @@ import type { InjectionWidgetComponentProps } from '@open-mercato/shared/modules
 import { useRouter } from 'next/navigation'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { validationErrorText } from '../../../lib/quoteErrorText'
 import { ChargePeriodTotal } from '../../../components/ChargePeriodTotal'
 import {
   formatStatusLabel,
@@ -201,7 +202,7 @@ export default function QuoteConfiguratorWidget({ data }: InjectionWidgetCompone
                       )}
                     </div>
                     {line.validationErrors && line.validationErrors.length > 0 && (
-                      <p className="text-xs text-destructive mt-0.5">{line.validationErrors[0].message}</p>
+                      <p className="text-xs text-destructive mt-0.5">{validationErrorText(t, line.validationErrors[0])}</p>
                     )}
                   </div>
                   <div className="shrink-0 text-right text-xs space-y-0.5">

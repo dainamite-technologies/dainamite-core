@@ -1,7 +1,7 @@
 # XD-250 — CPQ Amend / Renew / Cancel (ARC)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, docs/spec-sync
 
 **Date**: 2026-04-30
 **Owner**: Kamil
@@ -624,16 +624,42 @@ Existing CPQ order activation entry-point is **extended** to apply ARC payloads 
 
 ### Events
 
-All events emit AFTER `withAtomicFlush(em, phases, { transaction: true })` commits, via `emitCpqEvent(...)`. Persistent subscribers via `@open-mercato/events` + `@open-mercato/queue` give reliable delivery to downstream listeners (billing, notifications).
+> **As built (2026-12-01, aligned to shipped code).** This section describes the payloads the code emits on main. The original design (a shared envelope with `changeLogId`, `performedByUserId`, `customerId` everywhere and a CPQ-computed `proration { ... }` block, plus term / ETF / reason / merge-pointer extras per event) was replaced by billing-shaped payloads when the billing connector shipped (498dee7, XD-254 #47) and extended later (aa79996 #126: `changedItems`, devices, order-line refs; a4df5a5: `removedSubscriptionItemIds` on renew). The planned envelope is kept at the end of this section for reference. See As-built notes.
 
-**Subscription lifecycle events** (NEW):
-- `cpq.subscription.amended` — items mutated, term untouched, sub stays
-- `cpq.subscription.renewed` — standalone renew: term + items mutated in place, sub stays
-- `cpq.subscription.merged` — new merge sub created from N sources (only event that fires for a brand-new sub)
-- `cpq.subscription.cancelled` — terminated
-- `cpq.subscription.superseded` — sub retired by being absorbed in a merge
+**Emission.** `cpqOrderService.activateOrder` is the sole emitter of the ARC events (`packages/cpq/src/modules/cpq/services/cpqOrderService.ts`). `applyArcOrder` runs the `cpqInventoryService.apply*` calls and returns a list of deferred emitters; `activateOrder` runs a single `em.flush()` and then fires them one by one via `emitCpqEvent(...)`. A failing emitter is logged (`[cpq.arc] event emission failed`) and does not roll back the activation. Persistent subscribers via `@open-mercato/events` + `@open-mercato/queue` deliver to downstream listeners.
 
-All five payloads share:
+**Subscription lifecycle events** (declared in `packages/cpq/src/modules/cpq/events.ts`, all `entity: 'subscription'`, `category: 'lifecycle'`, `clientBroadcast: true`, no `payloadSchema`):
+- `cpq.subscription.amended`: items mutated, term untouched, sub stays (one event per target)
+- `cpq.subscription.renewed`: standalone renew, term + items mutated in place, sub stays (one event per target)
+- `cpq.subscription.merged`: new merge sub M created from N sources (one event per merge)
+- `cpq.subscription.cancelled`: terminated (one event per target)
+- `cpq.subscription.superseded`: source sub retired by being absorbed in a merge (one event per source)
+
+Every ARC payload carries `tenantId`, `organizationId`, `sourceQuoteId`, `sourceOrderId` and `timestamp` (ISO date-time of emission). Dates (`effectiveDate`, `newTermStart`, `newTermEnd`) are `YYYY-MM-DD` strings or `null`.
+
+| Event | Payload fields (besides the common five) | Source in code |
+|---|---|---|
+| `cpq.subscription.amended` | `subscriptionId`, `customerId`, `effectiveDate` (change log `effectiveAt`, the activation moment), `addedItems[]`, `removedSubscriptionItemIds[]`, `changedItems[]` | `emitAmendedEvent` |
+| `cpq.subscription.renewed` | `subscriptionId`, `customerId`, `newTermStart`, `newTermEnd` (the subscription's new `currentTermStart` / `currentTermEnd`), `addedItems[]`, `removedSubscriptionItemIds[]`, `changedItems[]` | `emitRenewedEvent` |
+| `cpq.subscription.cancelled` | `subscriptionId`, `customerId`, `effectiveDate` | `emitCancelledEvent` |
+| `cpq.subscription.merged` | `mergedSubscriptionId` (M), `sourceSubscriptionIds[]` | `emitMergedEvent` |
+| `cpq.subscription.superseded` | `subscriptionId` (the retired source), `effectiveDate` (M's `currentTermStart`) | `emitSupersededEvent` |
+
+Item arrays, built from the change log's `lineChanges`:
+- `addedItems[]` (`buildArcAddedItems`): one entry per `add` line (keyed by the new subscription item id) and per `add_asset` line (keyed by the asset id, #126). Fields: `subscriptionItemId`, `orderLineId?` (the order line converted from the quote line), `startDate?` (the line's service start), `productName`, `quantity` (always `1`: `mrcAmount` / `nrcAmount` are line totals), `charges[]` (`{ type: 'recurring', unitPrice, description }` when MRC > 0, `{ type: 'one_time', amount, description }` when NRC > 0).
+- `removedSubscriptionItemIds[]` (`buildArcRemovedItemIds`): item ids of `cancel` lines and asset ids of `retire_asset` lines.
+- `changedItems[]` (`buildArcChangedItems`): `modify` lines whose recurring price changed (`mrcDelta` non-zero), with `subscriptionItemId`, `productName`, `quantity: 1` and the new recurring charge. One-time charges are never re-billed on a modify.
+
+Not in the payloads: `changeLogId`, `performedByUserId`, `proration`, `term` objects, `customerId` on merged / superseded, `mergedIntoSubscriptionId`, and the cancel ETF / reason fields. The ETF and reason are stored on the cancel ChangeLog row (`applyCancel` receives them from the quote's `arc_etf_*` / `arc_reason_*`), not emitted. Proration is billing's job: the billing connector (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/subscribers/cpq-subscription-*.ts`) dates Billing Items from `effectiveDate` / the new term, and the Bill Run engine prorates partial periods.
+
+**Other CPQ events** in the same `events.ts`, owned by other specs: `cpq.subscription.activated` (new-sale activation, with a `payloadSchema` and an `items[]` array of the same charge shape), `cpq.quote.pricing_changed` and `cpq.quote.status_changed` (quote pricing signals emitted by `withQuotePricingWrite`).
+
+**Consumers.** CPQ ships placeholder persistent log subscribers (`packages/cpq/src/modules/cpq/subscribers/subscription-{amended,renewed,merged,cancelled,superseded}-log.ts`); the real consumers are the billing connector subscribers listed above.
+
+<details>
+<summary>Original planned envelope (2026-04-30, not implemented)</summary>
+
+All five payloads were to share:
 ```
 {
   subscriptionId, customerId, organizationId, tenantId, timestamp,
@@ -647,31 +673,9 @@ All five payloads share:
 }
 ```
 
-`cpq.subscription.renewed` adds: `term: { oldTermStart, newTermStart, oldTermEnd, newTermEnd }` (standalone-renew only; no merge variant).
+`renewed` was to add `term: { oldTermStart, newTermStart, oldTermEnd, newTermEnd }`; `merged` was to add `mergedFromSubscriptionIds: string[]` and `term: { newTermStart, newTermEnd, newTermMonths }` with `subscriptionId` = M; `superseded` was to add `mergedIntoSubscriptionId`; `cancelled` was to add `etfAmount`, `etfCurrency`, `reasonCode`, `reasonText`. The intent (billing reacts to ARC changes without reading CPQ tables) holds; the billing connector chose item-level payloads and its own proration instead.
 
-`cpq.subscription.merged` adds: `mergedFromSubscriptionIds: string[]`, `term: { newTermStart, newTermEnd, newTermMonths }` (no `oldTerm` — M is brand new). The `subscriptionId` in the shared envelope is M's id.
-
-`cpq.subscription.superseded` adds: `mergedIntoSubscriptionId` (points at M).
-
-`cpq.subscription.cancelled` adds: `etfAmount`, `etfCurrency`, `reasonCode`, `reasonText`.
-
-Event declarations in `packages/cpq/src/modules/cpq/events.ts` (NEW file - first events for the CPQ module):
-```typescript
-import { createModuleEvents } from '@open-mercato/shared/modules/events'
-
-const events = [
-  { id: 'cpq.subscription.amended',    label: 'Subscription Amended',    entity: 'subscription', category: 'lifecycle', clientBroadcast: true },
-  { id: 'cpq.subscription.renewed',    label: 'Subscription Renewed',    entity: 'subscription', category: 'lifecycle', clientBroadcast: true },
-  { id: 'cpq.subscription.merged',     label: 'Subscription Merged',     entity: 'subscription', category: 'lifecycle', clientBroadcast: true },
-  { id: 'cpq.subscription.cancelled',  label: 'Subscription Cancelled',  entity: 'subscription', category: 'lifecycle', clientBroadcast: true },
-  { id: 'cpq.subscription.superseded', label: 'Subscription Superseded', entity: 'subscription', category: 'lifecycle', clientBroadcast: true },
-] as const
-
-export const eventsConfig = createModuleEvents({ moduleId: 'cpq', events })
-export const emitCpqEvent = eventsConfig.emit
-export type CpqEventId = typeof events[number]['id']
-export default eventsConfig
-```
+</details>
 
 ---
 
@@ -1003,6 +1007,8 @@ If new dependencies are needed inside the existing services (unlikely), use the 
 Create `packages/cpq/src/modules/cpq/events.ts` (NEW - first events for the module). Run `yarn generate` after.
 
 Emission rule: events emitted AFTER `withAtomicFlush` commits, **never inside**. Caller (`cpqOrderService.activateOrder`) is the sole emitter site for ARC events — `cpqInventoryService.apply*` methods only mutate state and write ChangeLog; emission is the orchestrator's job.
+
+As built (2026-12-01): the rule holds, but the commit is a single `em.flush()` (not `withAtomicFlush`), and the payloads are the billing-shaped ones in "API Contracts > Events", built by `emitAmendedEvent` and siblings in `cpqOrderService.ts`. The snippet below is the original plan.
 
 ```typescript
 // inside cpqOrderService.activateOrder, after the atomic flush:
@@ -1465,6 +1471,7 @@ Expiring list query is implemented in `cpqInventoryService.findExpiringSubscript
 | 2026-04-30 | Renamed `quote_purpose` → `quote_type` (and `quotePurpose` → `quoteType`, `initialPurpose` → `initialType`) across the spec for clearer English. Added **"UI Terminology — internal vs user-facing"** subsection mapping internal enum values (`survive` / `absorb` / `superseded` / `merge-source`) to friendly UI labels ("Continuing subscription", "Merge into…", "Merged"); updated drawer copy, merge banner copy, and the merge-validation error message body so technical names never reach the operator's screen. Internal model (DB columns, code, events, tests) keeps the precise technical names. |
 | 2026-04-30 | Added **ARC configurator drawer** component design to the spec — props table, step machine (`pick-action → pick-targets → config-renew \| config-cancel → review → submitting → done`), submit sequence (5 ordered API calls), client-side validation gates, behavioural details, and how the subscription detail page's Amend/Renew/Cancel buttons re-use the same drawer. API contracts extended with `PATCH /api/cpq/quotes/[id]` accepting `quoteType` (one-way from `new`) and `POST /api/cpq/quotes/[id]/cancel-meta` (reason + ETF stamping for cancel quotes). |
 | 2026-04-30 | **Full rewrite — chain model discarded.** Driven by customer feedback: (1) no subscription history table — in-place mutation only, with `CpqSubscriptionChangeLog` for audit; (2) CPQ Quote module owns the ARC process end-to-end (subscription module just exposes mutation primitives); (3) no scheduler / no auto-renew; (4) merge-renewal via designated survivor (one sub stays, others go `superseded`); (5) explicit operator triage via new "Expiring Subscriptions" list view. Removed: `CpqAmendmentRequest`, `CpqAmendmentChange`, `CpqRenewalTransaction`, `CpqCancellationRequest`, scheduler commands, chain FKs (`previous_subscription_id`, `source_amendment_id`, `source_renewal_id`), terminal statuses `amended` and `renewed`. Added: `CpqSubscriptionChangeLog`, `CpqQuoteTargetSubscription`, `quote_type` discriminator, per-line `target_subscription_id`, `superseded` terminal (only via merge), `current_term_start`, `merged_into_subscription_id`, expiring view UI/API, four `cpq.subscription.*` events. |
+| 2026-12-01 | Spec sync (docs/spec-sync): "API Contracts > Events" rewritten to the shipped billing-shaped payloads (498dee7, aa79996, a4df5a5); original envelope kept as a collapsed reference block. "Events (MUST)" notes the as-built emission. As-built notes updated. |
 
 ---
 
@@ -1498,8 +1505,9 @@ Expiring list query is implemented in `cpqInventoryService.findExpiringSubscript
 
 Verified against main (bafe00d) on 2026-12-01.
 
-- **Event payloads were reshaped for billing** (498dee7, XD-254 #47; a4df5a5 added `removedSubscriptionItemIds` on renew). The shared envelope in "Events" (`changeLogId`, `performedByUserId`, `proration { ... }`) is not emitted. As built (`cpqOrderService.ts`, `emitAmendedEvent` and siblings): amended carries `effectiveDate`, `addedItems`, `removedSubscriptionItemIds`, `changedItems`; renewed carries `newTermStart`, `newTermEnd` and the same item lists; cancelled carries `effectiveDate` only (no ETF or reason fields); merged carries `mergedSubscriptionId` + `sourceSubscriptionIds` (not `subscriptionId` + `mergedFromSubscriptionIds`); superseded carries `subscriptionId` + `effectiveDate` (no `mergedIntoSubscriptionId`). All carry `sourceQuoteId`, `sourceOrderId`, `timestamp`. Proration is computed by the billing connector from `effectiveDate` and the billing account cycle, which resolves Known follow-up 3 differently than planned.
-- **More CPQ events exist** than the five listed: `events.ts` also declares `cpq.subscription.activated`, `cpq.quote.pricing_changed` and `cpq.quote.status_changed` (added by later specs).
+- **Event payloads reshaped for billing** (2026-12-01, aligned to shipped code). Spec said: a shared envelope with `changeLogId`, `performedByUserId`, `customerId` and a CPQ-computed `proration { ... }` block, plus `term`, ETF / reason and merge-pointer extras. Code does: billing-shaped payloads (`cpqOrderService.ts`, `emitAmendedEvent` and siblings): amended and renewed carry item arrays (`addedItems`, `removedSubscriptionItemIds`, `changedItems`), renewed carries `newTermStart` / `newTermEnd`, cancelled carries `effectiveDate` only, merged carries `mergedSubscriptionId` + `sourceSubscriptionIds`, superseded carries `subscriptionId` + `effectiveDate`. Why: the billing connector (498dee7, XD-254 #47) consumes item-level changes and leaves proration to the Bill Run engine; #126 (aa79996) added `changedItems`, devices and order-line refs; a4df5a5 added `removedSubscriptionItemIds` on renew so dropped items stop billing. The "Events" section now documents the shipped payloads and keeps the plan in a collapsed block. This also resolves Known follow-up 3 (proration math) differently than planned: billing owns it.
+- **More CPQ events exist** than the five ARC events: `events.ts` also declares `cpq.subscription.activated`, `cpq.quote.pricing_changed` and `cpq.quote.status_changed` (added by later specs); listed in "Events".
+- **Placeholder log subscribers** (`subscribers/subscription-*-log.ts`) still read planned fields the shipped payload does not carry (`changeLogId`, `reasonCode` / `etfAmount` on cancelled, `mergedFromSubscriptionIds` on merged, `mergedIntoSubscriptionId` on superseded), so those log values print as `undefined` or a fallback. Cosmetic; the billing connector subscribers are the real consumers.
 - **Expiring Subscriptions page and feature retired** (aab828a, #39): the dedicated `/backend/cpq/inventory/subscriptions/expiring` page and the `cpq.inventory.expiring.view` ACL feature were replaced by an "Expiring within (days)" filter and saved perspective on the main subscriptions list (`backend/cpq/inventory/SubscriptionsTable.tsx`). `GET /api/cpq/inventory/subscriptions/expiring` still exists, guarded by `cpq.inventory.view`. `acl.ts` declares the four `cpq.arc.*` features only.
 - **Route params**: quote routes use `[quoteId]` (`api/quotes/[quoteId]/target-subscriptions`, `cancel-meta`, `merge-meta`), and change-log uses `api/inventory/subscriptions/[subscriptionId]/change-log`. `POST /api/cpq/quotes/[quoteId]/merge-meta` exists although the API table lists only `cancel-meta`.
 - **Activation transaction**: `activateOrder` runs `applyArcOrder` and then a single `em.flush()`, with events emitted after commit; it is not wrapped in `withAtomicFlush({ transaction: true })` (Known follow-up 2 still open).

@@ -1,7 +1,7 @@
 # XD-276: CPQ Data Seed — Multi-Tenant Use-Case Seeding
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, docs/spec-sync
 
 ## Summary
 
@@ -281,7 +281,7 @@ Shipped as the default registration set in `@app/demo_tenants/manifest.ts`. Oper
 
 | Use case | Tenant Name | Org Name | Admin Email | Admin Password | Roles | Notes |
 |----------|-------------|----------|-------------|----------------|-------|-------|
-| (n/a — created by `mercato init`) | `Acme Tenant` | `Acme Corp` | `superadmin@acme.com` | `secret` | superadmin, admin, employee | Empty CPQ data after refactor (no GIX seed bleeds in). |
+| (n/a, created by `mercato init`) | `Acme Tenant` | `Acme Corp` | `superadmin@acme.com` | `secret` | superadmin, admin, employee | No GIX / Puffin data bleeds in. As built: gets the ACME demo catalog from `demo_acme` (e81e4d2) unless `--no-examples`; originally planned as empty CPQ data. |
 | `gix` | `GIX Network Services Tenant` | `GIX` | `admin@gix.com` | `secret` | admin, employee | Receives the migrated GIX catalog. |
 | `puffin` | `Puffin Cloud Tenant` | `Puffin Cloud` | `admin@puffin.com` | `secret` | admin, employee | Implements the XD-275 Cloud Services Provider catalog. |
 
@@ -570,7 +570,7 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 ## Acceptance Criteria
 
 - [ ] `yarn db:greenfield && yarn initialize` runs to completion and prints three tenants with admin credentials in the banner: `superadmin@acme.com`, `admin@gix.com`, `admin@puffin.com` (passwords default to `secret`).
-- [ ] Logging in as `superadmin@acme.com` shows **zero** CPQ products/specs/offerings under `/backend/cpq/*`.
+- [ ] Logging in as `superadmin@acme.com` shows only the ACME demo catalog seeded by `src/modules/demo_acme/` (specifications `internet`, `ont`, `internet-bundle`; offerings `internet-100`, `internet-300`, `internet-600`, `ont-device`, `internet-family-bundle`; plus its Brightside Solar quote, order and subscription) and **no** GIX or Puffin products/specs/offerings under `/backend/cpq/*`. With `--no-examples` ACME has zero CPQ products. (Updated 2026-12-01; the original criterion was "zero CPQ products", see As-built notes.)
 - [ ] Logging in as `admin@gix.com` shows the full GIX catalog (5 products, GIX wizard, all GIX pricing tables) — bit-for-bit equivalent to what the legacy single-tenant init produced.
 - [ ] Logging in as `admin@puffin.com` shows the Puffin catalog: ≥ 12 product specifications, the 7 VPS offerings as discrete cards, the 3 bundles each with 3 packages, and all pricing tables described in XD-275.
 - [ ] No CPQ rows leak across tenants — for every `cpq_*` table, every row's `tenant_id` belongs to exactly one of the three tenants.
@@ -682,7 +682,7 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 - 2026-05-09 (41c8b6d, XD-270): the CPQ module moved to `packages/cpq/src/modules/cpq/`. Paths in this spec are updated; the registry is imported as `@dainamite/cpq/modules/cpq/lib/seeds/api` (no `@dainamite/cpq/lib/*` export exists).
 - 2026-06-09 (64ab27f, #65): `packages/cpq/src/modules/cpq/lib/seeds/demo.ts` adds a generic `DEMO-CPQ-*` test-data seed (`mercato cpq seed`). It ships with the package and is not customer data, so it does not contradict the "no GIX data in CPQ" rule.
 - `packages/cpq/src/modules/cpq/setup.ts` is 69 lines (spec target: about 80, acceptance: 100 or fewer). `packages/cpq/src/modules/cpq/lib/seeds.ts` is an 18-line no-op shim.
-- 2026-11-18 (e81e4d2): a third demo module `src/modules/demo_acme/` seeds a CPQ catalog plus billing data into the primary ACME tenant on init. It is not a registered use case; it skips organizations that belong to a registered use case. The acceptance criterion "`superadmin@acme.com` shows zero CPQ products" therefore no longer holds on main: ACME now has its own demo catalog by design, and GIX / Puffin data still stays in their tenants.
+- **ACME demo catalog** (2026-12-01, aligned to shipped code). Spec said: after the refactor ACME has zero CPQ products (acceptance criterion and the tenant manifest row "Empty CPQ data after refactor"). Code does: `src/modules/demo_acme/` (e81e4d2, 2026-11-18, registered in `src/modules.ts`) seeds, from its `seedExamples` hook, an ACME CPQ catalog (Internet Service 100 / 300 / 600 Mbps, ONT device, Internet Family Bundle; `seeds/cpq-data.ts`), a Brightside Solar quote, order and activated subscription, and ACME billing data. Why: the commit adds a hand-made ACME demo session on purpose, replayed through the real CPQ / billing commands. It is not a registered use case and returns early for organizations of a registered use case (GIX, Puffin), so the intent of the original criterion (no GIX / Puffin data bleeding into ACME) still holds. It is all-or-nothing per organization (marker SKU `INTERNET-BUNDLE`) and, like all example data, does not run with `--no-examples`. The acceptance criterion and the manifest row are updated to this behaviour.
 - The GIX use case grew beyond the original port: `src/modules/demo_gix/seeds/` also has `arc-examples.ts`, `billing.ts` and `price-adjustment-examples.ts` (added by later CPQ / billing specs).
 - The three-tenant Playwright integration test (acceptance criterion under `.ai/qa/tests/`) still does not exist; only `TC-APP-001-metadata.spec.ts` is there.
 

@@ -1,7 +1,7 @@
 # XD-275: Public Pricing Calculator — Implementation Spec
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, docs/spec-sync
 
 ## Summary
 
@@ -274,7 +274,7 @@ The hot path. Called on every cart mutation (debounced 250 ms client-side). Serv
 2. Force `quoteContext.public_calculator = true` (services may use this to gate logic).
 3. `proxyClient.post('/api/cpq/quotes/price', body, adminToken)`.
 4. Pass through the response unchanged (the price endpoint is already calculator-safe — no internal fields leak).
-5. Emit a `puffin.calculator.priced` event with `{ items: count, totalMonthly, durationMs }`.
+5. Emit a `puffin.calculator.priced` event with `{ items: count, totalMonthly, durationMs }`. *(Not implemented, see section 12.)*
 
 Rate limit: **120 req/min/IP**. Inline validation errors are surfaced as `validationErrors[]` rather than 4xx, so the cart still shows a partial price.
 
@@ -324,7 +324,7 @@ Single-use, JWT-bound. Creates a real `CpqQuoteConfiguration` in `with_customer`
 5. For each `items[]`: `proxyClient.post('/api/cpq/quotes/{quoteId}/items', item, adminToken)`.
 6. `proxyClient.post('/api/cpq/quotes/{quoteId}/status', { status: 'with_customer' }, adminToken)`.
 7. Mark `jti` as fully consumed.
-8. Emit `puffin.calculator.quote_submitted` event.
+8. Emit `puffin.calculator.quote_submitted` event. *(Not implemented, see section 12.)*
 
 If any step fails after the nonce is reserved but before consumption, the nonce is **released** (the visitor can retry with the same JWT until it expires). On full success, the nonce is permanently marked used.
 
@@ -546,7 +546,7 @@ All configurable via `PUFFIN_PUBLIC_RATE_<route>=N`. The existing `rateLimiterSe
 ### 9.3 Admin token cache lifecycle
 
 - TTL: cache for `min(jwt_exp - 10min, 7h)`.
-- On 401 from CPQ: clear cache, re-login once, retry the original request once. If the second 401 comes back, return 503 to the visitor and emit `puffin.calculator.admin_login_failed`.
+- On 401 from CPQ: clear cache, re-login once, retry the original request once. If the second 401 comes back, return 503 to the visitor and emit `puffin.calculator.admin_login_failed` *(event not implemented, see section 12)*.
 - On HTTP errors from `/api/auth/session`: exponential backoff (1s/2s/4s, capped at 30s), serve 503 in the meantime.
 
 ---
@@ -584,7 +584,9 @@ The `DEFAULT_PUBLIC_CALCULATOR_FEATURE = 'cpq.public.calculator'` constant expor
 
 ## 12. Telemetry & Observability
 
-All emitted on the existing event bus. Topic prefix `puffin.calculator.*` (not `cpq.*` — these are demo_puffin-owned events).
+> **Status: Not implemented** (as built, 2026-12-01, aligned to shipped code). `demo_puffin` has no `events.ts` and the calculator routes (`src/modules/demo_puffin/api/cloud-pricing-calculator/`) and `lib/public-calculator/` emit no events; failures are only logged with `console.warn` / `console.error` under the `[puffin-public-calculator]` prefix (for example catalog refresh, `/price` CPQ errors, admin login failure, captcha). `manuals/puffin-calculator-runbook.md` and the Grafana dashboard do not exist; operator documentation is `manuals/puffin-public-pricing-calculator.md`. The plan below is kept as the design for a later phase. See As-built notes.
+
+Planned: all emitted on the existing event bus. Topic prefix `puffin.calculator.*` (not `cpq.*`: these are demo_puffin-owned events).
 
 - `puffin.calculator.priced` — `{ itemCount, totalMonthly, durationMs }` per `/price`.
 - `puffin.calculator.quote_submitted` — `{ quoteId, quoteNumber, totalMonthly }` per `/quotes`.
@@ -593,7 +595,7 @@ All emitted on the existing event bus. Topic prefix `puffin.calculator.*` (not `
 - `puffin.calculator.admin_login_failed` — emitted once per minute on cache-refresh failure.
 - `puffin.calculator.config_error` — emitted once per process when env vars are missing.
 
-A single Grafana dashboard ships under `manuals/puffin-calculator-runbook.md`.
+Planned: a single Grafana dashboard ships under `manuals/puffin-calculator-runbook.md`. *(Not implemented: the runbook file does not exist.)*
 
 ---
 
@@ -827,6 +829,7 @@ The XD-275 deliverable is done when:
 | Phase 7: Predefined Solutions + bundle expansion | Done | PR #11 (c085f88) | 2026-05-05 | `BundleGrid` renders bundle specs as 3 sized cards (Starter/Standard/Pro) with live `fromPriceMonthly`. "Use this bundle" calls `/price` with `quoteContext.fromBundle` and seeds the cart from the expanded line items, tagging each with a `bundleSlotKey` pill. |
 | Phase 8: Lead → Quote conversion | Done | PR #11 (c085f88) | 2026-05-05 | `/leads` (captcha-gated, creates `lead` company + signs JWT), `/quotes` (verifies JWT, reserves nonce, chains create→items→ready→with_customer); LeadFormSlideOver + ConfirmationScreen; replay returns 409, item failure releases the nonce. 6/6 quote-route tests passing. |
 | Phase 9: Polish, tests, docs | Done, Playwright spec removed later | PR #11 (c085f88); Playwright removed in 507d69a | 2026-05-05 | Playwright integration spec was added at `.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts` and later deleted (see As-built notes), manual at `manuals/puffin-public-pricing-calculator.md`, CLAUDE.md Task→Context Map row added. 64/64 unit tests pass; `npx tsc --noEmit` clean. |
+| Section 12: Telemetry events (`puffin.calculator.*`) + runbook (`manuals/puffin-calculator-runbook.md`) | Not implemented | - | 2026-12-01 | No `events.ts` in `demo_puffin`, no emit calls in `api/cloud-pricing-calculator/` or `lib/public-calculator/`; failures logged to the console only. Runbook and Grafana dashboard not written. Plan kept in section 12. |
 
 ## As-built notes
 
@@ -837,4 +840,4 @@ The XD-275 deliverable is done when:
 - `context_select` is registered twice: server side from `setup.ts` and client side from `widgets/components.ts`, both via `registerPuffinStepTypes()` in `src/modules/demo_puffin/workflows/steps/index.ts`.
 - Playwright: `.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts` was deleted in 507d69a (2026-05-07, "not necessary as this is a demo use-case") together with its CI step. Acceptance criterion "Playwright integration spec" is therefore not met; coverage is unit tests only (`src/modules/demo_puffin/__tests__/`: `context-select-step`, `public-calculator-foundations`, `public-calculator-pricing`, `public-calculator-price-route`, `public-calculator-quotes-route`, `calculator-metadata`, `canon-pricing`).
 - `DEFAULT_PUBLIC_CALCULATOR_FEATURE` is still exported from `src/modules/demo_puffin/setup.ts` (section 11 planned its removal after one release). `acl.ts` declares no features; its comment still calls the module "seed-only".
-- UNRESOLVED: spec section 12 says the routes emit `puffin.calculator.*` events (`priced`, `quote_submitted`, `lead_created`, `captcha_failed`, `admin_login_failed`, `config_error`) and that a runbook ships at `manuals/puffin-calculator-runbook.md`; the code emits no events (no `events.ts`, no emit calls in `api/` or `lib/`) and the runbook does not exist.
+- **Telemetry events and runbook not implemented** (2026-12-01, aligned to shipped code). Spec said (section 12, plus sections 4.4, 4.6 and 9.3): the routes emit `puffin.calculator.*` events (`priced`, `quote_submitted`, `lead_created`, `captcha_failed`, `admin_login_failed`, `config_error`) and a runbook with a Grafana dashboard ships at `manuals/puffin-calculator-runbook.md`. Code does: no `events.ts` in `src/modules/demo_puffin/`, no emit calls in `api/cloud-pricing-calculator/` or `lib/public-calculator/`; failures are logged with `console.warn` / `console.error` (`[puffin-public-calculator]` prefix) only, and the runbook does not exist (operator doc: `manuals/puffin-public-pricing-calculator.md`). No commit records a reason; the code on main is taken as the decided scope for this demo use case. The plan stays in section 12, marked Not implemented, and has its own row in Implementation Status.

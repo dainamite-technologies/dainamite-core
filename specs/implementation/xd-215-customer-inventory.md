@@ -1,7 +1,7 @@
 # XD-215: Customer Inventory — Implementation Spec
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, docs/spec-sync
 
 ## Summary
 
@@ -872,23 +872,25 @@ All three sections include a status filter (default: hide terminated/expired/can
 
 ### Dedicated Inventory Page
 
-Backend page at `/backend/cpq/inventory` placed under the **Customers** navigation group.
+Backend page at `/backend/cpq/inventory` placed under the **CPQ** navigation group, as the third entry (after CPQ Quotes and CPQ Orders). The original design placed it under **Customers** (see DD-INV-5 and As-built notes).
 
-**Page metadata** (`packages/cpq/src/modules/cpq/backend/cpq/inventory/page.meta.ts`):
+**Page metadata** (`packages/cpq/src/modules/cpq/backend/cpq/inventory/page.meta.ts`, as built):
 
 ```typescript
 export const metadata = {
   requireAuth: true,
   requireFeatures: ['cpq.inventory.view'],
-  pageTitle: 'Customer Inventory',
-  pageTitleKey: 'cpq.inventory.title',
-  pageGroup: 'Customers',
-  pageGroupKey: 'customers.nav.group',
-  pageOrder: 85,
+  pageTitle: 'CPQ Subscriptions',
+  pageTitleKey: 'cpq.inventory.nav.title',
+  pageGroup: 'CPQ',
+  pageGroupKey: 'customers~sales~cpq.nav.group',
+  pageOrder: 3,
   icon: inventoryIcon,
-  breadcrumb: [{ label: 'Customer Inventory', labelKey: 'cpq.inventory.title' }],
+  breadcrumb: [{ label: 'CPQ Subscriptions', labelKey: 'cpq.inventory.nav.title' }],
 } as const
 ```
+
+Original design (not shipped): `pageTitle: 'Customer Inventory'`, `pageGroup: 'Customers'`, `pageGroupKey: 'customers.nav.group'`, `pageOrder: 85`.
 
 **Page layout**:
 
@@ -1053,7 +1055,7 @@ The `CpqInventoryAsset` entity uses `assetType` and `metadata` JSONB to classify
 - G-INV-3 (billing) is covered by `packages/cpq-billing-connector`, which subscribes to the `cpq.subscription.*` events.
 - XD-250 extended the data model: `CpqInventorySubscription` has `current_term_start`, `merged_into_subscription_id`, `last_change_log_id` and an optimistic-lock `version`; subscription and item statuses add the terminal `superseded` (`services/types.ts`, `INVENTORY_SUBSCRIPTION_TRANSITIONS`).
 - Index names in code use the full table name (`cpq_inventory_subscriptions_scope_idx`, `cpq_inventory_subscription_items_parent_idx`, `cpq_inventory_assets_item_idx`, ...) instead of the `cpq_inv_sub_*` / `cpq_inv_asset_*` names in the Data Model tables; the columns indexed match. Two extra subscription indexes exist: `cpq_inventory_subscriptions_term_end_idx` and `cpq_inventory_subscriptions_merged_into_idx`. `aab828a` (#39) added search indexes (`Migration20260515000000_cpq_inventory_subscriptions_search_indexes.ts`).
-- DD-INV-5 is reversed: the inventory page sits in the CPQ navigation group (`pageGroup: 'CPQ'`, `pageGroupKey: 'customers~sales~cpq.nav.group'`) since XD-270 (41c8b6d), and `pageOrder` is 3 since c0b1e71 ("CPQ group after Sales; quotes / orders / subscriptions first"). The page meta sample in "Dedicated Inventory Page" is the original design.
+- **DD-INV-5 navigation placement** (2026-12-01, aligned to shipped code). Spec said: Customers group (`customers.nav.group`), `pageOrder: 85`, title "Customer Inventory". Code does: CPQ group (`pageGroup: 'CPQ'`, `pageGroupKey: 'customers~sales~cpq.nav.group'`), `pageOrder: 3`, title "CPQ Subscriptions" (`packages/cpq/src/modules/cpq/backend/cpq/inventory/page.meta.ts`). History: the page was in the CPQ group from the import (52540b6, `pageOrder: 92`), the group key gained the `customers~sales~` prefix in d07bf6c, the file moved to `packages/cpq` in 41c8b6d (XD-270), and c0b1e71 set `pageOrder: 3` so quotes / orders / subscriptions lead the CPQ group. DD-INV-5 and "Dedicated Inventory Page" now describe the shipped placement; the original rationale is kept under DD-INV-5.
 - The detail UI is split into `backend/cpq/inventory/subscriptions/[id]/page.tsx` and `backend/cpq/inventory/assets/[id]/page.tsx` (not one `inventory/[id]` page). The customer tab widget component is `widgets/injection/customer-inventory/widget.client.tsx`.
 
 ---
@@ -1084,11 +1086,13 @@ The `CpqInventoryAsset` entity uses `assetType` and `metadata` JSONB to classify
 
 **Rationale**: Provides a human-readable, sequential identifier for each inventory record without requiring the API caller to manage numbering. Uses the Open Mercato `SalesDocumentNumberGenerator` pattern. Callers can override with a custom code if their system has its own numbering scheme.
 
-### DD-INV-5: Inventory Page in Customers Group
+### DD-INV-5: Inventory Page in the CPQ Group (as built)
 
-**Decision**: Place the inventory list page under the `Customers` navigation group rather than the `CPQ` group.
+**Decision (as built, 2026-12-01)**: The inventory list page ("CPQ Subscriptions") sits in the `CPQ` navigation group (`pageGroupKey: 'customers~sales~cpq.nav.group'`) with `pageOrder: 3`, so CPQ Quotes (1), CPQ Orders (2) and CPQ Subscriptions (3) lead the group, above Product Specifications. The CPQ group itself is ordered right after Customers, Catalog and Sales, above Billing, via `overrides.nav.groupOrder` on the `cpq` entry in `src/modules.ts` (c0b1e71). Per-customer browsing stays available through the customer detail tab widget.
 
-**Rationale**: Inventory is customer-centric — users typically browse inventory per customer, not per product. Placing it alongside other customer-facing pages (companies, people, deals) matches the mental model of "what does this customer have?" The CPQ navigation group remains focused on quote-time activities (quotes, pricing, specifications, offerings).
+**Why**: c0b1e71 ("CPQ group after Sales; quotes / orders / subscriptions first", 2026-11-11) makes the quote, order and subscription pages the first three entries of the CPQ group, so the subscriptions list sits next to the quotes and orders that create and change it (activation, ARC). The page was already in the CPQ group when the module was imported (52540b6, `pageOrder: 92`); no commit records a separate reason for leaving the Customers group.
+
+**Original decision (superseded)**: place the inventory list page under the `Customers` navigation group (`pageOrder: 85`) rather than the `CPQ` group. Rationale then: inventory is customer-centric, users typically browse inventory per customer, not per product, and placing it alongside other customer-facing pages (companies, people, deals) matches the mental model of "what does this customer have?", while the CPQ group stays focused on quote-time activities.
 
 ### DD-INV-7: Subscription as Pure Wrapper (Steelbrick Model)
 

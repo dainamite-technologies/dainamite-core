@@ -58,8 +58,8 @@ pipe hides the exit code.
 - `curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/login` must answer 200.
 - Prefer an isolated environment: `yarn mercato test:ephemeral` from the branch's
   checkout (own DB in Docker, prints its base URL). After a new commit, restart it
-  for real: it reuses an app already listening on its port, even with old code
-  (`.ai/lessons/environment.md`). Give every worker the exact base URL; with two
+  for real with `--force-rebuild`: it reuses an app already listening on its
+  port and can reuse a stale Next build cache (`.ai/lessons/environment.md`). Give every worker the exact base URL; with two
   environments, use `127.0.0.1` for one and `localhost` for the other (cookies).
 - Not running: start `yarn dev` in the background from the SAME checkout or worktree
   the change lives in, wait until `/login` answers. Seed data if the scenario needs

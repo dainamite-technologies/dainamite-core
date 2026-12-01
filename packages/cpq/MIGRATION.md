@@ -166,6 +166,44 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-01 - Charge billing periods, status actions, price phases and the Price dialog (#153)
+
+**Migrations.** `Migration20261126100000_cpq_charge_billing_period`,
+`Migration20261126110000_cpq_inventory_status_periods` and
+`Migration20261127100000_cpq_price_phases`: run `yarn mercato db migrate`.
+
+**Upgrade step for existing tenants.** Run `yarn mercato cpq status-schedule`
+once (add `--run` to apply due changes at once). It registers the daily
+`cpq-inventory-status-schedule` job per organization; without it scheduled
+pauses, suspensions and terminations never apply in CPQ and ended stops never
+resume, while billing already holds the dates. New tenants get it from
+`setup.ts`. Run `yarn generate` to register the new worker and AI tools.
+
+**API.** Product charges: `billingPeriodUnit` / `billingPeriodInterval`,
+limited to what billing can bill (V-CHG-3: up to every 24 months, 36 / 48 / 60
+months, or up to every 5 years; checked on the resulting charge, so a partial
+update is checked too). New `POST /api/cpq/inventory/subscriptions/actions`
+(pause, suspend, grace, resume, terminate; effective-dated, response `effect`).
+Price adjustments: month ranges and phase names; new
+`PUT /api/cpq/quotes/{quoteId}/price-adjustments/target` and
+`POST …/target/preview`; list `reasons[]` carry `active`. Writes that would
+leave a charge with more than 12 merged price phases answer 422
+`MERGED_PHASES_TOO_MANY` (the preview reports it in `errors`).
+
+**Events.** New `cpq.subscription_item.status_changed` (with
+`cancelledScheduled` when a resume cancels a scheduled stop) and
+`cpq.subscription.terminated`. Activation and ARC recurring charges carry
+`billingPeriod` and `phases`. `cpq.subscription.activated` names the customer
+from the customer record when the order has no customer snapshot.
+
+**AI tools.** New write tools `cpq.set_line_price` and
+`cpq.change_subscription_status` (approval card, refused over MCP without it);
+`cpq.list_price_adjustments` and `cpq.get_quote` (`schedule[].label`) changed.
+Tool texts follow the operator's language.
+
+**Behaviour changes.** A subscription or item that ends drops its scheduled
+status changes, and the daily job skips ended rows.
+
 ### 2026-11-23 - Devices (assets) on ARC quotes, device and price billing (#126)
 
 **Migration.** None. Device lines use the `_arcMirroredFromAssetId` marker in

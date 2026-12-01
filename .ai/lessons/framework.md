@@ -2,6 +2,11 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **An `apiCallOrThrow` error has no `.body`: the response JSON is spread onto the error itself (`err.code`, `err.error`, `err.status`).** (2026-12-01, PR #153 review fixes)
+  `raiseCrudError` (`@open-mercato/ui/backend/utils/serverErrors.ts`) builds the thrown Error with `...data`. Code that reads `err.body.code` never matches, so every translated message keyed on an API error code silently falls back to the raw English server text. Read `err.code` (billing: `lib/apiErrors.ts`) and unit-test the reader against the real `raiseCrudError`.
+- **A CRUD list's `$ilike` filter can miss a row created a moment ago: the query engine answers it from `search_tokens`.** (2026-11-28, PR #153 CI, TC-BILL-004)
+  On a `makeCrudRoute` list with `entityId`, once the tenant has any search tokens for that entity (the init reindex writes them for seeded rows), the query engine (`query_index/lib/engine.ts`) matches `like` / `ilike` through `search_tokens`, not the column (`OM_SEARCH_USE_ILIKE_FOR_NON_ENCRYPTED_FIELDS` defaults to false). The indexer writes a new row's tokens after the create commits, so `GET …?search=<name>` straight after the POST is a race: it passed one CI run and failed the next, retry included. In integration tests, wrap such reads in `expect.poll`. Run an absence check only after a positive read of the same row, or it passes vacuously.
+
 - **`DataTable` ignores a column's `cell` when its id / `accessorKey` ends in `_at`.** (2026-11-18, #129)
   It renders the value with `formatDisplayDateTime` in the app locale (`useLocale()`). Format every other date with `formatDisplayDate` / `formatDisplayDateTime` and the same locale (billing: `lib/displayDate.ts`), never `toLocaleString()`, or one screen mixes formats.
 

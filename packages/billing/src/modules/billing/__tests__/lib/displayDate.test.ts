@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
-import { EMPTY_DATE_LABEL, formatBillingDateTime, formatBillingDay } from '../../lib/displayDate'
+import { EMPTY_DATE_LABEL, formatBillingDateTime, formatBillingDay, formatBillingDayBefore } from '../../lib/displayDate'
 
 // Issue #129: billing screens must format dates exactly like DataTable's
 // auto-detected `*_at` columns (formatDisplayDate[Time] in the app locale,
@@ -47,6 +47,19 @@ describe('displayDate', () => {
       expect(formatBillingDateTime(undefined)).toBe(EMPTY_DATE_LABEL)
       expect(formatBillingDateTime('  ')).toBe(EMPTY_DATE_LABEL)
       expect(formatBillingDateTime('not a date')).toBe('not a date')
+    })
+  })
+
+  describe('formatBillingDayBefore', () => {
+    it('formats the day before in the UI locale, never as an ISO date (change price: "current price ends on")', () => {
+      expect(formatBillingDayBefore('2026-12-01', 'pl')).toBe(formatDisplayDate('2026-11-30', 'pl'))
+      expect(formatBillingDayBefore('2026-12-01', 'pl')).not.toMatch(/\d{4}-\d{2}-\d{2}/)
+      expect(formatBillingDayBefore('2027-01-01', 'en')).toBe(formatDisplayDate('2026-12-31', 'en'))
+    })
+
+    it('handles empty and unparseable input', () => {
+      expect(formatBillingDayBefore(null, 'en')).toBe(EMPTY_DATE_LABEL)
+      expect(formatBillingDayBefore('not a date', 'en')).toBe('not a date')
     })
   })
 

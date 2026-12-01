@@ -1,7 +1,9 @@
 # Billing — Standalone Invoice Ledger: Decouple from Core Sales (Spec 0)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Draft. Decisions agreed, ready for implementation planning review.
 **Owner**: Mac
 **Target**: `@dainamite/billing` (breaking → 0.21.0, reseed required per D14)
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md) (decision D19)
@@ -166,13 +168,21 @@ Routes keep their paths (`/api/billing/invoices…`). Response field names move 
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| 1 — Foundations (VAT, entities, masks, settings) | Done | 2026-11-14 | Hand-written migration `Migration20261115000000_billing_invoice_ledger` |
-| 2 — Writer, engine, post, draft lines | Done | 2026-11-14 | Number claimed at post under a row lock; unique-index backstop on bill date |
-| 3 — Prepaid receipts + settings | Done | 2026-11-14 | Receipts = `document_type receipt`, `RC/…`; prepaid config per org |
-| 4 — Optional gateway, `requires`, isolation guard | Done | 2026-11-14 | `requires: ['auth','directory']` |
-| 5 — API + UI + settings page | Done | 2026-11-14 | `/backend/config/billing`; invoice API renamed fields |
-| 6 — Tests + docs + gate | Done | 2026-11-14 | TC-BILL-006 written, not run (migration pending) |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| 1: Foundations (VAT, entities, masks, settings) | Done | PR #97 (`6c138f8`) | 2026-11-14 | Hand-written migration `Migration20261115000000_billing_invoice_ledger`. `BillingInvoice`, `BillingInvoiceLine`, `BillingDocumentSequence`, `BillingSettings` in `data/entities.ts`; `lib/vat.ts`, `lib/numbering.ts` |
+| 2: Writer, engine, post, draft lines | Done | PR #97 (`6c138f8`) | 2026-11-14 | Number claimed at post under a row lock; unique-index backstop `billing_invoices_bill_date_uq` |
+| 3: Prepaid receipts + settings | Done | PR #97 (`6c138f8`) | 2026-11-14 | Receipts = `document_type receipt`, `RC/...` (`lib/topupReceipt.ts`); prepaid config per org (`lib/prepaidConfig.ts`) |
+| 4: Optional gateway, `requires`, isolation guard | Done | PR #97 (`6c138f8`) | 2026-11-14 | `lib/paymentGateway.ts`; `__tests__/package-isolation.test.ts` bans `sales`, `configs`, `dictionaries`, `payment_gateways` imports. `requires` see As-built notes |
+| 5: API + UI + settings page | Done | PR #97 (`6c138f8`) | 2026-11-14 | `/backend/config/billing` (`backend/config/billing/page.tsx`); invoice API renamed fields |
+| 6: Tests + docs + gate | Done | PR #97 (`6c138f8`) | 2026-11-14 | `__integration__/TC-BILL-006.spec.ts` exists and runs in the CI `integration-tests` job (widened in `8c60afe`) |
 
 Deviations: invoice list/detail remain hand-written SQL (no query-index entries for engine-written documents); the settings page follows the framework settings path `/backend/config/billing`.
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **`requires`.** Phase 4 says `requires: ['auth','directory']`. The code has `requires: ['auth', 'directory', 'attachments']` (`packages/billing/src/modules/billing/index.ts`). `attachments` was added with the frozen invoice PDF in Spec B (PR #97, `c8a1bf7`).
+- **`lib/invoiceStatus.ts` deleted** and no dictionary is seeded; `setup.ts` seeds only `billing_settings` and role features.
+- **Stale comments in code, not in this spec:** `lib/creditStatus.ts` and `api/accounts/[id]/credit-status/route.ts` still say postpaid outstanding comes "from core/sales". The query reads `billing_invoices` (`lib/accountStatus.ts`).

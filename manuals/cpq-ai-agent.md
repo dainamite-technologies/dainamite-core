@@ -2,7 +2,7 @@
 
 `@dainamite/cpq` plugs into the Open Mercato AI assistant (`@open-mercato/ai-assistant`). It ships:
 
-- an AI tool pack (`packages/cpq/src/modules/cpq/ai-tools.ts`, 27 tools), and
+- an AI tool pack (`packages/cpq/src/modules/cpq/ai-tools.ts`, 30 tools), and
 - two agents (in `ai-agents.ts`): **CPQ Quoting Assistant** (`cpq.quoting_assistant`) for sales, and **CPQ Catalog Assistant** (`cpq.catalog_assistant`) for catalog admins (see "Catalog assistant").
 
 The in-app AI chat and MCP clients (Claude Code, MCP Inspector, OpenCode) see the same tools, registered from the same `ai-tools.generated.ts`. MCP clients can use the read tools; the write tools only run from the in-app chat approval card (see "How writes are gated").
@@ -19,6 +19,7 @@ Operators can ask about CPQ in plain language, for example:
 - "Which subscriptions expire in the next 60 days?"
 - "What does customer Acme have installed today?"
 - "Create a draft quote for Acme and add offering X with this configuration." (finds Acme with the customer lookups, then approval cards)
+- "On quote QUOTE-7, give Internet 300 the first month free, then 50% off for 3 months." (a ramp deal through `cpq.set_line_price` and its approval card)
 
 The agent knows the CPQ concepts: product specification (attributes, relationships, bundle slots), offering (sellable package with NRC / MRC / usage charges), configuration (run-time attribute values per line), pricing (pricing tables and tiers, then price rules: discounts, surcharges, overrides), the quote lifecycle (new, incomplete, ready, in_approval, pre_approved, approved, with_customer, accepted / rejected / cancelled) and the ARC quote types (new, amend, renew, cancel).
 
@@ -28,7 +29,7 @@ Rules in its prompt:
 - It reads the configurable attributes before pricing or adding a line, and uses only the codes and values they return.
 - It shows the currency next to every amount and never adds NRC to MRC.
 - It asks before any write, and writes only through the approval card.
-- It never converts quotes to orders, activates orders or changes inventory.
+- It never converts quotes to orders or activates orders. The one inventory change it can make is a subscription status change (`cpq.change_subscription_status`), and only after the operator confirms the approval card.
 
 ## Tools
 
@@ -50,7 +51,8 @@ The runner refuses to call a route that does not export `openApi`. Every route l
 | `cpq.validate_configuration` | `POST /api/cpq/quotes/validate-relationships` | `cpq.quotes.view` | Requires / excludes / parent-child errors for a set of offerings. Saves nothing. |
 | `cpq.list_price_rules` | `GET /api/cpq/price-rules` | `cpq.pricing.view` | Price rules with scope, value and filters |
 | `cpq.list_quotes` | `GET /api/cpq/quotes` | `cpq.quotes.view` | Quotes with number, customer, status, type, version |
-| `cpq.get_quote` | `GET /api/cpq/quotes/:quoteId` | `cpq.quotes.view` | Quote with lines, charges, pricing summary and validation result |
+| `cpq.get_quote` | `GET /api/cpq/quotes/:quoteId` | `cpq.quotes.view` | Quote with lines, charges, pricing summary and validation result. A phased recurring charge carries `schedule` (month ranges, price, standard price, source) with a `label` per phase ("Free trial", "50% off", "Regular price") |
+| `cpq.list_price_adjustments` | `GET /api/cpq/quotes/:quoteId/price-adjustments` (every page) + `GET /api/cpq/quotes/:quoteId` | `cpq.quotes.view` | The quote's negotiated prices, one item per target, by name: line (offering) name, applies-to label, a one-line summary, the phases from month 1 (month range, name, type and value, resulting price with currency), reason label and note, author name. Ids (target, `lineId`, `adjustmentIds`) are next to the names. Also the reasons (`code`, `label`, `active`) |
 | `cpq.list_subscriptions` | `GET /api/cpq/inventory/subscriptions` | `cpq.inventory.view` | Customer subscriptions |
 | `cpq.get_subscription` | `GET /api/cpq/inventory/subscriptions?id=` | `cpq.inventory.view` | One subscription with items and assets |
 | `cpq.list_assets` | `GET /api/cpq/inventory/assets` | `cpq.inventory.view` | Customer assets |
@@ -59,7 +61,7 @@ The runner refuses to call a route that does not export `openApi`. Every route l
 | `cpq.list_expiring_subscriptions` | `GET /api/cpq/inventory/subscriptions/expiring` | `cpq.inventory.view` | Subscriptions whose term ends within N days (default 30) |
 | `cpq.get_subscription_change_log` | `GET /api/cpq/inventory/subscriptions/:id/change-log` | `cpq.arc.changelog.view` | Amend / renew / cancel history of a subscription |
 | `cpq.list_orders` | `GET /api/cpq/orders` | `cpq.orders.view` | CPQ orders |
-| `cpq.get_order` | `GET /api/cpq/orders/:orderId` | `cpq.orders.view` | One order with lines and pricing summary |
+| `cpq.get_order` | `GET /api/cpq/orders/:orderId` | `cpq.orders.view` | One order with lines, pricing summary and `priceAdjustments` (the source quote's negotiated prices, read-only, with reason label and author) |
 
 `cpq.calculate_price` and `cpq.validate_configuration` use POST routes but persist nothing, so they are read tools (MCP advertises them as read-only).
 
@@ -71,6 +73,8 @@ The runner refuses to call a route that does not export `openApi`. Every route l
 | `cpq.add_quote_line` | `POST /api/cpq/quotes/:quoteId/items` | `cpq.quotes.manage` + `cpq.quotes.view` | Adds a configured offering as a new line. The server prices it and recalculates the quote. |
 | `cpq.update_quote_line` | `PUT /api/cpq/quotes/:quoteId/items/:lineId` | `cpq.quotes.manage` + `cpq.quotes.view` | Changes configuration (merged over the current values), quantity or term of a line.  |
 | `cpq.submit_quote_for_approval` | `POST /api/cpq/quotes/:quoteId/status` | `cpq.quotes.manage` + `cpq.quotes.view` | Moves a quote from new, incomplete or ready to `in_approval`. Project approval rules still apply. |
+| `cpq.set_line_price` | `PUT /api/cpq/quotes/:quoteId/price-adjustments/target` (after `POST …/target/preview`) | `cpq.quotes.manage` + `cpq.quotes.adjust_price` + `cpq.quotes.view` | Sets one target of a line (`appliesTo` recurring / one_time / all_charges / charge): one price, or a ramp deal (`phases` from month 1: regular, free, set price, % off, amount off; at most 12) plus a `then` price; `phases: []` + `then: null` removes it. Previews first and proposes nothing when the preview reports a conflict or a pricing error (the reason in plain words, naming the other target). The card is in the operator's language and shows the quote number, customer, line, applies-to, every phase ("Month 1: Free trial $0.00", "Months 2-4: 50% off $50.00", "From month 5: Regular price $100.00"), the deal value change, the reason label and any above-standard warning. Refusals and the `cpq.list_price_adjustments` / `cpq.get_quote` phase labels use the same language. Phases without a name stay unnamed (billing prints its fallback in the invoice language); send names in the invoice language. Previews again on confirm. |
+| `cpq.change_subscription_status` | `POST /api/cpq/inventory/subscriptions/actions` | `cpq.inventory.manage` + `cpq.inventory.view` | Pauses, suspends, puts in grace, resumes or terminates a whole subscription or one item, with dates, charge behaviour and reason (spec 2026-11-26 line status, D6). A date after today schedules the change; a resume dated on or before a scheduled stop cancels it. The approval card is in the operator's language and shows names only: customer, subscription, the affected items (named and counted), status before and after, the concrete date, the charge behaviour the server applies (pause defaults to no charge) and whether it is scheduled. Returns `{ subscription: { id, name, status }, customer, action, effect, fromDate, items: [{ id, name, fromStatus, toStatus }] }` with labels. Billing follows through `cpq.subscription_item.status_changed` / `cpq.subscription.terminated`. |
 
 ### Catalog write tools (catalog assistant only)
 
@@ -104,7 +108,9 @@ The write tools that act on an existing quote also need `cpq.quotes.view`, becau
 
 Every CPQ write tool is flagged destructive, so it always goes through the approval card, also when a tenant sets the agent to `destructive-confirm-required`. A tenant that wants no AI writes sets the agent to `read-only`.
 
-Not exposed as AI tools on purpose: converting a quote to an order, activating an order, ARC quote creation from a subscription, price adjustments, deleting quotes or lines, and any pricing table or inventory edit. Catalog edits are limited to the three catalog write tools above (no specifications, slots, charges or price rules).
+Price phases (trials, promotions, ramps) work through the agent and MCP (product owner decision, PR #153 review): `cpq.get_quote` returns each phased recurring charge's `schedule` with a `label` per phase, `cpq.list_price_rules` the rules' month range and campaign dates, `cpq.list_price_adjustments` the negotiated prices behind them by name, and `cpq.set_line_price` sets a one price or a ramp deal on one target through the same atomic API as the quote's **Price dialog** (the **%** button on a line or a charge). One write at a time; after the operator confirms the card, the agent reads the quote again before the next write.
+
+Not exposed as AI tools on purpose: converting a quote to an order, activating an order, ARC quote creation from a subscription, the per-row price adjustment routes (`POST` / `PATCH` / `DELETE /api/cpq/quotes/:quoteId/price-adjustments`; `cpq.set_line_price` covers create, change and remove through the target API), deleting quotes or lines, any pricing table edit, and any inventory edit other than the status change of `cpq.change_subscription_status`. Catalog edits are limited to the three catalog write tools above (no specifications, slots, charges or price rules).
 
 ## Catalog assistant
 
@@ -134,7 +140,7 @@ The same tools are exposed by the MCP server (`yarn mcp:dev` for local clients w
 
 ## For developers
 
-- Tool packs: `packages/cpq/src/modules/cpq/ai-tools/` (`catalog-pack`, `catalog-write-pack`, `pricing-pack`, `quotes-pack`, `inventory-pack`, `orders-pack`, shared helpers in `_shared.ts`).
+- Tool packs: `packages/cpq/src/modules/cpq/ai-tools/` (`catalog-pack`, `catalog-write-pack`, `pricing-pack`, `quotes-pack`, `price-adjustments-pack`, `inventory-pack`, `orders-pack`, shared helpers in `_shared.ts`). Price texts by name (targets, phases, resulting prices) come from `lib/priceTargetSummary.ts` and `lib/viewText.ts`, the same naming the UI uses.
 - Agents: `packages/cpq/src/modules/cpq/ai-agents.ts`.
 - Tests: `packages/cpq/src/modules/cpq/__tests__/ai-tools/`. They check each tool's input schema, the request it builds and the response mapping, that tool permissions equal the backing route's `requireFeatures` (read statically from the route file), the write gate, the preview and stale-check fingerprint, request bodies against the route validators, and that every `cpq.*` tool on the agent's allowlist exists.
 - Adding a tool: wrap an existing documented route (it must export `openApi`) with `defineCpqApiTool`, copy the route's `requireFeatures` into `requiredFeatures`, add it to the agent's allowlist, add a case to `tools.test.ts`, and run `yarn generate`.

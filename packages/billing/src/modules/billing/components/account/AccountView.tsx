@@ -6,6 +6,7 @@ import { DetailCard, DetailField } from '../DetailFields'
 import { CustomerLabel } from '../CustomerLabel'
 import { fetchCustomerNames } from '../customerNames'
 import { SUPPORTED_INVOICE_LANGUAGES } from '../../lib/invoiceLanguages'
+import { formatBillingMoney } from '../../lib/displayMoney'
 import { formatDate, type AccountRow } from './accountRow'
 import { useBillCycleSummary } from './useBillCycleSummary'
 import { accountCycleSpec, rowCycle } from '../../lib/accountCycle'
@@ -16,9 +17,11 @@ export function AccountView({ row }: { row: AccountRow }) {
   const locale = useLocale()
   const summarizeCycle = useBillCycleSummary()
   const customerKind = row.customer_kind ?? 'company'
-  const [customerName, setCustomerName] = React.useState<string | null>(null)
+  // undefined = lookup still running; null = the customer cannot be read.
+  const [customerName, setCustomerName] = React.useState<string | null | undefined>(undefined)
   React.useEffect(() => {
     let cancelled = false
+    setCustomerName(undefined)
     void fetchCustomerNames([{ customerId: row.customer_id, customerKind }]).then((names) => {
       if (!cancelled) setCustomerName(names[row.customer_id]?.name ?? null)
     })
@@ -48,6 +51,7 @@ export function AccountView({ row }: { row: AccountRow }) {
           customerId={row.customer_id}
           customerKind={customerKind}
           name={customerName}
+          pending={customerName === undefined}
           linkToCustomer
         />
       </DetailField>
@@ -62,7 +66,7 @@ export function AccountView({ row }: { row: AccountRow }) {
         )}
       </DetailField>
       <DetailField label={t('billing.accounts.columns.credit_limit', 'Credit limit')}>
-        <span className="font-mono tabular-nums">{row.credit_limit}</span>
+        <span className="font-mono tabular-nums">{formatBillingMoney(row.credit_limit, row.currency_code, locale)}</span>
       </DetailField>
       <DetailField label={t('billing.accounts.form.payment_terms', 'Payment terms (days)')}>
         {row.payment_terms_days != null

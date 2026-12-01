@@ -1,6 +1,6 @@
 "use client"
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
@@ -14,8 +14,10 @@ import {
 } from '@open-mercato/ui/primitives/dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
-import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
+import { itemWriteErrorMessage } from '../lib/itemErrorMessages'
 import { MoneyInput } from './MoneyInput'
+import { formatBillingDay, formatBillingDayBefore } from '../lib/displayDate'
+import { formatBillingMoney } from '../lib/displayMoney'
 import { CreditReasonField, isCreditReasonRequired } from './CreditReasonField'
 
 /**
@@ -71,6 +73,7 @@ export function ChangeItemPriceDialog({
   onChanged,
 }: ChangeItemPriceDialogProps) {
   const t = useT()
+  const locale = useLocale()
   const minDate = nextDay(billStartDate)
   const maxDate = billEndDate ? billEndDate.slice(0, 10) : undefined
   const [effectiveDate, setEffectiveDate] = React.useState('')
@@ -113,13 +116,12 @@ export function ChangeItemPriceDialog({
       onOpenChange(false)
       if (newItemId) onChanged(newItemId)
     } catch (err) {
-      const { message } = normalizeCrudServerError(err)
-      const code = (err as { body?: { code?: string } } | null)?.body?.code
-      flash(code ? t(code, message || code) : message || t('billing.items.change_price.error', 'Could not change the price'), 'error')
+      // Codes are read from the thrown error (`lib/apiErrors`); the dialog stays open.
+      flash(itemWriteErrorMessage(t, locale, err, t('billing.items.change_price.error', 'Could not change the price')), 'error')
     } finally {
       setSaving(false)
     }
-  }, [dateValid, effectiveDate, itemId, onChanged, onOpenChange, parsedPrice, priceValid, reason, reasonRequired, reasonValid, saving, t])
+  }, [dateValid, effectiveDate, itemId, locale, onChanged, onOpenChange, parsedPrice, priceValid, reason, reasonRequired, reasonValid, saving, t])
 
   const basisLabel =
     priceBasis === 'gross' ? t('billing.items.price_basis.gross', 'Gross') : t('billing.items.price_basis.net', 'Net')
@@ -155,12 +157,12 @@ export function ChangeItemPriceDialog({
             />
             {effectiveDate && dateValid ? (
               <span className="text-xs text-muted-foreground">
-                {t('billing.items.change_price.current_ends', 'Current price ends on')} {previousDay(effectiveDate)}
+                {t('billing.items.change_price.current_ends', 'Current price ends on')} {formatBillingDayBefore(effectiveDate, locale)}
               </span>
             ) : (
               <span className="text-xs text-destructive">
                 {t('billing.items.change_price.date_range', 'Pick a date after the item start')}
-                {maxDate ? ` ${t('billing.items.change_price.and_before', 'and on or before')} ${maxDate}` : ''}
+                {maxDate ? ` ${t('billing.items.change_price.and_before', 'and on or before')} ${formatBillingDay(maxDate, locale)}` : ''}
               </span>
             )}
           </label>
@@ -171,8 +173,7 @@ export function ChangeItemPriceDialog({
             <MoneyInput currencyCode={currencyCode} step="0.01" min="0" value={price} onChange={(event) => setPrice(event.currentTarget.value)} />
             {currentPrice != null ? (
               <span className="text-xs text-muted-foreground">
-                {t('billing.items.change_price.current_price', 'Current price')}: {currentPrice}
-                {currencyCode ? ` ${currencyCode}` : ''}
+                {t('billing.items.change_price.current_price', 'Current price')}: {formatBillingMoney(currentPrice, currencyCode, locale)}
               </span>
             ) : null}
           </label>

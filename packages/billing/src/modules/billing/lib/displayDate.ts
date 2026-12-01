@@ -39,3 +39,17 @@ export function formatBillingDateTime(value: DateInput, locale?: string | null):
   if (isBlank(value)) return EMPTY_DATE_LABEL
   return formatDisplayDateTime(typeof value === 'string' ? value.trim() : value, locale ?? undefined) ?? String(value)
 }
+
+/**
+ * The day before a `yyyy-MM-dd` day, for display ("the current price ends
+ * on 30 Nov 2026" when the change starts on 1 Dec). Unparseable input is
+ * shown as-is, empty as `EMPTY_DATE_LABEL`.
+ */
+export function formatBillingDayBefore(value: string | null | undefined, locale?: string | null): string {
+  if (isBlank(value)) return EMPTY_DATE_LABEL
+  const day = value.trim().slice(0, 10)
+  const date = new Date(`${day}T00:00:00Z`)
+  if (Number.isNaN(date.getTime())) return value
+  date.setUTCDate(date.getUTCDate() - 1)
+  return formatBillingDay(date.toISOString().slice(0, 10), locale)
+}

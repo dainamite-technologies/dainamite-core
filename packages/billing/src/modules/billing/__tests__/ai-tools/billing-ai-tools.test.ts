@@ -74,6 +74,16 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.list_run_outcomes', [['GET', 'api/run-outcomes/route.ts']]],
   ['billing.trigger_bill_run', [['POST', 'api/runs/route.ts']]],
   ['billing.record_payment', [['POST', 'api/payments/route.ts']]],
+  ['billing.list_item_status_periods', [['GET', 'api/items/status-periods/route.ts']]],
+  ['billing.get_item_schedule', [['GET', 'api/items/route.ts']]],
+  ['billing.update_item_schedule', [['PUT', 'api/items/route.ts'], ['GET', 'api/items/route.ts']]],
+  ['billing.set_item_status', [['POST', 'api/items/status-periods/route.ts'], ['GET', 'api/items/route.ts']]],
+  ['billing.end_item_status', [['PUT', 'api/items/status-periods/route.ts'], ['GET', 'api/items/status-periods/route.ts']]],
+  ['billing.set_account_lines_status', [
+    ['POST', 'api/items/status-periods/bulk/route.ts'],
+    ['GET', 'api/items/route.ts'],
+    ['GET', 'api/accounts/route.ts'],
+  ]],
 ]
 
 describe('billing AI tool registry', () => {
@@ -104,9 +114,16 @@ describe('billing AI tool registry', () => {
     }
   })
 
-  it('flags only the two write tools as mutations, both destructive with a preview resolver', () => {
+  it('flags only the write tools as mutations, all destructive with a preview resolver', () => {
     const mutations = aiTools.filter((entry) => entry.isMutation === true).map((entry) => entry.name)
-    expect(mutations.sort()).toEqual(['billing.record_payment', 'billing.trigger_bill_run'])
+    expect(mutations.sort()).toEqual([
+      'billing.end_item_status',
+      'billing.record_payment',
+      'billing.set_account_lines_status',
+      'billing.set_item_status',
+      'billing.trigger_bill_run',
+      'billing.update_item_schedule',
+    ])
     for (const name of mutations) {
       const entry = tool(name)
       expect(entry.isDestructive).toBe(true)
@@ -423,5 +440,314 @@ describe('billing.record_payment', () => {
       body: { receivedAt: '2026-11-15', amount: 120.5, currencyCode: 'EUR', billAccountId: ACCOUNT_ID },
     })
     expect(result).toEqual({ paymentId: 'p1', status: 'matched', unallocatedAmount: '0.0000' })
+  })
+})
+
+/* ------------------------------------------------------------------------ */
+/*  Line period / phases / status tools (2026-11-26 specs)                   */
+/* ------------------------------------------------------------------------ */
+
+const ITEM_ID = '77777777-7777-4777-8777-777777777777'
+const STATUS_ID = '88888888-8888-4888-8888-888888888888'
+const OTHER_ITEM_ID = '99999999-9999-4999-8999-999999999999'
+const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+/** Raw enum codes an operator must never see on a card. */
+const RAW_CODES = /\b(percent_off|amount_off|no_charge|read_only|not_recurring|paused|suspended|annually|monthly)\b/
+
+/** An items-list row (`GET /api/billing/items`) of a phased, invoiced line. */
+const itemRow = (overrides: Record<string, unknown> = {}) => ({
+  id: ITEM_ID,
+  description: 'Internet 200 Mb',
+  bill_account_id: ACCOUNT_ID,
+  bill_account_name: 'Acme Telecom',
+  bill_account_currency: 'COP',
+  type: 'recurring',
+  bill_start_date: '2026-12-01',
+  bill_end_date: null,
+  billed_to_date: '2026-12-31',
+  rate_json: { unit_price: 79900 },
+  billing_period_unit: null,
+  billing_period_interval: null,
+  phases_enabled: true,
+  phases: [
+    { id: 'p1', sequence: 0, name: null, durationUnit: 'month', durationCount: 1, untilDate: null, startDate: '2026-12-01', endDate: '2026-12-31', priceType: 'free', value: null },
+    { id: 'p2', sequence: 1, name: 'Promo 50%', durationUnit: 'month', durationCount: 2, untilDate: null, startDate: '2027-01-01', endDate: '2027-02-28', priceType: 'percent_off', value: 50 },
+  ],
+  statusPeriods: [{ id: STATUS_ID, status: 'paused', fromDate: '2027-03-10', toDate: null, chargeBehavior: 'no_charge', reason: 'Travel' }],
+  updated_at: '2026-12-01T10:00:00.000Z',
+  ...overrides,
+})
+
+function cardText(preview: unknown): string {
+  const card = preview as { after?: unknown; before?: unknown; display?: { fieldLabels?: unknown } }
+  return JSON.stringify([card.before, card.after, card.display?.fieldLabels])
+}
+
+describe('billing.list_item_status_periods', () => {
+  it('maps filters onto GET /billing/items/status-periods and labels each row with its line name', async () => {
+    mockRun.mockResolvedValueOnce(
+      ok({
+        ...pagedEmpty,
+        total: 1,
+        items: [{ id: STATUS_ID, billing_item_id: ITEM_ID, billing_item_description: 'Internet 200 Mb', status: 'paused', from_date: '2027-01-10', to_date: null, charge_behavior: 'no_charge', reason: null }],
+      }),
+    )
+    const result = (await tool('billing.list_item_status_periods').handler(
+      tool('billing.list_item_status_periods').inputSchema.parse({ billingItemId: ITEM_ID, status: 'paused' }),
+      makeToolContext(),
+    )) as { items: Array<Record<string, unknown>> }
+    expect(mockRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'GET',
+        path: '/billing/items/status-periods',
+        query: expect.objectContaining({ billingItemId: ITEM_ID, status: 'paused' }),
+      }),
+    )
+    expect(result.items[0]).toMatchObject({
+      id: STATUS_ID,
+      billing_item_id: ITEM_ID,
+      line: 'Internet 200 Mb',
+      statusLabel: 'Paused',
+      chargeLabel: 'No charge',
+      datesLabel: expect.stringContaining('open-ended'),
+    })
+  })
+})
+
+describe('billing.get_item_schedule', () => {
+  it('returns the resolved phase schedule with names, dates and money labels, ids next to names', async () => {
+    mockRun.mockResolvedValueOnce(ok({ items: [itemRow()] }))
+    const schedule = (await tool('billing.get_item_schedule').handler({ id: ITEM_ID }, makeToolContext())) as Record<string, any>
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: '/billing/items', query: { id: ITEM_ID, page: 1, pageSize: 1 } })
+    expect(schedule).toMatchObject({
+      id: ITEM_ID,
+      description: 'Internet 200 Mb',
+      account: { id: ACCOUNT_ID, name: 'Acme Telecom' },
+      billingPeriod: { unit: null, label: 'Same as account' },
+      billedToDate: '2026-12-31',
+      phasesEnabled: true,
+      regularPriceFrom: '2027-03-01',
+    })
+    expect(schedule.regularPrice.label).toMatch(/79,900/)
+    expect(schedule.regularPrice.label).toMatch(/COP|\$/)
+    expect(schedule.phases).toEqual([
+      expect.objectContaining({ position: 1, name: null, displayName: 'Free period', priceType: 'free', priceLabel: 'Free', lengthLabel: '1 month', startDate: '2026-12-01', endDate: '2026-12-31' }),
+      expect.objectContaining({ position: 2, displayName: 'Promo 50%', priceTypeLabel: '% off', priceLabel: '50% off', lengthLabel: '2 months', endDate: '2027-02-28' }),
+    ])
+    expect(schedule.statusPeriods[0]).toMatchObject({ id: STATUS_ID, statusLabel: 'Paused', chargeLabel: 'No charge', reason: 'Travel' })
+  })
+
+  it('names an unnamed phase priced fixed 0 "Free period", like the item screens and the invoice', async () => {
+    const phases = [
+      { id: 'p1', sequence: 0, name: null, durationUnit: 'month', durationCount: 1, untilDate: null, startDate: '2026-12-01', endDate: '2026-12-31', priceType: 'fixed', value: 0 },
+      { id: 'p2', sequence: 1, name: null, durationUnit: 'month', durationCount: 3, untilDate: null, startDate: '2027-01-01', endDate: '2027-03-31', priceType: 'fixed', value: 50 },
+    ]
+    mockRun.mockResolvedValueOnce(ok({ items: [itemRow({ phases })] }))
+    const schedule = (await tool('billing.get_item_schedule').handler({ id: ITEM_ID }, makeToolContext())) as Record<string, any>
+    expect(schedule.phases.map((p: { displayName: string }) => p.displayName)).toEqual(['Free period', 'Phase 2'])
+  })
+
+  it('says when the item is not visible', async () => {
+    mockRun.mockResolvedValueOnce(ok({ items: [] }))
+    await expect(tool('billing.get_item_schedule').handler({ id: ITEM_ID }, makeToolContext())).rejects.toThrow(/not found/)
+  })
+})
+
+describe('billing.update_item_schedule', () => {
+  const schedule = () => tool('billing.update_item_schedule')
+  const valid = {
+    id: ITEM_ID,
+    phasesEnabled: true,
+    phases: [
+      { name: 'Free trial', durationUnit: 'month', durationCount: 1, priceType: 'free' },
+      { durationUnit: 'month', durationCount: 2, priceType: 'percent_off', value: 25 },
+    ],
+  }
+
+  it('validates the input (strict, cap 12, known price types)', () => {
+    expect(schedule().inputSchema.safeParse(valid).success).toBe(true)
+    expect(schedule().inputSchema.safeParse({ ...valid, unknown: 1 }).success).toBe(false)
+    expect(schedule().inputSchema.safeParse({ id: ITEM_ID, phases: [{ priceType: 'gift' }] }).success).toBe(false)
+    const tooMany = schedule().inputSchema.safeParse({ id: ITEM_ID, phases: Array.from({ length: 13 }, () => ({ priceType: 'free', durationUnit: 'day', durationCount: 1 })) })
+    expect(tooMany.success).toBe(false)
+    expect(tooMany.success ? '' : tooMany.error.issues.map((issue) => issue.message).join(' ')).toContain('at most 12 price phases')
+  })
+
+  it('explains ramp deals in its description', () => {
+    expect(schedule().description).toMatch(/ramp/i)
+    expect(schedule().description).toMatch(/Year 1/)
+    expect(schedule().description).toMatch(/billing\.get_item_schedule/)
+  })
+
+  it('previews names, labels, dates and money: never ids or raw codes', async () => {
+    mockRun.mockResolvedValueOnce(ok({ items: [itemRow({ billed_to_date: null, phases_enabled: false, phases: [] })] }))
+    const preview = await schedule().loadBeforeRecord!(
+      schedule().inputSchema.parse({ ...valid, billingPeriodUnit: 'annually', billingPeriodInterval: 1 }),
+      makeToolContext(),
+    )
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: '/billing/items', query: { id: ITEM_ID, page: 1, pageSize: 1 } })
+    expect(preview).toMatchObject({
+      recordId: ITEM_ID,
+      entityType: 'billing:billing_item',
+      before: { billingPeriod: 'Same as account', phases: 'Off' },
+      after: {
+        line: 'Internet 200 Mb',
+        account: 'Acme Telecom',
+        billedThrough: 'Not invoiced yet',
+        billingPeriod: 'every year',
+        phases: [expect.stringContaining('Free trial: Free, 1 month'), expect.stringContaining('Phase 2: 25% off, 2 months')],
+      },
+      display: { fieldLabels: expect.objectContaining({ line: 'Line', phases: 'Price phases' }) },
+    })
+    expect((preview!.after as Record<string, string>).regularPrice).toMatch(/79,900/)
+    const text = cardText(preview)
+    expect(text).not.toMatch(UUID_RE)
+    expect(text).not.toMatch(RAW_CODES)
+  })
+
+  it('fails closed without approval, PUTs once approved and returns the saved schedule', async () => {
+    const input = schedule().inputSchema.parse({ ...valid, billingPeriodUnit: 'annually', billingPeriodInterval: 1 })
+    await expect(schedule().handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+    mockRun.mockResolvedValueOnce(ok({ ok: true })).mockResolvedValueOnce(ok({ items: [itemRow()] }))
+    const result = (await schedule().handler(input, makeToolContext({ approvedPendingActionId: 'pa-3' }))) as Record<string, any>
+    expect(mockRun).toHaveBeenNthCalledWith(1, {
+      method: 'PUT',
+      path: '/billing/items',
+      body: { id: ITEM_ID, billingPeriodUnit: 'annually', billingPeriodInterval: 1, phasesEnabled: true, phases: valid.phases },
+    })
+    expect(result).toMatchObject({ ok: true, id: ITEM_ID, schedule: { description: 'Internet 200 Mb', phasesEnabled: true } })
+    expect(result.schedule.phases.map((p: { displayName: string }) => p.displayName)).toEqual(['Free period', 'Promo 50%'])
+  })
+
+  it('refuses an unsupported billing period in the input, with a readable reason', () => {
+    const parsed = schedule().inputSchema.safeParse({ id: ITEM_ID, billingPeriodUnit: 'monthly', billingPeriodInterval: 30 })
+    expect(parsed.success).toBe(false)
+    expect(JSON.stringify(parsed.error?.issues)).toContain('The billing period can be at most every 24 months.')
+    expect(schedule().inputSchema.safeParse({ id: ITEM_ID, billingPeriodUnit: 'annually', billingPeriodInterval: 6 }).success).toBe(false)
+    expect(schedule().inputSchema.safeParse({ id: ITEM_ID, billingPeriodUnit: 'monthly', billingPeriodInterval: 24 }).success).toBe(true)
+    const badPhase = schedule().inputSchema.safeParse({ id: ITEM_ID, phases: [{ durationUnit: 'month', durationCount: 1, priceType: 'percent_off', value: 150 }] })
+    expect(badPhase.success).toBe(false)
+    expect(JSON.stringify(badPhase.error?.issues)).toContain('Phase 1: enter a value of 0 or more')
+  })
+
+  it('shows no approval card for a period past the limit on the stored unit (only the interval sent)', async () => {
+    mockRun.mockResolvedValueOnce(ok({ items: [itemRow({ billed_to_date: null, billing_period_unit: 'monthly', billing_period_interval: 3 })] }))
+    await expect(
+      schedule().loadBeforeRecord!(schedule().inputSchema.parse({ id: ITEM_ID, billingPeriodInterval: 30 }), makeToolContext()),
+    ).rejects.toThrow('Not proposed: The billing period can be at most every 24 months.')
+    expect(mockRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows no approval card for phases that do not resolve from the item start', async () => {
+    mockRun.mockResolvedValueOnce(ok({ items: [itemRow({ billed_to_date: null })] }))
+    const input = schedule().inputSchema.parse({ id: ITEM_ID, phasesEnabled: true, phases: [{ endDate: '2026-11-15', priceType: 'free' }] })
+    await expect(schedule().loadBeforeRecord!(input, makeToolContext())).rejects.toThrow(
+      'Not proposed: Phase 1: pick a last day on or after the phase start (phases run back to back)',
+    )
+  })
+
+  it('surfaces the phase_edit_billed refusal', async () => {
+    mockRun.mockResolvedValueOnce(fail(422, 'billing.item.phase_edit_billed'))
+    await expect(
+      schedule().handler(schedule().inputSchema.parse(valid), makeToolContext({ approvedPendingActionId: 'pa-4' })),
+    ).rejects.toThrow(/phase_edit_billed/)
+  })
+})
+
+describe('billing line status write tools', () => {
+  it('billing.set_item_status previews the line by name and posts the status period once approved', async () => {
+    const entry = tool('billing.set_item_status')
+    const input = entry.inputSchema.parse({ billingItemId: ITEM_ID, status: 'paused', fromDate: '2027-01-10', toDate: '2027-01-19' })
+    mockRun.mockResolvedValueOnce(ok({ items: [itemRow({ statusPeriods: [] })] }))
+    const preview = await entry.loadBeforeRecord!(input, makeToolContext())
+    expect(preview).toMatchObject({
+      after: { line: 'Internet 200 Mb', account: 'Acme Telecom', currentStatus: 'Active', status: 'Paused', charging: 'No charge', reason: 'No reason given' },
+    })
+    expect(cardText(preview)).not.toMatch(UUID_RE)
+    expect(cardText(preview)).not.toMatch(RAW_CODES)
+    mockRun.mockReset()
+    await expect(entry.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    mockRun.mockResolvedValueOnce(ok({ id: STATUS_ID }, 201)).mockResolvedValueOnce(ok({ items: [itemRow()] }))
+    await expect(entry.handler(input, makeToolContext({ approvedPendingActionId: 'pa-5' }))).resolves.toMatchObject({
+      id: STATUS_ID,
+      billingItemId: ITEM_ID,
+      line: 'Internet 200 Mb',
+      statusLabel: 'Paused',
+    })
+    expect(mockRun).toHaveBeenNthCalledWith(1, {
+      method: 'POST',
+      path: '/billing/items/status-periods',
+      body: { billingItemId: ITEM_ID, status: 'paused', fromDate: '2027-01-10', toDate: '2027-01-19' },
+    })
+  })
+
+  it('billing.end_item_status previews the line and status by name and PUTs toDate', async () => {
+    const entry = tool('billing.end_item_status')
+    const input = entry.inputSchema.parse({ id: STATUS_ID, toDate: '2027-01-14' })
+    const period = { id: STATUS_ID, billing_item_id: ITEM_ID, billing_item_description: 'Internet 200 Mb', status: 'paused', from_date: '2027-01-10', to_date: null }
+    mockRun.mockResolvedValueOnce(ok({ items: [period] }))
+    const preview = await entry.loadBeforeRecord!(input, makeToolContext())
+    expect(preview).toMatchObject({ before: { lastDay: 'open-ended' }, after: { line: 'Internet 200 Mb', status: 'Paused' } })
+    expect(cardText(preview)).not.toMatch(UUID_RE)
+    expect(cardText(preview)).not.toMatch(RAW_CODES)
+    mockRun.mockResolvedValueOnce(ok({ ok: true })).mockResolvedValueOnce(ok({ items: [{ ...period, to_date: '2027-01-14' }] }))
+    await expect(entry.handler(input, makeToolContext({ approvedPendingActionId: 'pa-6' }))).resolves.toMatchObject({
+      ok: true,
+      id: STATUS_ID,
+      line: 'Internet 200 Mb',
+      statusLabel: 'Paused',
+      resumesOn: '2027-01-15',
+    })
+    expect(mockRun).toHaveBeenNthCalledWith(2, { method: 'PUT', path: '/billing/items/status-periods', body: { id: STATUS_ID, toDate: '2027-01-14' } })
+  })
+
+  it('billing.set_account_lines_status previews the account by name with the line count, reports skipped lines by name', async () => {
+    const entry = tool('billing.set_account_lines_status')
+    const input = entry.inputSchema.parse({ billAccountId: ACCOUNT_ID, status: 'suspended', fromDate: '2027-02-01', chargeBehavior: 'no_charge' })
+    mockRun.mockResolvedValueOnce(ok({ items: [{ id: ACCOUNT_ID, name: 'Acme Telecom' }] })).mockResolvedValueOnce(ok({ ...pagedEmpty, total: 4 }))
+    const preview = await entry.loadBeforeRecord!(input, makeToolContext())
+    expect(mockRun).toHaveBeenNthCalledWith(1, { method: 'GET', path: '/billing/accounts', query: { id: ACCOUNT_ID, page: 1, pageSize: 1 } })
+    expect(mockRun).toHaveBeenNthCalledWith(2, {
+      method: 'GET',
+      path: '/billing/items',
+      query: { billAccountId: ACCOUNT_ID, type: 'recurring', isActive: true, page: 1, pageSize: 1 },
+    })
+    expect(preview).toMatchObject({
+      recordId: ACCOUNT_ID,
+      after: { account: 'Acme Telecom', lines: expect.stringContaining('Active recurring lines: 4'), status: 'Suspended', charging: 'No charge' },
+    })
+    expect(cardText(preview)).not.toMatch(UUID_RE)
+    expect(cardText(preview)).not.toMatch(RAW_CODES)
+
+    mockRun.mockReset()
+    await expect(entry.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    mockRun
+      .mockResolvedValueOnce(
+        ok({
+          created: [{ id: STATUS_ID, billingItemId: ITEM_ID, description: 'Internet 200 Mb' }],
+          skipped: [
+            { billingItemId: OTHER_ITEM_ID, description: 'Mobile data', reason: 'not_recurring' },
+            { billingItemId: 'x', description: '', reason: 'read_only' },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(ok({ items: [{ id: ACCOUNT_ID, name: 'Acme Telecom' }] }))
+    await expect(entry.handler(input, makeToolContext({ approvedPendingActionId: 'pa-7' }))).resolves.toEqual({
+      account: 'Acme Telecom',
+      statusLabel: 'Suspended',
+      created: 1,
+      createdLines: [{ billingItemId: ITEM_ID, description: 'Internet 200 Mb' }],
+      skipped: [
+        { billingItemId: OTHER_ITEM_ID, description: 'Mobile data', reason: 'not_recurring', reasonLabel: 'Usage line: billed from usage, never paused' },
+        { billingItemId: 'x', description: 'Unknown line', reason: 'read_only', reasonLabel: 'CPQ line: its status comes from the CPQ subscription' },
+      ],
+      summary: 'Lines set to Suspended: 1; skipped: 2',
+    })
+    expect(mockRun).toHaveBeenNthCalledWith(1, {
+      method: 'POST',
+      path: '/billing/items/status-periods/bulk',
+      body: { billAccountId: ACCOUNT_ID, status: 'suspended', fromDate: '2027-02-01', chargeBehavior: 'no_charge' },
+    })
   })
 })

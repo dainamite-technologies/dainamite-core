@@ -721,3 +721,30 @@ describe('conversion of a quote with a component-only offering (#133)', () => {
   })
 })
 
+
+describe('getOrderCustomerFields', () => {
+  it('names the customer from the customer record when the sales order has no snapshot (API-created order)', async () => {
+    const { em, service } = createService()
+    em.findOne.mockImplementation(async (entity: unknown) => {
+      const name = (entity as { name?: string }).name
+      if (name === 'CpqOrderConfiguration') return { id: 'order', orderId: 'sales-order', customerId: 'cust-1' }
+      if (name === 'SalesOrder') return { id: 'sales-order', customerSnapshot: null }
+      if (name === 'CustomerEntity') return { id: 'cust-1', displayName: '  Ramp Demo Sp. z o.o. ' }
+      return null
+    })
+    await expect(service.getOrderCustomerFields('order', SCOPE)).resolves.toMatchObject({ customerName: 'Ramp Demo Sp. z o.o.' })
+  })
+
+  it('keeps the snapshot name and never reads the customer record when the snapshot has one', async () => {
+    const { em, service } = createService()
+    em.findOne.mockImplementation(async (entity: unknown) => {
+      const name = (entity as { name?: string }).name
+      if (name === 'CpqOrderConfiguration') return { id: 'order', orderId: 'sales-order', customerId: 'cust-1' }
+      if (name === 'SalesOrder') return { id: 'sales-order', customerSnapshot: { customer: { displayName: 'Snapshot Co' } } }
+      return null
+    })
+    const fields = await service.getOrderCustomerFields('order', SCOPE)
+    expect(fields.customerName).toBe('Snapshot Co')
+    expect(em.findOne.mock.calls.some(([entity]) => (entity as { name?: string }).name === 'CustomerEntity')).toBe(false)
+  })
+})

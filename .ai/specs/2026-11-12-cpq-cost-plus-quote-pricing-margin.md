@@ -1,5 +1,8 @@
 # CPQ cost-plus charges, cost catalog and quote margin (known costs)
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: .ai/specs/2026-11-10-cpq-manual-price-adjustments.md
 Extends: specs/implementation/xd-186-pricing-tables.md
 Extends: specs/implementation/xd-187-calculate-price-api.md
@@ -586,3 +589,21 @@ Each step leaves the app working and is verified by the named tests (`yarn test`
 |---|---|
 | Domain | I-8 golden (step 5); R2 property (step 9); I-1 / R1a uniqueness (step 8); I-5 / R11 (steps 12–13); I-4 sweep (step 17); R8 event (step 14); R14 toggle-off (step 22); R4 tables, locked quotes (step 8); R1b value part (step 8); I-6 / R7 (step 16) |
 | Business | App Spec §7 Phase 1, the first four bullets. The activation / Renew bullets belong to the order / subscription costs spec. |
+
+## Implementation Status
+
+None of this spec's code is on `main` (bafe00d). It is in the stack folded into umbrella PR #93 (`feat/cpq-cost-plus-quote-pricing-margin`), open and in conflict with `main` (last update 2026-11-18). PR #93 lists unit tests and `TC-CPQ-COST-*` integration tests for it; they are not on `main` either.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| A: Catalog foundations | In PR, not on main | #93 | 2026-11-18 | Spec PR #87 (merged 2026-11-13) was docs only |
+| B: Engine and quote cost lines | In PR, not on main | #93 | 2026-11-18 | |
+| C: Quote APIs, writes and signals | In PR, not on main | #93 | 2026-11-18 | |
+| D: UI | In PR, not on main | #93 | 2026-11-18 | |
+| E: Calculate-price, clone, toggle-off, seed, docs | In PR, not on main | #93 | 2026-11-18 | `manuals/cpq-cost-plus-pricing.md` and `.ai/specs/capabilities/cpq-cost-catalog.md` do not exist on main |
+
+## As-built notes
+
+- 2026-12-01: the three-PR plan in Phasing was not followed; the feature shipped as umbrella PR #93 together with the five follow-up features. Not on `main`.
+- 2026-12-01: other specs refer to "PR #87" as this feature's code. PR #87 was the spec PR (docs only); the code is in PR #93.
+- The shared write wrapper this spec extends exists on main: `packages/cpq/src/modules/cpq/services/priceAdjustments/quotePricingWrite.ts` (`withQuotePricingWrite`); `marginTracker`, `costService` and the cost tables do not.

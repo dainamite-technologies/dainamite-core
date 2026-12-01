@@ -1,15 +1,18 @@
 # Price Engine — Calculate Price API
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Objective
 
 Provide a **stateless, real-time price calculation endpoint** that resolves all applicable charges for one or more configured product items. The endpoint is used primarily during the quoting wizard as a live preview — it does not persist any data. Persisting a priced configuration is handled separately by the `/api/cpq/quotes/configure` endpoint.
 
 The engine is **product-agnostic**: it has no knowledge of what a product is or what its attributes mean. Pricing logic is expressed entirely through `CpqProductCharge` records, `CpqPricingTable` dimensions, and charge applicability conditions — all of which are data.
 
-> **Domain parent**: [Pricing Engine](pricing-engine.md)
-> **Related spec**: [Quoting](quoting.md)
-> **Implementation**: `src/modules/cpq/api/quotes/price/route.ts`
-> **Service**: `src/modules/cpq/services/cpqPricingService.ts`
+> **Domain parent**: Pricing Engine (domain doc not in this repo)
+> **Related spec**: [Quoting](xd-201-quoting.md)
+> **Implementation**: `packages/cpq/src/modules/cpq/api/quotes/price/route.ts`
+> **Service**: `packages/cpq/src/modules/cpq/services/cpqPricingService.ts`
 
 ---
 
@@ -30,7 +33,7 @@ POST /api/cpq/quotes/price
 
 ## Request Schema
 
-Defined in `src/modules/cpq/data/validators.ts` as `cpqPricePreviewSchema`.
+Defined in `packages/cpq/src/modules/cpq/data/validators.ts` as `cpqPricePreviewSchema`.
 
 ```typescript
 {
@@ -89,7 +92,7 @@ Defined in `src/modules/cpq/data/validators.ts` as `cpqPricePreviewSchema`.
 
 ### ResolvedCharge Type
 
-Defined in `src/modules/cpq/services/cpqPricingService.ts`.
+Defined in `packages/cpq/src/modules/cpq/services/types.ts`.
 
 ```typescript
 interface ResolvedCharge {
@@ -122,11 +125,11 @@ interface TierBreakdown {
 }
 ```
 
-> **Note when price rules are active**: `breakdown` always reflects **pre-rule** per-tier rates. Once [Simple Price Rules](price-rules.md) are implemented, `sum(tiers[].subtotal)` will not equal `totalPrice` for tiered charges that have had a rule applied. The `totalPrice` on the parent `ResolvedCharge` is the authoritative post-rule value; `breakdown` is informational only. See [G-RULE-4](price-rules.md#g-rule-4-tiered-charge-adjustment-is-approximate).
+> **Note when price rules are active**: `breakdown` always reflects **pre-rule** per-tier rates. Once [Simple Price Rules](xd-188-price-rules.md) are implemented, `sum(tiers[].subtotal)` will not equal `totalPrice` for tiered charges that have had a rule applied. The `totalPrice` on the parent `ResolvedCharge` is the authoritative post-rule value; `breakdown` is informational only. See [G-RULE-4](xd-188-price-rules.md#g-rule-4-tiered-charge-adjustment-is-approximate).
 
 ### RuleAdjustment Type
 
-Defined in [Simple Price Rules](price-rules.md#ruleadjustment--audit-trail). Referenced on `ResolvedCharge.adjustments`.
+Defined in [Simple Price Rules](xd-188-price-rules.md#ruleadjustment--audit-trail). Referenced on `ResolvedCharge.adjustments`.
 
 ```typescript
 interface RuleAdjustment {
@@ -333,18 +336,16 @@ breakdown  = { tiers: [...per-tier records...] }
 
 #### Volume (`pricingMethod = 'volume'`)
 
-> **Not yet implemented** in `DefaultCpqPricingService`. Defined in [R-PRICE-3](pricing-engine.md): total quantity determines the tier, and that tier's rate applies to all units.
->
-> **Implementation checklist when adding volume pricing**: (1) add `'volume'` to `ResolvedCharge.pricingMethod` union in `cpqPricingService.ts`; (2) add `'volume'` to `cpqProductChargeCreateSchema`'s `pricingMethod` enum in `validators.ts`; (3) implement `calculateVolume()` in `DefaultCpqPricingService`; (4) generate and run a migration if the DB column is constrained.
+Implemented as `calculateVolume()` in `DefaultCpqPricingService` (XD-297). Defined in R-PRICE-3 (Pricing Engine domain): entries are dimension-filtered like tiered, the entry whose `[rangeFrom, rangeTo]` contains the total quantity is picked (top tier if the quantity overflows), and its rate applies to all units: `totalPrice = unitPrice × quantity`.
 
-**4. Apply price rules (planned — not yet implemented)**
+**4. Apply price rules**
 
-Once [Simple Price Rules](price-rules.md) are implemented, two additional steps run after step 3:
+[Simple Price Rules](xd-188-price-rules.md) are implemented; two additional steps run after step 3:
 
 - Load all active `CpqPriceRule` records for this `productOfferingId` plus global rules (`productOfferingId IS NULL`), filtered by `isActive = true` and `deletedAt IS NULL`, sorted by `sortOrder` ascending.
 - For each rule: evaluate its `applicabilityCondition` against `configuration`, then apply its formula to any charge that passes its `chargeCodeFilter` / `chargeTypeFilter`. Record a `RuleAdjustment` entry on the charge. After this step, `unitPrice` and `totalPrice` on all affected charges reflect the post-rule values, and `totals` aggregate those post-rule values.
 
-See [Planned Enhancement 2](#planned-enhancements-v2) and the [Simple Price Rules spec](price-rules.md) for the full design.
+See [Planned Enhancement 2](#planned-enhancements-v2) and the [Simple Price Rules spec](xd-188-price-rules.md) for the full design.
 
 ### Charge Type × Pricing Method Matrix
 
@@ -352,9 +353,9 @@ Quick reference for all valid combinations and their current behaviour. Gaps are
 
 | `chargeType` \ `pricingMethod` | `flat` | `per_unit` | `tiered` | `volume` |
 |-------------------------------|--------|------------|----------|----------|
-| **`nrc`** | ✅ `qty=1`, `total=unitPrice` | ✅ `qty` from config attr, `total=unit×qty` | ✅ split across tiers, `breakdown` populated | ⬜ not implemented |
-| **`mrc`** | ✅ `qty=1`, `total=unitPrice` | ✅ `qty` from config attr, `total=unit×qty` | ✅ split across tiers, `breakdown` populated | ⬜ not implemented |
-| **`usage`** | ⚠️ **Gap A** — sets `qty=1`, `total=unitPrice` (wrong) | ✅ `qty=null`, `total=null`, `note` set | ⚠️ **Gap B** — calculates non-null `total` (wrong) | ⬜ not implemented |
+| **`nrc`** | ✅ `qty=1`, `total=unitPrice` | ✅ `qty` from config attr, `total=unit×qty` | ✅ split across tiers, `breakdown` populated | ✅ one tier rate for all units, `total=unit×qty` |
+| **`mrc`** | ✅ `qty=1`, `total=unitPrice` | ✅ `qty` from config attr, `total=unit×qty` | ✅ split across tiers, `breakdown` populated | ✅ one tier rate for all units, `total=unit×qty` |
+| **`usage`** | ✅ `qty=null`, `total=null`, `note` set (Gap A fixed) | ✅ `qty=null`, `total=null`, `note` set | ⚠️ **Gap B** - calculates non-null `total` (wrong) | ⚠️ same as Gap B: `calculateVolume` does not check `chargeType` |
 
 Legend: ✅ implemented and correct · ⚠️ implemented but incorrect (see [Usage Charges — Concepts](#usage-charges--concepts)) · ⬜ not yet implemented
 
@@ -747,11 +748,11 @@ Note: `mrcTotal: 700` is the sum of all MRC charges across both primary (`500`) 
 | # | Enhancement | Requirement reference |
 |---|-------------|----------------------|
 | 1 | **Volume pricing model** - single rate determined by total quantity tier, applied to all units | R-PRICE-3 |
-| 2 | **Post-calculation pricing rules** - DI-registered rule classes modify charges after initial resolution. Design and data model specified in [Simple Price Rules](price-rules.md) | R-PRICE-5 |
+| 2 | **Post-calculation pricing rules** - DI-registered rule classes modify charges after initial resolution. Design and data model specified in [Simple Price Rules](xd-188-price-rules.md) | R-PRICE-5 |
 | 3 | **Promotions / promo codes** - apply time-based or code-triggered discounts | Pricing Engine domain |
 | 4 | **Versioned table lookup** - resolve pricing table version by `effectiveFrom/To` at quote creation time | R-PRICE-6 |
 | 5 | **DI-sourced pricing service** - route reads `cpqPricingService` from Awilix container instead of direct instantiation | R-CPRICE-10 |
-| 7 | **Quote context injection into rules** - pass full quote context (customer, totals, all items) to pricing rules for cross-item discounts. See [Simple Price Rules — G-RULE-2](price-rules.md#g-rule-2-no-quote-or-customer-context) and [Planned Enhancement 3](price-rules.md#planned-enhancements) | R-PRICE-5 |
+| 7 | **Quote context injection into rules** - pass full quote context (customer, totals, all items) to pricing rules for cross-item discounts. See [Simple Price Rules: G-RULE-2](xd-188-price-rules.md#g-rule-2-no-quote-or-customer-context) and [Planned Enhancement 3](xd-188-price-rules.md#planned-enhancements) | R-PRICE-5 |
 | 8 | **Tiered usage charges (Gap B)** - `calculateTiered` must detect `chargeType: 'usage'` and return `quantity: null`, `totalPrice: null`, `unitPrice: tier-1 rate` with a `breakdown` showing the rate schedule without consumed quantities | R-CPRICE-11 |
 | 9 | **Flat usage charges (Gap A)** - `calculateFlat` must detect `chargeType: 'usage'` and return `quantity: null`, `totalPrice: null` instead of `quantity: 1, totalPrice: unitPrice` | R-CPRICE-11 |
 | 10 | **`chargeName` in `totals.usageCharges`** - add `chargeName: string` to the summary entry so the UI does not need to cross-reference by `chargeCode` | R-CPRICE-12 |
@@ -760,3 +761,30 @@ Note: `mrcTotal: 700` is the sum of all MRC charges across both primary (`500`) 
 | 13 | **Configurable usage note** - allow `CpqProductCharge.note` to override the default usage description per charge, rather than using the hard-coded string | R-CPRICE-5 |
 | 15 | **Typed `applicabilityCondition`** - tighten the Zod schema from `Record<string, unknown>` to `{ attribute: string; operator: 'eq' or 'neq'; value: string }` to match the service implementation | R-CPRICE-4 |
 | 16 | **Tiered dimension pre-filter** - before distributing quantity across tier entries, filter entries to only those whose `dimensionValues` match the configuration (same case-insensitive exact match used in flat/per-unit). Enables multi-dimension tiered tables without separate table-per-region workaround | G-PT-6 |
+
+---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| v1 endpoint `POST /api/cpq/quotes/price` (stateless preview, usage representation, tenant scope) | Implemented | 52540b6 (migrated from old repo), 41c8b6d (#25, moved to `packages/cpq`) | 2026-04-27 / 2026-05-09 | Tests: `packages/cpq/src/modules/cpq/api/quotes/price/__tests__/route.test.ts`, `packages/cpq/src/modules/cpq/services/__tests__/cpqPricingService.test.ts` |
+| PE-1 Volume pricing model | Implemented | 255135a (#59, XD-297) | 2026-06-03 | `calculateVolume` in `cpqPricingService.ts` |
+| PE-2 Post-calculation price rules | Implemented | 52540b6 | 2026-04-27 | Loaded from `CpqPriceRule`, applied in `applyPriceRules`; not DI-registered rule classes (see As-built notes) |
+| PE-5 DI-sourced pricing service | Implemented | 52540b6 | 2026-04-27 | Route resolves `cpqPricingService` from the container |
+| PE-9 Flat usage charges (Gap A) | Implemented | 52540b6 | 2026-04-27 | `calculateFlat` returns `quantity: null`, `totalPrice: null` for usage |
+| PE-10 `chargeName` in `totals.usageCharges` | Implemented | 52540b6 | 2026-04-27 | Route emits `chargeName` |
+| PE-16 Tiered dimension pre-filter | Implemented | 2806c45 (#57, XD-295) | 2026-06-02 | Also used by volume |
+| Waterfall fields on request (`includeWaterfall`) | Implemented | 5c46335, f40e2be | 2026-11-10 | See [manual price adjustments](../../.ai/specs/2026-11-10-cpq-manual-price-adjustments.md) |
+| PE-3, PE-4, PE-7, PE-8, PE-11, PE-12, PE-13, PE-15 | Not started | - | - | PE-13 partly: the usage note uses `CpqProductCharge.description` when set |
+
+## As-built notes
+
+- **Charge shape split (XD-297, 255135a)**: the spec models one `pricingMethod`. The code splits a charge into `chargeModel` (`flat | per_unit | volume | tiered`) and `pricingSource` (`fixed | table`), with `fixedPrice` on `CpqProductCharge` (`packages/cpq/src/modules/cpq/data/charge-pricing.ts`). A `fixed` charge, or a `table` charge with no `pricingTableId`, prices at `fixedPrice` (per_unit multiplies by the quantity attribute) instead of returning zeros. `ResolvedCharge.pricingMethod` carries the charge model, so it can be `volume`. Legacy combined `pricingMethod` values are normalised by `normalizeChargePricing`.
+- **Default currency**: the spec says `currencyCode` defaults to `'USD'`. The route defaults to the tenant base currency (`getBaseCurrencyCode`), and entries are filtered by that currency.
+- **Usage note**: the note is `charge.description` when set, else the hard-coded usage text (PE-13 partly done, using `description`, not a new `note` field).
+- **Price rules**: implemented as data (`CpqPriceRule` rows, global plus offering-scoped, ordered by `sortOrder`) inside `resolveProductCharges`, not as DI-registered rule classes. Each `RuleAdjustment` carries `origin: 'rule'`.
+- **Waterfall fields**: `ResolvedCharge` gained `listUnitPrice`, `listTotalPrice`, `standardUnitPrice`, `standardTotalPrice`, `adjustmentErrors` (5c46335). The route strips them unless the request sends `includeWaterfall: true` (f40e2be).
+- **Errors**: a session without `cpq.quotes.view` gets `403 Forbidden` from the API dispatcher (`src/app/api/[...slug]/route.ts`), not `401` as R-CPRICE-9 says. A session without an organization gets `400` (86c3ed4).
+- **Gap B also covers volume**: `calculateTiered` and `calculateVolume` do not check `chargeType`, so a tiered or volume usage charge gets a non-null `totalPrice` (it is still excluded from `nrcTotal` / `mrcTotal`).
+- **Versioned table lookup (PE-4)**: not built. `CpqPricingTable` has no effective-date columns; the service loads the one table named by `charge.pricingTableId`.

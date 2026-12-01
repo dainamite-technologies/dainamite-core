@@ -1,9 +1,12 @@
 # CPQ bundles: setup fixes and honest quote-line completeness
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: `specs/implementation/xd-223-bundled-offerings.md` (Add-to-Quote Flow, V-QBUN-1..5 — designed, never built)
 Extends: `specs/implementation/xd-201-quoting.md` (line `isConfigured` / quote `cpqStatus`)
 
-Issues: #122, #123, #124, #125 · Package: `@dainamite/cpq` · Status: **Draft — autonomous defaults applied; Q2 and Q5 need human confirmation**
+Issues: #122, #123, #124, #125 · Package: `@dainamite/cpq`
 
 ## 📝 TLDR
 
@@ -246,9 +249,26 @@ Delivered as **one implementation PR** (Q6). Each phase is a group of commits th
 
 **Archive:** after merge, add the outcome of each Delta to this spec's Changelog. The single implementation PR closes #122–#125; this spec PR only references them.
 
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Bundle setup (#122) | Implemented | #131 (e7aa870) | 2026-11-17 | `packages/cpq/src/modules/cpq/migrations/Migration20261117120000_cpq_offering_components_partial_unique.ts`; tests `api/__tests__/createOfferingType.test.ts`, `services/__tests__/cpqBundleService.test.ts`, `__integration__/TC-CPQ-013.spec.ts` |
+| 2. One completeness rule (#125) | Implemented | #131 (879df52) | 2026-11-17 | `packages/cpq/src/modules/cpq/lib/lineCompleteness.ts`; tests `lib/__tests__/lineCompleteness.test.ts`, `services/__tests__/quoteLineCompleteness.test.ts` |
+| 3. Bundle quoting (#123, #124) | Implemented | #131 (8d3429b, cfc020f, cccf4de, a09cdee) | 2026-11-17 | `lib/bundleDefaults.ts`, `validateBundleSlots` in `services/cpqValidationService.ts`, `BUNDLE_INCOMPLETE` in `services/cpqOrderService.ts`; tests `services/__tests__/quoteBundleExpansion.test.ts`, `validateBundleSlots.test.ts`, `__integration__/TC-CPQ-013.spec.ts`. Merged 2026-11-18 (d2be735) |
+
+## As-built notes
+
+- **Q2 and Q5 confirmed by merge**: PR #131 shipped Q2 = B (422 `BUNDLE_INCOMPLETE` on conversion, logged in `packages/cpq/CHANGELOG.md`) and Q5 = A (only `cpq.add_quote_line` gained `expandBundleDefaults`). The Q5 follow-up #128 later added catalog write tools in `packages/cpq/src/modules/cpq/ai-tools/catalog-write-pack.ts` (`cpq.create_offering`, `cpq.add_bundle_component`, `cpq.remove_bundle_component`; b80fcbd, 2026-11-23).
+- **Test file locations**: the plan named `api/product-offerings/__tests__/create-offering-type.test.ts` and `services/__tests__/lineCompleteness.test.ts`; the tests live in `packages/cpq/src/modules/cpq/api/__tests__/createOfferingType.test.ts`, `packages/cpq/src/modules/cpq/lib/__tests__/lineCompleteness.test.ts` and `packages/cpq/src/modules/cpq/services/__tests__/quoteLineCompleteness.test.ts`.
+- **Helper names**: the line-creation helper is `createQuoteLine`, and expansion runs in `addDefaultComponents` (`cpqQuotingService.ts`) with the default picking in `selectDefaultComponents` (`packages/cpq/src/modules/cpq/lib/bundleDefaults.ts`), not a `createLine` helper.
+- **Deprecated defaults no longer added**: the Edge Cases table says deprecated child offerings are still added as defaults. Since #133 (feea38b) `selectDefaultComponents` only takes child offerings with `isActive` and `lifecycleStatus = 'active'`.
+- **`POST /api/cpq/bundle-slots`** also got the 404 mapping for an unknown specification (CHANGELOG entry for #122), beyond the routes listed in API Contracts.
+
 ## Changelog
 
 - 2026-11-17 — Draft spec for #122–#125.
 - 2026-11-17 — Open Questions Q1–Q6 resolved with the recommended defaults; Q2 and Q5 flagged ⚠ for human confirmation.
 - 2026-11-17 — Revised after an independent review against the code: conversion guard reads stored state and covers bundle-slot errors only; slot validation runs before the line loop; dead add/update `isConfigured` writes deleted; add-ons via `parent_child` exempt from V-QBUN-3; ARC legacy bundles grandfathered; wizard steps and AI preview added to scope; Puffin rationale corrected.
 - 2026-11-17 — Q6 decided by the owner: one implementation PR, in draft until complete.
+- 2026-12-01: spec-keeper audit: status Implemented (PR #131, merged 2026-11-18); Implementation Status and As-built notes added.

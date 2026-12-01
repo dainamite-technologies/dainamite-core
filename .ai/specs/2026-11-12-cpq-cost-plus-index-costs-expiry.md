@@ -1,5 +1,8 @@
 # CPQ index-linked costs (e.g. oil) and supplier-cost expiry warnings
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: .ai/specs/2026-11-12-cpq-cost-plus-quote-pricing-margin.md
 Extends: specs/implementation/xd-250-arc-spec.md
 Extends: specs/implementation/xd-187-calculate-price-api.md
@@ -594,3 +597,17 @@ Each step leaves the app working and is verified by the named tests (`yarn test`
 | Business | Adding a Brent value for today changes the price of an unlocked quote on its next saved recalculation and leaves a sent quote unchanged | 9, 13, 14 (smoke) |
 | Business | A Renew re-evaluates index costs at today's value | 12 |
 | Business | A cost expiring in N days produces exactly one warning | 16, 18 (smoke) |
+
+## Implementation Status
+
+None of this code is on `main` (bafe00d). It was built in PR #105 (merged 2026-11-18 into the stacked branch `feat/cpq-cost-plus-arc-costs`, folded into `feat/cpq-cost-plus-quote-pricing-margin`), and that branch is the open umbrella PR #93 (cost-plus features 1 to 6) against `main`.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| A: Index catalog (PR 1) | Done on branch, not on main | PR #105: 92cdc88, 96317dc, f552941, 39d81c2, 7215809 | 2026-11-16 | Steps 1 to 5. |
+| B: Engine (PR 2) | Done on branch, not on main | PR #105: efe08ed, 6765e40, 6177432, 2bd1d26, 576607e, 9d3f5ed (Renew re-evaluation), 56463d4 (demo seed + manual), 6ce63b7 | 2026-11-16 | Steps 6 to 14; step 12 stayed in the same PR. E2E `TC-CPQ-COST-INDEX-001`, `TC-CPQ-COST-INDEX-002` on the branch. |
+| C: Expiry warnings (PR 3) | Done on branch, not on main | PR #105: d39cb51, 252d734, 9d7f788, 0014fbd | 2026-11-16 | Steps 15 to 18. E2E `TC-CPQ-COST-EXPIRY-001` on the branch. |
+
+## As-built notes
+
+- 2026-12-01: On `main` there is no `CpqCostIndex`, `CpqCostIndexValue`, `api/cost-indices/` route, `costExpiryService`, cost-expiry worker or `cpq.quote.cost_expiring` event. Everything this spec describes lives on `feat/cpq-cost-plus-quote-pricing-margin` (open PR #93). The three phases planned as separate PRs were delivered as one PR (#105). Status stays In progress until PR #93 merges; then re-sync this spec against `main`.

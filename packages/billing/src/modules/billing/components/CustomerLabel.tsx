@@ -8,19 +8,24 @@ import { customerDetailHref } from '../lib/customerLookup'
 
 /**
  * Customer reference for billing views (Spec E): kind icon + resolved
- * display name, falling back to the raw id when the customers lookup is
- * unavailable. `linkToCustomer` turns the name into a link to the customer
- * record in the customers module.
+ * display name. Never the raw id (owner rule, PR #153): while the lookup is
+ * running (`pending`) it shows a placeholder, and when the customer cannot be
+ * read (deleted, no access, customers module missing) "Unknown customer".
+ * `linkToCustomer` turns a resolved name into a link to the customer record
+ * in the customers module.
  */
 export function CustomerLabel({
   customerId,
   customerKind,
   name,
+  pending = false,
   linkToCustomer = false,
 }: {
   customerId: string
   customerKind: CustomerKind
   name?: string | null
+  /** The names lookup has not answered yet. */
+  pending?: boolean
   linkToCustomer?: boolean
 }) {
   const t = useT()
@@ -29,15 +34,18 @@ export function CustomerLabel({
       ? t('billing.accounts.kind.person', 'Person')
       : t('billing.accounts.kind.company', 'Company')
   const Icon = customerKind === 'person' ? User : Building2
-  const text = name ? (
-    <span>{name}</span>
+  const resolved = name?.trim() || null
+  const text = resolved ? (
+    <span>{resolved}</span>
+  ) : pending ? (
+    <span className="text-muted-foreground" aria-busy="true">…</span>
   ) : (
-    <span className="font-mono text-xs">{customerId}</span>
+    <span className="text-muted-foreground">{t('billing.accounts.customer.unknown', 'Unknown customer')}</span>
   )
   return (
     <span className="inline-flex items-center gap-1.5" title={kindLabel}>
       <Icon size={14} aria-label={kindLabel} className="shrink-0 text-muted-foreground" />
-      {linkToCustomer ? (
+      {linkToCustomer && resolved ? (
         <Link
           href={customerDetailHref(customerKind, customerId)}
           className="underline-offset-2 hover:underline"

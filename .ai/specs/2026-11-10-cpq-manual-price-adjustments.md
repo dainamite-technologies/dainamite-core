@@ -1,8 +1,13 @@
 # CPQ manual price adjustments (permanent) with a price waterfall and pricing signals
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: specs/implementation/xd-188-price-rules.md
 Extends: specs/implementation/xd-201-quoting.md
 Extends: specs/implementation/xd-187-calculate-price-api.md
+
+> **Amended by [`2026-11-26-cpq-manual-pricing-flexibility.md`](2026-11-26-cpq-manual-pricing-flexibility.md) (2026-11-26):** a manual price may be above the standard price (F-D1). Line level also gets *Set price* and *Amount off*. The "never above standard" rule, `422 ABOVE_STANDARD` and "line level = % only" below are lifted when that spec ships.
 
 App Spec: `.ai/specs/2026-11-10-app-spec-cpq-quote-price-adjustments.md` (source of truth — §1.3 glossary, §1.4 domain model, §7 Phase 1). Brief: `.ai/specs/briefs/2026-11-10-cpq-price-adjustments-manual-adjustments.md`. Depends on: `.ai/specs/2026-11-10-cpq-quote-pricing-integrity.md` (recalculate hardening, frozen Amend lines, guard API verified). Stories: US-1.1, 1.2, 1.5–1.9, 2.1, 4.1–4.3, 0.1, 0.2.
 
@@ -382,3 +387,24 @@ Part of App Spec Phase 1, after `quote-pricing-integrity`. Five PR-sized phases,
 ## Acceptance
 
 App Spec §7 Phase 1 business and domain criteria (the frozen-line and recalculation criteria are met by `quote-pricing-integrity`); every Delta scenario above has a test.
+
+## Implementation Status
+
+All work shipped in PR #85 (`feat/cpq-manual-price-adjustments`, merged 2026-11-11), with follow-ups in PR #84 (432f293) and 6595484. Paths below are relative to `packages/cpq/src/modules/cpq/` unless they start with another root.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| A: Waterfall foundation | Implemented, tests missing: DB-backed concurrency integration test (step 6, `__integration__/`) | PR #85: 5c46335, cfbfa2f, 9a07adb, be4cb81, db4808a, bfeb322 | 2026-11-10 | Entity `CpqQuotePriceAdjustment` + `pricing_revision` in `data/entities.ts`, migration `migrations/Migration20261110213052.ts`; `services/priceAdjustments/` (`resolveManualAdjustments.ts`, `chargeWaterfall.ts`, `pricingSnapshot.ts`, `quotePricingWrite.ts` with `PESSIMISTIC_WRITE`); unit tests in `services/__tests__/` (`resolveManualAdjustments`, `chargeWaterfall`, `pricingSnapshot`, `quotePricingWrite`, `quotePricingIsolation`, `cpqPricingService`) |
+| B: Adjustments API | Implemented | PR #85: dda90af, c6baba1, 0130d53, 52f8921, a991619, b5f4f39 | 2026-11-10 | `commands/price-adjustments.ts` (+ `commands/__tests__/price-adjustments.test.ts`); routes `api/quotes/[quoteId]/price-adjustments/route.ts`, `[adjustmentId]/route.ts`, `preview/route.ts`; `includeWaterfall` in `api/quotes/price/route.ts` (+ `api/quotes/price/__tests__/route.test.ts`); ACL `cpq.quotes.adjust_price` in `acl.ts` and `setup.ts` (`admin`, `employee`); reasons in `data/price-adjustments.ts` |
+| C: Pricing signals | Implemented | PR #85: 5af6610 | 2026-11-10 | `cpq.quote.pricing_changed` / `cpq.quote.status_changed` in `events.ts`; `services/priceAdjustments/quotePricingEvents.ts`; tests `services/__tests__/quotePricingEvents.test.ts`, `quoteEventsService.test.ts` |
+| D: UI | Implemented, tests missing: Playwright flow (override, discount, submit, convert) under `__integration__/` | PR #85: 5f50680, 70ac37a | 2026-11-10 | `backend/cpq/quotes/[id]/_components/PriceAdjustmentsPanel.tsx`, `components/PriceWaterfall.tsx`, `components/ChargeBreakdownTable.tsx`, `components/PricingSummaryCard.tsx`; read-only waterfall on `backend/cpq/orders/[id]/page.tsx` and `backend/cpq/inventory/subscriptions/[id]/page.tsx`; unit test `components/__tests__/PriceWaterfall.test.tsx` |
+| E: Docs, demo data, archive | Implemented | PR #85: adcb50f, a2a2560, 832eca7; 6595484 | 2026-11-10 / 2026-11-11 | `manuals/cpq-price-adjustments.md`, `packages/cpq/MIGRATION.md`; seed `src/modules/demo_gix/seeds/price-adjustment-examples.ts`; capabilities `.ai/specs/capabilities/cpq-quote-pricing.md`, `cpq-quote-lifecycle.md`, `cpq-calculate-price.md` |
+
+## As-built notes
+
+- Data model: `cpq_quote_price_adjustments` also has an `is_active boolean default true` column and a third index `cpq_qpa_quote_idx (organization_id, tenant_id, quote_id)` (`data/entities.ts`). Not in the spec table; additive.
+- Stored-adjustment failure codes: a stored adjustment whose charge disappeared is flagged `ADJUSTMENT_TARGET_MISSING` (`data/price-adjustments.ts`, `lib/priceAdjustmentView.ts`); `TARGET_NOT_FOUND` is only the write-time validation code for a `charge` adjustment without `chargeCode`.
+- Rollback toggle `cpq.manual_price_adjustments` (`ADJUSTMENT_TOGGLE` in `data/price-adjustments.ts`) and the `cpq.price_adjustment_reason` dictionary are seeded per tenant by `lib/priceAdjustmentDefaults.ts` (called from `setup.ts` `seedDefaults`); tenants created earlier get them with `mercato cpq seed-price-adjustments` (`cli.ts`).
+- Demo seed (Phase E step 2): the GIX Acme setup-fee override is not a fixed 290 to 250. It is derived from the line's standard price (about 10% under, rounded down to 10; skipped when nothing to undercut), because the seeded 15% setup-fee rule put the standard at 246.50 and a fixed 250 failed with `ABOVE_STANDARD` during `yarn initialize` (6595484, 2026-11-11). The 10% MRC `strategic_deal` line discount is as specified.
+- Authors: API-key callers are recorded with a user author and ambient transactions are refused (f4db5f9, 2026-11-11).
+

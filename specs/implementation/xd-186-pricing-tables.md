@@ -1,16 +1,19 @@
 ﻿# Price Engine — Pricing Tables
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Objective
 
 Define the data structures and APIs for **pricing tables** — the source of truth from which the price engine resolves unit rates during quote calculation. A pricing table is a 2-dimensional (or multi-dimensional) matrix: rows are entries identified by dimension values; columns are named prices. The engine matches a product configuration against the dimensions and reads a price from the relevant column.
 
 Pricing tables are **shared infrastructure** for the pricing engine. They have no pricing logic of their own; all algorithmic behaviour (flat, per-unit, tiered, volume) is declared on `CpqProductCharge` and executed by `DefaultCpqPricingService`.
 
-> **Domain parent**: [Pricing Engine](pricing-engine.md)
-> **Consumed by**: [Calculate Price API](calculate-price-api.md)
-> **Entities**: `src/modules/cpq/data/entities.ts` — `CpqPricingTable`, `CpqPricingTableEntry`
-> **Validators**: `src/modules/cpq/data/validators.ts` — `cpqPricingTableCreateSchema`, `cpqPricingTableEntryCreateSchema`
-> **APIs**: `src/modules/cpq/api/pricing-tables/route.ts`, `src/modules/cpq/api/pricing-table-entries/route.ts`
+> **Domain parent**: [Pricing Engine](../domains/pricing-engine.md)
+> **Consumed by**: [Calculate Price API](xd-187-calculate-price-api.md)
+> **Entities**: `packages/cpq/src/modules/cpq/data/entities.ts`: `CpqPricingTable`, `CpqPricingTableEntry`
+> **Validators**: `packages/cpq/src/modules/cpq/data/validators.ts`: `cpqPricingTableCreateSchema`, `cpqPricingTableEntryCreateSchema`
+> **APIs**: `packages/cpq/src/modules/cpq/api/pricing-tables/route.ts`, `packages/cpq/src/modules/cpq/api/pricing-table-entries/route.ts`
 
 ---
 
@@ -123,7 +126,7 @@ One entry per unique dimension combination. The engine picks the matching entry 
 
 Multiple entries per dimension combination, differentiated by `tierNumber`, `rangeFrom`, and `rangeTo`. The engine iterates entries sorted by `tierNumber` ascending and distributes the quantity across tiers.
 
-> **Implementation constraint — uniform dimensionValues required**: The current tiered algorithm loads ALL active entries for the table and sorts them by `tierNumber` globally. It does **not** pre-filter by `dimensionValues` before distributing quantity. This means: if a tiered table contains entries for multiple dimension groups (e.g. `region=eu-west` and `region=us-east`), the algorithm mixes entries from both groups and produces incorrect totals. Until a pre-filtering step is added (see [Planned Enhancements](#planned-enhancements) item 9 and [G-PT-6](#g-pt-6-tiered-algorithm-ignores-dimension-values)), tiered tables must either have **no dimensions** (`dimensionValues: {}` for all entries) or have **all entries share the same single dimension value** (one region per table). If multi-dimension tiered pricing is needed, create a separate tiered table per dimension group and wire each with a distinct charge + applicability condition.
+> **Implementation constraint - uniform dimensionValues required**: The current tiered algorithm loads ALL active entries for the table and sorts them by `tierNumber` globally. It does **not** pre-filter by `dimensionValues` before distributing quantity. This means: if a tiered table contains entries for multiple dimension groups (e.g. `region=eu-west` and `region=us-east`), the algorithm mixes entries from both groups and produces incorrect totals. Until a pre-filtering step is added (see [Planned Enhancements](#planned-enhancements) item 9 and [G-PT-6](#g-pt-6-tiered-algorithm-ignores-dimension-values-resolved)), tiered tables must either have **no dimensions** (`dimensionValues: {}` for all entries) or have **all entries share the same single dimension value** (one region per table). If multi-dimension tiered pricing is needed, create a separate tiered table per dimension group and wire each with a distinct charge + applicability condition.
 
 For a tiered table with a single fixed dimension set (only `eu-west` entries, one table per region):
 
@@ -147,7 +150,8 @@ The connection between a charge and a pricing table is defined on `CpqProductCha
 |-------------|---------|
 | `pricingTableId` | Which table to look up prices from |
 | `priceColumnKey` | Which column key in `entry.prices` to read |
-| `pricingMethod` | Algorithm: `flat`, `per_unit`, `tiered`, `volume` |
+| `chargeModel` | Algorithm: `flat`, `per_unit`, `tiered`, `volume` (since XD-297; see As-built notes) |
+| `pricingMethod` | Price source: `fixed` or `table` (since XD-297) |
 | `quantityAttributeCode` | For `per_unit` and `tiered`: which config attribute holds the quantity |
 
 **Multiple charges can reference the same table** using different `priceColumnKey` values, as long as the table's `priceColumns` defines those keys.
@@ -344,7 +348,7 @@ Both tables and entries use soft-delete (`deletedAt`). Hard deletion is not supp
 - **Engine entry lookup**: filters by `deletedAt: null` — soft-deleted entries are excluded from all dimension matching and tiered calculations.
 
 ### R-PT-5: No Match Returns Zero
-If no active entry matches the full dimension combination for a given configuration, the engine returns `unitPrice: 0` and `totalPrice: 0` for that charge. No error is thrown. See [R-CPRICE-6](calculate-price-api.md#r-cprice-6-graceful-missing-entry).
+If no active entry matches the full dimension combination for a given configuration, the engine returns `unitPrice: 0` and `totalPrice: 0` for that charge. No error is thrown. See [R-CPRICE-6](xd-187-calculate-price-api.md#r-cprice-6-graceful-missing-entry).
 
 ### R-PT-6: Currency Is Entry-Scoped
 Each `CpqPricingTableEntry` carries its own `currencyCode`. The engine reads this value from the matched entry and assigns it to the resolved charge's `currencyCode`. A table may hold entries in multiple currencies (as declared in `currencyCodeList`); the currency ultimately used is the one on the matched entry.
@@ -535,14 +539,36 @@ Soft-deleting a `CpqPricingTable` does not cascade to `CpqPricingTableEntry` rec
 ### G-PT-5: `rangeFrom` / `rangeTo` type mismatch
 These fields are stored as `text` in the database (PostgreSQL `numeric` type serialises to string) but accepted as `number` in the Zod schema. Consumers must parse the string response values with `Number()` before arithmetic. See item 4.
 
-### G-PT-6: Tiered algorithm ignores dimension values
-The `calculateTiered` method in `DefaultCpqPricingService` loads all active entries for a table and sorts them globally by `tierNumber`. It does **not** pre-filter entries by matching `dimensionValues` against the request configuration. As a result, a tiered table that contains entries for more than one dimension group (e.g. `region=eu-west` rows and `region=us-east` rows) will produce incorrect pricing — quantity will be distributed across the mixed set. Until this is fixed, tiered tables must contain entries with uniform (or empty) `dimensionValues`. See item 9 and [Planned Enhancements item 16 in Calculate Price API](calculate-price-api.md).
+### G-PT-6: Tiered algorithm ignores dimension values (resolved)
+Resolved by PR #57 (XD-295, 2026-06-02): `calculateTiered` now filters entries by `dimensionValues` first. Original text kept below for history.
+
+The `calculateTiered` method in `DefaultCpqPricingService` loads all active entries for a table and sorts them globally by `tierNumber`. It does **not** pre-filter entries by matching `dimensionValues` against the request configuration. As a result, a tiered table that contains entries for more than one dimension group (e.g. `region=eu-west` rows and `region=us-east` rows) will produce incorrect pricing, quantity will be distributed across the mixed set. Until this is fixed, tiered tables must contain entries with uniform (or empty) `dimensionValues`. See item 9 and [Planned Enhancements item 16 in Calculate Price API](xd-187-calculate-price-api.md).
 
 ### G-PT-7: Table `isActive` not enforced by engine
 The price engine resolves a pricing table with `findOne({ id, tenantId, organizationId })` and does not add an `isActive: true` filter. An inactive table (one with `isActive: false` but `deletedAt: null`) is still used for price resolution. The `isActive` flag on `CpqPricingTable` currently has no effect on the engine. To truly prevent a table from being used, it must be soft-deleted. See item 10.
 
 
 ---
+
+## Implementation Status
+
+Paths relative to `packages/cpq/src/modules/cpq/`.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Entities, validators, CRUD API | Implemented | 52540b6 (migrated from the old repo) | 2026-04-27 | `data/entities.ts`, `data/validators.ts`, `api/pricing-tables/route.ts`, `api/pricing-table-entries/route.ts`, migration `migrations/Migration20260407000000_cpq_pricing_tables_v2.ts`; engine tests `services/__tests__/cpqPricingService.test.ts` |
+| Admin UI (list, detail, CRUD) | Implemented | PR #39 (aab828a), PR #56 (ec1f9ea), PR #58 (c93272e) | 2026-05-15 / 2026-06-02 | `backend/cpq/pricing/page.tsx`, `backend/cpq/pricing/[id]/`; Playwright `__integration__/TC-CPQ-009.spec.ts` |
+| G-PT-6 fix: tiered dimension pre-filter (Planned Enhancement 9) | Implemented | PR #57 (2806c45, XD-295) | 2026-06-02 | `entryMatchesDimensions` filter in `calculateTiered` (`services/cpqPricingService.ts`) |
+| Charge model split (XD-297) | Implemented | PR #59 (255135a) | 2026-06-03 | See As-built notes |
+| AI / MCP tools | Implemented | PR #110 (9370e52) | 2026-11-16 | `ai-tools/pricing-pack.ts` |
+
+## As-built notes
+
+- G-PT-6 is resolved: `calculateTiered` now filters entries to the dimension-matched slice before distributing quantity (PR #57, XD-295). The "uniform dimensionValues required" constraint under "Tiered tables" and gap G-PT-6 describe the code before that fix; multi-dimension tiered tables are priced correctly.
+- XD-297 (PR #59) split the charge "shape" into two columns on `CpqProductCharge`: `chargeModel` (`flat | per_unit | volume | tiered`, how quantity drives the charge) and `pricingMethod` (`fixed | table`, where the unit price comes from). Legacy combined `pricingMethod` values are backfilled by the migration and normalised by the pricing service. The table under "Relationship to CpqProductCharge" was updated accordingly.
+- `CpqPricingTableEntry` also has an `isActive` column (default `true`); the engine reads only entries with `isActive: true` and `deletedAt: null` (`services/cpqPricingService.ts`). Not listed in the entity table above.
+- Planned Enhancement 7 (import / export) is partly done as XLSX, not CSV: the table detail page imports and exports entries (`backend/cpq/pricing/[id]/xlsxImport.ts`, `xlsxExport.ts`, `ImportPreview.tsx`, PR #39).
+- UNRESOLVED: G-PT-7 says soft-deleting a table is the way to stop the engine from using it, but the engine's table lookup (`em.findOne(CpqPricingTable, { id, tenantId, organizationId })` in `services/cpqPricingService.ts`) filters neither `isActive` nor `deletedAt`, and table DELETE (`api/pricing-tables/route.ts`) does not soft-delete the entries. A charge that still references a soft-deleted table therefore keeps resolving prices from its entries.
 
 ## Planned Enhancements
 

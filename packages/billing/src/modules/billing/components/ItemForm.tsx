@@ -12,7 +12,7 @@ import {
 } from '@open-mercato/ui/primitives/select'
 import { Switch } from '@open-mercato/ui/primitives/switch'
 import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import Link from 'next/link'
 import { SegmentedControl, SegmentedControlItem } from '@open-mercato/ui/primitives/segmented-control'
 import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
@@ -21,6 +21,20 @@ import { BILLING_SETTINGS_HREF } from './BillingSettingsLink'
 import { counterpartAmount, type PriceBasis } from '../lib/lineAmounts'
 import { CreditReasonField, isCreditReasonRequired } from './CreditReasonField'
 import { endsBeforeStart } from '../lib/itemDates'
+import { BILL_CYCLES, BILL_CYCLE_INTERVAL_MAX, type BillCycle } from '../lib/billCycle'
+import {
+  startingPhaseRows,
+  phaseRowsEditTouchesBilled,
+  phaseRowsToPayload,
+  samePhasePayload,
+  validatePhaseRows,
+  type PhaseEditorRow,
+  type PhasePayload,
+} from '../lib/phaseEditorRows'
+import { unitWordLabel } from '../lib/itemLabels'
+import { billingPeriodMessage, phaseIssueMessage } from '../lib/itemErrorMessages'
+import { PhaseEditor } from './PhaseEditor'
+import { formatBillingDay } from '../lib/displayDate'
 
 /**
  * Shared form for Billing Item create + edit.
@@ -67,6 +81,13 @@ export type ItemFormValues = {
   taxRate: string
   // Spec F (F-D2) — the basis the price inputs are entered on.
   priceBasis: PriceBasis
+  // Line period spec §4.2: recurring only. `account` = follow the account cycle.
+  periodMode: 'account' | 'own'
+  periodUnit: BillCycle
+  periodInterval: string
+  // Price phases spec §4.1: recurring only.
+  phasesEnabled: boolean
+  phases: PhaseEditorRow[]
 }
 
 // The accounts list API (`/api/billing/accounts`) returns snake_case
@@ -89,7 +110,11 @@ export type ItemFormProps = {
   accountBillingMode?: 'postpaid' | 'prepaid'
   /** Edit mode: the item's account currency, shown next to the rate (Spec F, F2). */
   accountCurrency?: string
-  /** Edit mode: how far the item is billed — drives the credit warning (Part 2). */
+  /**
+   * Edit mode: how far the item is billed. Drives the credit warning (Part 2),
+   * fixes the billing period once invoiced and locks invoiced price phases,
+   * the same rules the server enforces.
+   */
   billedToDate?: string | null
   submitting?: boolean
   /** Returns the assembled payload (with rate_json built). */
@@ -114,6 +139,12 @@ export type AssembledItemPayload = {
   priceBasis?: PriceBasis
   /** Part 2: set when the new end date credits already-billed days. */
   creditReason?: string
+  /** Contract C1: own billing period (null = follow the account cycle). */
+  billingPeriodUnit?: BillCycle | null
+  billingPeriodInterval?: number | null
+  /** Contract C1: price phases. `phases` replaces the whole schedule. */
+  phasesEnabled?: boolean
+  phases?: PhasePayload[]
 }
 
 const EMPTY_VALUES: ItemFormValues = {
@@ -135,6 +166,24 @@ const EMPTY_VALUES: ItemFormValues = {
   prorate: true,
   taxRate: '',
   priceBasis: 'net',
+  periodMode: 'account',
+  periodUnit: 'monthly',
+  periodInterval: '1',
+  phasesEnabled: false,
+  phases: [],
+}
+
+const PERIOD_UNIT_WORD: Record<BillCycle, 'day' | 'week' | 'month' | 'year'> = {
+  daily: 'day',
+  weekly: 'week',
+  monthly: 'month',
+  annually: 'year',
+}
+
+/** The count the unit word agrees with: the typed interval, or the plural form while the field is empty. */
+function unitWordCount(value: string): number {
+  const count = Number(value)
+  return Number.isInteger(count) && count > 0 ? count : 2
 }
 
 function todayIso(): string {
@@ -167,6 +216,7 @@ export function ItemForm({
   onCancel,
 }: ItemFormProps) {
   const t = useT()
+  const locale = useLocale()
   const [values, setValues] = React.useState<ItemFormValues>(() => mergeInitial(initial))
   const selectedAccount = accountOptions?.find((option) => option.id === values.billAccountId)
   const isPrepaidAccount = accountBillingMode === 'prepaid' || selectedAccount?.billing_mode === 'prepaid'
@@ -174,7 +224,11 @@ export function ItemForm({
   const currencyCode = accountCurrency ?? selectedAccount?.currency_code ?? ''
   const [error, setError] = React.useState<string | null>(null)
   const isEdit = mode === 'edit'
+  // The server refuses a billing period change once the item is invoiced
+  // (`billing.item.billing_period_change_billed`): the form does not offer it.
+  const periodLocked = isEdit && Boolean(billedToDate)
   const [creditReason, setCreditReason] = React.useState('')
+  const [phaseErrorIndex, setPhaseErrorIndex] = React.useState<number | null>(null)
   // Part 2: an earlier end date on a billed recurring item credits days — ask why.
   const initialEndDate = initial?.billEndDate ?? ''
   const endDateChanged = isEdit && values.billEndDate !== initialEndDate
@@ -362,6 +416,52 @@ export function ItemForm({
       setError(rateJsonResult)
       return
     }
+    const isRecurring = values.type === 'recurring'
+    let periodInterval: number | null = null
+    if (isRecurring && values.periodMode === 'own') {
+      const n = Number(values.periodInterval)
+      const periodProblem = Number.isInteger(n) && n >= 1 ? billingPeriodMessage(t, values.periodUnit, n, locale) : null
+      if (!Number.isInteger(n) || n < 1 || periodProblem) {
+        setError(periodProblem ?? t('billing.items.period.error.interval', 'The billing period must be a whole number of at least 1'))
+        return
+      }
+      periodInterval = n
+    }
+    if (isRecurring && values.phasesEnabled) {
+      const issue = validatePhaseRows(values.billStartDate, values.phases)
+      if (issue) {
+        setPhaseErrorIndex(issue.path === 'phases' ? null : issue.index)
+        setError(phaseIssueMessage(t, issue))
+        return
+      }
+    }
+    if (
+      isRecurring &&
+      isEdit &&
+      billedToDate &&
+      typeof rateJsonResult.unit_price === 'number' &&
+      phaseRowsEditTouchesBilled({
+        before: {
+          billStartDate: initial?.billStartDate ?? values.billStartDate,
+          phasesEnabled: Boolean(initial?.phasesEnabled),
+          rows: initial?.phases ?? [],
+        },
+        after: { billStartDate: values.billStartDate, phasesEnabled: values.phasesEnabled, rows: values.phases },
+        billedToDate,
+        regularPrice: rateJsonResult.unit_price,
+      })
+    ) {
+      setPhaseErrorIndex(null)
+      setError(
+        t(
+          'billing.items.phases.error.edit_billed_through',
+          'This line is invoiced through {date}. Phases can change only after that day; correct invoiced periods with a credit memo.',
+          { date: formatBillingDay(billedToDate, locale) },
+        ),
+      )
+      return
+    }
+    setPhaseErrorIndex(null)
     setError(null)
 
     const payload: AssembledItemPayload = {
@@ -387,8 +487,28 @@ export function ItemForm({
     payload.priceBasis = effectiveBasis
     if (isEdit) payload.isActive = values.isActive
     if (creditReasonRequired) payload.creditReason = creditReason.trim()
+    if (isRecurring) {
+      // Own billing period (L §4.2): on edit only a change is sent.
+      const unit = values.periodMode === 'own' ? values.periodUnit : null
+      const initialUnit = initial?.periodMode === 'own' ? initial.periodUnit ?? null : null
+      const initialInterval = initialUnit ? Number(initial?.periodInterval ?? 1) : null
+      if (!isEdit ? unit !== null : unit !== initialUnit || periodInterval !== initialInterval) {
+        payload.billingPeriodUnit = unit
+        payload.billingPeriodInterval = periodInterval
+      }
+      // Price phases (P §4.1): `phases` replaces the schedule, so on edit an
+      // unchanged schedule is not re-sent (it would be re-checked against billed days).
+      if (values.phasesEnabled) {
+        if (!isEdit || !initial?.phasesEnabled) payload.phasesEnabled = true
+        if (!isEdit || !samePhasePayload(initial?.phases ?? [], values.phases)) {
+          payload.phases = phaseRowsToPayload(values.phases)
+        }
+      } else if (isEdit && initial?.phasesEnabled) {
+        payload.phasesEnabled = false
+      }
+    }
     await onSubmit(payload)
-  }, [buildRateJson, creditReason, creditReasonRequired, effectiveBasis, isEdit, onSubmit, t, values])
+  }, [billedToDate, buildRateJson, creditReason, creditReasonRequired, effectiveBasis, initial, isEdit, locale, onSubmit, t, values])
 
   const handleKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -599,52 +719,6 @@ export function ItemForm({
           </span>
         </label>
 
-        {values.type === 'recurring' ? (
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted-foreground">
-              {t('billing.items.form.charge_timing', 'Charge timing')}
-            </span>
-            <Select
-              value={values.chargeTiming}
-              onValueChange={(next) => set('chargeTiming', next === 'in_arrears' ? 'in_arrears' : 'in_advance')}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="in_advance">
-                  {t('billing.items.charge_timing.in_advance', 'In advance')}
-                </SelectItem>
-                <SelectItem value="in_arrears">
-                  {t('billing.items.charge_timing.in_arrears', 'In arrears')}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-            <span className="text-xs text-muted-foreground">
-              {values.chargeTiming === 'in_arrears'
-                ? t('billing.items.form.charge_timing.help_arrears', 'Each bill date charges the period that just ended.')
-                : t('billing.items.form.charge_timing.help_advance', 'Each bill date charges the coming period.')}
-            </span>
-          </label>
-        ) : null}
-
-        {values.type === 'recurring' ? (
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <div>
-              <div className="font-medium">
-                {t('billing.items.form.prorate', 'Prorate partial periods')}
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {t(
-                  'billing.items.form.prorate.help',
-                  'Charge by calendar days when the item starts or ends mid-period, and credit unused days if it ends after being billed in advance.',
-                )}
-              </div>
-            </div>
-            <Switch checked={values.prorate} onCheckedChange={(next) => set('prorate', next)} />
-          </div>
-        ) : null}
-
         {values.type === 'usage' ? (
           <>
             <label className="flex flex-col gap-1 text-sm">
@@ -716,13 +790,165 @@ export function ItemForm({
         ) : null}
       </div>
 
+      {values.type === 'recurring' ? (
+        <>
+          <div className="mt-6 mb-2 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-semibold">{t('billing.items.phases.switch', 'Price changes over time (phases)')}</div>
+              <div className="text-xs text-muted-foreground">
+                {t('billing.items.phases.switch_help', 'Free trial, introductory discount or a ramp deal before the regular price.')}
+              </div>
+            </div>
+            <Switch
+              checked={values.phasesEnabled}
+              onCheckedChange={(next) =>
+                setValues((prev) => ({
+                  ...prev,
+                  phasesEnabled: next,
+                  phases:
+                    next && prev.phases.length === 0
+                      ? startingPhaseRows({
+                          billStartDate: prev.billStartDate,
+                          billedToDate: isEdit ? billedToDate : null,
+                          regularPrice: initial?.recurringUnitPrice ?? prev.recurringUnitPrice,
+                        })
+                      : prev.phases,
+                }))
+              }
+            />
+          </div>
+          {values.phasesEnabled ? (
+            <PhaseEditor
+              rows={values.phases}
+              onChange={(next) => set('phases', next)}
+              billStartDate={values.billStartDate}
+              currencyCode={currencyCode}
+              errorIndex={phaseErrorIndex}
+              billedToDate={isEdit ? billedToDate : null}
+              regularPrice={initial?.recurringUnitPrice ?? values.recurringUnitPrice}
+            />
+          ) : isEdit && values.phases.length > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t('billing.items.phases.switched_off_help', 'The saved schedule is kept but not applied while phases are off.')}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+
+      {values.type === 'recurring' ? (
+        <>
+          <h3 className="mt-6 mb-2 text-sm font-semibold">{t('billing.items.form.billing_settings.title', 'Billing settings')}</h3>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">
+              {t('billing.items.form.charge_timing', 'Charge timing')}
+            </span>
+            <Select
+              value={values.chargeTiming}
+              onValueChange={(next) => set('chargeTiming', next === 'in_arrears' ? 'in_arrears' : 'in_advance')}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="in_advance">
+                  {t('billing.items.charge_timing.in_advance', 'In advance')}
+                </SelectItem>
+                <SelectItem value="in_arrears">
+                  {t('billing.items.charge_timing.in_arrears', 'In arrears')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <span className="text-xs text-muted-foreground">
+              {values.chargeTiming === 'in_arrears'
+                ? t('billing.items.form.charge_timing.help_arrears', 'Each bill date charges the period that just ended.')
+                : t('billing.items.form.charge_timing.help_advance', 'Each bill date charges the coming period.')}
+            </span>
+          </label>
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <div>
+              <div className="font-medium">
+                {t('billing.items.form.prorate', 'Prorate partial periods')}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                {t(
+                  'billing.items.form.prorate.help',
+                  'Charge by calendar days when the item starts or ends mid-period, and credit unused days if it ends after being billed in advance.',
+                )}
+              </div>
+            </div>
+            <Switch checked={values.prorate} onCheckedChange={(next) => set('prorate', next)} />
+          </div>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-muted-foreground">{t('billing.items.period.label', 'Bill this line')}</span>
+              <Select
+                value={values.periodMode}
+                disabled={periodLocked}
+                onValueChange={(next) => set('periodMode', next === 'own' ? 'own' : 'account')}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="account">{t('billing.items.period.same_as_account', 'Same as account')}</SelectItem>
+                  <SelectItem value="own">{t('billing.items.period.own', 'On its own period')}</SelectItem>
+                </SelectContent>
+              </Select>
+              <span className="text-xs text-muted-foreground">
+                {periodLocked
+                  ? t('billing.items.period.locked_help', 'Fixed after the first invoice. To change it, end this item and add a new one.')
+                  : values.periodMode === 'own'
+                  ? t('billing.items.period.own_help', 'Charged once per period, counted from the bill start date, on the account’s bill runs.')
+                  : t('billing.items.period.account_help', 'Charged on the account’s bill cycle.')}
+              </span>
+            </label>
+            {values.periodMode === 'own' ? (
+              <div className="flex flex-col gap-1 text-sm">
+                <span className="text-muted-foreground">{t('billing.items.period.every', 'Every')}</span>
+                <div className="flex gap-2">
+                  <Input
+                    type="number"
+                    min="1"
+                    max={BILL_CYCLE_INTERVAL_MAX[values.periodUnit]}
+                    step="1"
+                    className="w-24"
+                    aria-label={t('billing.items.period.interval', 'Period length')}
+                    value={values.periodInterval}
+                    disabled={periodLocked}
+                    onChange={(event) => set('periodInterval', event.currentTarget.value)}
+                  />
+                  <Select value={values.periodUnit} disabled={periodLocked} onValueChange={(next) => set('periodUnit', next as BillCycle)}>
+                    <SelectTrigger aria-label={t('billing.items.period.unit', 'Period unit')}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {BILL_CYCLES.map((cycle) => (
+                        <SelectItem key={cycle} value={cycle}>
+                          {unitWordLabel(t, PERIOD_UNIT_WORD[cycle], unitWordCount(values.periodInterval), locale)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
       <h3 className="text-sm font-semibold mt-6 mb-2">
         {t('billing.items.form.refs.title', 'External references (optional)')}
       </h3>
-      <div className="grid grid-cols-2 gap-4">
+      <p className="mb-2 text-xs text-muted-foreground">
+        {t(
+          'billing.items.form.refs.help',
+          'Ids of the subscription in the system that sold this line (the CPQ connector fills them in). A line with a subscription takes its status from it.',
+        )}
+      </p>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-muted-foreground">
-            {t('billing.items.form.subscription_id', 'Subscription ID')}
+            {t('billing.items.form.refs.subscription_id', 'Subscription ID (external reference)')}
           </span>
           <Input
             value={values.subscriptionId}
@@ -731,7 +957,7 @@ export function ItemForm({
         </label>
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-muted-foreground">
-            {t('billing.items.form.subscription_item_id', 'Subscription item ID')}
+            {t('billing.items.form.refs.subscription_item_id', 'Subscription item ID (external reference)')}
           </span>
           <Input
             value={values.subscriptionItemId}

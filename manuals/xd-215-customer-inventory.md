@@ -207,6 +207,8 @@ Verify all status badge colors in the UI:
 | `active` | Green badge | Subscription, items, assets |
 | `pending` | Blue badge | Physical NIC asset |
 | `suspended` | Yellow badge | (see snippet below) |
+| `paused` | Gray badge | (run API Test 22) |
+| `grace` | Yellow badge | (run API Test 24) |
 | `terminated` | Red badge | (run API Test 20 to see this) |
 | `delivered` | Teal/green badge | (run asset transition to delivered only) |
 | `cancelled` | Gray badge | (create and cancel an asset to see this) |
@@ -755,6 +757,117 @@ console.log('HTTP status:', cantReactivate.status, '— expected: 409')
 
 ---
 
+## Part G1: Charge billing period on subscription items (spec 2026-11-26 line period, D5)
+
+- A recurring (MRC) charge on an offering has a **billing period**: every N months or years
+  (`billingPeriodUnit` `month | year`, `billingPeriodInterval` ≥ 1; default every 1 month). Its fixed or
+  pricing-table price is the price **per that period**, shown as e.g. "480,000 / year" in the catalog.
+  Only an MRC charge can have a period other than every 1 month (V-CHG-2).
+- The quote line, order line and subscription item charges inherit it (`charges[].billingPeriod`, absent =
+  every 1 month); there is no override on the quote.
+- **MRC totals and deal value use the monthly equivalent** (480,000 / year → 40,000), so an item's
+  `mrcAmount` and the subscription's MRC stay comparable. Charge tables show both: "480,000.00 / year" and
+  "≈ 40,000.00 / month".
+- The subscription's `billingCycle` stays the account-level default (`monthly`).
+- The activation and ARC (`addedItems` / `changedItems`) payloads carry **one recurring charge per distinct
+  period** per item, priced per that period: `{ type: 'recurring', unitPrice: 480000, billingPeriod: { unit: 'year', interval: 1 } }`.
+  A monthly charge carries no `billingPeriod` (today's payload).
+
+---
+
+## Part G2: Status actions: pause, suspend, grace, resume, terminate (spec 2026-11-26 line status, D6)
+
+A subscription **or one of its items** can be paused, suspended, put in a grace period, resumed or
+terminated from the inventory. Each action is dated and billing follows it through an event.
+
+**State machine (subscriptions and items share it):**
+
+| From | Allowed to |
+|---|---|
+| `pending` | `active`, `terminated` |
+| `active` | `paused`, `suspended`, `grace`, `terminated`, `expired`, `superseded` |
+| `paused` | `active` (resume), `terminated`, `superseded` |
+| `suspended` | `active` (resume), `terminated`, `superseded` |
+| `grace` | `active` (resume), `suspended`, `terminated`, `superseded` |
+| `terminated`, `expired`, `superseded` |: (terminal) |
+
+**Statuses and their billing effect (defaults):**
+
+| Status | Meaning | Billing default |
+|---|---|---|
+| `paused` | The customer asked to stop for a while (from / to; open end allowed) | No recurring charge for the paused days (`chargeBehavior: no_charge`) |
+| `suspended` | The provider cut the service, usually for non-payment | Keeps charging (`charge`); option "no charge" per suspension |
+| `grace` | Payment overdue, service still on | Billed normally; a flag before a suspension |
+| `terminated` | Ended on a date | Billing ends the items like an ARC cancel |
+
+**Rules:**
+- Endpoint: `POST /api/cpq/inventory/subscriptions/actions` with `{ subscriptionId, subscriptionItemId?, action, fromDate?, toDate?, chargeBehavior?, reason? }`.
+  `action` = `pause | suspend | grace | resume | terminate`. `fromDate` defaults to today (resume: the first day running again; terminate: the end date).
+  `toDate` (inclusive) and `chargeBehavior` are only accepted for pause / suspend / grace.
+- **Whole subscription** (no `subscriptionItemId`): every item the action applies to moves (a suspend leaves an item already paused on its own as it is; resume runs every stopped item again; terminate ends every live item). The subscription takes the status too.
+- **One item**: only that item moves; the subscription must be `active` or `grace`. Terminating the last live item terminates the subscription.
+- Every action writes a `status` entry in the change log and stores the stop period on the rows (`statusFromDate`, `statusToDate`, `statusChargeBehavior`, `statusReason`).
+- **Effective dates (review #3).** An action dated today or earlier changes the status now. An action dated after today is **scheduled**: the row keeps its status, the change waits in `metadata.scheduledStatuses` (date order; `scheduledStatuses` on the subscription and on each item in `GET /api/cpq/inventory/subscriptions?id=`), and the page shows "Pause scheduled from 1 Feb 2027". Billing gets the event at once with the future dates. A stop with an end date ends on its own: the row is `active` again the day after `statusToDate`.
+- **Daily job.** The scheduler runs `cpq-inventory-status-schedule` every day at 00:15 UTC per organization (registered by `setup.ts` for new tenants; for existing ones run `yarn mercato cpq status-schedule`, add `--run` to apply due changes at once). It applies scheduled changes whose date has come and resumes stops whose end date passed, with the same writes, a change-log entry ("Applied automatically on its date") and the same events (replays for billing). Running it twice changes nothing.
+- **Resume cancels a scheduled stop (review #2).** A resume dated on or before a scheduled pause / suspension / grace cancels it, in CPQ and in billing (the event lists it in `cancelledScheduled`, the connector removes that billing period). Dated inside a scheduled stop it gives it an end date (the day before). Example: pause from 1 Feb (open), then Resume today: the item stays active and billing no longer pauses from 1 Feb.
+- **Several changes.** Each action is checked against the status the row will have on its date (current status plus the earlier scheduled changes). It replaces the scheduled stops dated on or after it; a later scheduled terminate stays (pause in February and terminate in April both hold). The same action again on the same date replaces the scheduled one (it is never refused as a duplicate).
+- **Ended rows keep no schedule.** A subscription or item that ends (terminate, ARC cancel, an ARC amendment that cancels the item, merge renew `superseded`, expired) drops its scheduled changes, and the daily job skips ended rows, so a terminated subscription is never paused or resumed afterwards.
+- **Refusals** answer 409 with a `code` the page translates (never the raw text): `action_not_allowed` (with `action`, `currentStatus` = the status on the action date), `subscription_not_running` (item actions need an active or grace subscription), `nothing_to_resume`.
+- **Events** (emitted after the write commits, consumed by the CPQ → billing connector):
+  - pause / suspend / grace / resume → `cpq.subscription_item.status_changed` `{ subscriptionId, subscriptionItemIds[], status: paused | suspended | grace | active, fromDate, toDate, chargeBehavior?, reason }`;
+  - terminate → `cpq.subscription.terminated` `{ subscriptionId, subscriptionItemIds[], effectiveDate, reason, wholeSubscription }`. `wholeSubscription` is decided when the event is sent: `true` for a whole-subscription terminate, `false` for one item (also when it ends the last item). The connector ends every billing item of the subscription only when it is `true`.
+- The legacy `POST /api/cpq/inventory/subscriptions/status` still works; moves to paused / suspended / grace, back to active from those, and to terminated now run as the matching action (and so emit the event too: before, a suspend or terminate from the inventory never reached billing).
+- UI: the subscription detail header shows the actions allowed for the current status (Resume also when a stop is scheduled); expanding an item shows "This item:" actions. Each opens a dialog (dates, billing, reason; the date defaults to the operator's local today); Cmd/Ctrl+Enter submits, Escape cancels. After saving, a message names the item or subscription and says whether the change applies now or is scheduled. A whole-subscription Resume lists the items it also resumes ("This also resumes: …"), i.e. items stopped or with a stop scheduled on their own. Dates are shown in the app locale; the change log shows the action label ("Action: Pause · Reason: …"), never the code.
+- **Terminate vs Cancel.** *Terminate* (status action) ends the service now or on a date, without a quote. *Cancel* (ARC, XD-250) starts a cancellation quote; the subscription ends when its order is activated, with a possible early termination fee. Both buttons explain this in their tooltip. Amend / Renew / Cancel work on `active` and `suspended` subscriptions; on `paused` or `grace` they are shown disabled with the reason (resume first).
+
+### API Test 22: Pause one item with dates
+
+```js
+const sub = await fetch(`/api/cpq/inventory/subscriptions?id=${SUB_ID}`).then(r => r.json())
+const ITEM_ID = sub.items[0].id
+const paused = await fetch('/api/cpq/inventory/subscriptions/actions', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ subscriptionId: SUB_ID, subscriptionItemId: ITEM_ID, action: 'pause', fromDate: '2027-01-10', toDate: '2027-01-19', reason: 'Customer travelling' }),
+}).then(r => r.json())
+console.log(paused.subscriptionItemIds, paused.event)
+```
+
+**Expected** (dates after today): `effect: 'scheduled'`; the item stays `active` with `scheduledStatuses: [{ action: 'pause', fromDate: '2027-01-10', toDate: '2027-01-19', chargeBehavior: 'no_charge' }]`; `event.id` = `cpq.subscription_item.status_changed`,
+`event.payload` has `status: 'paused'`, `fromDate: '2027-01-10'`, `toDate: '2027-01-19'`, `chargeBehavior: 'no_charge'` (billing records the future period now).
+With `fromDate` today: `effect: 'now'` and the item is `paused` at once (subscription stays `active`).
+
+### API Test 23: Resume the item
+
+Same call with `action: 'resume'` and no `fromDate` (today), after the scheduled pause of Test 22.
+**Expected**: `effect: 'dates_only'`; the scheduled pause is gone (`scheduledStatuses` absent); event `status: 'active'` with
+`cancelledScheduled: [{ subscriptionItemId: ITEM_ID, status: 'paused', fromDate: '2027-01-10' }]`; the billing status period of 10 Jan is removed.
+A resume of an item paused today runs it again now (`effect: 'now'`).
+
+### API Test 24: Grace, then suspend the whole subscription with "no charge"
+
+`{ subscriptionId: SUB_ID, action: 'grace' }`, then `{ subscriptionId: SUB_ID, action: 'suspend', chargeBehavior: 'no_charge', reason: 'Non-payment' }`.
+**Expected**: subscription and items `grace`, then `suspended`; the suspend event lists every item and `chargeBehavior: 'no_charge'`.
+
+### API Test 25: Invalid action (409) and invalid dates (400)
+
+- `action: 'pause'` on a suspended subscription → **409** with `code: 'action_not_allowed'`, `currentStatus: 'suspended'`.
+- `action: 'pause', fromDate: '2027-01-10', toDate: '2027-01-01'` → **400**.
+- `action: 'resume', chargeBehavior: 'charge'` → **400**.
+
+### API Test 26: Terminate from the inventory
+
+`{ subscriptionId: SUB_ID, action: 'terminate', reason: 'Moved away' }` (today).
+**Expected**: subscription and live items `terminated`, linked assets returned / cancelled; `event.id` = `cpq.subscription.terminated` with today as `effectiveDate`.
+Dated after today the terminate is scheduled (status unchanged until then; billing gets the end date now); the daily job applies it on the day.
+
+### API Test 27: the daily job
+
+Pause an item from a past date with `toDate` yesterday (the pause has already ended), then run `yarn mercato cpq status-schedule --run`.
+**Expected**: the item is `active` again from today; the change log has an entry "Applied automatically on its date"; a second run changes nothing.
+
+---
+
 ## Part H — Soft Delete
 
 > **Note:** Run these tests last — they remove data from the system.
@@ -823,4 +936,5 @@ console.log('Remaining subscriptions:', subList.total, '— expected: 0')
 | **API 18** | API | Combined customer inventory view with summary |
 | **API 19** | API | Parent items for quoting wizard |
 | **API 20-21** | API | Cascading termination + terminal state enforcement |
+| **API 22-27** | API | D6 status actions (item / subscription, dates, scheduled changes, resume cancelling a scheduled stop, charge behaviour, events, 409 codes / 400, daily job) |
 | **API D-1–D-2** | API | Soft delete (assets and subscriptions) |

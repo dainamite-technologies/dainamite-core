@@ -21,6 +21,7 @@ import {
   readApiResultOrThrow,
 } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
+import { serverErrorCode } from '../../../../lib/apiErrors'
 import { LineFormDialog, type LineFormValues } from '../../../../components/LineFormDialog'
 import { BillingSettingsLink } from '../../../../components/BillingSettingsLink'
 import {
@@ -368,7 +369,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       void load()
     } catch (err) {
       const { message } = normalizeCrudServerError(err)
-      const code = (err as { body?: { code?: string } } | null)?.body?.code
+      const code = serverErrorCode(err)
       if (code === 'billing.settings.incomplete') setSettingsIncomplete(true)
       flash(
         code === 'billing.settings.incomplete'

@@ -1,7 +1,9 @@
 # Billing — Payments: Register, CSV Upload, Auto-Matching, Allocation and Credit (Spec C)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Draft. Decisions agreed, ready for implementation planning review.
 **Owner**: Mac
 **Target**: `@dainamite/billing`
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md) (WS-4, decisions D5, D6, D9, D12, D15)
@@ -173,10 +175,18 @@ Commands are undoable: allocate ↔ un-allocate, ignore ↔ restore, assign ↔ 
 
 Plan: [`.ai/runs/2026-11-14-billing-payments/PLAN.md`](../runs/2026-11-14-billing-payments/PLAN.md)
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — Model + allocation service | Done | 2026-11-15 | Source-typed `billing_allocations` from day one; per-account blocking advisory lock; amounts always recomputed |
-| Phase 2 — Matcher + CSV import | Done | 2026-11-15 | RFC-4180 parser, one batched number lookup per file, duplicate guard with occurrence index |
-| Phase 3 — Commands, gateway, credit on post | Done | 2026-11-15 | Reversals are explicit inverse commands (allocate ↔ unallocate, assign ↔ unassign, ignore ↔ restore) — billing does not use the framework undo log |
-| Phase 4 — UI | Done | 2026-11-15 | Payments list / detail / import pages, invoice + account Payments sections, en/pl |
-| Phase 5 — Demo + docs | Done | 2026-11-15 | `mercato billing payments-sample` CLI (from real posted invoices, not a seed); TC-BILL-009 written, not run (migration not applied) |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: Model + allocation service | Done | PR #97 (`418d67c`) | 2026-11-15 | `Migration20261117000000_billing_payments`; `BillingPayment`, source-typed `BillingAllocation`, `BillingPaymentImport`; `lib/allocation.ts` with the per-account advisory lock (`lib/accountLock.ts`); amounts always recomputed. Scope indexes added in `Migration20261120000000_billing_allocation_scope_indexes` (`001405e`) |
+| Phase 2: Matcher + CSV import | Done | PR #97 (`418d67c`) | 2026-11-15 | `lib/paymentCsv.ts` (RFC-4180), `lib/paymentMatcher.ts`, `lib/paymentImport.ts`; one batched number lookup per file, duplicate guard with occurrence index |
+| Phase 3: Commands, gateway, credit on post | Done | PR #97 (`418d67c`) | 2026-11-15 | `commands/payments.ts`; reversals are explicit inverse commands (allocate / unallocate, assign / unassign, ignore / restore), no framework undo log. `subscribers/invoice-apply-credit.ts`, `payment-captured-to-paid.ts` |
+| Phase 4: UI | Done | PR #97 (`418d67c`) | 2026-11-15 | `backend/billing/payments/page.tsx`, `payments/[id]/page.tsx`, `payments/imports/[id]/page.tsx`, invoice + account Payments sections, en/pl |
+| Phase 5: Demo + docs | Done | PR #97 (`418d67c`) | 2026-11-15 | `mercato billing payments-sample` CLI (`cli.ts`, from real posted invoices, not a seed). `__integration__/TC-BILL-009.spec.ts` exists and runs in the CI `integration-tests` job |
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **Sample CSV is a CLI, not a seed.** Umbrella R4.8 asked the demo seed to generate `payments-sample.csv`. The code ships `mercato billing payments-sample [--out <file>]` (`packages/billing/src/modules/billing/cli.ts`), which builds the file from invoices that are really posted, because the seed posts none.
+- **No list page for payment imports.** An import has a detail page (`backend/billing/payments/imports/[id]/page.tsx`), linked from the payment detail page, and a list API (`GET /api/billing/payment-imports`).
+- **AI tools.** Payment allocate / import / assign / ignore have no AI tool (billing skill, "Known gaps").

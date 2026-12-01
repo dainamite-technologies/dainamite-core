@@ -1,7 +1,10 @@
 # Billing — Credit and Debit Memos (Spec D)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Draft. Decisions agreed. Storage per [Spec 0](2026-11-14-billing-standalone-invoice-ledger.md).
+**Storage**: per [Spec 0](2026-11-14-billing-standalone-invoice-ledger.md).
 **Owner**: Mac
 **Target**: `@dainamite/billing`
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md) (WS-6, decisions D17–D18)
@@ -160,9 +163,17 @@ Seed: one partial credit memo, one full credit on a paid invoice (shows account 
 
 Plan: [`.ai/runs/2026-11-14-billing-credit-debit-memos/PLAN.md`](../runs/2026-11-14-billing-credit-debit-memos/PLAN.md)
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — Model + creation | Done | 2026-11-15 | `corrects_invoice_number` / `corrects_issue_date` snapshot columns; create / delete-draft commands; early credit guard |
-| Phase 2 — Posting + allocations | Done | 2026-11-15 | Post takes the per-account lock for every document; credit memo guard + allocation + remainder credit inside the post transaction; `credited` status from allocations |
-| Phase 3 — PDF, email, UI | Done | 2026-11-15 | Memo PDF variant, create dialog, Corrections section, Type filter / column, memo events wired to auto-send and credit auto-apply |
-| Phase 4 — Demo + docs | Done | 2026-11-15 | Demo memos are not seeded (the seed posts no invoices) — manual walkthrough §9 instead; `payments-sample` pays a posted debit memo. TC-BILL-010 written, not run (migrations not applied) |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: Model + creation | Done | PR #97 (`418d67c`) | 2026-11-15 | `Migration20261118000000_billing_memos`; `corrects_invoice_id` / `corrects_invoice_number` / `corrects_issue_date` on `BillingInvoice`; `commands/memos.ts` (create / delete draft); early credit guard in `lib/memoGuards.ts` |
+| Phase 2: Posting + allocations | Done | PR #97 (`418d67c`) | 2026-11-15 | Post takes the per-account lock for every document; credit memo guard + allocation + remainder credit inside the post transaction; `credited` status from allocations |
+| Phase 3: PDF, email, UI | Done | PR #97 (`418d67c`) | 2026-11-15 | Memo PDF variant, `components/CreateMemoDialog.tsx`, `POST /api/billing/invoices/{id}/memos`, Type filter / column, `subscribers/credit-memo-auto-send.ts`, `debit-memo-auto-send.ts`, `debit-memo-apply-credit.ts`. `__tests__/commands/memos.test.ts` |
+| Phase 4: Demo + docs | Done | PR #97 (`418d67c`) | 2026-11-15 | Demo memos are not seeded (the seed posts no invoices): manual walkthrough section 9 instead; `payments-sample` pays a posted debit memo. `__integration__/TC-BILL-010.spec.ts` exists and runs in the CI `integration-tests` job |
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **Document type is a column.** Umbrella D17 says `metadata.document_type`; Spec 0 made it the `billing_invoices.document_type` column (`invoice`, `credit_memo`, `debit_memo`, `receipt`).
+- **Untested subscribers.** `credit-memo-auto-send`, `debit-memo-auto-send` and `debit-memo-apply-credit` have no unit test (billing skill, "Known gaps").
+- **AI tools.** Memos are readable through `billing.list_invoices` / `billing.get_invoice` (`ai-tools/invoices-pack.ts`); creating a memo has no AI tool.

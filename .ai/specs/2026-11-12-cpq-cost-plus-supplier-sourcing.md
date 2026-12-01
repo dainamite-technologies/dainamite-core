@@ -1,5 +1,8 @@
 # CPQ supplier cost sourcing for on-request costs (third-party tails)
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: .ai/specs/2026-11-12-cpq-cost-plus-quote-pricing-margin.md
 Extends: .ai/specs/2026-11-10-cpq-manual-price-adjustments.md
 Extends: specs/implementation/xd-201-quoting.md
@@ -581,3 +584,21 @@ Each step leaves the app working and is verified by the named tests (`yarn test`
 | Business | Different answer on a sent quote shows **Reopen and apply supplier answer** and blocks conversion | 8, 9, 16 |
 | Business | The demo recipe, once enabled, creates a procurement task and answers through the API | 18, 19 |
 | Business | USD cost on a EUR quote | out of scope — FX spec |
+
+## Implementation Status
+
+None of this spec's code is on `main` (bafe00d). It is in the stack folded into umbrella PR #93 (`feat/cpq-cost-plus-quote-pricing-margin`), open and in conflict with `main` (last update 2026-11-18). PR #93 lists unit tests and `TC-CPQ-COST-*` integration tests for it; they are not on `main` either.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| A: Characterize and foundations | In PR, not on main | #95 (merged into the #93 stack) | 2026-11-18 | Spec PR #91 (merged 2026-11-13) was docs only |
+| B: Request lifecycle, answers, cancellation | In PR, not on main | #95 | 2026-11-18 | |
+| C: Events and notifications | In PR, not on main | #95 | 2026-11-18 | |
+| D: Cost requests page and quote panel actions | In PR, not on main | #95 | 2026-11-18 | `/backend/cpq/cost-requests` not on main |
+| E: Workflow recipe, demo data, manual, archive | In PR, not on main | #95 | 2026-11-18 | |
+
+## As-built notes
+
+- 2026-12-01: the two-PR plan (PR A backend, PR B UI) shipped as one PR #95, merged into the stack base `feat/cpq-cost-plus-order-subscription-costs` and folded into open PR #93. Not on `main`.
+- 2026-12-01: "Depends on ... PR #87, not merged": PR #87 (spec only) merged on 2026-11-13; the dependency code is in PR #93.
+- From the PR #93 description: cancelling open cost requests on quote delete moved into the shared soft-delete interceptor, so it now also runs on delete from the sales UI. On main that interceptor is `softDeleteCpqQuoteAfterSalesDelete` in `packages/cpq/src/modules/cpq/commands/interceptors.ts` (without cost-request handling).

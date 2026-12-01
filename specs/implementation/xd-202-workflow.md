@@ -1,5 +1,8 @@
 # XD-202: Wizard Domain — Implementation Spec
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Summary
 
 Introduce a **configurable wizard engine** that drives guided quoting journeys through a series of steps. A wizard definition is a persisted, tenant-scoped entity whose steps are backed by **registered code components** (React UI + optional server-side handlers). Wizards consume standard CPQ and Open Mercato APIs — they are a UI orchestration layer, not a replacement for the underlying domain services.
@@ -11,7 +14,7 @@ Wizard state is **ephemeral** — it lives in the client-side React state for th
 > **Domain parent**: [Workflow](../domains/workflow.md)
 > **Blueprint ref**: `specs/blueprint.md` — Domain #4
 > **Dependencies**: XD-201 (Quoting), XD-187 (Product Specification & Offering)
-> **Existing implementation**: `src/modules/cpq/backend/cpq/quotes/[id]/page.tsx` — hard-coded view-based configurator
+> **Existing implementation**: `packages/cpq/src/modules/cpq/backend/cpq/quotes/[id]/page.tsx`, hard-coded view-based configurator
 > **Out of scope**: Approval workflow automation (XD-201 G-QUOTE-1), MACD subscription flows (XD-201 G-QUOTE-5)
 
 ---
@@ -400,8 +403,8 @@ A passthrough type. The step definition's `config.componentName` references a cu
 Custom step types are registered in the CPQ module's DI setup:
 
 ```typescript
-// src/modules/cpq/wizards/steps/index.ts
-import { registerStepType } from '@/modules/cpq/wizards/registry'
+// packages/cpq/src/modules/cpq/workflows/steps/index.ts
+import { registerStepType } from '@dainamite/cpq/modules/cpq/workflows/registry'
 import { TechnicalValidationStep } from './TechnicalValidationStep'
 
 registerStepType({
@@ -896,28 +899,28 @@ Portal-surface wizards will additionally respect the portal's own auth context (
 
 | File | Action | Description |
 |------|--------|-------------|
-| `src/modules/cpq/data/entities.ts` | Modify | Add `CpqWizardDefinition` entity |
-| `src/modules/cpq/data/validators.ts` | Modify | Add `cpqWizardDefinitionCreateSchema`, `cpqWizardDefinitionUpdateSchema` |
-| `src/modules/cpq/services/cpqWizardService.ts` | Create | Service implementing `CpqWizardService` interface |
-| `src/modules/cpq/wizards/registry.ts` | Create | Step type registry: `registerStepType()`, `getStepType()`, `listStepTypes()` |
-| `src/modules/cpq/wizards/engine.tsx` | Create | React context + reducer for wizard engine state management |
-| `src/modules/cpq/wizards/WizardRunner.tsx` | Create | Wizard runner component (step chrome, progress bar, navigation) |
-| `src/modules/cpq/wizards/WizardTrigger.tsx` | Create | Injectable trigger component |
-| `src/modules/cpq/wizards/steps/CustomerSelectStep.tsx` | Create | Built-in `customer_select` step |
-| `src/modules/cpq/wizards/steps/OfferingSelectStep.tsx` | Create | Built-in `offering_select` step |
-| `src/modules/cpq/wizards/steps/ProductConfigureStep.tsx` | Create | Built-in `product_configure` step |
-| `src/modules/cpq/wizards/steps/ItemListStep.tsx` | Create | Built-in `item_list` step |
-| `src/modules/cpq/wizards/steps/ReviewStep.tsx` | Create | Built-in `review` step |
-| `src/modules/cpq/wizards/steps/InventorySelectStep.tsx` | Create | Built-in `inventory_select` step (stub) |
-| `src/modules/cpq/wizards/steps/index.ts` | Create | Registers all built-in step types |
-| `src/modules/cpq/wizards/types.ts` | Create | Shared TypeScript interfaces for wizard engine |
-| `src/modules/cpq/api/wizards/route.ts` | Create | CRUD API for wizard definitions |
-| `src/modules/cpq/api/wizards/resolve/route.ts` | Create | Wizard resolution endpoint |
-| `src/modules/cpq/backend/cpq/wizards/[definitionCode]/page.tsx` | Create | Backend wizard runner page |
-| `src/modules/cpq/di.ts` | Modify | Register `cpqWizardService` |
-| `src/modules/cpq/ce.ts` | Modify | Add `cpq:cpq_wizard_definition` entity entry |
-| `src/modules/cpq/acl.ts` | Modify | Add `cpq.wizards.view` and `cpq.wizards.manage` feature flags |
-| `src/modules/cpq/migrations/Migration_...wizards.ts` | Create | Schema for `cpq_wizard_definitions` table |
+| `packages/cpq/src/modules/cpq/data/entities.ts` | Modify | Add `CpqWizardDefinition` entity |
+| `packages/cpq/src/modules/cpq/data/validators.ts` | Modify | Add `cpqWizardDefinitionCreateSchema`, `cpqWizardDefinitionUpdateSchema` |
+| `packages/cpq/src/modules/cpq/services/cpqWizardService.ts` | Create | Service implementing `CpqWizardService` interface |
+| `packages/cpq/src/modules/cpq/workflows/registry.ts` | Create | Step type registry: `registerStepType()`, `getStepType()`, `listStepTypes()` |
+| `packages/cpq/src/modules/cpq/workflows/engine.tsx` | Create | React context + reducer for wizard engine state management |
+| `packages/cpq/src/modules/cpq/workflows/WizardRunner.tsx` | Create | Wizard runner component (step chrome, progress bar, navigation) |
+| `packages/cpq/src/modules/cpq/workflows/WizardTrigger.tsx` | Create | Injectable trigger component |
+| `packages/cpq/src/modules/cpq/workflows/steps/CustomerSelectStep.tsx` | Create | Built-in `customer_select` step |
+| `packages/cpq/src/modules/cpq/workflows/steps/OfferingSelectStep.tsx` | Create | Built-in `offering_select` step |
+| `packages/cpq/src/modules/cpq/workflows/steps/ProductConfigureStep.tsx` | Create | Built-in `product_configure` step |
+| `packages/cpq/src/modules/cpq/workflows/steps/ItemListStep.tsx` | Create | Built-in `item_list` step |
+| `packages/cpq/src/modules/cpq/workflows/steps/ReviewStep.tsx` | Create | Built-in `review` step |
+| `packages/cpq/src/modules/cpq/workflows/steps/InventorySelectStep.tsx` | Create | Built-in `inventory_select` step (stub) |
+| `packages/cpq/src/modules/cpq/workflows/steps/index.ts` | Create | Registers all built-in step types |
+| `packages/cpq/src/modules/cpq/workflows/types.ts` | Create | Shared TypeScript interfaces for wizard engine |
+| `packages/cpq/src/modules/cpq/api/wizards/route.ts` | Create | CRUD API for wizard definitions |
+| `packages/cpq/src/modules/cpq/api/wizards/resolve/route.ts` | Create | Wizard resolution endpoint |
+| `packages/cpq/src/modules/cpq/backend/cpq/wizards/[definitionCode]/page.tsx` | Create | Backend wizard runner page |
+| `packages/cpq/src/modules/cpq/di.ts` | Modify | Register `cpqWizardService` |
+| `packages/cpq/src/modules/cpq/ce.ts` | Modify | Add `cpq:cpq_wizard_definition` entity entry |
+| `packages/cpq/src/modules/cpq/acl.ts` | Modify | Add `cpq.wizards.view` and `cpq.wizards.manage` feature flags |
+| `packages/cpq/src/modules/cpq/migrations/Migration20260402000000_cpq_workflows.ts`, `packages/cpq/src/modules/cpq/migrations/Migration20260410000000_cpq_wizard_rename.ts` | Create | Schema for `cpq_wizard_definitions` table |
 
 ---
 
@@ -1015,3 +1018,22 @@ There is no tracking of step completion rates, drop-off points, or average time 
 ### G-WF-6: No resume capability
 
 Since wizard state is ephemeral, there is no way to resume a partially completed wizard session after navigating away. The quote retains its state, but the wizard step position and accumulated step data are lost.
+
+---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Foundation | Done | 52540b6 (migrated from old repo); 41c8b6d (PR #25, moved to `packages/cpq`) | 2026-04-27 | `CpqWizardDefinition` in `packages/cpq/src/modules/cpq/data/entities.ts`, `services/cpqWizardService.ts` (DI `cpqWizardService`), `api/wizards/route.ts` (GET/POST/PUT/DELETE), `ce.ts` entry, ACL `cpq.wizards.view` / `cpq.wizards.manage`. Tests: `services/__tests__/cpqWizardService.test.ts` |
+| Phase 2: Engine + built-in steps | Done, unit tests missing for engine and registry | 52540b6; aab828a (PR #39, UI refresh) | 2026-04-27 | `workflows/registry.ts`, `engine.tsx`, `WizardRunner.tsx`, six built-in steps registered in `workflows/steps/index.ts`, runner page `backend/cpq/wizards/[definitionCode]/page.tsx`. Playwright: `__integration__/TC-CPQ-005.spec.ts` |
+| Phase 3: Triggers + integration | Partly done | 52540b6 | 2026-04-27 | `workflows/WizardTrigger.tsx` and `api/wizards/resolve/route.ts` exist. Triggers are not placed in any CPQ page (step 2). Wizard definitions are seeded per demo tenant (`src/modules/demo_gix/seeds/wizards.ts`, `src/modules/demo_puffin/seeds/seeders/wizards.ts`), not as one CPQ default |
+| Phase 4: Portal surface | Not started (future) | | | `surface: 'portal'` is accepted by the entity, the resolve route and `WizardTrigger` (default path `/wizards`), but no portal runner page exists |
+
+## As-built notes
+
+- Code location: the wizard engine lives in `packages/cpq/src/modules/cpq/workflows/` (not `wizards/`). The spec text is updated.
+- Migrations: `Migration20260402000000_cpq_workflows.ts` first created `cpq_workflow_definitions` plus a `cpq_workflow_instances` table; `Migration20260410000000_cpq_wizard_rename.ts` dropped the instances table (DD-4, no instance persistence) and renamed the definitions table to `cpq_wizard_definitions`.
+- The `custom` step type with `config.componentName` is not implemented: no step type `custom` is registered and nothing reads `componentName`. Custom steps are added with `registerStepType()` under their own type name instead, for example `context_select` from `src/modules/demo_puffin/workflows/steps/index.ts` (XD-275).
+- Extra backend page not in the spec: wizard definition list `backend/cpq/wizards/page.tsx` and detail `backend/cpq/wizards/[definitionCode]/detail/page.tsx` (PR #39).
+- `inventory_select` (`workflows/steps/InventorySelectStep.tsx`) is still a stub (G-WF-4).

@@ -3,12 +3,21 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { countText } from '../../lib/plurals'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
+import { Button } from '@open-mercato/ui/primitives/button'
+import { IconButton } from '@open-mercato/ui/primitives/icon-button'
+import { Pause, X } from 'lucide-react'
+import { ItemPhaseTag, ItemStatusTag, ItemUpcomingStatusTag, ownPeriodText } from '../ItemLineLabels'
+import { ItemStatusDialog, type BulkStatusResult } from '../ItemStatusDialog'
+import type { PhaseRow, StatusPeriodRow } from '../../lib/itemStatusLabel'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { itemBillingState, type ItemBillingState } from '../../lib/itemBillingState'
 import { localTodayIso } from '../../lib/dateOnly'
 import { formatDate } from './accountRow'
+import { formatBillingMoney } from '../../lib/displayMoney'
+import { bulkSkipReasonLabel } from '../../lib/itemLabels'
 
 // Snake_case projection of `GET /api/billing/items` (see its `fields`).
 type AccountItemRow = {
@@ -23,6 +32,11 @@ type AccountItemRow = {
   price_basis?: 'net' | 'gross'
   uom_code: string | null
   is_active: boolean
+  billing_period_unit?: string | null
+  billing_period_interval?: number | null
+  phases_enabled?: boolean
+  phases?: PhaseRow[]
+  statusPeriods?: StatusPeriodRow[]
 }
 
 function stateVariant(state: ItemBillingState): 'success' | 'warning' | 'neutral' | 'info' {
@@ -57,6 +71,8 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
   const [loading, setLoading] = React.useState(true)
   const pageSize = 25
   const today = React.useMemo(() => localTodayIso(), [])
+  const [bulkOpen, setBulkOpen] = React.useState(false)
+  const [bulkResult, setBulkResult] = React.useState<BulkStatusResult | null>(null)
 
   const load = React.useCallback(async () => {
     setLoading(true)
@@ -80,9 +96,12 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
     (row: AccountItemRow) => {
       if (row.type === 'one_time') return t('billing.items.form.type.one_time', 'One-time charge')
       if (row.type === 'usage') return t('billing.items.form.type.usage', 'Usage (metered)')
-      return row.charge_timing === 'in_arrears'
-        ? t('billing.accounts.items.recurring_arrears', 'Recurring · in arrears')
-        : t('billing.accounts.items.recurring_advance', 'Recurring · in advance')
+      const base =
+        row.charge_timing === 'in_arrears'
+          ? t('billing.accounts.items.recurring_arrears', 'Recurring · in arrears')
+          : t('billing.accounts.items.recurring_advance', 'Recurring · in advance')
+      // Own-period lines (L §4.2): "Recurring · in advance · every 1 year".
+      return row.billing_period_unit ? `${base} · ${ownPeriodText(t, row.billing_period_unit, row.billing_period_interval, locale)}` : base
     },
     [t],
   )
@@ -96,9 +115,9 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
       }
       const perUnit = row.type === 'usage' && row.uom_code ? ` / ${row.uom_code}` : ''
       const basis = row.price_basis === 'gross' ? t('billing.items.price_basis.gross', 'Gross') : t('billing.items.price_basis.net', 'Net')
-      return `${amount}${currencyCode ? ` ${currencyCode}` : ''}${perUnit} · ${basis}`
+      return `${formatBillingMoney(amount, currencyCode ?? null, locale)}${perUnit} · ${basis}`
     },
-    [currencyCode, t],
+    [currencyCode, locale, t],
   )
 
   const stateLabel = React.useCallback(
@@ -164,26 +183,92 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
         header: t('billing.accounts.items.state', 'Billing'),
         cell: ({ row }) => {
           const state = itemBillingState(row.original, today)
-          return <Tag variant={stateVariant(state)}>{stateLabel(state)}</Tag>
+          return (
+            <span className="inline-flex flex-wrap items-center gap-1">
+              <Tag variant={stateVariant(state)}>{stateLabel(state)}</Tag>
+              {row.original.type === 'recurring' ? (
+                <>
+                  <ItemStatusTag periods={row.original.statusPeriods} today={today} />
+                  <ItemUpcomingStatusTag periods={row.original.statusPeriods} today={today} />
+                  <ItemPhaseTag phases={row.original.phases} phasesEnabled={row.original.phases_enabled} today={today} />
+                </>
+              ) : null}
+            </span>
+          )
         },
       },
     ],
     [rateLabel, stateLabel, t, today, typeLabel, locale],
   )
 
+  const skippedSummary = React.useMemo(() => {
+    if (!bulkResult || bulkResult.skipped.length === 0) return null
+    // The bulk API returns each skipped line's description, so lines on other pages are named too.
+    const unknown = t('billing.accounts.items.bulk_status.unknown_line', 'Unknown line')
+    const lines = bulkResult.skipped.map((s) => ({
+      key: s.billingItemId,
+      name: s.description?.trim() || rows.find((r) => r.id === s.billingItemId)?.description || unknown,
+      reason: bulkSkipReasonLabel(t, s.reason),
+    }))
+    return { total: bulkResult.skipped.length, lines }
+  }, [bulkResult, rows, t])
+
   return (
-    <DataTable
-      title={t('billing.accounts.detail.items.title', 'Items')}
-      columns={columns}
-      data={rows}
-      isLoading={loading}
-      onRowClick={(row) => router.push(`/backend/billing/items/${row.id}`)}
-      pagination={{ page, pageSize, total, totalPages, onPageChange: setPage }}
-      emptyState={
-        <div className="rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
-          {t('billing.accounts.detail.items.empty', 'No items for this account yet.')}
+    <>
+      {skippedSummary ? (
+        <div className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-status-warning-border bg-status-warning-bg p-3 text-sm text-status-warning-text">
+          <div>
+            <div className="font-medium">
+              {countText(t, 'billing.accounts.items.bulk_status.skipped_title', { one: '{count} line was skipped', other: '{count} lines were skipped' }, skippedSummary.total, locale)}
+            </div>
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {skippedSummary.lines.map((line) => (
+                <li key={line.key}>
+                  <span className="font-medium">{line.name}</span>: {line.reason}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={t('billing.common.close', 'Close')}
+            onClick={() => setBulkResult(null)}
+          >
+            <X />
+          </IconButton>
         </div>
-      }
-    />
+      ) : null}
+      <DataTable
+        title={t('billing.accounts.detail.items.title', 'Items')}
+        actions={
+          <Button type="button" variant="outline" size="sm" onClick={() => setBulkOpen(true)}>
+            <Pause size={14} />
+            {t('billing.accounts.items.bulk_status.action', 'Pause / suspend all lines')}
+          </Button>
+        }
+        columns={columns}
+        data={rows}
+        isLoading={loading}
+        onRowClick={(row) => router.push(`/backend/billing/items/${row.id}`)}
+        pagination={{ page, pageSize, total, totalPages, onPageChange: setPage }}
+        emptyState={
+          <div className="rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
+            {t('billing.accounts.detail.items.empty', 'No items for this account yet.')}
+          </div>
+        }
+      />
+      <ItemStatusDialog
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        target={{ kind: 'account', accountId }}
+        status="paused"
+        onSaved={(result) => {
+          setBulkResult(result ?? null)
+          void load()
+        }}
+      />
+    </>
   )
 }

@@ -1,5 +1,8 @@
 # App Spec: CPQ Quote Price Adjustments (discounts, overrides, time-based pricing)
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 > The App Spec is a business architecture document that sits above feature specs.
 > It captures domain knowledge, validates cross-spec consistency, and ensures
 > the capability solves a real business problem using the platform correctly.
@@ -10,7 +13,6 @@
 >
 > Each section has a checklist with an owner. A section is done when all checks pass.
 
-**Status:** Phases 0–4 complete — every challenger gate and both architect checkpoints passed with fixes applied; confirmed for hand-off under the user's autonomous-run instruction (Phase 5: feature briefs + first feature spec)
 **Capability catalog:** [`app-spec-notes/capability-catalog.md`](app-spec-notes/capability-catalog.md) (framework entries docs-only; CPQ / billing entries grounded in repo source)
 **Gate notes (`app-spec-notes/`):** `challenger-phase0-domain.md` · `challenger-phase1-workflows.md` · `architect-checkpoint-1.md` · `challenger-phase2-stories.md` · `challenger-phase01-recheck.md` · `architect-checkpoint-2.md` · `challenger-phase4-criteria.md`
 **Decision basis:** the user asked for an autonomous run (2026-11-10). Every open question was resolved with the recommended option; the user confirmed them on 2026-11-10 ("stick to those suggestions") and asked for the easiest correct behaviour on the billing corner cases (U12, U13) — all marked `DECIDED` in §10.
@@ -1011,6 +1013,21 @@ N/A — product package; CPQ Definition of Done applies.
 - [x] No workflow stops midway (Phase-1 ARC banner)
 
 ---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Authoring phases 0-5 (this document) | Done | 3ba662c | 2026-11-10 | Former header: "Phases 0-4 complete, every challenger gate and both architect checkpoints passed with fixes applied; confirmed for hand-off (Phase 5: feature briefs + first feature spec)". Briefs in `.ai/specs/briefs/2026-11-10-cpq-price-adjustments-*.md` |
+| Phase 1: Negotiated prices on new deals | Implemented | PR #85, PR #84 | 2026-11-11 | Delivered by `.ai/specs/2026-11-10-cpq-quote-pricing-integrity.md` and `.ai/specs/2026-11-10-cpq-manual-price-adjustments.md` (see their Implementation Status for commits and missing tests) |
+| Phase 2: Price continuity through Amend / Renew and billing integrity | Not started (partial billing piece shipped elsewhere, see As-built notes) | none | | No feature spec yet (brief `2026-11-10-cpq-price-adjustments-arc-continuity.md`, `-billing-rerate.md`); adjustments on ARC mirror lines still refused with `LINE_NOT_ELIGIBLE` |
+| Phase 3: Time-based prices | Not started | none | | `fromMonth` / `toMonth` accept only `1` / `null` (`packages/cpq/src/modules/cpq/data/price-adjustments.ts`) |
+| Phase 4: Quote-wide discounts | Not started | none | | `level` accepts only `charge` / `line` |
+
+## As-built notes
+
+- Phase 2 overlap: PR #126 (aa79996, 2026-11-23, "devices (assets) on ARC quotes, device and price billing") made Amend / Renew `modify` lines that change a recurring price emit `changedItems` (`buildArcChangedItems` in `packages/cpq/src/modules/cpq/services/cpqOrderService.ts`), which the connector re-rates from the effective date (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/lib/arcRerate.ts`). The current-state statements in this document that `modify` price changes never reach billing (C13, Phase 1 workaround) are therefore outdated for new activations; carry-over of manual adjustments onto ARC lines (the core of Phase 2) is still not built.
+- The `carried_over` adjustment class exists only as a type value (`class?: 'rep' | 'carried_over'` in `packages/cpq/src/modules/cpq/services/types.ts`); nothing creates it yet.
 
 ## Changelog
 

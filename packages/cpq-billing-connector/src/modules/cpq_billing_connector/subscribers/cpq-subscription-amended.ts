@@ -1,14 +1,17 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { BillingApiClient, type ItemCreatePayload, type Scope } from '../lib/billingApiClient'
 import {
+  billingItemCreateFields,
   mapSubscriptionItemsToBillingItems,
   type CpqSubscriptionItem,
+  type RejectedCharge,
 } from '../lib/chargeMapper'
 import { arcItemBillStart, loadArcBillStartSetup, markArcSetupApplied } from '../lib/arcBillStart'
 import type { BillStartSetup } from '../lib/orderSetupResolution'
 import { arcItemEndDate, buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveOrderReference } from '../lib/orderReference'
 import { applyRerates } from '../lib/arcRerate'
+import { reportRefusedCharges } from '../lib/billingSyncProblems'
 
 /**
  * Subscriber: `cpq.subscription.amended` → mid-cycle add / remove.
@@ -63,21 +66,18 @@ export function buildAddedItemPayloads(
   billAccountId: string,
   payload: AmendedPayload,
   setup: BillStartSetup | null = null,
+  rejectedOut?: RejectedCharge[],
 ): ItemCreatePayload[] {
   return mapSubscriptionItemsToBillingItems({
     subscriptionId: payload.subscriptionId,
     items: payload.addedItems ?? [],
     billStartDate: payload.effectiveDate,
     billStartDateFor: (item) => arcItemBillStart(item, setup, payload.effectiveDate),
+    event: 'cpq.subscription.amended',
+    rejectedOut,
   }).map((item) => ({
     billAccountId,
-    type: item.type,
-    billStartDate: item.billStartDate,
-    description: item.description,
-    rateJson: item.rateJson,
-    subscriptionId: item.subscriptionId,
-    subscriptionItemId: item.subscriptionItemId,
-    sourceRef: item.sourceRef,
+    ...billingItemCreateFields(item),
   }))
 }
 
@@ -132,7 +132,9 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
 
   // 1. New Billing Items for every added charge (the engine prorates the stub).
   const setup = added.length > 0 ? await loadArcBillStartSetup(container, scope, payload.sourceOrderId) : null
-  const itemsToCreate = buildAddedItemPayloads(accountId, payload, setup)
+  const rejected: RejectedCharge[] = []
+  const itemsToCreate = buildAddedItemPayloads(accountId, payload, setup, rejected)
+  await reportRefusedCharges(container, scope, metadata.event, rejected)
   if (itemsToCreate.length > 0) {
     await billingApi.bulkCreateItems(scope, itemsToCreate)
     const account = await billingApi.findAccountById(scope, accountId)
@@ -162,5 +164,5 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
     sourceOrderId: payload.sourceOrderId,
     code: 'subscription_amended',
     reference,
-  })
+  }, metadata.event, (refused) => reportRefusedCharges(container, scope, metadata.event, refused, { rerate: true }))
 }

@@ -31,6 +31,8 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 | Status badges | `components/statusMaps.ts`, `components/StatusPath.tsx` |
 | Customer-page tab | `widgets/injection/customer-inventory/` |
 | AI tools | `ai-tools/inventory-pack.ts` |
+| Status actions (D6) | `lib/subscriptionStatusActions.ts`, `cpqInventoryService.applyStatusAction`, `api/inventory/subscriptions/actions/route.ts`, AI tool `cpq.change_subscription_status` |
+| Charge billing period (D5) | `lib/chargeBillingPeriod.ts` |
 
 ## Mandatory reading
 
@@ -48,6 +50,21 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 - **Status changes go through the transition tables**
   (`transitionSubscriptionStatus`, `transitionAssetStatus`), never by
   writing `status` directly.
+- **Status actions (spec 2026-11-26 line status, D6).** Statuses are
+  `pending / active / paused / suspended / grace / terminated / expired /
+  superseded`. Pause, suspend, grace, resume and terminate run on the whole
+  subscription or one item through `applyStatusAction`, with `fromDate` /
+  `toDate`, `chargeBehavior` (default paused -> no_charge, suspended / grace
+  -> charge) and a reason. Each action emits
+  `cpq.subscription_item.status_changed` (terminate:
+  `cpq.subscription.terminated`) after the flush; the billing connector
+  applies it. `transitionSubscriptionStatus` stays the event-free internal
+  cascade (used by ARC cancel, which emits its own event). Status actions
+  need an active subscription (409 otherwise).
+- **Charge billing period (D5).** Item `charges[].billingPeriod` (absent =
+  every 1 month) is the period of an MRC price; `mrcAmount` is the monthly
+  equivalent. Payloads split recurring charges per period
+  (`lib/chargeBillingPeriod.ts`).
 - **ARC changes live subscriptions** via `applyAmendment` / `applyRenewal` /
   `applyMergeRenewal` / `applyCancel` in this service, with a
   `CpqSubscriptionChangeLog` row and optimistic locking on `version`. Load
@@ -65,7 +82,8 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 
 1. Add it to `INVENTORY_SUBSCRIPTION_STATUSES` and
    `INVENTORY_SUBSCRIPTION_TRANSITIONS` (and the item list if items share
-   it); extend `services/__tests__/types.test.ts`.
+   it), and for an operator action `lib/subscriptionStatusActions.ts`;
+   extend `services/__tests__/types.test.ts`.
 2. Update the badge (`components/statusMaps.ts`), the label
    (`backend/cpq/inventory/shared.tsx`) and the detail page's
    `ALLOWED_TRANSITIONS` (`subscriptions/[id]/page.tsx`).

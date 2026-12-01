@@ -48,11 +48,18 @@ function segmentsOf(command) {
  * null when the command is not gated. The gate must check THAT repository, not the
  * one the session started in (`cd .claude/worktrees/x && gh pr create`).
  */
+export const UNRESOLVABLE_DIR = '\u0000unresolvable'
+
 export function gatedCommandDir(command) {
   let dir = ''
   for (const tokens of segmentsOf(command)) {
-    if (tokens[0] === 'cd' && tokens[1]) {
+    if ((tokens[0] === 'cd' || tokens[0] === 'pushd') && tokens[1]) {
       const target = tokens[1].replace(/\u0000/g, ' ')
+      // Variables, `cd -`, `~user` and substitutions cannot be resolved here: fail closed.
+      if (target === '-' || /[$`]/.test(target) || /^~[^/]/.test(target) || dir === UNRESOLVABLE_DIR) {
+        dir = UNRESOLVABLE_DIR
+        continue
+      }
       dir = target.startsWith('/') || target.startsWith('~') || !dir ? target : `${dir}/${target}`
       continue
     }
@@ -178,10 +185,16 @@ const commandDir = typeof command === 'string' ? gatedCommandDir(command) : null
 if (commandDir === null) process.exit(0)
 
 const sessionCwd = input.cwd ?? process.cwd()
+const CANNOT_RESOLVE =
+  'PR gate: cannot tell which repository this `gh pr` call runs in (variable, `cd -`, or a path that does not exist).\n' +
+  'Run `cd <repo or worktree>` in a separate call first, then `gh pr create` / `gh pr ready` on its own.'
+if (commandDir === UNRESOLVABLE_DIR) block(CANNOT_RESOLVE)
 const runDir = !commandDir
   ? sessionCwd
   : resolve(sessionCwd, commandDir.startsWith('~') ? join(homedir(), commandDir.slice(1)) : commandDir)
-const root = repoRoot(runDir)
+// An explicit directory must be a real git checkout: never fall back to the session's project.
+const root = commandDir ? git(runDir, ['rev-parse', '--show-toplevel']) : repoRoot(runDir)
+if (!root) block(CANNOT_RESOLVE)
 const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
 const head = git(root, ['rev-parse', 'HEAD'])
 if (!branch || !head) process.exit(0)

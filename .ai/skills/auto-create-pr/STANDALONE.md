@@ -65,8 +65,15 @@ assignee + comment steps above instead.
 
 Every auto-* flow MUST run the **`pre-pr-verify`** skill
 (`.ai/skills/pre-pr-verify/SKILL.md`) before it opens a PR, and again before it
-marks a resumed PR complete. That skill owns the exact gate. For reference, the
-commands this repo provides are:
+marks a resumed PR complete. That skill owns the exact gate.
+
+The PR gate hook (`.claude/hooks/pr-gate.mjs`) checks the repository the
+`gh pr create` / `gh pr ready` call runs in. From a worktree, `cd` into it with a
+literal path in an earlier call, then run `gh pr ...` as its own call. A
+`cd "$WORKTREE_DIR" && gh pr create` in one command is refused, because the hook
+cannot resolve the variable.
+
+For reference, the commands this repo provides are:
 
 ```bash
 yarn build:packages   # @dainamite/* dist/ must exist before generate / typecheck

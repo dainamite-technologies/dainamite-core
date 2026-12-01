@@ -160,6 +160,12 @@ test('pr-gate: checks the repository the command cd-s into', () => {
   assert.equal(gate(verified.dir, `cd ${unverified.dir} && gh pr create`), 2, 'cd into an unverified repo is blocked')
   assert.equal(gate(unverified.dir, `cd ${verified.dir} && gh pr create`), 0, 'cd into a verified repo passes')
   assert.equal(gate(unverified.dir, `cd "${verified.dir}" && gh pr create`), 0, 'quoted cd target')
+  assert.equal(gate(unverified.dir, `pushd ${verified.dir} && gh pr create`), 0, 'pushd works like cd')
+  assert.equal(gate(verified.dir, `pushd ${unverified.dir} && gh pr create`), 2, 'pushd into an unverified repo')
+  assert.equal(gate(verified.dir, `WT=${unverified.dir}; cd "$WT" && gh pr create`), 2, 'variable target fails closed')
+  assert.equal(gate(verified.dir, 'cd - && gh pr create'), 2, 'cd - fails closed')
+  assert.equal(gate(verified.dir, 'cd /does/not/exist && gh pr create'), 2, 'missing dir fails closed')
+  assert.equal(gate(verified.dir, `cd "$WT" && git status`), 0, 'unresolvable cd without gh is fine')
 })
 
 test('guard-generated: blocks generated and vendored paths only', () => {

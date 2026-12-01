@@ -34,6 +34,7 @@ import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { billRunName } from '../../../lib/billRunLabel'
+import { billRunStatusLabel } from '../../../lib/runStatusLabel'
 
 /**
  * Bill Runs admin list page.
@@ -261,7 +262,7 @@ export default function BillRunsListPage() {
           return (
             <div className="flex items-center gap-2">
               <Tag variant={statusVariant(row.original.status)}>
-                {row.original.status}
+                {billRunStatusLabel(row.original.status, t)}
               </Tag>
               {mode ? <Tag variant={mode.variant}>{mode.label}</Tag> : null}
             </div>

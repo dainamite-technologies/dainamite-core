@@ -1187,5 +1187,10 @@
   "billing.weekday.wed": "Wednesday",
   "billing.notifications.scheduledRunSkipped.label": "Scheduled Bill Run skipped",
   "billing.notifications.scheduledRunSkipped.title": "The scheduled Bill Run did not run",
-  "billing.notifications.scheduledRunSkipped.body": "The scheduled Bill Run for {date} could not start for 4 hours because another Bill Run kept running. No drafts were created. Start a run manually, or wait for the next scheduled run, which catches up."
+  "billing.notifications.scheduledRunSkipped.body": "The scheduled Bill Run for {date} could not start for 4 hours because another Bill Run kept running. No drafts were created. Start a run manually, or wait for the next scheduled run, which catches up.",
+  "billing.runs.outcomes.status.success": "Success",
+  "billing.runs.outcomes.status.success_with_warnings": "Success with warnings",
+  "billing.runs.outcomes.status.skipped_existing_draft": "Skipped: draft exists",
+  "billing.runs.outcomes.status.skipped_existing_statement": "Skipped: statement exists",
+  "billing.runs.outcomes.status.failed": "Failed"
 }

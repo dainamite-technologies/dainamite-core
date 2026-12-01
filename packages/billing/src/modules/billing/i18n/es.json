@@ -1187,5 +1187,10 @@
   "billing.weekday.wed": "miércoles",
   "billing.notifications.scheduledRunSkipped.label": "Ejecución de facturación programada omitida",
   "billing.notifications.scheduledRunSkipped.title": "La ejecución de facturación programada no se realizó",
-  "billing.notifications.scheduledRunSkipped.body": "La ejecución de facturación programada del {date} no pudo iniciarse durante 4 horas porque otra ejecución seguía en curso. No se creó ningún borrador. Inicia una ejecución manual o espera a la siguiente programada, que pondrá al día lo pendiente."
+  "billing.notifications.scheduledRunSkipped.body": "La ejecución de facturación programada del {date} no pudo iniciarse durante 4 horas porque otra ejecución seguía en curso. No se creó ningún borrador. Inicia una ejecución manual o espera a la siguiente programada, que pondrá al día lo pendiente.",
+  "billing.runs.outcomes.status.success": "Correcto",
+  "billing.runs.outcomes.status.success_with_warnings": "Correcto con avisos",
+  "billing.runs.outcomes.status.skipped_existing_draft": "Omitido: ya existe un borrador",
+  "billing.runs.outcomes.status.skipped_existing_statement": "Omitido: ya existe un extracto",
+  "billing.runs.outcomes.status.failed": "Error"
 }

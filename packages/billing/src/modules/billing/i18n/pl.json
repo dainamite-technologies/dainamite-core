@@ -1187,5 +1187,10 @@
   "billing.weekday.wed": "środa",
   "billing.notifications.scheduledRunSkipped.label": "Pominięty zaplanowany cykl rozliczeniowy",
   "billing.notifications.scheduledRunSkipped.title": "Zaplanowany cykl rozliczeniowy się nie wykonał",
-  "billing.notifications.scheduledRunSkipped.body": "Zaplanowany cykl rozliczeniowy na {date} nie mógł wystartować przez 4 godziny, bo cały czas trwał inny cykl. Nie powstały żadne szkice. Uruchom cykl ręcznie albo poczekaj na następny zaplanowany, który nadrobi zaległości."
+  "billing.notifications.scheduledRunSkipped.body": "Zaplanowany cykl rozliczeniowy na {date} nie mógł wystartować przez 4 godziny, bo cały czas trwał inny cykl. Nie powstały żadne szkice. Uruchom cykl ręcznie albo poczekaj na następny zaplanowany, który nadrobi zaległości.",
+  "billing.runs.outcomes.status.success": "Sukces",
+  "billing.runs.outcomes.status.success_with_warnings": "Sukces z ostrzeżeniami",
+  "billing.runs.outcomes.status.skipped_existing_draft": "Pominięto: istnieje szkic",
+  "billing.runs.outcomes.status.skipped_existing_statement": "Pominięto: istnieje zestawienie",
+  "billing.runs.outcomes.status.failed": "Niepowodzenie"
 }

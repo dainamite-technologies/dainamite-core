@@ -1187,5 +1187,10 @@
   "billing.weekday.wed": "Mittwoch",
   "billing.notifications.scheduledRunSkipped.label": "Geplanter Abrechnungslauf ausgelassen",
   "billing.notifications.scheduledRunSkipped.title": "Der geplante Abrechnungslauf wurde nicht ausgeführt",
-  "billing.notifications.scheduledRunSkipped.body": "Der geplante Abrechnungslauf für {date} konnte 4 Stunden lang nicht starten, weil ein anderer Abrechnungslauf lief. Es wurden keine Entwürfe erstellt. Starten Sie einen Lauf manuell oder warten Sie auf den nächsten geplanten Lauf, der Rückstände nachholt."
+  "billing.notifications.scheduledRunSkipped.body": "Der geplante Abrechnungslauf für {date} konnte 4 Stunden lang nicht starten, weil ein anderer Abrechnungslauf lief. Es wurden keine Entwürfe erstellt. Starten Sie einen Lauf manuell oder warten Sie auf den nächsten geplanten Lauf, der Rückstände nachholt.",
+  "billing.runs.outcomes.status.success": "Erfolgreich",
+  "billing.runs.outcomes.status.success_with_warnings": "Erfolgreich mit Warnungen",
+  "billing.runs.outcomes.status.skipped_existing_draft": "Übersprungen: Entwurf vorhanden",
+  "billing.runs.outcomes.status.skipped_existing_statement": "Übersprungen: Auszug vorhanden",
+  "billing.runs.outcomes.status.failed": "Fehlgeschlagen"
 }

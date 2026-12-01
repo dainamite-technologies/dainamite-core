@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **`yarn mercato test:ephemeral` reuses an app that already listens on its port, even when the code changed.** (2026-12-01, pre-pr-verify of fix/cpq-pricing-table-soft-delete)
+  After a rebuild it printed "ready" on :5001 while the old next-server (started before the commit) kept serving, so API checks ran against stale code. Before restarting, kill the worktree's app (`lsof -a -p <pid> -d cwd` to find the process whose cwd is the worktree), remove its test DB container and `.ai/qa/ephemeral-env.json`; then confirm the new code is live with one request that only the new code answers.
+
 - **A CI page crash ("Something went wrong") leaves no console error in the Playwright artifacts; get it from a local trace.** (2026-11-27, PR #153)
   The artifacts hold only a screenshot and `error-context.md`, and the server log is clean for client render errors. Run the spec locally with `BASE_URL=http://localhost:<port> npx playwright test --config .ai/qa/tests/playwright.config.ts <spec> --retries=0 --trace on`, unzip `trace.zip` and read the `pageError` events in `*.trace` (JSON lines): they carry the stack. `yarn dev` picks another port when 3000 is taken (another project's server), so check `lsof -iTCP -sTCP:LISTEN`.
 - **The root `yarn typecheck` can be OOM-killed on an ~11 GB box, taking the agent session down with it.** (2026-11-27, billing/CPQ flex run)

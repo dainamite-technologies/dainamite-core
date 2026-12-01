@@ -9,14 +9,11 @@ export const metadata = {
 }
 
 export default async function handler(payload: Record<string, unknown>): Promise<void> {
-  const sources = Array.isArray(payload.mergedFromSubscriptionIds)
-    ? payload.mergedFromSubscriptionIds.length
-    : 0
+  const sources = Array.isArray(payload.sourceSubscriptionIds) ? payload.sourceSubscriptionIds.length : 0
   console.info(
     '[cpq.arc] merged',
-    payload.subscriptionId,
+    payload.mergedSubscriptionId,
     `from ${sources} sources`,
-    'changeLog=' + payload.changeLogId,
     'order=' + payload.sourceOrderId,
   )
 }

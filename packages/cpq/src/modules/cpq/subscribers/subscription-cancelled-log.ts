@@ -1,6 +1,6 @@
 /**
  * Placeholder persistent subscriber for `cpq.subscription.cancelled`.
- * Cancel quote payload includes ETF + reason metadata.
+ * The ETF amount and the reason live on the ChangeLog row, not in the payload.
  */
 export const metadata = {
   event: 'cpq.subscription.cancelled',
@@ -12,8 +12,7 @@ export default async function handler(payload: Record<string, unknown>): Promise
   console.info(
     '[cpq.arc] cancelled',
     payload.subscriptionId,
-    'reason=' + (payload.reasonCode ?? 'none'),
-    'etf=' + (payload.etfAmount ?? 'none'),
-    'changeLog=' + payload.changeLogId,
+    'effective=' + payload.effectiveDate,
+    'order=' + payload.sourceOrderId,
   )
 }

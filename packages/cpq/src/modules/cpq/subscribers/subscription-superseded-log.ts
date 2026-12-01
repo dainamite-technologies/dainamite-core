@@ -1,7 +1,7 @@
 /**
  * Placeholder persistent subscriber for `cpq.subscription.superseded`.
- * Fires once per merge source — payload carries `mergedIntoSubscriptionId`
- * pointing at the new merge sub M.
+ * Fires once per merge source. The payload has no merge target id; the merged
+ * event (`cpq.subscription.merged`) lists the sources.
  */
 export const metadata = {
   event: 'cpq.subscription.superseded',
@@ -13,7 +13,7 @@ export default async function handler(payload: Record<string, unknown>): Promise
   console.info(
     '[cpq.arc] superseded',
     payload.subscriptionId,
-    'mergedInto=' + payload.mergedIntoSubscriptionId,
-    'changeLog=' + payload.changeLogId,
+    'effective=' + payload.effectiveDate,
+    'order=' + payload.sourceOrderId,
   )
 }

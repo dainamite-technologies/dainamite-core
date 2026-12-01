@@ -10,11 +10,14 @@ export const metadata = {
   id: 'cpq-subscription-amended-log',
 }
 
+const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0)
+
 export default async function handler(payload: Record<string, unknown>): Promise<void> {
   console.info(
     '[cpq.arc] amended',
     payload.subscriptionId,
-    'changeLog=' + payload.changeLogId,
+    'effective=' + payload.effectiveDate,
+    `items +${count(payload.addedItems)} -${count(payload.removedSubscriptionItemIds)} ~${count(payload.changedItems)}`,
     'order=' + payload.sourceOrderId,
   )
 }

@@ -741,23 +741,19 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
     await expect(service.assertBundleCanBeActive('spec-1', null, SCOPE)).resolves.toBeUndefined()
   })
 
-  it('reads a group minimum from its first slot, like the quote-time V-QBUN-1 check', async () => {
+  it('reads a group minimum from its first slot in canonical order, whatever order the rows come in', async () => {
     // XD-223 keeps one cardinality per group (V-SLOT-3, API only). For seeded
-    // data that differs within a group, the first slot decides, everywhere.
-    const { em, service } = makeService()
-    em.find.mockResolvedValueOnce([
-      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
-      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
-    ])
-    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
-    expect(em.find).toHaveBeenCalledTimes(1)
-
-    em.find.mockResolvedValueOnce([
-      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
-      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
-    ])
-    em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }])
-    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
+    // data that differs within a group, the first slot by sortOrder, createdAt,
+    // id decides, here and in the quote-time V-QBUN-1 check.
+    const optionalFirst = { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0, sortOrder: 0 }
+    const requiredSecond = { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1, sortOrder: 1 }
+    for (const rows of [[optionalFirst, requiredSecond], [requiredSecond, optionalFirst]]) {
+      const { em, service } = makeService()
+      em.find.mockResolvedValueOnce(rows)
+      expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
+      expect(em.find).toHaveBeenCalledTimes(1)
+      expect(em.find.mock.calls[0][2]).toEqual({ orderBy: { sortOrder: 'asc', createdAt: 'asc', id: 'asc' } })
+    }
   })
 
   it('validateBundleCompleteness keeps the first-slot minimum for a mixed group', async () => {
@@ -782,17 +778,17 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       { id: 'draft', name: 'Fiber Draft', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'draft' },
     ]
     const slots: Row[] = [
-      { id: 'slot-access', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
-      { id: 'slot-access-2', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
-      { id: 'slot-extras', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'extras', cardinalityMin: 0, cardinalityMax: null, isActive: true },
+      { id: 'slot-access', name: 'Access', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
+      { id: 'slot-access-2', name: 'Access 2', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
+      { id: 'slot-extras', name: 'Extras', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'extras', cardinalityMin: 0, cardinalityMax: null, isActive: true },
       ...(extra.slots ?? []),
     ]
     const components: Row[] = [
-      { id: 'home-access', offeringId: 'home', slotId: 'slot-access', isActive: true },
-      { id: 'home-extras', offeringId: 'home', slotId: 'slot-extras', isActive: true },
-      { id: 'pro-access', offeringId: 'pro', slotId: 'slot-access', isActive: true },
-      { id: 'pro-access-2', offeringId: 'pro', slotId: 'slot-access-2', isActive: true },
-      { id: 'draft-access', offeringId: 'draft', slotId: 'slot-access', isActive: true },
+      { id: 'home-access', offeringId: 'home', slotId: 'slot-access', childOfferingId: 'fiber', isActive: true },
+      { id: 'home-extras', offeringId: 'home', slotId: 'slot-extras', childOfferingId: 'tv', isActive: true },
+      { id: 'pro-access', offeringId: 'pro', slotId: 'slot-access', childOfferingId: 'fiber', isActive: true },
+      { id: 'pro-access-2', offeringId: 'pro', slotId: 'slot-access-2', childOfferingId: 'fiber-pro', isActive: true },
+      { id: 'draft-access', offeringId: 'draft', slotId: 'slot-access', childOfferingId: 'fiber', isActive: true },
       ...(extra.components ?? []),
     ]
     const specs: Row[] = [
@@ -925,6 +921,99 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       await service.updateSlot('slot-legacy', { name: 'Legacy' }, SCOPE)
       await service.updateSlot('slot-extras', { cardinalityMin: 0, cardinalityMax: 2 }, SCOPE)
       expect(slots.find((s) => s.id === 'slot-extras')?.cardinalityMax).toBe(2)
+    })
+  })
+  describe('switching a slot off', () => {
+    it('refuses it when another required slot keeps the group required and the bundle loses its only component', async () => {
+      const { em, service, slots } = setup()
+      const err = await ruleError(service.updateSlot('slot-access', { isActive: false }, SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
+      const { message, details } = err as { message: string; details: Array<{ message: string }> }
+      expect(message).toBe(
+        'V-OFF-8: Switching off slot Access would leave required slot group "access" without a component on these active bundle offerings: Fiber Home. Add a component in another active slot of the group first, or set those offerings to draft',
+      )
+      expect(details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component for "access"' }])
+      expect(slots.find((s) => s.id === 'slot-access')?.isActive).toBe(true)
+      expect(em.flush).not.toHaveBeenCalled()
+    })
+
+    it('allows it when the group stops being required with it (its only required slot), or is optional', async () => {
+      const { service, slots } = setup({
+        slots: [{ id: 'slot-cpe', name: 'CPE', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'cpe', cardinalityMin: 1, cardinalityMax: null, isActive: true }],
+        components: [
+          { id: 'home-cpe', offeringId: 'home', slotId: 'slot-cpe', childOfferingId: 'ont', isActive: true },
+          { id: 'pro-cpe', offeringId: 'pro', slotId: 'slot-cpe', childOfferingId: 'ont', isActive: true },
+        ],
+      })
+      await service.updateSlot('slot-cpe', { isActive: false }, SCOPE)
+      await service.updateSlot('slot-extras', { isActive: false }, SCOPE)
+      expect(slots.find((s) => s.id === 'slot-cpe')?.isActive).toBe(false)
+      expect(slots.find((s) => s.id === 'slot-extras')?.isActive).toBe(false)
+    })
+
+    it('allows a minimum change on a slot that is already switched off', async () => {
+      const { service, slots } = setup({
+        slots: [{ id: 'slot-old', name: 'Old', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'legacy', cardinalityMin: 0, cardinalityMax: null, isActive: false }],
+      })
+      await service.updateSlot('slot-old', { cardinalityMin: 1 }, SCOPE)
+      expect(slots.find((s) => s.id === 'slot-old')?.cardinalityMin).toBe(1)
+    })
+  })
+
+  describe('a group with mixed minimums (seed data written around V-SLOT-3)', () => {
+    // "compute": web (min 1, sortOrder 0) and apps (min 0, sortOrder 1). Fiber
+    // Home fills it only through apps. The group minimum comes from the first
+    // slot in canonical order (web), whatever order the rows come back in.
+    const web = { id: 'slot-web', name: 'Web', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'compute', cardinalityMin: 1, cardinalityMax: 1, sortOrder: 0, isActive: true }
+    const apps = { id: 'slot-apps', name: 'Apps', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'compute', cardinalityMin: 0, cardinalityMax: 2, sortOrder: 1, isActive: true }
+    const components = [
+      { id: 'home-apps', offeringId: 'home', slotId: 'slot-apps', childOfferingId: 'vps', isActive: true },
+      { id: 'pro-web', offeringId: 'pro', slotId: 'slot-web', childOfferingId: 'vps', isActive: true },
+    ]
+
+    it.each([
+      ['web first', [web, apps]],
+      ['apps first', [apps, web]],
+    ])('refuses removing the group\'s last component of an active bundle (%s in the table)', async (_label, mixed) => {
+      const { service } = setup({ slots: mixed.map((slot) => ({ ...slot })), components: components.map((c) => ({ ...c })) })
+      expect(await ruleError(service.removeComponent('home-apps', SCOPE))).toMatchObject({ code: 'V-OFF-8' })
+      expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'draft', SCOPE)).toEqual(['compute'])
+    })
+
+    it('ties on sortOrder fall back to createdAt, then id', async () => {
+      const early = new Date('2026-01-01T00:00:00Z')
+      const late = new Date('2026-02-01T00:00:00Z')
+      const { service } = setup({
+        slots: [
+          { ...apps, sortOrder: 0, createdAt: early },
+          { ...web, sortOrder: 0, createdAt: late },
+        ],
+        components: components.map((c) => ({ ...c })),
+      })
+      // apps (min 0) was created first, so the group is optional: removal is allowed.
+      expect(await service.removeComponent('home-apps', SCOPE)).toBe(true)
+    })
+  })
+
+  describe('deleting an offering that is a component', () => {
+    it('refuses deleting the last component of a required group of an active bundle, naming the bundle and the group', async () => {
+      const { service } = setup()
+      const err = await ruleError(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'fiber', name: 'Fiber 1G' }, SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
+      const { message, details } = err as { message: string; details: Array<{ message: string }> }
+      expect(message).toBe(
+        'V-OFF-8: Offering Fiber 1G is the last component of a required slot group of an active bundle offering: "access" of Fiber Home. Add another component to the group first, or set the bundle offering to draft, then delete it',
+      )
+      expect(details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component left for "access"' }])
+    })
+
+    it('allows it when every group keeps a component, for optional groups, draft bundles and non-components', async () => {
+      const { service, offerings } = setup()
+      await expect(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'fiber-pro', name: 'Fiber Pro 2G' }, SCOPE)).resolves.toBeUndefined()
+      await expect(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'tv', name: 'TV' }, SCOPE)).resolves.toBeUndefined()
+      await expect(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'nothing', name: 'Unused' }, SCOPE)).resolves.toBeUndefined()
+      for (const offering of offerings) offering.lifecycleStatus = 'draft'
+      await expect(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'fiber', name: 'Fiber 1G' }, SCOPE)).resolves.toBeUndefined()
     })
   })
 })

@@ -4,7 +4,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { CpqProductOffering, CpqProductCharge, CpqProductSpecification, CpqOfferingComponent, CpqBundleSlot } from '../../data/entities'
 import { cpqProductOfferingCreateSchema, cpqProductOfferingUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
-import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import { isSameJsonValue } from '../../lib/jsonEquality'
 import type { DefaultCpqProductService } from '../../services/cpqProductService'
@@ -426,11 +426,20 @@ export async function DELETE(req: Request) {
     const entity = await ctx.em.findOne(CpqProductOffering, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
+    // XD-223 V-OFF-8: not the last component of a required group of an active bundle.
+    const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
+    await bundleService.assertOfferingRemovalKeepsBundlesComplete(entity, {
+      organizationId: ctx.organizationId,
+      tenantId: ctx.tenantId,
+    })
+
     entity.deletedAt = new Date()
     await ctx.em.flush()
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-offerings.DELETE]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -485,9 +494,15 @@ export const openApi: OpenApiRouteDoc = {
     },
     DELETE: {
       summary: 'Soft-delete a CPQ product offering',
+      description:
+        'V-OFF-8 (XD-223): an offering that is the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be deleted; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\', details }` naming the bundle offering and the group. Add another component to the group first, or set the bundle offering to draft. Draft bundles are not checked.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: [
+        cpqErrorDoc(400, 'Missing id, or `V-OFF-8` (the offering is the last component of a required slot group of an active bundle); the rule body carries `code`'),
+        cpqErrorDoc(404, 'Record not found'),
+        cpqErrorDoc(500, 'Internal error'),
+      ],
     },
   },
 }

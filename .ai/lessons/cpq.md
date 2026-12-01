@@ -2,6 +2,8 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **"A group's minimum comes from its first slot" is only deterministic with an explicit slot order.** (2026-12-01, fix/cpq-catalog-decisions)
+  The V-OFF-8 and V-QBUN-1 slot queries had no `orderBy`, and the Puffin business office bundle mixes minimums within a group (seeds bypass V-SLOT-3), so the same data could be complete or incomplete depending on row order. Use `SLOT_ORDER_BY` / `orderSlots` from `lib/bundleSlotGroups.ts` (`sortOrder`, `createdAt`, `id`) wherever a group minimum is derived.
 - **On the bundle routes, map `CpqCatalogRuleError` with `catalogRuleErrorResponse` before `bundleErrorResponse`.** (2026-12-01, fix/cpq-catalog-decisions)
   `bundleErrorResponse` answers any `Error` whose message starts with `V-` as `{ error }` with 400, so a catalog rule error thrown from `cpqBundleService` (V-OFF-8) silently loses its `code` and `details`. `api/bundle-slots` and `api/offering-components` now try `catalogRuleErrorResponse(err) ?? bundleErrorResponse(err)`.
 - **A rule that guards "a required group keeps a component" must treat switching a row off like deleting it.** (2026-12-01, fix/cpq-catalog-decisions)

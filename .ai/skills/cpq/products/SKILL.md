@@ -90,13 +90,24 @@ with 400 (409 `RELATIONSHIP_EXISTS` for a live duplicate relationship), never 50
     refuses the last component of a required group; the message names the group.
   - `POST` / `PUT /api/cpq/bundle-slots` refuses a change that makes a group
     required (new required group, `cardinalityMin` raised from 0, slot switched
-    back on, moved to another group) while an active bundle has no component
-    for it; the message lists the offerings by name, `details` has one entry
-    per offering. Path for operators: add the slot as optional, add the
-    components, then raise the minimum (or set the bundles to draft).
+    back on, moved to another group, reordered to be the group's first slot)
+    while an active bundle has no component for it; the message lists the
+    offerings by name, `details` has one entry per offering. Path for
+    operators: add the slot as optional, add the components, then raise the
+    minimum (or set the bundles to draft).
+  - `PUT /api/cpq/bundle-slots { isActive: false }` drops the slot's
+    requirement and its components; refused ("Switching off slot ...") only
+    when another active required slot keeps the group required and an active
+    bundle loses its only component of the group.
+  - `DELETE /api/cpq/product-offerings` refuses an offering that is the last
+    component of a required group of an active bundle (names bundle and group).
   - Only groups the write newly leaves empty count
-    (`newlyMissingRequiredSlotGroups`, `lib/bundleSlotGroups.ts`); a group's
-    minimum is read from its first slot, as V-QBUN-1 does.
+    (`newlyMissingRequiredSlotGroups`, `lib/bundleSlotGroups.ts`). A group's
+    minimum is read from its first slot in canonical order (`sortOrder`,
+    `createdAt`, `id`: `compareSlotOrder`, `SLOT_ORDER_BY`), here and in
+    V-QBUN-1; never derive it from an unordered query.
+  - Check-then-write without a lock: concurrent removals can still leave an
+    active bundle incomplete (known limit, xd-223).
 - **Specifications**: V-SPEC-5 `specType` is fixed once the spec has
   offerings, its own bundle slots, or is the target of a slot of another
   bundle (live rows, active or not).

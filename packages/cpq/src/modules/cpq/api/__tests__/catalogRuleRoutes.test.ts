@@ -41,10 +41,10 @@ jest.mock('../context', () => ({
 }))
 
 import { POST as postRelationship, PUT as putRelationship } from '../product-relationships/route'
-import { POST as postOffering, PUT as putOffering } from '../product-offerings/route'
+import { DELETE as deleteOffering, POST as postOffering, PUT as putOffering } from '../product-offerings/route'
 import { PUT as putSpecification } from '../product-specifications/route'
 import { DELETE as deleteComponent, PUT as putComponent } from '../offering-components/route'
-import { POST as postSlot } from '../bundle-slots/route'
+import { POST as postSlot, PUT as putSlot } from '../bundle-slots/route'
 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001'
 const B = 'aaaaaaaa-0000-4000-8000-000000000002'
@@ -311,13 +311,13 @@ describe('PUT /api/cpq/product-specifications (XD-223 V-SPEC-5)', () => {
 
 describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', () => {
   const ACTIVE_BUNDLE = { id: OFFERING_ID, name: 'Fiber Home', specId: BUNDLE_SPEC, offeringType: 'bundle', lifecycleStatus: 'active' }
-  const SLOT = { id: 'slot-1', specId: BUNDLE_SPEC, targetSpecId: A, componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true }
+  const SLOT = { id: 'aaaaaaaa-0000-4000-8000-0000000000f1', name: 'Access', specId: BUNDLE_SPEC, targetSpecId: A, componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true }
   const COMPONENT_ID = 'ffffffff-0000-4000-8000-000000000001'
 
   beforeEach(() => {
     tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }])
     tables.set(CpqBundleSlot, [{ ...SLOT }])
-    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: 'slot-1', isActive: true }])
+    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: SLOT.id, isActive: true }])
   })
 
   it('DELETE /offering-components: 400 V-OFF-8 naming the group for the last component of a required group', async () => {
@@ -332,6 +332,23 @@ describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', ()
   it('DELETE /offering-components: a draft bundle is not guarded', async () => {
     tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE, lifecycleStatus: 'draft' }])
     expect((await deleteComponent(request('offering-components', 'DELETE', { id: COMPONENT_ID }))).status).toBe(200)
+  })
+
+  it('DELETE /product-offerings: 400 V-OFF-8 for the last component of a required group of an active bundle', async () => {
+    const CHILD = 'dddddddd-0000-4000-8000-000000000002'
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }, { id: CHILD, name: 'Fiber 1G', specId: A, offeringType: 'simple', lifecycleStatus: 'active' }])
+    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: SLOT.id, childOfferingId: CHILD, isActive: true }])
+    const body = await expectRule(await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD })), 400, 'V-OFF-8')
+    expect(body.error).toContain('"access" of Fiber Home')
+
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE, lifecycleStatus: 'draft' }, { id: CHILD, name: 'Fiber 1G', specId: A, offeringType: 'simple', lifecycleStatus: 'active' }])
+    expect((await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD }))).status).toBe(200)
+  })
+
+  it('PUT /bundle-slots: switching off the slot that holds the only component, while a sibling keeps the group required', async () => {
+    tables.set(CpqBundleSlot, [{ ...SLOT }, { ...SLOT, id: 'slot-2', name: 'Access 2' }])
+    const body = await expectRule(await putSlot(request('bundle-slots', 'PUT', { id: 'aaaaaaaa-0000-4000-8000-0000000000f1', isActive: false })), 400, 'V-OFF-8')
+    expect(body.error).toMatch(/^V-OFF-8: Switching off slot Access /)
   })
 
   it('POST /bundle-slots: 400 V-OFF-8 listing the active bundle offerings for a new required group', async () => {

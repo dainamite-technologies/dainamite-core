@@ -10,6 +10,7 @@ import { CpqCatalogRuleError } from './catalogRuleError'
 import {
   missingRequiredSlotGroups,
   newlyMissingRequiredSlotGroups,
+  SLOT_ORDER_BY,
   type SlotGroupShape,
 } from '../lib/bundleSlotGroups'
 
@@ -100,7 +101,7 @@ export class DefaultCpqBundleService {
     const slots = await this.em.find(
       CpqBundleSlot,
       { specId, ...scope, deletedAt: null },
-      { orderBy: { sortOrder: 'asc', createdAt: 'asc' } },
+      { orderBy: SLOT_ORDER_BY },
     )
 
     const targetSpecIds = [...new Set(slots.map((s) => s.targetSpecId))]
@@ -230,8 +231,16 @@ export class DefaultCpqBundleService {
     // V-OFF-8 on active bundles: a new required group needs a component on
     // every active bundle offering of the spec first.
     if (cardMin > 0) {
-      const newSlot: SlotGroupShape = { id: NEW_SLOT_ID, componentGroup: input.componentGroup, cardinalityMin: cardMin }
-      await this.assertSlotChangeKeepsActiveBundlesComplete(input.specId, (slots) => [...slots, newSlot], scope)
+      const newSlot: SlotGroupShape = {
+        id: NEW_SLOT_ID,
+        componentGroup: input.componentGroup,
+        cardinalityMin: cardMin,
+        sortOrder: input.sortOrder ?? 0,
+        createdAt: new Date(),
+      }
+      await this.assertSlotChangeKeepsActiveBundlesComplete(input.specId, (slots) => [...slots, newSlot], scope, {
+        kind: 'require',
+      })
     }
 
     const entity = this.em.create(CpqBundleSlot, { ...input, ...scope })
@@ -271,26 +280,40 @@ export class DefaultCpqBundleService {
       (input.cardinalityMin != null && input.cardinalityMin !== slot.cardinalityMin) ||
       (input.cardinalityMax !== undefined && (input.cardinalityMax ?? null) !== (slot.cardinalityMax ?? null))
 
-    // V-OFF-8 on active bundles: the slot may not become required (minimum
-    // raised, switched back on, moved to another group) while an active
-    // bundle offering of the spec has no component for it.
+    // V-OFF-8 on active bundles: the change must not leave a required group
+    // of an active bundle offering of the spec without a component. A slot
+    // can make a group required (minimum raised, switched back on, moved to
+    // another group, or reordered to become the group's first slot), and a
+    // slot switched off drops its own requirement AND the components in it,
+    // which matters when another required slot keeps the group required.
     const nextGroup = input.componentGroup ?? slot.componentGroup
     const nextActive = input.isActive ?? slot.isActive
-    const requirementMayGrow =
-      newMin !== slot.cardinalityMin || nextGroup !== slot.componentGroup || nextActive !== slot.isActive
-    if (requirementMayGrow) {
-      const merged: SlotGroupShape = { id: slot.id, componentGroup: nextGroup, cardinalityMin: newMin }
+    const nextSortOrder = input.sortOrder ?? slot.sortOrder
+    const groupMayChange =
+      newMin !== slot.cardinalityMin ||
+      nextGroup !== slot.componentGroup ||
+      nextActive !== slot.isActive ||
+      nextSortOrder !== slot.sortOrder
+    if (groupMayChange) {
+      const merged: SlotGroupShape = {
+        id: slot.id,
+        componentGroup: nextGroup,
+        cardinalityMin: newMin,
+        sortOrder: nextSortOrder,
+        createdAt: slot.createdAt,
+      }
+      const switchingOff = slot.isActive && !nextActive
       await this.assertSlotChangeKeepsActiveBundlesComplete(
         slot.specId,
         (slots) => {
-          const position = slots.findIndex((s) => s.id === slot.id)
           const next = slots.filter((s) => s.id !== slot.id)
-          if (nextActive) next.splice(position >= 0 ? position : next.length, 0, merged)
+          if (nextActive) next.push(merged)
           // The group-wide cardinality propagation below (V-SLOT-3).
           if (!groupChanged) return next
           return next.map((s) => (s.componentGroup === nextGroup ? { ...s, cardinalityMin: newMin } : s))
         },
         scope,
+        switchingOff ? { kind: 'switch_off', slotName: input.name ?? slot.name } : { kind: 'require' },
       )
     }
 
@@ -567,7 +590,7 @@ export class DefaultCpqBundleService {
       ...scope,
       deletedAt: null,
       isActive: true,
-    }, { orderBy: { sortOrder: 'asc' } })
+    }, { orderBy: SLOT_ORDER_BY })
 
     const components = await this.em.find(CpqOfferingComponent, {
       offeringId: offering.id,
@@ -713,6 +736,7 @@ export class DefaultCpqBundleService {
     specId: string,
     applyChange: (slots: SlotGroupShape[]) => SlotGroupShape[],
     scope: TenantScope,
+    change: { kind: 'require' } | { kind: 'switch_off'; slotName: string },
   ): Promise<void> {
     const offerings = await this.em.find(CpqProductOffering, {
       specId,
@@ -731,6 +755,8 @@ export class DefaultCpqBundleService {
       id: s.id,
       componentGroup: s.componentGroup,
       cardinalityMin: s.cardinalityMin,
+      sortOrder: s.sortOrder,
+      createdAt: s.createdAt,
     }))
     const next = applyChange(current)
 
@@ -745,18 +771,87 @@ export class DefaultCpqBundleService {
     }
     if (affected.length === 0) return
 
-    const groups = [...new Set(affected.flatMap((a) => a.missing))]
+    const groups = quoteList([...new Set(affected.flatMap((a) => a.missing))])
+    const names = affected.map((a) => a.name).join(', ')
+    const message =
+      change.kind === 'switch_off'
+        ? `Switching off slot ${change.slotName} would leave required slot group ${groups} without a component on these active bundle offerings: ${names}. Add a component in another active slot of the group first, or set those offerings to draft`
+        : `Required slot group ${groups} would have no component on these active bundle offerings: ${names}. Add the components to those offerings first, set them to draft, or create the slot as optional (cardinalityMin 0) and make it required once the components are in place`
     throw new CpqCatalogRuleError(
       'V-OFF-8',
-      `Required slot group ${quoteList(groups)} would have no component on these active bundle offerings: ${affected.map((a) => a.name).join(', ')}. Add the components to those offerings first, set them to draft, or create the slot as optional (cardinalityMin 0) and make it required once the components are in place`,
+      message,
       400,
       affected.map((a) => ({ rule: 'V-OFF-8', message: `${a.name}: no component for ${quoteList(a.missing)}` })),
     )
   }
 
-  /** Live, active slots of a specification, in database order. */
+  /**
+   * XD-223 V-OFF-8 (decided 2026-12-01): deleting an offering that is the
+   * last component of a required slot group of an `active` bundle offering
+   * is refused. The components that point at it would otherwise stay live
+   * behind a deleted child. Draft bundles are not checked.
+   */
+  async assertOfferingRemovalKeepsBundlesComplete(
+    offering: { id: string; name: string },
+    scope: TenantScope,
+  ): Promise<void> {
+    const asChild = await this.em.find(CpqOfferingComponent, {
+      childOfferingId: offering.id,
+      ...scope,
+      deletedAt: null,
+      isActive: true,
+    })
+    if (asChild.length === 0) return
+    const bundles = await this.em.find(CpqProductOffering, {
+      id: { $in: [...new Set(asChild.map((c) => c.offeringId))] },
+      offeringType: 'bundle',
+      lifecycleStatus: 'active',
+      ...scope,
+      deletedAt: null,
+    })
+    if (bundles.length === 0) return
+
+    const specIds = [...new Set(bundles.map((b) => b.specId))]
+    const [slots, components] = await Promise.all([
+      this.em.find(
+        CpqBundleSlot,
+        { specId: specIds.length === 1 ? specIds[0] : { $in: specIds }, ...scope, deletedAt: null, isActive: true },
+        { orderBy: SLOT_ORDER_BY },
+      ),
+      this.liveActiveComponents(bundles.map((b) => b.id), scope),
+    ])
+
+    const affected: Array<{ name: string; missing: string[] }> = []
+    for (const bundle of bundles) {
+      const bundleSlots = slots.filter((s) => s.specId === bundle.specId)
+      const bundleComponents = components.filter((c) => c.offeringId === bundle.id)
+      const missing = newlyMissingRequiredSlotGroups(
+        { slots: bundleSlots, componentSlotIds: new Set(bundleComponents.map((c) => c.slotId)) },
+        {
+          slots: bundleSlots,
+          componentSlotIds: new Set(bundleComponents.filter((c) => c.childOfferingId !== offering.id).map((c) => c.slotId)),
+        },
+      )
+      if (missing.length > 0) affected.push({ name: bundle.name, missing })
+    }
+    if (affected.length === 0) return
+
+    const where = affected.map((a) => `${quoteList(a.missing)} of ${a.name}`).join('; ')
+    throw new CpqCatalogRuleError(
+      'V-OFF-8',
+      `Offering ${offering.name} is the last component of a required slot group of an active bundle offering: ${where}. Add another component to the group first, or set the bundle offering to draft, then delete it`,
+      400,
+      affected.map((a) => ({ rule: 'V-OFF-8', message: `${a.name}: no component left for ${quoteList(a.missing)}` })),
+    )
+  }
+
+  /** Live, active slots of a specification, in canonical slot order. */
   private activeSlots(specId: string, scope: TenantScope): Promise<CpqBundleSlot[]> {
-    return this.em.find(CpqBundleSlot, { specId, ...scope, deletedAt: null, isActive: true })
+    return this.em.find(
+      CpqBundleSlot,
+      { specId, ...scope, deletedAt: null, isActive: true },
+      { orderBy: SLOT_ORDER_BY },
+    )
   }
 
   /** Live, active components of the given bundle offerings. */

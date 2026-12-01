@@ -186,11 +186,23 @@ rule shape `{ error: '<code>: ...', code, details? }`.
   names the group. Add another component first, or set the offering to draft.
 - `POST` / `PUT /bundle-slots`: refused with 400 `V-OFF-8` when the change
   makes a slot group required (new required group, `cardinalityMin` raised
-  from 0, slot switched back on, moved to another group) while an `active`
-  bundle offering of the specification has no component for it. The message
-  lists the offerings by name; `details` has one `{ rule, message }` per
-  offering. Add the slot as optional, add the components, then raise the
-  minimum (or set the bundles to draft). Draft bundles are not checked.
+  from 0, slot switched back on, moved to another group, or a `sortOrder`
+  that makes it the group's first slot) while an `active` bundle offering of
+  the specification has no component for it. The message lists the
+  offerings by name; `details` has one `{ rule, message }` per offering. Add
+  the slot as optional, add the components, then raise the minimum (or set
+  the bundles to draft). Draft bundles are not checked.
+- `PUT /bundle-slots { isActive: false }`: refused with 400 `V-OFF-8`
+  ("Switching off slot ...") only when another active required slot keeps
+  the group required and an active bundle offering has its only component of
+  the group in the slot being switched off.
+- `DELETE /product-offerings`: refused with 400 `V-OFF-8` when the offering
+  is the last component of a required slot group of an `active` bundle
+  offering; the message names the bundle and the group.
+- A slot group's minimum is read from its first slot by `sortOrder`, then
+  `createdAt`, then `id` (V-OFF-8 and quote-time V-QBUN-1). It used to depend
+  on row order for groups whose slots have different minimums (possible only
+  in data written around V-SLOT-3, such as seeds).
 - `PUT /product-specifications`: `specType` is also fixed while a live slot of
   another bundle targets the specification (V-SPEC-5).
 - `POST` / `PUT /product-relationships`: `parent_child` next to `excludes` for

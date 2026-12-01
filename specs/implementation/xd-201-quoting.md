@@ -1,7 +1,7 @@
 # XD-201: Quoting Domain — Implementation Spec
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, fix/cpq-catalog-decisions
 
 ## Summary
 
@@ -683,7 +683,11 @@ Explicitly transition the quote to a new lifecycle status.
 
 ```typescript
 {
-  targetStatus: string
+  // One of CPQ_STATUSES (services/types.ts): new, incomplete, ready, in_approval,
+  // pre_approved, approved, with_customer, accepted, rejected, cancelled.
+  // Any other value answers 400 Validation error before mutation guards and
+  // transition logic run (decided 2026-12-01; it answered 409 before).
+  targetStatus: CpqStatus
 }
 ```
 
@@ -808,7 +812,7 @@ Check whether a set of offerings can co-exist on a quote.
 | `400 Bad Request` | Request body fails Zod validation | `{ "error": "Validation error", "details": [...ZodIssue] }` |
 | `401 Unauthorized` | No valid session or missing feature flag | `{ "error": "Unauthorized" }` |
 | `404 Not Found` | Quote, line, or offering not found | `{ "error": "Not found" }` |
-| `409 Conflict` | Invalid status transition | `{ "error": "Cannot transition from '<current>' to '<target>'" }` |
+| `409 Conflict` | Invalid status transition (a known status that is not allowed, today only a self-transition). An unknown `targetStatus` is a `400` | `{ "error": "Cannot transition from '<current>' to '<target>'" }` |
 | `422 Unprocessable Entity` | Status transition blocked by business rule (e.g. `incomplete` → `in_approval`) | `{ "error": "Quote must be in 'ready' status", "cpqStatus": "<current>" }` |
 | `500 Internal Server Error` | Unexpected error | `{ "error": "Internal error" }` |
 
@@ -972,6 +976,7 @@ Cross-quote constraints (e.g. "customer can only have one active instance of thi
 
 ## As-built notes
 
+- **Unknown target status is a 400** (2026-12-01, fix/cpq-catalog-decisions): `cpqTransitionStatusSchema.targetStatus` is `z.enum(CPQ_STATUSES)`, so `POST /api/cpq/quotes/{id}/status { targetStatus: 'bogus' }` answers 400 `Validation error` with Zod `details`, before mutation guards and `transitionStatus` run (it answered 409). A known status that is not allowed (a self-transition) still answers 409. Tests: `api/quotes/[quoteId]/status/__tests__/route.test.ts`, `data/__tests__/validators.test.ts`.
 - Free status transitions (aab828a, PR #39, 2026-05-15): `ALLOWED_TRANSITIONS` in `packages/cpq/src/modules/cpq/services/types.ts` allows any status to any other status except itself ("per product decision: the CPQ status path is operator-driven"). The transition graph in Quote Lifecycle and the 422 "must be in 'ready'" rule are no longer enforced; only self-transitions return 409. ARC quotes run `validateArcQuote` on the `in_approval`, `pre_approved` and `with_customer` transitions (422 on failure).
 - `quote_type` is back on `CpqQuoteConfiguration` (default `'new'`) with ARC columns (`arc_reason_*`, `arc_etf_*`, `arc_merge_new_*`), added by XD-250 ARC. DD-5 ("No Quote Type") is superseded for ARC quotes; see `specs/implementation/xd-250-arc-spec.md`.
 - `modify` and `cancel` line actions are implemented by XD-250 ARC, with new line columns `target_subscription_id` and `source_subscription_item_id`. G-QUOTE-5 and Planned Enhancement 2 (MACD) are covered there.

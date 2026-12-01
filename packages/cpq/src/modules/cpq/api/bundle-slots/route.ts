@@ -152,7 +152,7 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a bundle slot',
-      description: `${V_OFF_8_SLOT_DESCRIPTION} On update this applies when the slot minimum rises, the slot is switched back on, or it moves to another component group.`,
+      description: `${V_OFF_8_SLOT_DESCRIPTION} On update this applies when the slot minimum rises, the slot is switched back on, it moves to another component group, or a new sortOrder makes it the group's first slot (a group's minimum is read from its first slot by sortOrder, createdAt, id). Switching a slot off (\`isActive: false\`) drops its requirement and its components: it is refused with 400 \`V-OFF-8\` ("Switching off slot <name> would leave required slot group ...") only when another active required slot keeps the group required and an active bundle offering has its only component of the group in this slot.`,
       requestBody: { schema: cpqBundleSlotUpdateSchema },
       responses: [{ status: 200, description: 'Updated slot' }],
       errors: [

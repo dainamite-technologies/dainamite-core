@@ -162,6 +162,21 @@ describe('DefaultCpqValidationService.validateBundleSlots', () => {
     expect(errors).toEqual([expect.objectContaining({ lineId: 'L2', slotGroup: 'base' })])
   })
 
+  it.each([
+    ['web first', ['s-web', 's-apps']],
+    ['apps first', ['s-apps', 's-web']],
+  ])('V-QBUN-1: reads a mixed group minimum from its first slot in canonical order (%s in the table)', async (_label, order) => {
+    const slotRows: Record<string, Row> = {
+      's-web': { id: 's-web', specId: 'spec-b', componentGroup: 'compute', name: 'Web', cardinalityMin: 1, cardinalityMax: 1, sortOrder: 0 },
+      's-apps': { id: 's-apps', specId: 'spec-b', componentGroup: 'compute', name: 'Apps', cardinalityMin: 0, cardinalityMax: 2, sortOrder: 1 },
+    }
+    const errors = await service({ offerings: catalog.offerings, slots: order.map((id) => slotRows[id]), components: [] })
+      .validateBundleSlots({ lines: [line('L1', 'b')], scope: SCOPE })
+    expect(errors).toEqual([
+      expect.objectContaining({ lineId: 'L1', slotGroup: 'compute', message: 'V-QBUN-1: Web / Apps requires at least 1 component(s) (0 selected)' }),
+    ])
+  })
+
   it('skips the catalog queries when no line is a bundle', async () => {
     const svc = service({ offerings: [], slots: [], components: [] })
     expect(await svc.validateBundleSlots({ lines: [line('L1', 'fiber')], scope: SCOPE })).toEqual([])

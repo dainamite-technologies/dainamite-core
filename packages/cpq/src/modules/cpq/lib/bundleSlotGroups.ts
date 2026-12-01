@@ -4,11 +4,38 @@
  * judgement runs on the stored state and on the state a write would leave.
  */
 
-/** The slot fields that decide whether a component group is required. */
-export type SlotGroupShape = {
+/** The fields that put bundle slots in their canonical order. */
+export type SlotOrderShape = {
   id: string
+  sortOrder?: number | null
+  createdAt?: Date | null
+}
+
+/** The slot fields that decide whether a component group is required. */
+export type SlotGroupShape = SlotOrderShape & {
   componentGroup: string
   cardinalityMin: number
+}
+
+/**
+ * Canonical slot order: `sortOrder`, then `createdAt`, then `id`. Every place
+ * that derives a group's minimum from "its first slot" uses it, so the answer
+ * never depends on the row order a query happens to return (data written
+ * around V-SLOT-3, e.g. the Puffin seeds, mixes minimums within a group).
+ */
+export const SLOT_ORDER_BY = { sortOrder: 'asc', createdAt: 'asc', id: 'asc' } as const
+
+export function compareSlotOrder(a: SlotOrderShape, b: SlotOrderShape): number {
+  const bySort = (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
+  if (bySort !== 0) return bySort
+  const byCreated = (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0)
+  if (byCreated !== 0) return byCreated
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+/** A copy of `slots` in canonical order. */
+export function orderSlots<T extends SlotOrderShape>(slots: readonly T[]): T[] {
+  return [...slots].sort(compareSlotOrder)
 }
 
 /**
@@ -18,14 +45,15 @@ export type SlotGroupShape = {
  *
  * XD-223 defines cardinality per component group and V-SLOT-3 keeps it
  * identical across the group's slots, so a group's minimum is read from its
- * first slot in `slots` order, as the quote-time check (V-QBUN-1) does.
+ * first slot in canonical order (`compareSlotOrder`), as the quote-time check
+ * (V-QBUN-1) does. The input order does not matter.
  */
 export function missingRequiredSlotGroups(
   slots: readonly SlotGroupShape[],
   componentSlotIds: ReadonlySet<string>,
 ): string[] {
   const groups = new Map<string, { min: number; slotIds: string[] }>()
-  for (const slot of slots) {
+  for (const slot of orderSlots(slots)) {
     const group = groups.get(slot.componentGroup)
     if (group) group.slotIds.push(slot.id)
     else groups.set(slot.componentGroup, { min: slot.cardinalityMin, slotIds: [slot.id] })

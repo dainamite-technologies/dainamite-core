@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Makes .claude/skills a link to .ai/skills (the single source of truth for skills).
-// Git stores it as a symlink; on Windows without symlink support the checkout turns it
-// into a plain file, so run `yarn skills:link` once after cloning. Uses a junction on Windows.
+// Git stores it as a symlink; `yarn skills:link` repairs it if it was replaced by a copy
+// or removed, and `--check` (CI) fails when it is not the expected link.
 import { existsSync, lstatSync, readlinkSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,8 +34,7 @@ if (stat) {
   }
   rmSync(link, { force: true })
 }
-if (process.platform === 'win32') symlinkSync(target, link, 'junction')
-else symlinkSync('../.ai/skills', link, 'dir')
+symlinkSync('../.ai/skills', link, 'dir')
 console.log('Linked .claude/skills -> .ai/skills')
 
 function isBrokenLink(path) {

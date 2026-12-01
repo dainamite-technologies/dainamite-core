@@ -54,7 +54,6 @@ const lines = changedLines(git([...DIFF, '-U0', '--diff-filter=d', `${mergeBase}
 const eslint = spawnSync('npx', ['eslint', '--no-warn-ignored', '-f', 'json', ...files], {
   encoding: 'utf8',
   maxBuffer: 64 * 1024 * 1024,
-  shell: process.platform === 'win32',
 })
 let report
 try {
@@ -69,7 +68,7 @@ const root = git(['rev-parse', '--show-toplevel']).trim()
 let errors = 0
 let skipped = 0
 for (const entry of report) {
-  const rel = relative(root, entry.filePath).split('\\').join('/')
+  const rel = relative(root, entry.filePath)
   // In the file list but not in the line map: renamed or mode-only, no changed lines.
   if (files.includes(rel) && !lines.has(rel)) {
     skipped += entry.messages.filter((m) => m.severity === 2).length

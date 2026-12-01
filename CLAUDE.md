@@ -108,8 +108,7 @@ Status block on every spec (all three conventions):
 
 Agents and skills here are meant to fire on their own. Match the situation, do
 not wait to be asked. Agents live in `.claude/agents/`, skills in `.ai/skills/`
-(`.claude/skills` is a symlink to it; `yarn skills:link` recreates it, and on
-Windows run it once after cloning, because git checks the link out as a plain file there).
+(`.claude/skills` is a symlink to it; `yarn skills:link` recreates it).
 
 | Situation | Use (automatically) |
 |---|---|

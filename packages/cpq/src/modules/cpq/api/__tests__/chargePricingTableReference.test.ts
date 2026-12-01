@@ -1,5 +1,5 @@
 /**
- * V-CHG-2 (G-PT-7): POST / PUT /api/cpq/product-charges refuse a
+ * V-CHG-4 (G-PT-7): POST / PUT /api/cpq/product-charges refuse a
  * `pricingTableId` that does not name a live (not soft-deleted) pricing table
  * in the caller's tenant. An inactive table is accepted.
  */
@@ -65,7 +65,7 @@ beforeEach(() => {
 })
 afterEach(() => jest.restoreAllMocks())
 
-describe('POST /api/cpq/product-charges pricing table reference (V-CHG-2)', () => {
+describe('POST /api/cpq/product-charges pricing table reference (V-CHG-4)', () => {
   it('creates a charge on a live table', async () => {
     mockStore({ id: TABLE_ID, isActive: true, deletedAt: null })
     const response = await POST(request('POST', tableCharge))
@@ -82,11 +82,11 @@ describe('POST /api/cpq/product-charges pricing table reference (V-CHG-2)', () =
     expect(response.status).toBe(201)
   })
 
-  it('rejects a soft-deleted table with 400 V-CHG-2 and saves nothing', async () => {
+  it('rejects a soft-deleted table with 400 V-CHG-4 and saves nothing', async () => {
     mockStore({ id: TABLE_ID, isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') })
     const response = await POST(request('POST', tableCharge))
     expect(response.status).toBe(400)
-    expect((await response.json()).error).toMatch(/^V-CHG-2/)
+    expect((await response.json()).error).toMatch(/^V-CHG-4/)
     expect(em.create).not.toHaveBeenCalled()
     expect(em.flush).not.toHaveBeenCalled()
   })
@@ -95,7 +95,7 @@ describe('POST /api/cpq/product-charges pricing table reference (V-CHG-2)', () =
     mockStore(null)
     const response = await POST(request('POST', tableCharge))
     expect(response.status).toBe(400)
-    expect((await response.json()).error).toMatch(/^V-CHG-2/)
+    expect((await response.json()).error).toMatch(/^V-CHG-4/)
   })
 
   it('does not look up a table for a fixed-price charge', async () => {
@@ -117,7 +117,7 @@ describe('POST /api/cpq/product-charges pricing table reference (V-CHG-2)', () =
   })
 })
 
-describe('PUT /api/cpq/product-charges pricing table reference (V-CHG-2)', () => {
+describe('PUT /api/cpq/product-charges pricing table reference (V-CHG-4)', () => {
   const storedCharge = () => ({ id: CHARGE_ID, ...tableCharge, chargeModel: 'flat', pricingMethod: 'table' })
 
   it('accepts the whole form resent with an unchanged, soft-deleted table id (rename, deactivate)', async () => {
@@ -132,7 +132,7 @@ describe('PUT /api/cpq/product-charges pricing table reference (V-CHG-2)', () =>
     mockStore({ id: OTHER_TABLE_ID, isActive: true, deletedAt: new Date('2026-11-30T00:00:00Z') }, storedCharge())
     const response = await PUT(request('PUT', { id: CHARGE_ID, pricingTableId: OTHER_TABLE_ID }))
     expect(response.status).toBe(400)
-    expect((await response.json()).error).toMatch(/^V-CHG-2/)
+    expect((await response.json()).error).toMatch(/^V-CHG-4/)
     expect(em.assign).not.toHaveBeenCalled()
     expect(em.flush).not.toHaveBeenCalled()
   })

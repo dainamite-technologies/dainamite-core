@@ -196,7 +196,7 @@ New exports: `isPricedCharge`, `PricingUnavailableReason` (`services/types.ts`),
 (`lib/unpricedCharges.ts`).
 
 **API (new error).** `POST` / `PUT /product-charges` answer 400
-`V-CHG-2: pricing table not found or deleted` when a new or changed
+`V-CHG-4: pricing table not found or deleted` when a new or changed
 `pricingTableId` is unknown or soft-deleted (inactive is accepted; resending
 the stored id is not checked).
 

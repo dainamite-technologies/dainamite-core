@@ -6,6 +6,7 @@ import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
+import { readTargetId } from '../_helpers/requestId'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.specifications.view'] },
@@ -98,7 +99,7 @@ export async function DELETE(req: Request) {
     const contextError = cpqContextError(ctx)
     if (contextError) return contextError
 
-    const { id } = (await req.json()) as { id?: string }
+    const id = await readTargetId(req)
     if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }

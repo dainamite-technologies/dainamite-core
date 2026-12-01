@@ -31,7 +31,8 @@ async function findOfferingId(em: EntityManager, scope: SeedScope, code: string)
 
 async function findTableId(em: EntityManager, scope: SeedScope, code: string): Promise<string | null> {
   const { CpqPricingTable } = await import('@dainamite/cpq/modules/cpq/data/entities')
-  const t = await em.findOne(CpqPricingTable, { ...scope, code })
+  // Only a live table: the engine ignores deleted and inactive ones (xd-186 G-PT-7).
+  const t = await em.findOne(CpqPricingTable, { ...scope, code, deletedAt: null, isActive: true })
   return t?.id ?? null
 }
 

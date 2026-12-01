@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { ArrowRight, ChevronRight } from 'lucide-react'
 import type { Cart, PriceResponse, PublicCatalog } from '../../types'
-import { displaySpecName } from '../../types'
+import { displaySpecName, PRICE_UNAVAILABLE_LABEL } from '../../types'
 
 type Props = {
   cart: Cart
@@ -134,7 +134,9 @@ export function CartDrawer({ cart, catalog, pricing, onRemove, onCheckout }: Pro
                     </div>
                     <div className="pf-cart-line-side">
                       <div className="pf-cart-line-price">
-                        {line ? (
+                        {line?.priceUnavailable ? (
+                          <span className="pf-mono">{PRICE_UNAVAILABLE_LABEL}</span>
+                        ) : line ? (
                           <>
                             <span className="pf-mono">
                               {formatCurrency(line.mrcTotal, catalog.currencyCode)}

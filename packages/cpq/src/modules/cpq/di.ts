@@ -12,6 +12,7 @@ import { DefaultCpqOrderService } from './services/cpqOrderService'
 import { CpqAdjustmentService } from './services/priceAdjustments/adjustmentService'
 import { CpqTargetPriceService } from './services/priceAdjustments/targetPriceService'
 import { DefaultCpqBundleService } from './services/cpqBundleService'
+import { DefaultCpqCatalogRulesService } from './services/cpqCatalogRulesService'
 
 /**
  * Resolve dependencies from the container closure rather than via destructured
@@ -79,6 +80,9 @@ export function register(container: AppContainer) {
     }).scoped().proxy(),
     cpqBundleService: asFunction(() => {
       return new DefaultCpqBundleService(container.resolve('em'))
+    }).scoped(),
+    cpqCatalogRulesService: asFunction(() => {
+      return new DefaultCpqCatalogRulesService(container.resolve('em'))
     }).scoped(),
   })
 }

@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { ArrowLeft, ArrowRight, Sparkles, Wrench, X } from 'lucide-react'
 import type { Cart, CartItem, PublicCatalog, PublicConfig, PublicOffering } from '../types'
-import { displaySpecName } from '../types'
+import { displaySpecName, PRICE_UNAVAILABLE_LABEL } from '../types'
 import { useCalculatorCart } from '../hooks/useCalculatorCart'
 import { usePublicPrice } from '../hooks/usePublicPrice'
 import { HeroBar } from './layout/HeroBar'
@@ -219,8 +219,8 @@ export function CalculatorShell({ catalog, config }: Props) {
           }),
         })
         if (!quoteRes.ok) {
-          const body = (await quoteRes.json().catch(() => ({}))) as { error?: string }
-          setSubmission({ kind: 'lead-form', loading: false, error: body.error ?? 'quote_failed' })
+          const body = (await quoteRes.json().catch(() => ({}))) as { error?: string; message?: string }
+          setSubmission({ kind: 'lead-form', loading: false, error: body.message ?? body.error ?? 'quote_failed' })
           return
         }
         const quoteJson = (await quoteRes.json()) as { quoteNumber?: string; quoteId?: string }
@@ -430,7 +430,7 @@ function ActiveBundlePanel({
               item={item}
               offering={entry?.offering ?? null}
               specification={entry?.spec ?? null}
-              priceLabel={line ? fmt(line.mrcTotal) : pricing.loading ? null : '—'}
+              priceLabel={line ? (line.priceUnavailable ? PRICE_UNAVAILABLE_LABEL : fmt(line.mrcTotal)) : pricing.loading ? null : '—'}
               priceLoading={!line && pricing.loading}
               onRemove={() => onRemove(item.lineKey)}
               onUpdateConfiguration={(patch) =>

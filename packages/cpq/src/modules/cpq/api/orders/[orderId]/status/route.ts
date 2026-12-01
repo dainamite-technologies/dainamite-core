@@ -48,7 +48,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
     if (isOrderError(err)) {
-      return NextResponse.json({ error: err.message }, { status: err.status })
+      return NextResponse.json({ error: err.message, ...err.details }, { status: err.status })
     }
     const errObj = err as Record<string, unknown>
     if (typeof errObj?.status === 'number' && typeof errObj?.error === 'string') {
@@ -77,7 +77,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(400, 'Validation error'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Transition not allowed'),
-        cpqErrorDoc(422, 'Blocked by a mutation guard (body passed through from the guard)'),
+        cpqErrorDoc(422, 'Activation refused because a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with `message` and V-LINE-2 `errors` `{ lineId, chargeCode, chargeName, message }`), or blocked by a mutation guard (body passed through from the guard)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

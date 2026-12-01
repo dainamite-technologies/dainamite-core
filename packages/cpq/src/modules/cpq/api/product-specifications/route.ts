@@ -5,6 +5,8 @@ import { CpqProductSpecification, CpqProductAttribute, CpqProductOffering, CpqPr
 import { cpqProductSpecificationCreateSchema, cpqProductSpecificationUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { buildCpqCommandContext, commandErrorResponse, resolveCommandBus } from '../_helpers/commandContext'
+import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
 
@@ -297,6 +299,13 @@ export async function PUT(req: Request) {
     const entity = await ctx.em.findOne(CpqProductSpecification, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
+    // XD-223 V-SPEC-5: specType is fixed once offerings or slots exist. The
+    // detail page resends the stored type, so only a different value counts.
+    if (updates.specType !== undefined && updates.specType !== entity.specType) {
+      const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
+      await catalogRules.assertSpecTypeChangeAllowed({ specId: entity.id, organizationId: ctx.organizationId, tenantId: ctx.tenantId })
+    }
+
     ctx.em.assign(entity, updates)
     await ctx.em.flush()
 
@@ -322,6 +331,8 @@ export async function PUT(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-specifications.PUT]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -383,9 +394,14 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a CPQ product specification',
+      description: '`specType` cannot change once the specification has offerings or bundle slots (V-SPEC-5, XD-223). Sending the stored `specType` again is not a change.',
       requestBody: { schema: cpqProductSpecificationUpdateSchema },
       responses: [{ status: 200, description: 'Updated specification' }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: [
+        cpqErrorDoc(400, 'Validation error, missing id, or V-SPEC-5 (`specType` change on a specification in use); the body carries `code`'),
+        cpqErrorDoc(404, 'Record not found'),
+        cpqErrorDoc(500, 'Internal error'),
+      ],
     },
     DELETE: {
       summary: 'Soft-delete a CPQ product specification',

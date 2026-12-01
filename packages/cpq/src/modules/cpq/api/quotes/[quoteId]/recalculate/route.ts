@@ -22,7 +22,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ quoteId
     if (contextError) return contextError
 
     const { quoteId } = await params
-    const body = cpqRecalculateSchema.parse(await req.json())
+    // An empty or non-JSON body is a client error, not a 500.
+    const raw = await req.json().catch(() => undefined)
+    if (raw === undefined) {
+      return NextResponse.json({ error: 'Validation error', details: [{ message: 'Body must be JSON: { "save": boolean }' }] }, { status: 400 })
+    }
+    const body = cpqRecalculateSchema.parse(raw)
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
 
     // Only a saved recalculation writes; a dry run needs no guard.

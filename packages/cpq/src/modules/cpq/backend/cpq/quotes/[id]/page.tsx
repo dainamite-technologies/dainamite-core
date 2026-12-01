@@ -176,7 +176,15 @@ function fmt(amount: number, currency: string): string {
 async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
   const json = await res.json()
-  if (!res.ok) throw new Error(json?.error ?? t('cpq.common.requestFailed', 'Request failed ({status})', { status: res.status }))
+  if (!res.ok) {
+    // Coded refusals (BUNDLE_INCOMPLETE, PRICING_UNAVAILABLE, ...) explain themselves in `errors[].message`.
+    const reasons: string[] = Array.isArray(json?.errors)
+      ? json.errors.map((entry: { message?: unknown }) => entry?.message).filter((m: unknown): m is string => typeof m === 'string')
+      : []
+    const base = json?.error ?? t('cpq.common.requestFailed', 'Request failed ({status})', { status: res.status })
+    const nextStep = typeof json?.message === 'string' ? ` ${json.message}` : ''
+    throw new Error((reasons.length > 0 ? `${base}: ${reasons.join('; ')}.` : base) + nextStep)
+  }
   return json as T
 }
 

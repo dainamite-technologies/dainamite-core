@@ -80,9 +80,11 @@ The runner refuses to call a route that does not export `openApi`. Every route l
 
 | Tool | Backing route | Permission | What it does |
 |---|---|---|---|
-| `cpq.create_offering` | `POST /api/cpq/product-offerings` | `cpq.offerings.manage` + `cpq.specifications.view` | Creates an offering on an existing specification. The type follows the specification; `isSellable` defaults to the specification's `defaultOfferingSellable`. |
+| `cpq.create_offering` | `POST /api/cpq/product-offerings` | `cpq.offerings.manage` + `cpq.specifications.view` | Creates an offering on an existing specification. The type follows the specification; `isSellable` defaults to the specification's `defaultOfferingSellable`. The route's catalog rules apply: design-time values must fit the specification (V-OFF-3..5), and a bundle with a required slot group is created as draft until it has its components (V-OFF-8). A violation fails the tool with its rule code. |
 | `cpq.add_bundle_component` | `POST /api/cpq/offering-components` | `cpq.offerings.manage` + `cpq.offerings.view` + `cpq.specifications.view` | Adds a child offering to a slot of a bundle offering, optionally as a default component. Bundle rules (V-COMP codes) apply. |
 | `cpq.remove_bundle_component` | `DELETE /api/cpq/offering-components` | `cpq.offerings.manage` + `cpq.offerings.view` | Removes a component from a bundle. Refuses a component id that does not belong to the named bundle. Priced quotes keep their lines. |
+
+**Deliberately not agent tools.** Changing an offering after creation (including setting a bundle `active`, which V-OFF-8 allows only once every required slot group has a component), and creating or editing specifications, relationships, slots, charges and price rules have no AI tool. These are catalog design decisions made in the backoffice. The catalog assistant creates a bundle with required slot groups as `draft`, adds its components, then tells the operator to activate it at `/backend/cpq/offerings/<id>`.
 
 ### Customer lookups (from the core customers module)
 
@@ -110,7 +112,7 @@ Every CPQ write tool is flagged destructive, so it always goes through the appro
 
 Price phases (trials, promotions, ramps) work through the agent and MCP (product owner decision, PR #153 review): `cpq.get_quote` returns each phased recurring charge's `schedule` with a `label` per phase, `cpq.list_price_rules` the rules' month range and campaign dates, `cpq.list_price_adjustments` the negotiated prices behind them by name, and `cpq.set_line_price` sets a one price or a ramp deal on one target through the same atomic API as the quote's **Price dialog** (the **%** button on a line or a charge). One write at a time; after the operator confirms the card, the agent reads the quote again before the next write.
 
-Not exposed as AI tools on purpose: converting a quote to an order, activating an order, ARC quote creation from a subscription, the per-row price adjustment routes (`POST` / `PATCH` / `DELETE /api/cpq/quotes/:quoteId/price-adjustments`; `cpq.set_line_price` covers create, change and remove through the target API), deleting quotes or lines, any pricing table edit, and any inventory edit other than the status change of `cpq.change_subscription_status`. Catalog edits are limited to the three catalog write tools above (no specifications, slots, charges or price rules).
+Not exposed as AI tools on purpose: converting a quote to an order, activating an order, ARC quote creation from a subscription, the per-row price adjustment routes (`POST` / `PATCH` / `DELETE /api/cpq/quotes/:quoteId/price-adjustments`; `cpq.set_line_price` covers create, change and remove through the target API), deleting quotes or lines, any pricing table edit, and any inventory edit other than the status change of `cpq.change_subscription_status`. Catalog edits are limited to the three catalog write tools above (no specifications, slots, charges or price rules). `POST` / `PUT /api/cpq/product-charges` (V-CHG-4 since xd-186 G-PT-7) therefore has no write tool on purpose.
 
 ## Catalog assistant
 

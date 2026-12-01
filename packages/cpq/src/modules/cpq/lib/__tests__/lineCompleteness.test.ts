@@ -43,4 +43,36 @@ describe('evaluateLineCompleteness', () => {
     })
     expect(result.errors.map((e) => e.message)).toEqual(['a', 'b'])
   })
+
+  it('is incomplete with V-LINE-2 per unpriceable charge, even when other charges priced', () => {
+    const result = evaluateLineCompleteness({
+      ...base,
+      chargeCount: 2,
+      unavailableCharges: [{ chargeCode: 'port-mrc', chargeName: 'Port MRC' }],
+    })
+    expect(result.isConfigured).toBe(false)
+    expect(result.errors).toEqual([
+      {
+        lineId: 'line-1',
+        type: 'charge',
+        attribute: 'port-mrc',
+        message: 'V-LINE-2: Charge "Port MRC" (port-mrc) cannot be priced: its pricing table is missing, inactive or deleted',
+      },
+    ])
+  })
+
+  it('reports V-LINE-2 next to attribute errors', () => {
+    const result = evaluateLineCompleteness({
+      ...base,
+      chargeCount: 1,
+      attributeErrors: [{ message: 'a' }],
+      unavailableCharges: [{ chargeCode: 'c', chargeName: 'C' }],
+    })
+    expect(result.errors.map((e) => e.message)).toEqual(['a', expect.stringMatching(/^V-LINE-2:/)])
+  })
+
+  it('ignores unpriceable charges on an ARC cancelled line', () => {
+    const result = evaluateLineCompleteness({ ...base, isArcCancelled: true, unavailableCharges: [{ chargeCode: 'c', chargeName: 'C' }] })
+    expect(result).toEqual({ isConfigured: true, errors: [] })
+  })
 })

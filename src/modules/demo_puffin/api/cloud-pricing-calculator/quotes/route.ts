@@ -111,11 +111,47 @@ export async function POST(req: Request) {
     }
   }
 
-  // ─── 5. Create quote ─────────────────────────────────────────────
   const quoteContextWithBundle = {
     ...body.quoteContext,
     public_calculator: true,
   }
+
+  // ─── 4b. Refuse a cart CPQ cannot price ─────────────────────────
+  // A charge whose pricing table is missing, inactive or deleted prices at 0
+  // (CPQ V-LINE-2). This route forces the quote to with_customer, so check
+  // first instead of sending the customer a $0 quote.
+  const [firstItem, ...otherItems] = body.items
+  const toPriceItem = (item: (typeof body.items)[number]) => ({
+    offeringId: item.offeringId,
+    configuration: { ...quoteContextWithBundle, ...item.configuration },
+  })
+  const priceCheck = await proxyClient.post<{ pricingErrors?: Array<{ chargeCode?: string; chargeName?: string }> }>(
+    config,
+    '/api/cpq/quotes/price',
+    { currencyCode: body.currencyCode, primaryItem: toPriceItem(firstItem), childItems: otherItems.map(toPriceItem) },
+  )
+  if (!priceCheck.ok) {
+    releaseNonce(jti)
+    return NextResponse.json(
+      { error: 'public_calculator_price_check_failed', details: priceCheck.details },
+      { status: 502 },
+    )
+  }
+  const unpriced = priceCheck.data.pricingErrors ?? []
+  if (unpriced.length > 0) {
+    releaseNonce(jti)
+    const names = [...new Set(unpriced.map((e) => e.chargeName ?? e.chargeCode ?? 'a charge'))].join(', ')
+    return NextResponse.json(
+      {
+        error: 'price_unavailable',
+        message: `Some items cannot be priced right now (${names}). Remove them or contact sales.`,
+        charges: unpriced.map((e) => ({ chargeCode: e.chargeCode ?? null, chargeName: e.chargeName ?? null })),
+      },
+      { status: 422 },
+    )
+  }
+
+  // ─── 5. Create quote ─────────────────────────────────────────────
 
   const createRes = await proxyClient.post<CpqQuoteResponse>(config, '/api/cpq/quotes', {
     customerId,
@@ -235,6 +271,7 @@ export const openApi: OpenApiRouteDoc = {
         { status: 400, schema: z.object({ error: z.string() }), description: 'Validation error' },
         { status: 401, schema: z.object({ error: z.string() }), description: 'Missing or invalid session token' },
         { status: 409, schema: z.object({ error: z.string() }), description: 'Session token already used' },
+        { status: 422, schema: z.object({ error: z.literal('price_unavailable'), message: z.string() }), description: 'A cart charge cannot be priced (CPQ V-LINE-2: its pricing table is missing, inactive or deleted); no quote is created' },
         { status: 429, schema: z.object({ error: z.string() }), description: 'Rate limit exceeded' },
         { status: 502, schema: z.object({ error: z.string() }), description: 'Upstream proxy error' },
         { status: 503, schema: z.object({ error: z.string() }), description: 'Public calculator not configured or admin login failed' },

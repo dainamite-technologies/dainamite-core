@@ -1280,7 +1280,6 @@
   "cpq.specifications.offerings.fields.isSellable": "Sellable on its own?",
   "cpq.specifications.offerings.fields.lifecycleStatus": "Lifecycle Status",
   "cpq.specifications.offerings.fields.name": "Name",
-  "cpq.specifications.offerings.fields.selectAttribute": "Select {name}...",
   "cpq.specifications.offerings.form.editTitle": "Edit Offering",
   "cpq.specifications.offerings.form.newTitle": "New Offering",
   "cpq.specifications.offerings.noDesignTimeAttributes": "No design-time attributes defined on this specification. All attributes are run-time.",

@@ -166,6 +166,87 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-01 - Catalog validation rules enforced (XD-187, XD-223)
+
+**Migration.** None. Seed and import code that writes entities directly with
+the EntityManager is not checked; only the API routes are.
+
+**API (additive).** Rule errors carry `code` next to `error`, and design-time
+errors carry `details: [{ rule, attribute, message }]`. New DI service
+`cpqCatalogRulesService` (`assertRelationshipValid`,
+`assertSpecificationAcceptsOfferings`, `assertCatalogOfferForSpecification`,
+`assertSpecTypeChangeAllowed`); `cpqProductService` gains
+`assertDesignTimeValues`; `cpqBundleService` gains
+`requiredSlotGroupsWithoutComponents` and `assertBundleCanBeActive`.
+`GET /attribute-options` takes `specId` as an alternative to `productId`
+(no AI tool: it is editor plumbing; agents read options with
+`cpq.get_configurable_attributes` and `cpq.get_specification`).
+
+**Behaviour changes (consumers must act).** Requests that used to succeed are
+now refused with 400 (409 for duplicates):
+
+- `POST /product-relationships`: a self-relationship (V-REL-1), a
+  `parent_child` cycle (V-REL-2), `requires` next to `excludes` for the same
+  pair in either direction (V-REL-3), `cardinalityMin < 0` (V-REL-4),
+  `cardinalityMax < cardinalityMin` (V-REL-5), an unknown specification
+  (`SPEC_NOT_FOUND`). A duplicate `(source, target, type)` answers 409
+  `RELATIONSHIP_EXISTS` (was 500), also when a removed relationship with the
+  same key still holds the full unique constraint.
+- `POST /product-offerings`: a specification with `isActive: false` or
+  `lifecycleStatus: deprecated` (V-OFF-2; `draft` is still accepted), design-time
+  values that miss a required attribute, do not fit its type, options or
+  number constraints, or break a `filter_options` dependency (V-OFF-3..5; a
+  missing `boolean` value counts as its default, else `false`),
+  a `catalogOfferId` that is not a catalog offer of the specification's product
+  (V-OFF-6), and a bundle created `active` while its specification has a
+  required slot group (V-OFF-8). Create such a bundle as `draft`, add the
+  components, then `PUT` it `active`.
+- `PUT /product-offerings`: the same rules, each only when a field it checks
+  changes (spec, type, design-time values, `catalogOfferId`, or the bundle
+  becoming `active`).
+- `PUT /product-specifications`: changing `specType` once the specification
+  has offerings or bundle slots (V-SPEC-5).
+
+The AI tool `cpq.create_offering` surfaces these errors with their rule code.
+
+### 2026-12-01 - Inactive and deleted pricing tables stop pricing (xd-186 G-PT-7)
+
+**Migration.** None.
+
+**Behaviour change.** The price engine ignores a pricing table that is
+soft-deleted or inactive (`isActive: false`). Before, an inactive table kept
+pricing and a deleted one priced from its entries. Deactivating or deleting a
+table now makes every quote that uses it **incomplete** on its next
+recalculation (`V-LINE-2: Charge "<name>" (<code>) cannot be priced: its
+pricing table is missing, inactive or deleted`), and such a quote **cannot be
+moved to `with_customer` or `accepted`** (`POST /quotes/{id}/status`),
+**converted** (`POST /orders`) **or its order activated**
+(`POST /orders/{id}/activate`, `POST /orders/{id}/status` to `active`): all
+answer 422 `PRICING_UNAVAILABLE` with `message` (the next step) and
+`errors: [{ lineId, chargeCode, chargeName, message }]`. Re-activate the table
+(or point the charge at a live table) and recalculate; an already accepted
+quote goes back to `ready` first, since conversion never re-prices. Check which tables are
+inactive before upgrading if live quotes depend on them.
+
+**API (additive).** `ResolvedCharge.pricingUnavailable?:
+'pricing_table_unavailable'` (stored in line charge snapshots);
+`POST /quotes/price` returns `pricingErrors[]` and leaves flagged charges out
+of `totals` (`cpq.calculate_price` returns `pricingErrors` too);
+`ValidationError` `type: 'charge'` gains V-LINE-2 (`attribute` = charge code).
+New exports: `isPricedCharge`, `PricingUnavailableReason` (`services/types.ts`),
+`PRICING_TABLE_UNAVAILABLE_CODE`, `pricingUnavailableMessage`
+(`lib/lineCompleteness.ts`), `findUnpricedCharges`, `PRICING_UNAVAILABLE_ERROR`
+(`lib/unpricedCharges.ts`).
+
+**API (new error).** `POST` / `PUT /product-charges` answer 400
+`V-CHG-4: pricing table not found or deleted` when a new or changed
+`pricingTableId` is unknown or soft-deleted (inactive is accepted; resending
+the stored id is not checked).
+
+**Options.** Attribute options sourced from a pricing table
+(`dynamicOptionsSource`) are empty when the table is inactive or deleted
+(`GET /attribute-options`, `GET /quotes/attributes`).
+
 ### 2026-12-01 - Charge billing periods, status actions, price phases and the Price dialog (#153)
 
 **Migrations.** `Migration20261126100000_cpq_charge_billing_period`,

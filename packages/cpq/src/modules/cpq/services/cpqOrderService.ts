@@ -2,6 +2,7 @@ import { dateColumnToIso } from '../lib/dateColumns'
 import { storedAdjustmentFailure } from './priceAdjustments/storedAdjustmentFailure'
 import { storedBundleSlotErrors } from './storedBundleSlotErrors'
 import { NON_SELLABLE_TOP_LEVEL_CODE, nonSellableTopLevelMessage, violatesSellability } from '../lib/offeringSellability'
+import { findUnpricedCharges, PRICING_UNAVAILABLE_ERROR, PRICING_UNAVAILABLE_HINTS } from '../lib/unpricedCharges'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { SalesOrder, SalesOrderLine } from '@open-mercato/core/modules/sales/data/entities'
@@ -194,6 +195,14 @@ export class DefaultCpqOrderService {
       throw new OrderError(422, 'BUNDLE_INCOMPLETE', {
         errors: bundleErrors.map(({ lineId, slotGroup, slotName, message }) => ({ lineId, slotGroup, slotName, message })),
       })
+    }
+
+    // xd-186 G-PT-7: a charge whose pricing table is missing, inactive or
+    // deleted stored 0 (V-LINE-2). Converting it would bill nothing, or for
+    // ARC re-rate a live item to 0 and end its billing. Read stored data.
+    const unpriced = findUnpricedCharges(quoteLines.map((line) => ({ lineId: line.quoteLineId, charges: line.charges })))
+    if (unpriced.length > 0) {
+      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, { message: PRICING_UNAVAILABLE_HINTS.convert, errors: unpriced })
     }
 
     // #133: re-check sellability, so a quote written before an offering was
@@ -400,6 +409,13 @@ export class DefaultCpqOrderService {
     const quoteType = sourceQuote?.quoteType ?? 'new'
     const postCommitEvents: Array<() => Promise<void>> = []
 
+    // Defence in depth (conversion already refuses): never activate a charge
+    // the engine could not price; it would be billed as 0 or end billing.
+    const unpriced = findUnpricedCharges(orderLines.map((line) => ({ lineId: line.orderLineId, charges: line.charges })))
+    if (unpriced.length > 0) {
+      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, { message: PRICING_UNAVAILABLE_HINTS.activate, errors: unpriced })
+    }
+
     if (quoteType === 'new') {
       const inventory = await this.createInventoryFromOrder(orderConfig, orderLines, scope)
       if (inventory) {
@@ -485,6 +501,13 @@ export class DefaultCpqOrderService {
       tenantId: scope.tenantId,
       deletedAt: null,
     })
+    // The ARC billing payloads (re-rates, added items) are built from these
+    // quote lines, so check them too: a re-rate to 0 would end billing.
+    const unpriced = findUnpricedCharges(sourceQuoteLines.map((line) => ({ lineId: line.quoteLineId, charges: line.charges })))
+    if (unpriced.length > 0) {
+      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, { message: PRICING_UNAVAILABLE_HINTS.activate, errors: unpriced })
+    }
+
     const linesByTarget = new Map<string | null, CpqQuoteLineConfiguration[]>()
     for (const line of sourceQuoteLines) {
       const key = line.targetSubscriptionId ?? null

@@ -10,9 +10,11 @@
  */
 import { QuotingError, isQuotingError } from '../cpqQuotingService'
 import { OrderError, isOrderError } from '../cpqOrderService'
+import { CpqCatalogRuleError, isCpqCatalogRuleError } from '../catalogRuleError'
 
 type QuotingModule = typeof import('../cpqQuotingService')
 type OrderModule = typeof import('../cpqOrderService')
+type CatalogRuleModule = typeof import('../catalogRuleError')
 
 function loadIsolated<T>(load: () => T): T {
   let mod: T | undefined
@@ -68,5 +70,31 @@ describe('isOrderError', () => {
     ['undefined', undefined],
   ])('rejects %s', (_label, value) => {
     expect(isOrderError(value)).toBe(false)
+  })
+})
+
+describe('isCpqCatalogRuleError', () => {
+  it('recognises an error thrown by a separate copy of the module', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- a second, isolated copy of the module (same pattern as above)
+    const other = loadIsolated<CatalogRuleModule>(() => require('../catalogRuleError'))
+    const err = new other.CpqCatalogRuleError('V-REL-1', 'Source and target must be different specifications')
+
+    expect(other.CpqCatalogRuleError).not.toBe(CpqCatalogRuleError)
+    expect(err instanceof CpqCatalogRuleError).toBe(false)
+
+    expect(isCpqCatalogRuleError(err)).toBe(true)
+    if (isCpqCatalogRuleError(err)) {
+      expect(err.code).toBe('V-REL-1')
+      expect(err.status).toBe(400)
+      expect(err.message).toBe('V-REL-1: Source and target must be different specifications')
+    }
+  })
+
+  it.each([
+    ['a plain Error with a V- message', new Error('V-REL-1: x')],
+    ['a QuotingError', new QuotingError(400, 'x')],
+    ['null', null],
+  ])('rejects %s', (_label, value) => {
+    expect(isCpqCatalogRuleError(value)).toBe(false)
   })
 })

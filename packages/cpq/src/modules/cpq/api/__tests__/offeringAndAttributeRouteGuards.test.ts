@@ -6,14 +6,24 @@
  *   JSON instead of 500.
  */
 import { CpqProductOffering, CpqProductSpecification } from '../../data/entities'
+import { DefaultCpqProductService } from '../../services/cpqProductService'
+import { DefaultCpqBundleService } from '../../services/cpqBundleService'
+import { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 
-const em = { findOne: jest.fn(), assign: jest.fn(), flush: jest.fn() }
+const em = { findOne: jest.fn(), find: jest.fn(async () => [] as unknown[]), assign: jest.fn(), flush: jest.fn() }
 const ctx = {
   auth: { sub: 'user', tenantId: 'tenant' },
   tenantId: 'tenant',
   organizationId: 'org',
   em,
-  container: { resolve: () => ({}) },
+  container: {
+    // The catalog rules run in the real services, on the mocked EM.
+    resolve: (name: string) => {
+      if (name === 'cpqBundleService') return new DefaultCpqBundleService(em as never)
+      if (name === 'cpqCatalogRulesService') return new DefaultCpqCatalogRulesService(em as never)
+      return new DefaultCpqProductService(em as never)
+    },
+  },
 }
 jest.mock('../context', () => ({
   cpqContextError: jest.requireActual('../context').cpqContextError, resolveCpqRouteContext: jest.fn(async () => ctx) }))

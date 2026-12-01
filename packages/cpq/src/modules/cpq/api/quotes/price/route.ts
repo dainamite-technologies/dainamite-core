@@ -7,7 +7,8 @@ import { cpqContextError, resolveCpqRouteContext } from '../../context'
 import { cpqPricePreviewSchema } from '../../../data/validators'
 import type { DefaultCpqPricingService } from '../../../services/cpqPricingService'
 import type { ResolvedCharge } from '../../../services/types'
-import { getBaseCurrencyCode } from '../../../services/types'
+import { getBaseCurrencyCode, isPricedCharge } from '../../../services/types'
+import { PRICING_TABLE_UNAVAILABLE_CODE, pricingUnavailableMessage } from '../../../lib/lineCompleteness'
 import { withChargeWaterfall, withoutChargeWaterfall } from '../../../services/priceAdjustments/chargeWaterfall'
 
 export const metadata = {
@@ -53,7 +54,17 @@ export async function POST(req: Request) {
       })
     }
 
-    const allCharges = [...primaryCharges, ...childItems.flatMap((c) => c.charges)]
+    const resolvedCharges = [...primaryCharges, ...childItems.flatMap((c) => c.charges)]
+    // An unpriceable charge (V-LINE-2) is reported, never summed as a valid 0.
+    const allCharges = resolvedCharges.filter(isPricedCharge)
+    const pricingErrors = resolvedCharges
+      .filter((c) => !isPricedCharge(c))
+      .map((c) => ({
+        code: PRICING_TABLE_UNAVAILABLE_CODE,
+        chargeCode: c.chargeCode,
+        chargeName: c.chargeName,
+        message: pricingUnavailableMessage(c),
+      }))
 
     const nrcTotal = allCharges
       .filter((c) => c.chargeType === 'nrc' && c.totalPrice != null)
@@ -74,6 +85,7 @@ export async function POST(req: Request) {
       primaryCharges: primaryCharges.map(presentCharge),
       childItems: childItems.map((item) => ({ ...item, charges: item.charges.map(presentCharge) })),
       totals: { nrcTotal, mrcTotal, usageCharges },
+      pricingErrors,
       currencyCode,
     })
   } catch (err) {
@@ -104,12 +116,14 @@ const chargeDoc = z.object({
 }).passthrough()
 export const openApi: OpenApiRouteDoc = { tag: 'CPQ Pricing', methods: { POST: {
   summary: 'Calculate catalog prices and price rules without saving',
-  description: 'Manual quote adjustments are never applied. Set includeWaterfall=true to return list and standard prices and, for recurring charges priced by a phased price rule, the month `schedule`; these fields are omitted by default.',
+  description: 'Manual quote adjustments are never applied. Set includeWaterfall=true to return list and standard prices and, for recurring charges priced by a phased price rule, the month `schedule`; these fields are omitted by default. A charge whose pricing table is missing, inactive or deleted is returned with `pricingUnavailable`, left out of `totals`, and listed in `pricingErrors` (V-LINE-2).',
   requestBody: { schema: cpqPricePreviewSchema },
   responses: [{ status: 200, description: 'Resolved rule prices and optional waterfall', schema: z.object({
     primaryCharges: z.array(chargeDoc),
     childItems: z.array(z.object({ offeringId: z.string().nullable(), productId: z.string().nullable(), charges: z.array(chargeDoc) })),
-    totals: z.object({ nrcTotal: z.number(), mrcTotal: z.number(), usageCharges: z.array(z.unknown()) }), currencyCode: z.string(),
+    totals: z.object({ nrcTotal: z.number(), mrcTotal: z.number(), usageCharges: z.array(z.unknown()) }),
+    pricingErrors: z.array(z.object({ code: z.literal('V-LINE-2'), chargeCode: z.string(), chargeName: z.string(), message: z.string() })),
+    currencyCode: z.string(),
   }) }],
   errors: [cpqErrorDoc(400, 'Invalid pricing request'), cpqErrorDoc(500, 'Price calculation failed')],
 } } }

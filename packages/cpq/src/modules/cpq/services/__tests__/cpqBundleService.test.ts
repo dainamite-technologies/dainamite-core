@@ -1,3 +1,4 @@
+import { isCpqCatalogRuleError } from '../catalogRuleError'
 import { DefaultCpqBundleService } from '../cpqBundleService'
 
 interface MockEm {
@@ -673,5 +674,90 @@ describe('DefaultCpqBundleService.getComponents', () => {
       cardinalityMax: null,
     })
     expect(result[0].childOffering).toMatchObject({ id: 'co1', code: 'CO1' })
+  })
+})
+
+describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () => {
+  async function ruleError(promise: Promise<unknown>) {
+    const err = await promise.then(() => null, (e: unknown) => e)
+    return isCpqCatalogRuleError(err) ? { code: err.code, status: err.status, message: err.message } : err
+  }
+
+  it('passes when every required slot group has a component', async () => {
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-1', componentGroup: 'access', cardinalityMin: 1 },
+      { id: 'slot-2', componentGroup: 'cpe', cardinalityMin: 1 },
+      { id: 'slot-3', componentGroup: 'extras', cardinalityMin: 0 },
+    ])
+    em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }, { slotId: 'slot-2' }])
+    await expect(service.assertBundleCanBeActive('spec-1', 'offering-1', SCOPE)).resolves.toBeUndefined()
+  })
+
+  it('rejects with V-OFF-8 and names the required groups without a component', async () => {
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-1', componentGroup: 'access', cardinalityMin: 1 },
+      { id: 'slot-2', componentGroup: 'cpe', cardinalityMin: 1 },
+    ])
+    em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }])
+    expect(await ruleError(service.assertBundleCanBeActive('spec-1', 'offering-1', SCOPE))).toEqual({
+      code: 'V-OFF-8',
+      status: 400,
+      message: expect.stringContaining('missing: cpe'),
+    })
+  })
+
+  it('counts only live, active components (the query filters them)', async () => {
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([{ id: 'slot-1', componentGroup: 'access', cardinalityMin: 1 }])
+    em.find.mockResolvedValueOnce([])
+    await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)
+    expect(em.find.mock.calls[1][1]).toMatchObject({ offeringId: 'offering-1', deletedAt: null, isActive: true })
+  })
+
+  it('a new offering (no id yet) misses every required group, without querying components', async () => {
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-1', componentGroup: 'access', cardinalityMin: 1 },
+      { id: 'slot-2', componentGroup: 'extras', cardinalityMin: 0 },
+    ])
+    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', null, SCOPE)).toEqual(['access'])
+    expect(em.find).toHaveBeenCalledTimes(1)
+  })
+
+  it('a bundle spec without required groups can be active straight away', async () => {
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([{ id: 'slot-1', componentGroup: 'extras', cardinalityMin: 0 }])
+    await expect(service.assertBundleCanBeActive('spec-1', null, SCOPE)).resolves.toBeUndefined()
+  })
+
+  it('reads a group minimum from its first slot, like the quote-time V-QBUN-1 check', async () => {
+    // XD-223 keeps one cardinality per group (V-SLOT-3, API only). For seeded
+    // data that differs within a group, the first slot decides, everywhere.
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
+      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
+    ])
+    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
+    expect(em.find).toHaveBeenCalledTimes(1)
+
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
+      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
+    ])
+    em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }])
+    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual([])
+  })
+
+  it('validateBundleCompleteness keeps the first-slot minimum for a mixed group', async () => {
+    const { em, service } = makeService()
+    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
+    em.find.mockResolvedValueOnce([
+      { id: 'slot-1', componentGroup: 'compute', cardinalityMin: 0 },
+      { id: 'slot-2', componentGroup: 'compute', cardinalityMin: 1 },
+    ])
+    expect(await service.validateBundleCompleteness('o', SCOPE)).toEqual({ valid: true, errors: [] })
   })
 })

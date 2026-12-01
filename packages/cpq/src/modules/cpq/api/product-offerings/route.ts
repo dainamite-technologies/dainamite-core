@@ -5,6 +5,11 @@ import { CpqProductOffering, CpqProductCharge, CpqProductSpecification, CpqOffer
 import { cpqProductOfferingCreateSchema, cpqProductOfferingUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { isSameJsonValue } from '../../lib/jsonEquality'
+import type { DefaultCpqProductService } from '../../services/cpqProductService'
+import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
+import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { readTargetId } from '../_helpers/requestId'
 
 export const metadata = {
@@ -252,6 +257,23 @@ export async function POST(req: Request) {
       )
     }
 
+    const productService = ctx.container.resolve('cpqProductService') as DefaultCpqProductService
+    const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
+    // V-OFF-2: the specification must be in use (not switched off, not deprecated).
+    catalogRules.assertSpecificationAcceptsOfferings(spec)
+    // V-OFF-3..5: design-time values fit the specification's design-time attributes.
+    await productService.assertDesignTimeValues({ specId: spec.id, ...scope, values: body.designTimeValues ?? {} })
+    // V-OFF-6: a channel offer must belong to the specification's catalog product.
+    if (body.catalogOfferId) {
+      await catalogRules.assertCatalogOfferForSpecification({ catalogOfferId: body.catalogOfferId, productId: spec.productId, ...scope })
+    }
+    // V-OFF-8: a new bundle offering has no components yet, so it can start
+    // `active` only when its specification has no required slot group.
+    if (offeringType === 'bundle' && body.lifecycleStatus === 'active') {
+      const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
+      await bundleService.assertBundleCanBeActive(spec.id, null, scope)
+    }
+
     // #133: when the caller omits `isSellable`, the spec's default pre-fills it.
     const isSellable = body.isSellable ?? spec.defaultOfferingSellable ?? true
     const entity = ctx.em.create(CpqProductOffering, { ...body, offeringType, isSellable, ...scope })
@@ -282,6 +304,8 @@ export async function POST(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-offerings.POST]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -300,27 +324,61 @@ export async function PUT(req: Request) {
     const entity = await ctx.em.findOne(CpqProductOffering, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-    // V-OFF-7 on update: when the spec or the offering type changes, the
-    // resulting offeringType must still match the specification's specType.
-    // The detail page always resends both fields, so only a value that differs
-    // from the stored one counts as a change; legacy rows stay editable.
+    // The detail page always resends every field, so each rule below runs
+    // only when a field it depends on really changes (a value equal to the
+    // stored one is not a change); rows stored before a rule existed stay
+    // editable.
+    const tenantScope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
     const specChanged = updates.specId !== undefined && updates.specId !== entity.specId
     const typeChanged = updates.offeringType !== undefined && updates.offeringType !== entity.offeringType
-    if (specChanged || typeChanged) {
-      const spec = await ctx.em.findOne(CpqProductSpecification, {
-        id: updates.specId ?? entity.specId,
-        organizationId: ctx.organizationId,
-        tenantId: ctx.tenantId,
-        deletedAt: null,
-      })
+    const valuesChanged =
+      updates.designTimeValues !== undefined && !isSameJsonValue(updates.designTimeValues, entity.designTimeValues ?? {})
+    const nextCatalogOfferId = updates.catalogOfferId !== undefined ? updates.catalogOfferId : entity.catalogOfferId ?? null
+    const catalogOfferChanged =
+      updates.catalogOfferId !== undefined && (updates.catalogOfferId ?? null) !== (entity.catalogOfferId ?? null)
+    const checkCatalogOffer = !!nextCatalogOfferId && (catalogOfferChanged || specChanged)
+    const nextSpecId = updates.specId ?? entity.specId
+    const productService = ctx.container.resolve('cpqProductService') as DefaultCpqProductService
+    const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
+
+    if (specChanged || typeChanged || checkCatalogOffer) {
+      const spec = await ctx.em.findOne(CpqProductSpecification, { id: nextSpecId, ...tenantScope, deletedAt: null })
       if (!spec) return NextResponse.json({ error: 'Specification not found' }, { status: 400 })
-      const offeringType = updates.offeringType ?? entity.offeringType ?? 'simple'
-      if (offeringType !== spec.specType) {
-        return NextResponse.json(
-          { error: `V-OFF-7: offeringType '${offeringType}' must match specification's specType '${spec.specType}'` },
-          { status: 400 },
-        )
+      // V-OFF-7: the resulting offeringType must still match the spec's specType.
+      if (specChanged || typeChanged) {
+        const offeringType = updates.offeringType ?? entity.offeringType ?? 'simple'
+        if (offeringType !== spec.specType) {
+          return NextResponse.json(
+            { error: `V-OFF-7: offeringType '${offeringType}' must match specification's specType '${spec.specType}'` },
+            { status: 400 },
+          )
+        }
       }
+      // V-OFF-2: moving to another specification needs one in use.
+      if (specChanged) catalogRules.assertSpecificationAcceptsOfferings(spec)
+      // V-OFF-6: the channel offer must belong to the (new) spec's product.
+      if (checkCatalogOffer && nextCatalogOfferId) {
+        await catalogRules.assertCatalogOfferForSpecification({ catalogOfferId: nextCatalogOfferId, productId: spec.productId, ...tenantScope })
+      }
+    }
+
+    // V-OFF-3..5: changed design-time values (or a new spec) must fit the spec.
+    if (valuesChanged || specChanged) {
+      await productService.assertDesignTimeValues({
+        specId: nextSpecId,
+        ...tenantScope,
+        values: updates.designTimeValues ?? entity.designTimeValues ?? {},
+      })
+    }
+
+    // V-OFF-8: a bundle offering becomes `active` only with a component in
+    // every required slot group.
+    const nextType = updates.offeringType ?? entity.offeringType
+    const nextLifecycle = updates.lifecycleStatus ?? entity.lifecycleStatus
+    const becomesActive = nextLifecycle === 'active' && (entity.lifecycleStatus !== 'active' || specChanged || typeChanged)
+    if (nextType === 'bundle' && becomesActive) {
+      const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
+      await bundleService.assertBundleCanBeActive(nextSpecId, entity.id, tenantScope)
     }
 
     ctx.em.assign(entity, updates)
@@ -348,6 +406,8 @@ export async function PUT(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-offerings.PUT]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -376,6 +436,9 @@ export async function DELETE(req: Request) {
   }
 }
 
+const OFFERING_RULES_DESCRIPTION =
+  'Rules (XD-187, XD-223): V-OFF-2 the specification is not switched off or deprecated; V-OFF-3 every required design-time attribute has a value; V-OFF-4 each design-time value fits its attribute type, options and number constraints; V-OFF-5 `filter_options` dependencies between design-time values hold; V-OFF-6 `catalogOfferId` is a catalog offer of the specification\'s product; V-OFF-8 a bundle offering is `active` only with a component in every required slot group.'
+
 export const openApi: OpenApiRouteDoc = {
   tag: 'CPQ Products',
   summary: 'CPQ product offerings',
@@ -401,19 +464,24 @@ export const openApi: OpenApiRouteDoc = {
     },
     POST: {
       summary: 'Create a CPQ product offering for a specification',
-      description: "`offeringType` is optional: when omitted it is taken from the specification's `specType`. When sent, it must match `specType` (V-OFF-7). `isSellable` is optional: when omitted it is taken from the specification's `defaultOfferingSellable`.",
+      description: `\`offeringType\` is optional: when omitted it is taken from the specification's \`specType\`. When sent, it must match \`specType\` (V-OFF-7). \`isSellable\` is optional: when omitted it is taken from the specification's \`defaultOfferingSellable\`. ${OFFERING_RULES_DESCRIPTION} A new bundle offering has no components yet, so it can be created \`active\` only when its specification has no required slot group: create it as \`draft\`, add the components, then set it \`active\`.`,
       requestBody: { schema: cpqProductOfferingCreateSchema },
       responses: [{ status: 201, description: 'Created offering' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, specification not found, or offeringType does not match specType'),
+        cpqErrorDoc(400, 'Validation error, specification not found, or a V-OFF-2..8 rule violation; the body carries `code` and, for design-time values, `details` per attribute'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
     PUT: {
       summary: 'Update a CPQ product offering',
+      description: `${OFFERING_RULES_DESCRIPTION} On update a rule runs only when a field it depends on changes: V-OFF-2 and V-OFF-7 on a spec or type change, V-OFF-3..5 on changed design-time values or spec, V-OFF-6 on a changed channel offer or spec, V-OFF-8 when a bundle offering becomes \`active\`.`,
       requestBody: { schema: cpqProductOfferingUpdateSchema },
       responses: [{ status: 200, description: 'Updated offering' }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: [
+        cpqErrorDoc(400, 'Validation error, missing id, specification not found, or a V-OFF-2..8 rule violation; the body carries `code` and, for design-time values, `details` per attribute'),
+        cpqErrorDoc(404, 'Record not found'),
+        cpqErrorDoc(500, 'Internal error'),
+      ],
     },
     DELETE: {
       summary: 'Soft-delete a CPQ product offering',

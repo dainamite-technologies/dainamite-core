@@ -6,6 +6,7 @@ import {
   CpqProductOffering,
   CpqProductCharge,
 } from '../data/entities'
+import { CpqCatalogRuleError } from './catalogRuleError'
 
 type TenantScope = { organizationId: string; tenantId: string }
 
@@ -576,43 +577,69 @@ export class DefaultCpqBundleService {
       return { valid: false, errors: ['Not a bundle offering'] }
     }
 
-    const slots = await this.em.find(CpqBundleSlot, {
-      specId: offering.specId,
-      ...scope,
-      deletedAt: null,
-      isActive: true,
-    })
-
-    const components = await this.em.find(CpqOfferingComponent, {
-      offeringId,
-      ...scope,
-      deletedAt: null,
-      isActive: true,
-    })
-
-    // Group slots by component_group
-    const groups = new Map<string, { min: number; max: number | null; slotIds: string[] }>()
-    for (const slot of slots) {
-      const existing = groups.get(slot.componentGroup)
-      if (existing) {
-        existing.slotIds.push(slot.id)
-      } else {
-        groups.set(slot.componentGroup, {
-          min: slot.cardinalityMin,
-          max: slot.cardinalityMax ?? null,
-          slotIds: [slot.id],
-        })
-      }
-    }
-
-    for (const [group, { min, slotIds }] of groups) {
-      const groupComponentCount = components.filter((c) => slotIds.includes(c.slotId)).length
-      if (min > 0 && groupComponentCount === 0) {
-        errors.push(`Required slot group "${group}" has no components assigned`)
-      }
+    for (const group of await this.requiredSlotGroupsWithoutComponents(offering.specId, offeringId, scope)) {
+      errors.push(`Required slot group "${group}" has no components assigned`)
     }
 
     return { valid: errors.length === 0, errors }
+  }
+
+  /**
+   * The required slot groups (`cardinalityMin >= 1`) of a bundle
+   * specification that have no live, active component on the offering. Pass
+   * `offeringId: null` for an offering that does not exist yet: every required
+   * group is then missing.
+   *
+   * XD-223 defines cardinality per component group and V-SLOT-3 keeps it
+   * identical across the group's slots, so a group's minimum is read from its
+   * first slot, as the quote-time check (V-QBUN-1 in `validateBundleSlots`)
+   * does. Data written around V-SLOT-3 (the Puffin seeds) is judged the same
+   * way in both places.
+   */
+  async requiredSlotGroupsWithoutComponents(
+    specId: string,
+    offeringId: string | null,
+    scope: TenantScope,
+  ): Promise<string[]> {
+    const slots = await this.em.find(CpqBundleSlot, {
+      specId,
+      ...scope,
+      deletedAt: null,
+      isActive: true,
+    })
+    const groups = new Map<string, { min: number; slotIds: Set<string> }>()
+    for (const slot of slots) {
+      const group = groups.get(slot.componentGroup)
+      if (group) group.slotIds.add(slot.id)
+      else groups.set(slot.componentGroup, { min: slot.cardinalityMin, slotIds: new Set([slot.id]) })
+    }
+    const required = [...groups].filter(([, g]) => g.min > 0)
+    if (required.length === 0) return []
+
+    const components = offeringId
+      ? await this.em.find(CpqOfferingComponent, {
+          offeringId,
+          ...scope,
+          deletedAt: null,
+          isActive: true,
+        })
+      : []
+    return required
+      .filter(([, g]) => !components.some((c) => g.slotIds.has(c.slotId)))
+      .map(([name]) => name)
+  }
+
+  /**
+   * XD-223 V-OFF-8: a bundle offering can become `active` only when every
+   * required slot group has at least one component.
+   */
+  async assertBundleCanBeActive(specId: string, offeringId: string | null, scope: TenantScope): Promise<void> {
+    const missing = await this.requiredSlotGroupsWithoutComponents(specId, offeringId, scope)
+    if (missing.length === 0) return
+    throw new CpqCatalogRuleError(
+      'V-OFF-8',
+      `A bundle offering can be active only when every required slot group has a component; missing: ${missing.join(', ')}`,
+    )
   }
 
   async detectCircularReference(

@@ -95,7 +95,12 @@ export type PriceLine = {
   nrcTotal: number
   mrcTotal: number
   usageCharges: Array<{ chargeCode: string; chargeName: string; unitPrice: number | null; note: string }>
+  /** A charge could not be priced (its pricing table is unavailable): show "price unavailable", never 0. */
+  priceUnavailable?: boolean
 }
+
+/** Shown instead of a price when CPQ could not price a line (never a fake $0). */
+export const PRICE_UNAVAILABLE_LABEL = 'Price unavailable'
 
 /**
  * The seeded spec names ("Puffin VPS Specification", "Puffin Workspace
@@ -117,5 +122,6 @@ export type PriceResponse = {
     usageCharges: Array<{ chargeCode: string; chargeName: string; unitPrice: number | null; note: string }>
   }
   validationErrors: Array<{ lineKey: string; reason: string }>
+  pricingErrors?: Array<{ lineKey: string; chargeCode: string; chargeName: string; reason: 'price_unavailable' }>
   meta?: { durationMs: number; lineCount: number }
 }

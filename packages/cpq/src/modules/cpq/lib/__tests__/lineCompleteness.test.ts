@@ -27,8 +27,9 @@ describe('evaluateLineCompleteness', () => {
   it('names the reason with V-LINE-1 when charges exist but none applies', () => {
     const result = evaluateLineCompleteness(base)
     expect(result.errors).toEqual([
-      expect.objectContaining({ lineId: 'line-1', type: 'charge', message: expect.stringMatching(/^V-LINE-1:/) }),
+      expect.objectContaining({ lineId: 'line-1', type: 'charge', code: 'V-LINE-1', message: expect.stringMatching(/^V-LINE-1:/) }),
     ])
+    expect(result.errors[0].params).toBeUndefined()
   })
 
   it('returns no errors for a configured line', () => {
@@ -56,6 +57,8 @@ describe('evaluateLineCompleteness', () => {
         lineId: 'line-1',
         type: 'charge',
         attribute: 'port-mrc',
+        code: 'V-LINE-2',
+        params: { chargeName: 'Port MRC', chargeCode: 'port-mrc' },
         message: 'V-LINE-2: Charge "Port MRC" (port-mrc) cannot be priced: its pricing table is missing, inactive or deleted',
       },
     ])

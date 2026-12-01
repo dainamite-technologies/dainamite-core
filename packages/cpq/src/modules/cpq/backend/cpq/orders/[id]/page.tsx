@@ -20,6 +20,7 @@ import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
 import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, orderStatusLabel } from '../../../../lib/viewText'
+import { apiErrorText } from '../../../../lib/quoteErrorText'
 import { inventoryStatusLabel } from '../../inventory/shared'
 
 import { CPQ_ORDER_DETAIL_TABS_SPOT, type CpqOrderDetailInjectionContext } from '../../../../lib/orderDetailInjection'
@@ -126,13 +127,9 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
   const res = await fetch(url, init)
   const json = await res.json()
   if (!res.ok) {
-    // Coded refusals (BUNDLE_INCOMPLETE, PRICING_UNAVAILABLE, ...) explain themselves in `errors[].message`.
-    const reasons: string[] = Array.isArray(json?.errors)
-      ? json.errors.map((entry: { message?: unknown }) => entry?.message).filter((m: unknown): m is string => typeof m === 'string')
-      : []
-    const base = json?.error ?? t('cpq.common.requestFailed', 'Request failed ({status})', { status: res.status })
-    const nextStep = typeof json?.message === 'string' ? ` ${json.message}` : ''
-    throw new Error((reasons.length > 0 ? `${base}: ${reasons.join('; ')}.` : base) + nextStep)
+    // Coded refusals (BUNDLE_INCOMPLETE, PRICING_UNAVAILABLE, ...) explain themselves in `errors[]`;
+    // V-LINE codes and the PRICING_UNAVAILABLE hint are shown in the UI language.
+    throw new Error(apiErrorText(t, json, res.status))
   }
   return json as T
 }

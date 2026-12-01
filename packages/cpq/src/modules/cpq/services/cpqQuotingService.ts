@@ -2,7 +2,7 @@ import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { sumMonthlyRecurring } from '../lib/chargeBillingPeriod'
 import { dateColumnToIso, toDateColumn } from '../lib/dateColumns'
 import { evaluateLineCompleteness, type LineCompletenessInput } from '../lib/lineCompleteness'
-import { findUnpricedCharges, PRICING_UNAVAILABLE_ERROR, PRICING_UNAVAILABLE_HINTS } from '../lib/unpricedCharges'
+import { findUnpricedCharges, PRICING_UNAVAILABLE_ERROR, pricingUnavailableDetails } from '../lib/unpricedCharges'
 import { selectDefaultComponents } from '../lib/bundleDefaults'
 import { NON_SELLABLE_TOP_LEVEL_CODE, nonSellableTopLevelMessage, violatesSellability } from '../lib/offeringSellability'
 import { DefaultCpqBundleService, type BundleTreeNode } from './cpqBundleService'
@@ -1070,10 +1070,7 @@ export class DefaultCpqQuotingService {
       const lines = await this.loadLineConfigs(em, cpqConfig.id, scope)
       const unpriced = findUnpricedCharges(lines.map((line) => ({ lineId: line.quoteLineId, charges: line.charges })))
       if (unpriced.length > 0) {
-        throw new QuotingError(422, PRICING_UNAVAILABLE_ERROR, undefined, {
-          message: PRICING_UNAVAILABLE_HINTS.transition,
-          errors: unpriced,
-        })
+        throw new QuotingError(422, PRICING_UNAVAILABLE_ERROR, undefined, pricingUnavailableDetails('transition', unpriced))
       }
     }
 

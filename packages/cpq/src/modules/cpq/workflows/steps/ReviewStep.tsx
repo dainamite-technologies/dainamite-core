@@ -2,7 +2,10 @@
 
 import React, { useState, useEffect, useCallback } from 'react'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
+import { Alert, AlertDescription } from '@open-mercato/ui/primitives/alert'
 import type { WizardStepProps } from '../types'
+import { submitReviewStatus } from './reviewSubmit'
 
 type ResolvedCharge = {
   chargeCode: string
@@ -66,6 +69,7 @@ export function ReviewStep({ config, onComplete, onBack, completedSteps, quoteId
   const [quote, setQuote] = useState<QuoteData | null>(null)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const showChargeBreakdown = config.showChargeBreakdown !== false
   const showAdjustments = config.showAdjustments !== false
@@ -89,20 +93,14 @@ export function ReviewStep({ config, onComplete, onBack, completedSteps, quoteId
 
   const handleSubmit = useCallback(async () => {
     setSubmitting(true)
+    setSubmitError(null)
     try {
-      if (quoteId && submitAction !== 'none') {
-        const targetStatus =
-          submitAction === 'submit_for_approval' ? 'in_approval'
-          : submitAction === 'send_to_customer' ? 'with_customer'
-          : undefined
-
-        if (targetStatus) {
-          await fetch(`/api/cpq/quotes/${quoteId}/status`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ targetStatus }),
-          })
-        }
+      // A refused status change (e.g. 422 PRICING_UNAVAILABLE on send_to_customer)
+      // keeps the wizard on this step with the reason; only success completes it.
+      const outcome = await submitReviewStatus(apiCall, t, quoteId, submitAction)
+      if (!outcome.ok) {
+        setSubmitError(outcome.message)
+        return
       }
 
       onComplete({
@@ -111,10 +109,13 @@ export function ReviewStep({ config, onComplete, onBack, completedSteps, quoteId
         nrcTotal: quote?.pricingSummary.nrcTotal ?? 0,
         mrcTotal: quote?.pricingSummary.mrcTotal ?? 0,
       })
+    } catch {
+      // Network failure: no server text to show.
+      setSubmitError(t('cpq.wizard.steps.review.submitFailed', 'The quote could not be submitted. Try again.'))
     } finally {
       setSubmitting(false)
     }
-  }, [quoteId, submitAction, quote, onComplete])
+  }, [quoteId, submitAction, quote, onComplete, t])
 
   if (loading) {
     return <div className="text-sm text-muted-foreground">{t('cpq.wizard.steps.review.loading', 'Loading quote summary...')}</div>
@@ -213,6 +214,12 @@ export function ReviewStep({ config, onComplete, onBack, completedSteps, quoteId
           ))}
         </div>
       </div>
+
+      {submitError && (
+        <Alert variant="destructive">
+          <AlertDescription>{submitError}</AlertDescription>
+        </Alert>
+      )}
 
       <div className="flex gap-2 justify-end pt-2">
         {completedSteps.length > 0 && (

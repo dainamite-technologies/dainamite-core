@@ -26,6 +26,7 @@ import { AdjustPriceAction, ManualAdjustmentActions, PriceAdjustmentProvider, us
 import { useGrantedFeatures } from '../../../../components/useGrantedFeatures'
 import { canRecalculateQuote, QUOTE_MANAGE_FEATURE } from '../../../../lib/quotePermissions'
 import { quoteStatusLabel } from '../../../../lib/viewText'
+import { apiErrorText, validationErrorText } from '../../../../lib/quoteErrorText'
 import {
   quoteCpqStatusMap,
   type QuoteCpqStatus,
@@ -177,13 +178,9 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
   const res = await fetch(url, init)
   const json = await res.json()
   if (!res.ok) {
-    // Coded refusals (BUNDLE_INCOMPLETE, PRICING_UNAVAILABLE, ...) explain themselves in `errors[].message`.
-    const reasons: string[] = Array.isArray(json?.errors)
-      ? json.errors.map((entry: { message?: unknown }) => entry?.message).filter((m: unknown): m is string => typeof m === 'string')
-      : []
-    const base = json?.error ?? t('cpq.common.requestFailed', 'Request failed ({status})', { status: res.status })
-    const nextStep = typeof json?.message === 'string' ? ` ${json.message}` : ''
-    throw new Error((reasons.length > 0 ? `${base}: ${reasons.join('; ')}.` : base) + nextStep)
+    // Coded refusals (BUNDLE_INCOMPLETE, PRICING_UNAVAILABLE, ...) explain themselves in `errors[]`;
+    // V-LINE codes and the PRICING_UNAVAILABLE hint are shown in the UI language.
+    throw new Error(apiErrorText(t, json, res.status))
   }
   return json as T
 }
@@ -922,7 +919,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
                     list would be fine; the spans are kept as harmless. */}
                 <span className="text-xs space-y-0.5 block">
                   {cpqQuote.validationResult.errors.map((e, i) => (
-                    <span key={i} className="block">— {e.message}</span>
+                    <span key={i} className="block">— {validationErrorText(t, e)}</span>
                   ))}
                 </span>
               </AlertDescription>
@@ -1413,7 +1410,7 @@ function QuoteLineRow({ line, lineIdx, currency, isExpanded, pricingDetail, isBu
             )}
           </div>
           {line.validationErrors && line.validationErrors.length > 0 && (
-            <p className="text-xs text-destructive mt-0.5">{line.validationErrors[0].message}</p>
+            <p className="text-xs text-destructive mt-0.5">{validationErrorText(t, line.validationErrors[0])}</p>
           )}
         </div>
 

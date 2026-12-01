@@ -2,7 +2,7 @@ import { dateColumnToIso } from '../lib/dateColumns'
 import { storedAdjustmentFailure } from './priceAdjustments/storedAdjustmentFailure'
 import { storedBundleSlotErrors } from './storedBundleSlotErrors'
 import { NON_SELLABLE_TOP_LEVEL_CODE, nonSellableTopLevelMessage, violatesSellability } from '../lib/offeringSellability'
-import { findUnpricedCharges, PRICING_UNAVAILABLE_ERROR, PRICING_UNAVAILABLE_HINTS } from '../lib/unpricedCharges'
+import { findUnpricedCharges, PRICING_UNAVAILABLE_ERROR, pricingUnavailableDetails } from '../lib/unpricedCharges'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { SalesOrder, SalesOrderLine } from '@open-mercato/core/modules/sales/data/entities'
@@ -202,7 +202,7 @@ export class DefaultCpqOrderService {
     // ARC re-rate a live item to 0 and end its billing. Read stored data.
     const unpriced = findUnpricedCharges(quoteLines.map((line) => ({ lineId: line.quoteLineId, charges: line.charges })))
     if (unpriced.length > 0) {
-      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, { message: PRICING_UNAVAILABLE_HINTS.convert, errors: unpriced })
+      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, pricingUnavailableDetails('convert', unpriced))
     }
 
     // #133: re-check sellability, so a quote written before an offering was
@@ -413,7 +413,7 @@ export class DefaultCpqOrderService {
     // the engine could not price; it would be billed as 0 or end billing.
     const unpriced = findUnpricedCharges(orderLines.map((line) => ({ lineId: line.orderLineId, charges: line.charges })))
     if (unpriced.length > 0) {
-      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, { message: PRICING_UNAVAILABLE_HINTS.activate, errors: unpriced })
+      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, pricingUnavailableDetails('activate', unpriced))
     }
 
     if (quoteType === 'new') {
@@ -505,7 +505,7 @@ export class DefaultCpqOrderService {
     // quote lines, so check them too: a re-rate to 0 would end billing.
     const unpriced = findUnpricedCharges(sourceQuoteLines.map((line) => ({ lineId: line.quoteLineId, charges: line.charges })))
     if (unpriced.length > 0) {
-      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, { message: PRICING_UNAVAILABLE_HINTS.activate, errors: unpriced })
+      throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, pricingUnavailableDetails('activate', unpriced))
     }
 
     const linesByTarget = new Map<string | null, CpqQuoteLineConfiguration[]>()

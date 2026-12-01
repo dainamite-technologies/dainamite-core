@@ -1,4 +1,4 @@
-import { pricingUnavailableMessage } from './lineCompleteness'
+import { PRICING_TABLE_UNAVAILABLE_CODE, pricingUnavailableMessage } from './lineCompleteness'
 
 /**
  * Error code for an order write refused because a line carries a charge the
@@ -25,8 +25,28 @@ export const PRICING_UNAVAILABLE_HINTS = {
     'Cancel this order, restore or re-activate the pricing table, then recalculate the quote, send it to the customer again and convert it.',
 } as const
 
+/**
+ * Stable code of each hint, returned as `hint` next to the English `message`
+ * so a client can show the next step in its own language.
+ */
+export const PRICING_UNAVAILABLE_HINT_CODES = {
+  convert: 'back_to_ready',
+  transition: 'restore_and_recalculate',
+  activate: 'cancel_order',
+} as const
+
+export type PricingUnavailableStep = keyof typeof PRICING_UNAVAILABLE_HINTS
+export type PricingUnavailableHint = (typeof PRICING_UNAVAILABLE_HINT_CODES)[PricingUnavailableStep]
+
+/** The 422 `PRICING_UNAVAILABLE` body next to `error`: the hint (code and English text) and the charges. */
+export function pricingUnavailableDetails(step: PricingUnavailableStep, errors: UnpricedChargeError[]) {
+  return { message: PRICING_UNAVAILABLE_HINTS[step], hint: PRICING_UNAVAILABLE_HINT_CODES[step], errors }
+}
+
 export type UnpricedChargeError = {
   lineId: string
+  /** Always `V-LINE-2`: the same code a quote line carries for the charge. */
+  code: typeof PRICING_TABLE_UNAVAILABLE_CODE
   chargeCode: string
   chargeName: string
   message: string
@@ -44,6 +64,7 @@ export function findUnpricedCharges(lines: StoredLine[]): UnpricedChargeError[] 
       const chargeName = String(charge.chargeName ?? chargeCode)
       errors.push({
         lineId: line.lineId,
+        code: PRICING_TABLE_UNAVAILABLE_CODE,
         chargeCode,
         chargeName,
         message: pricingUnavailableMessage({ chargeCode, chargeName }),

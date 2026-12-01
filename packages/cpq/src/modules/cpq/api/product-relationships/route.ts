@@ -4,7 +4,9 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { CpqProductRelationship } from '../../data/entities'
 import { cpqProductRelationshipCreateSchema, cpqProductRelationshipUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
-import { cpqErrorDoc, cpqPaginationQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { cpqErrorDoc, cpqPaginationQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { catalogRuleErrorResponse, relationshipUniqueViolationResponse } from '../_helpers/catalogRuleErrors'
+import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.specifications.view'] },
@@ -72,6 +74,10 @@ export async function POST(req: Request) {
     const body = cpqProductRelationshipCreateSchema.parse(await req.json())
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
 
+    // XD-187 V-REL-1..5 and the (source, target, type) uniqueness.
+    const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
+    await catalogRules.assertRelationshipValid({ ...scope, next: body })
+
     const entity = ctx.em.create(CpqProductRelationship, { ...body, ...scope })
     await ctx.em.flush()
 
@@ -95,6 +101,8 @@ export async function POST(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err) ?? relationshipUniqueViolationResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-relationships.POST]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -112,6 +120,28 @@ export async function PUT(req: Request) {
 
     const entity = await ctx.em.findOne(CpqProductRelationship, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+    // XD-187 V-REL-1..5 on the resulting row; only rules whose fields changed run.
+    const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
+    await catalogRules.assertRelationshipValid({
+      organizationId: ctx.organizationId,
+      tenantId: ctx.tenantId,
+      previous: {
+        id: entity.id,
+        sourceSpecId: entity.sourceSpecId,
+        targetSpecId: entity.targetSpecId,
+        relationshipType: entity.relationshipType,
+        cardinalityMin: entity.cardinalityMin,
+        cardinalityMax: entity.cardinalityMax ?? null,
+      },
+      next: {
+        sourceSpecId: updates.sourceSpecId ?? entity.sourceSpecId,
+        targetSpecId: updates.targetSpecId ?? entity.targetSpecId,
+        relationshipType: updates.relationshipType ?? entity.relationshipType,
+        cardinalityMin: updates.cardinalityMin ?? entity.cardinalityMin,
+        cardinalityMax: updates.cardinalityMax !== undefined ? updates.cardinalityMax : entity.cardinalityMax ?? null,
+      },
+    })
 
     ctx.em.assign(entity, updates)
     await ctx.em.flush()
@@ -133,6 +163,8 @@ export async function PUT(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err) ?? relationshipUniqueViolationResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-relationships.PUT]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -161,6 +193,9 @@ export async function DELETE(req: Request) {
   }
 }
 
+const RELATIONSHIP_RULES_DESCRIPTION =
+  'Rules (XD-187): V-REL-1 source and target differ; V-REL-2 no circular `parent_child` chain; V-REL-3 no `requires` together with `excludes` for the same pair (`excludes` counts in both directions); V-REL-4 `cardinalityMin >= 0`; V-REL-5 `cardinalityMax >= cardinalityMin` when set. Both specifications must exist in the organization.'
+
 export const openApi: OpenApiRouteDoc = {
   tag: 'CPQ Products',
   summary: 'CPQ product relationships',
@@ -178,15 +213,26 @@ export const openApi: OpenApiRouteDoc = {
     },
     POST: {
       summary: 'Create a relationship between two product specifications',
+      description: RELATIONSHIP_RULES_DESCRIPTION,
       requestBody: { schema: cpqProductRelationshipCreateSchema },
       responses: [{ status: 201, description: 'Created relationship' }],
-      errors: CPQ_CRUD_WRITE_ERRORS,
+      errors: [
+        cpqErrorDoc(400, 'Validation error, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; the body carries `code`'),
+        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: the same source, target and type already exist'),
+        cpqErrorDoc(500, 'Internal error'),
+      ],
     },
     PUT: {
       summary: 'Update a product specification relationship',
+      description: `${RELATIONSHIP_RULES_DESCRIPTION} On update only the rules whose fields change run: V-REL-4 / V-REL-5 when a cardinality changes, the others when source, target or type change.`,
       requestBody: { schema: cpqProductRelationshipUpdateSchema },
       responses: [{ status: 200, description: 'Updated relationship' }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: [
+        cpqErrorDoc(400, 'Validation error, missing id, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; the body carries `code`'),
+        cpqErrorDoc(404, 'Record not found'),
+        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: the same source, target and type already exist'),
+        cpqErrorDoc(500, 'Internal error'),
+      ],
     },
     DELETE: {
       summary: 'Soft-delete a product specification relationship',

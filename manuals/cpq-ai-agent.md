@@ -80,9 +80,11 @@ The runner refuses to call a route that does not export `openApi`. Every route l
 
 | Tool | Backing route | Permission | What it does |
 |---|---|---|---|
-| `cpq.create_offering` | `POST /api/cpq/product-offerings` | `cpq.offerings.manage` + `cpq.specifications.view` | Creates an offering on an existing specification. The type follows the specification; `isSellable` defaults to the specification's `defaultOfferingSellable`. |
+| `cpq.create_offering` | `POST /api/cpq/product-offerings` | `cpq.offerings.manage` + `cpq.specifications.view` | Creates an offering on an existing specification. The type follows the specification; `isSellable` defaults to the specification's `defaultOfferingSellable`. The route's catalog rules apply: design-time values must fit the specification (V-OFF-3..5), and a bundle with a required slot group is created as draft until it has its components (V-OFF-8). A violation fails the tool with its rule code. |
 | `cpq.add_bundle_component` | `POST /api/cpq/offering-components` | `cpq.offerings.manage` + `cpq.offerings.view` + `cpq.specifications.view` | Adds a child offering to a slot of a bundle offering, optionally as a default component. Bundle rules (V-COMP codes) apply. |
 | `cpq.remove_bundle_component` | `DELETE /api/cpq/offering-components` | `cpq.offerings.manage` + `cpq.offerings.view` | Removes a component from a bundle. Refuses a component id that does not belong to the named bundle. Priced quotes keep their lines. |
+
+**Deliberately not agent tools.** Changing an offering after creation (including setting a bundle `active`, which V-OFF-8 allows only once every required slot group has a component), and creating or editing specifications, relationships, slots, charges and price rules have no AI tool. These are catalog design decisions made in the backoffice. The catalog assistant creates a bundle with required slot groups as `draft`, adds its components, then tells the operator to activate it at `/backend/cpq/offerings/<id>`.
 
 ### Customer lookups (from the core customers module)
 

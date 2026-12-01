@@ -4,9 +4,13 @@
  * the caller sends a type that does not match.
  */
 import { CpqProductSpecification } from '../../data/entities'
+import { DefaultCpqProductService } from '../../services/cpqProductService'
+import { DefaultCpqBundleService } from '../../services/cpqBundleService'
+import { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 
 const em = {
   findOne: jest.fn(),
+  find: jest.fn(async () => [] as unknown[]),
   create: jest.fn((_entity: unknown, data: Record<string, unknown>) => ({ id: 'new-offering', ...data })),
   flush: jest.fn(),
 }
@@ -15,7 +19,14 @@ const ctx = {
   tenantId: 'tenant',
   organizationId: 'org',
   em,
-  container: { resolve: () => ({}) },
+  container: {
+    // The catalog rules run in the real services, on the mocked EM.
+    resolve: (name: string) => {
+      if (name === 'cpqBundleService') return new DefaultCpqBundleService(em as never)
+      if (name === 'cpqCatalogRulesService') return new DefaultCpqCatalogRulesService(em as never)
+      return new DefaultCpqProductService(em as never)
+    },
+  },
 }
 jest.mock('../context', () => ({
   cpqContextError: jest.requireActual('../context').cpqContextError,

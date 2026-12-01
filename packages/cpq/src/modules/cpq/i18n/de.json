@@ -1280,7 +1280,6 @@
   "cpq.specifications.offerings.fields.isSellable": "Einzeln verkäuflich?",
   "cpq.specifications.offerings.fields.lifecycleStatus": "Lebenszyklusstatus",
   "cpq.specifications.offerings.fields.name": "Name",
-  "cpq.specifications.offerings.fields.selectAttribute": "{name} auswählen...",
   "cpq.specifications.offerings.form.editTitle": "Produktangebot bearbeiten",
   "cpq.specifications.offerings.form.newTitle": "Neues Produktangebot",
   "cpq.specifications.offerings.noDesignTimeAttributes": "Für diese Spezifikation sind keine Design-Time-Attribute definiert. Alle Attribute sind Run-Time-Attribute.",

@@ -167,6 +167,12 @@ describe('cpq.catalog_assistant (#128)', () => {
     expect(cpqCatalogAssistant.systemPrompt).toMatch(/unless you called the write tool in this turn/)
   })
 
+  it('tells the operator to activate a bundle in the backoffice (V-OFF-8, no activation tool)', () => {
+    expect(cpqCatalogAssistant.systemPrompt).toMatch(/V-OFF-8/)
+    expect(cpqCatalogAssistant.systemPrompt).toMatch(/Create such a bundle as draft/)
+    expect(cpqCatalogAssistant.systemPrompt).toMatch(/set it active at \/backend\/cpq\/offerings\/<id>/)
+  })
+
   it('never contains long dashes in operator-facing text', () => {
     const texts = [
       cpqCatalogAssistant.systemPrompt,

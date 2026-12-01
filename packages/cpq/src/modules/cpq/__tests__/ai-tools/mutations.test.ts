@@ -426,6 +426,12 @@ describe('catalog write tools (#128)', () => {
     expect(cpqOfferingComponentCreateSchema.safeParse(addCall.body).success).toBe(true)
   })
 
+  it('says a bundle with required slots starts as draft and is activated by the operator (V-OFF-8)', () => {
+    const tool = getTool('cpq.create_offering')
+    expect(tool.description).toMatch(/created as draft/)
+    expect(tool.description).toMatch(/\/backend\/cpq\/offerings\/<id>/)
+  })
+
   it('previews a new offering with the spec default for isSellable', async () => {
     api.on('GET', '/cpq/product-specifications', { id: SPEC_ID, code: 'cpe', name: 'CPE', specType: 'simple', defaultOfferingSellable: false })
     const tool = getTool('cpq.create_offering')

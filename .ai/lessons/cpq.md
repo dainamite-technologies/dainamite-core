@@ -2,6 +2,13 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Catalog seeds write with `em.create`, so the route rules (V-SLOT-*, V-OFF-*, V-REL-*) never run on them.** (2026-12-01, fix/cpq-catalog-validation)
+  The Puffin bundle seeds already break V-SLOT-3 (one component group, different cardinalities). Check new seed data against the XD-187 / XD-223 rule tables by hand; a passing seed proves nothing about the rules.
+- **On `PUT`, run a catalog rule only when a field it checks changes.** (2026-12-01, fix/cpq-catalog-validation)
+  The spec and offering detail pages resend every field, so an unconditional check makes legacy rows uneditable. Compare `jsonb` values with `isSameJsonValue` (`cpq/lib/jsonEquality.ts`): Postgres does not keep key order.
+- **The offering editors send no key for an unchecked boolean design-time checkbox.** (2026-12-01, fix/cpq-catalog-validation)
+  Server-side required checks must treat a missing boolean as its default (or false), not as missing (`withBooleanDefaults` in `cpqProductService`), and the UI must display the same effective value (`effectiveBoolean` in `lib/designTimeAttributes.ts`).
+
 - **The framework translator has no plurals, and the CPQ i18n guard only sees literal keys.** (2026-12-01, PR #153 review)
   `t()` only substitutes `{params}`, so "{count} phases" read "1 phases" and Polish needs 1 / 2-4 / 5+ forms. Use `countText` with a `PluralForms` object (`lib/viewText.ts`): its `oneKey` / `fewKey` / `manyKey` / `otherKey` are literal `*Key` properties, which `__tests__/i18n/sourceScan.ts` counts as used; a key built as `` `${base}.${category}` `` reads as an orphan. Every dictionary carries all four forms (en repeats `other`). Components pass `useViewText()` (translate plus locale).
 - **Order activation leaves a new subscription `pending`; nothing moves it to `active` on its own.** (2026-11-27, PR #153 CI, TC-CONN-001)

@@ -1280,7 +1280,6 @@
   "cpq.specifications.offerings.fields.isSellable": "Sprzedawana samodzielnie?",
   "cpq.specifications.offerings.fields.lifecycleStatus": "Status cyklu życia",
   "cpq.specifications.offerings.fields.name": "Nazwa",
-  "cpq.specifications.offerings.fields.selectAttribute": "Wybierz: {name}...",
   "cpq.specifications.offerings.form.editTitle": "Edytuj produkt handlowy",
   "cpq.specifications.offerings.form.newTitle": "Nowy produkt handlowy",
   "cpq.specifications.offerings.noDesignTimeAttributes": "Ta specyfikacja nie ma atrybutów projektowych. Wartości wszystkich atrybutów są ustalane podczas ofertowania.",

@@ -28,7 +28,9 @@ CpqProductOffering         sellable instance of a spec: offeringType simple | bu
 |---|---|
 | Product service | [`services/cpqProductService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqProductService.ts) |
 | Bundle service | [`services/cpqBundleService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqBundleService.ts) (slot / component rules V-SLOT-1..7, V-COMP-1..5) |
-| Validation | `services/cpqValidationService.ts`, `services/storedBundleSlotErrors.ts` |
+| Validation (quote time) | `services/cpqValidationService.ts`, `services/storedBundleSlotErrors.ts` |
+| Catalog write rules | `services/cpqCatalogRulesService.ts` (V-REL-1..5, V-OFF-2, V-OFF-6, V-SPEC-5), `cpqProductService.assertDesignTimeValues` (V-OFF-3..5), `cpqBundleService.assertBundleCanBeActive` (V-OFF-8); errors `services/catalogRuleError.ts`, `api/_helpers/catalogRuleErrors.ts` |
+| Design-time value editor | `components/DesignTimeValuesEditor.tsx` + `lib/designTimeAttributes.ts` (offering page and spec page) |
 | Helpers | `lib/bundleDefaults.ts`, `lib/offeringSellability.ts` |
 | Entities | `data/entities.ts`: `CpqProductSpecification`, `CpqProductOffering`, `CpqProductAttribute`, `CpqProductCharge`, `CpqProductRelationship`, `CpqBundleSlot`, `CpqOfferingComponent` |
 | API routes | `api/product-specifications/`, `api/product-offerings/`, `api/product-attributes/`, `api/product-charges/`, `api/product-relationships/`, `api/bundle-slots/`, `api/bundle-tree/`, `api/offering-components/`, `api/attribute-options/` |
@@ -84,6 +86,35 @@ before any write and answer `{ error: '<code>: ...', code, details? }` with 400
   valid by hand.
 
 Throw `CpqCatalogRuleError` (and test it with `isCpqCatalogRuleError`, never
+`instanceof`) for a new catalog rule; map it in the route with
+`catalogRuleErrorResponse`.
+
+## Catalog write rules (enforced in the routes)
+
+The spec, offering and relationship routes run the XD-187 / XD-223 rules
+before any write and answer `{ error: '<code>: ...', code, details? }` with 400
+(409 `RELATIONSHIP_EXISTS` for a duplicate relationship), never 500:
+
+- **Relationships**: V-REL-1 no self-reference, V-REL-2 no `parent_child`
+  cycle, V-REL-3 no `requires` with `excludes` for the same pair (`excludes`
+  counts in both directions), V-REL-4 / V-REL-5 cardinality bounds, both specs
+  exist (`SPEC_NOT_FOUND`).
+- **Offerings**: V-OFF-2 spec not switched off or deprecated (draft is fine),
+  V-OFF-3..5 design-time values (required, type, options, number constraints,
+  `filter_options` dependencies; a missing boolean counts as its default or
+  false), V-OFF-6 `catalogOfferId` of the spec's product, V-OFF-7 type follows
+  the spec, V-OFF-8 a bundle becomes `active` only with a component in every
+  required slot group (create it as `draft`).
+- **Specifications**: V-SPEC-5 `specType` is fixed once offerings or slots exist.
+- On `PUT` a rule runs only when a field it checks changes: the detail pages
+  resend every field, and stored rows must stay editable.
+- Seeds write with the EntityManager and bypass these checks; keep seed data
+  valid by hand.
+- The catalog AI agent creates bundles as draft and leaves activation to the
+  operator (no write tool for activation, relationships or spec edits; see
+  `manuals/cpq-ai-agent.md`).
+
+Throw `CpqCatalogRuleError` (test it with `isCpqCatalogRuleError`, never
 `instanceof`) for a new catalog rule; map it in the route with
 `catalogRuleErrorResponse`.
 

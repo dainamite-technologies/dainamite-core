@@ -176,7 +176,6 @@ function CustomerPickerModal({ open, onClose, onSelect, creating, error }: Custo
                   {getCustomerEmail(c) && (
                     <p className="text-xs text-muted-foreground mt-0.5">{getCustomerEmail(c)}</p>
                   )}
-                  <p className="text-xs text-muted-foreground font-mono mt-0.5">{c.id}</p>
                 </button>
               ))
             )}

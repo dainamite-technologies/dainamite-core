@@ -10,6 +10,7 @@ import { isSameJsonValue } from '../../lib/jsonEquality'
 import type { DefaultCpqProductService } from '../../services/cpqProductService'
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
+import { readTargetId } from '../_helpers/requestId'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.offerings.view'] },
@@ -418,7 +419,7 @@ export async function DELETE(req: Request) {
     const contextError = cpqContextError(ctx)
     if (contextError) return contextError
 
-    const { id } = (await req.json()) as { id?: string }
+    const id = await readTargetId(req)
     if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId, deletedAt: null }

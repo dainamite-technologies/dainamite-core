@@ -6,6 +6,7 @@ import { cpqPriceRuleCreateSchema, cpqPriceRuleUpdateSchema, refinePriceRulePhas
 import { toDateColumn } from '../../lib/dateColumns'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { readTargetId } from '../_helpers/requestId'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.pricing.view'] },
@@ -218,7 +219,7 @@ export async function DELETE(req: Request) {
     const contextError = cpqContextError(ctx)
     if (contextError) return contextError
 
-    const { id } = (await req.json()) as { id?: string }
+    const id = await readTargetId(req)
     if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId, deletedAt: null }

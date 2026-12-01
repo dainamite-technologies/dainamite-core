@@ -35,9 +35,10 @@ import { TenantLockBusyError } from '../lib/tenantLock'
  * implementation.
  *
  * `triggeredBy` is intentionally NOT exposed on the input schema —
- * client-driven triggers are always `'manual'`. The scheduler worker
- * (Phase 4) injects `'schedule'` directly through a separate
- * orchestrator path, not through this command.
+ * client-driven triggers are always `'manual'`. The scheduled run
+ * (`workers/run-scheduled-bill-run.ts` -> `lib/scheduledBillRun.ts`)
+ * calls `runBillRun` with `'schedule'` directly, under the same tenant
+ * lock, not through this command.
  */
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {

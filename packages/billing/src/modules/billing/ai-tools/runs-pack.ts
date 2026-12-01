@@ -47,7 +47,7 @@ export const listBillRunsInput = z.object({
   ...listPaginationInput,
   status: z.enum(BILL_RUN_STATUSES).optional().describe('Run status.'),
   mode: z.enum(BILL_RUN_MODES).optional().describe('real, test or dry.'),
-  triggeredBy: z.enum(BILL_RUN_TRIGGERS).optional().describe('schedule (cron) or manual.'),
+  triggeredBy: z.enum(BILL_RUN_TRIGGERS).optional().describe('schedule (the daily scheduled real run an organization can opt into) or manual.'),
   parentRunId: z.string().uuid().optional().describe('Only retries of this run.'),
   asOfDateFrom: isoDateInput.optional().describe('YYYY-MM-DD: as-of date on or after.'),
   asOfDateTo: isoDateInput.optional().describe('YYYY-MM-DD: as-of date on or before.'),

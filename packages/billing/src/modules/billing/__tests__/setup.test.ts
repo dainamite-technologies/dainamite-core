@@ -29,6 +29,37 @@ describe('billing setup — contract', () => {
     expect(em.execute).not.toHaveBeenCalled()
   })
 
+  it('seedDefaults registers the organization billing schedules, the Bill Run one off (xd-249)', async () => {
+    const row = { id: 's-1', scheduledRunEnabled: false, scheduledRunTime: '02:00' }
+    const em = { findOne: jest.fn(async () => row), execute: jest.fn() }
+    const register = jest.fn(async (_registration: unknown) => undefined)
+    const container = {
+      hasRegistration: (name: string) => name === 'schedulerService',
+      resolve: () => ({ register }),
+    }
+    await setup.seedDefaults!({ em, tenantId: 't-1', organizationId: 'o-1', container } as never)
+    expect(register).toHaveBeenCalledTimes(3)
+    const byQueue = Object.fromEntries(
+      register.mock.calls.map((call) => {
+        const reg = (call as unknown[])[0] as { targetQueue: string; isEnabled: boolean }
+        return [reg.targetQueue, reg.isEnabled]
+      }),
+    )
+    expect(byQueue).toEqual({
+      'billing-scheduled-bill-run': false,
+      'billing-reap-stale-runs': true,
+      'billing-reconcile-prepaid-balances': true,
+    })
+  })
+
+  it('seedDefaults skips the schedules when the scheduler module is not installed', async () => {
+    const row = { id: 's-1' }
+    const em = { findOne: jest.fn(async () => row), execute: jest.fn() }
+    const container = { hasRegistration: () => false, resolve: jest.fn() }
+    await setup.seedDefaults!({ em, tenantId: 't-1', organizationId: 'o-1', container } as never)
+    expect(container.resolve).not.toHaveBeenCalled()
+  })
+
   it('does not declare seedExamples (billing ships no demo data)', () => {
     expect(setup.seedExamples).toBeUndefined()
   })

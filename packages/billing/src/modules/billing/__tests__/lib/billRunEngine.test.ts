@@ -1,5 +1,6 @@
 import { runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
+import { BILL_RUN_LOCK_NAME, TenantLockBusyError, buildLockKey } from '../../lib/tenantLock'
 import {
   BillingRun,
   BillingRunOutcome,
@@ -812,5 +813,39 @@ describe('runBillRun — Spec A cycles', () => {
     expect(cyclesOf(outcomes[0])).toHaveLength(60)
     expect((outcomes[0].warnings as { catch_up_cap_reached?: boolean }).catch_up_cap_reached).toBe(true)
     expect(outcomes[0].status).toBe('success_with_warnings')
+  })
+})
+
+describe('runBillRun - scheduled and manual runs share one tenant lock (xd-249)', () => {
+  const lockCalls = (em: unknown) =>
+    ((em as { execute: jest.Mock }).execute.mock.calls as Array<[string, unknown[]?]>).filter(([sql]) =>
+      sql.includes('pg_try_advisory_xact_lock'),
+    )
+
+  it('takes the same advisory lock key for a manual and a scheduled run', async () => {
+    const manual = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    await runBillRun(manual.em as never, manual.container as never, params({ triggeredBy: 'manual' }))
+    const scheduled = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    const { billRun } = await runBillRun(
+      scheduled.em as never,
+      scheduled.container as never,
+      params({ triggeredBy: 'schedule' }),
+    )
+    expect(billRun.triggeredBy).toBe('schedule')
+    const expectedKey = buildLockKey('tenant-1', BILL_RUN_LOCK_NAME)
+    expect(lockCalls(manual.em)).toEqual([[expect.any(String), [expectedKey]]])
+    expect(lockCalls(scheduled.em)).toEqual([[expect.any(String), [expectedKey]]])
+  })
+
+  it('a scheduled run is refused while another run holds the lock, writing nothing', async () => {
+    const { em, container, captured } = createEnvironment({
+      accounts: [],
+      itemsByAccount: new Map(),
+      lockAcquired: false,
+    })
+    await expect(
+      runBillRun(em as never, container as never, params({ triggeredBy: 'schedule' })),
+    ).rejects.toBeInstanceOf(TenantLockBusyError)
+    expect(captured.persisted).toHaveLength(0)
   })
 })

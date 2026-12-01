@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import type { ModuleSetupConfig } from '@open-mercato/shared/modules/setup'
 import { features as billingAclFeatures } from './acl'
 import { getBillingSettings } from './lib/billingSettings'
+import { registerBillingSchedules, type SchedulerContainer } from './lib/billingSchedules'
 
 /**
  * Billing module setup — per-tenant defaults at module installation.
@@ -15,6 +16,12 @@ import { getBillingSettings } from './lib/billingSettings'
  *   - one `billing_settings` row per organization with the defaults
  *     (prepaid defaults + number masks). `getBillingSettings` also creates
  *     it lazily, so this is only a warm-up.
+ *   - the organization's scheduler entries (xd-249, decided 2026-12-01):
+ *     the scheduled Bill Run (disabled until the organization opts in on the
+ *     billing settings page), the stale-run reaper (every 15 minutes) and
+ *     the prepaid balance reconciliation (daily). Skipped when the optional
+ *     `scheduler` module is not installed. Existing tenants get them from
+ *     `mercato billing schedule`.
  *
  * Default role-feature grants:
  *   - `admin` gets every `billing.*` feature.
@@ -63,8 +70,9 @@ export const setup: ModuleSetupConfig = {
    * Reference data: the organization's billing settings row (Spec 0).
    * Always runs during `mercato init`. Idempotent (race-safe upsert).
    */
-  async seedDefaults({ em, tenantId, organizationId }) {
-    await getBillingSettings(em as EntityManager, { tenantId, organizationId })
+  async seedDefaults({ em, tenantId, organizationId, container }) {
+    const settings = await getBillingSettings(em as EntityManager, { tenantId, organizationId })
+    await registerBillingSchedules(container as SchedulerContainer | undefined, { tenantId, organizationId }, settings)
   },
 }
 

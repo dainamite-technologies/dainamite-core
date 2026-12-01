@@ -343,7 +343,9 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
               <span className="font-mono text-xs">{run.id}</span>
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.triggered_by', 'Trigger')}>
-              {run.triggered_by}
+              {run.triggered_by === 'schedule'
+                ? t('billing.runs.trigger.schedule', 'Schedule')
+                : t('billing.runs.trigger.manual', 'Manual')}
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.mode', 'Mode')}>
               <div className="flex flex-wrap gap-1">

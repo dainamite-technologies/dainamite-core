@@ -30,7 +30,7 @@ import {
 import { computeRecurringLines, type RecurringSkip, type StatusAppliedUpdate } from './servicePeriods'
 import { loadRecurringSchedules } from './itemSchedules'
 import { loadDocumentLabelTranslator } from './documentTranslator'
-import { withTenantLock } from './tenantLock'
+import { BILL_RUN_LOCK_NAME, withTenantLock } from './tenantLock'
 import { processUsageForAccount } from './usageRunner'
 import { accountCycleSpec } from './accountCycle'
 import { processPrepaidAccount } from './prepaidPeriodClose'
@@ -163,7 +163,7 @@ export async function runBillRun(
 ): Promise<RunBillRunResult> {
   const output = await withTenantLock(
     em,
-    { tenantId: params.tenantId, lockName: 'billing-run' },
+    { tenantId: params.tenantId, lockName: BILL_RUN_LOCK_NAME },
     async (tem) => executeRunWithinLock(tem, container, params),
   )
   // Emit prepaid statement / crossing events ONLY after the outer transaction

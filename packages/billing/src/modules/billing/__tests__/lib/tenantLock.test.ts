@@ -1,6 +1,7 @@
 import {
   buildLockKey,
   TenantLockBusyError,
+  tryWithTenantLock,
   withTenantLock,
 } from '../../lib/tenantLock'
 
@@ -122,5 +123,37 @@ describe('withTenantLock', () => {
       async () => 'ok',
     )
     expect(result).toBe('ok')
+  })
+})
+
+describe('tryWithTenantLock (xd-249 reaper check)', () => {
+  it('runs the callback and reports acquired when the lock is free', async () => {
+    const em = createMockEm()
+    em.execute.mockResolvedValueOnce([{ acquired: true }])
+    const inner = jest.fn(async () => 3)
+    await expect(
+      tryWithTenantLock(em as never, { tenantId: TENANT_A, lockName: 'billing-run' }, inner),
+    ).resolves.toEqual({ acquired: true, result: 3 })
+    expect(inner).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports not acquired, without running the callback, while another transaction holds the lock', async () => {
+    const em = createMockEm()
+    em.execute.mockResolvedValueOnce([{ acquired: false }])
+    const inner = jest.fn(async () => 3)
+    await expect(
+      tryWithTenantLock(em as never, { tenantId: TENANT_A, lockName: 'billing-run' }, inner),
+    ).resolves.toEqual({ acquired: false })
+    expect(inner).not.toHaveBeenCalled()
+  })
+
+  it('rethrows errors that are not the busy signal', async () => {
+    const em = createMockEm()
+    em.execute.mockResolvedValueOnce([{ acquired: true }])
+    await expect(
+      tryWithTenantLock(em as never, { tenantId: TENANT_A, lockName: 'billing-run' }, async () => {
+        throw new Error('boom')
+      }),
+    ).rejects.toThrow('boom')
   })
 })

@@ -276,6 +276,10 @@ export default function BillRunsListPage() {
       {
         accessorKey: 'triggered_by',
         header: t('billing.runs.columns.triggered_by', 'Trigger'),
+        cell: ({ row }) =>
+          row.original.triggered_by === 'schedule'
+            ? t('billing.runs.trigger.schedule', 'Schedule')
+            : t('billing.runs.trigger.manual', 'Manual'),
       },
       {
         id: 'drafts_created',

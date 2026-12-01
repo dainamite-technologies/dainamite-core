@@ -11,6 +11,7 @@ import { billingEntityIds } from '../../data/entityIds'
 import { billingSettingsUpdateSchema } from '../../data/validators'
 import { getBillingSettings, missingSellerFields, serializeBillingSettings } from '../../lib/billingSettings'
 import { isPaymentGatewayAvailable } from '../../lib/paymentGateway'
+import { isSchedulerAvailable, type SchedulerContainer } from '../../lib/billingSchedules'
 
 /**
  * `GET /api/billing/settings` — the caller organization's billing settings
@@ -23,6 +24,9 @@ import { isPaymentGatewayAvailable } from '../../lib/paymentGateway'
  * Spec B: seller / payment / document fields, plus `completeness` — posting
  * is blocked until the printable minimum (legal name, address, tax id, IBAN)
  * is filled.
+ * xd-249: `scheduledRunEnabled` / `scheduledRunTime` (opt-in daily real Bill
+ * Run, `HH:MM` UTC) and `capabilities.scheduledRuns` (the optional
+ * `scheduler` module is installed).
  */
 
 const routeMetadata = {
@@ -48,7 +52,10 @@ export async function GET(req: Request) {
     const missing = missingSellerFields(settings)
     return NextResponse.json({
       settings: serializeBillingSettings(settings),
-      capabilities: { gatewayTopups: isPaymentGatewayAvailable(container as never) },
+      capabilities: {
+        gatewayTopups: isPaymentGatewayAvailable(container as never),
+        scheduledRuns: isSchedulerAvailable(container as unknown as SchedulerContainer),
+      },
       completeness: { ready: missing.length === 0, missing },
     })
   } catch (err) {
@@ -98,8 +105,11 @@ export const openApi = {
         'Billing settings of the caller organization (prepaid defaults, number masks per series, ' +
         'seller / bank / document fields, default payment terms and VAT rate, `prepaidTaxPoint` ' +
         '(`topup` = VAT on the top-up receipt, `consumption` = VAT on each prepaid debit)), ' +
-        '`capabilities.gatewayTopups` and `completeness { ready, missing[] }` (posting needs ' +
-        '`legalName`, `sellerAddress`, `taxId`, `iban`). The row is created with defaults on first read.',
+        '`scheduledRunEnabled` (opt-in daily real Bill Run, default false) and `scheduledRunTime` ' +
+        '(`HH:MM`, 24-hour, UTC, default `02:00`), `capabilities.gatewayTopups`, ' +
+        '`capabilities.scheduledRuns` (the scheduler module is installed) and ' +
+        '`completeness { ready, missing[] }` (posting needs `legalName`, `sellerAddress`, `taxId`, `iban`). ' +
+        'The row is created with defaults on first read.',
     },
     PUT: {
       tags: ['Billing'],
@@ -109,7 +119,12 @@ export const openApi = {
         '`{SEQUENCE_NUM}` (never resets), `{SEQUENCE_NUM_YEAR}` (yearly — needs a year token) or ' +
         '`{SEQUENCE_NUM_MONTH}` (monthly — needs year + month), with an optional `:N` zero-pad. ' +
         'Invalid masks → 400 with the mask error code. IBAN is normalised and mod-97 checked, ' +
-        'BIC must be 8 or 11 characters; an empty string clears a text field.',
+        'BIC must be 8 or 11 characters; an empty string clears a text field. ' +
+        '`scheduledRunEnabled: true` turns on a real Bill Run every day at `scheduledRunTime` (UTC) with ' +
+        '`triggeredBy: schedule`; a bad time gives 400 `billing.settings.error.schedule_time_invalid`. ' +
+        'Turning it on gives 422 `billing.settings.error.scheduler_unavailable` without the scheduler module, ' +
+        'or 422 `billing.settings.error.schedule_rejected` when the scheduler refuses the entry (for example ' +
+        'its active schedule limit); nothing is saved then.',
       requestBody: { schema: billingSettingsUpdateSchema },
     },
   },

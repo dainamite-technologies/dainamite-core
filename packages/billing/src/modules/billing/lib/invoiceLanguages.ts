@@ -20,8 +20,9 @@ import type { Locale } from '@open-mercato/shared/lib/i18n/config'
  *
  * Specs: .ai/specs/2026-11-14-billing-account-workspace.md (D22),
  * .ai/specs/2026-11-15-billing-multi-language.md. Narrowing the list per
- * organization (`BillingSettings.enabled_invoice_languages`) arrives with the
- * standalone-ledger spec; until then every supported language is selectable.
+ * organization (`BillingSettings.enabled_invoice_languages`) is not built (see
+ * the As-built notes of the account-workspace spec), so every supported
+ * language is selectable.
  */
 
 export const SUPPORTED_INVOICE_LANGUAGES = [

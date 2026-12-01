@@ -73,3 +73,21 @@ describe('POST /api/cpq/quotes/{quoteId}/status — mutation guards', () => {
     expect(transitionStatus).not.toHaveBeenCalled()
   })
 })
+
+describe('POST /api/cpq/quotes/{quoteId}/status: targetStatus validation', () => {
+  beforeEach(() => {
+    transitionStatus.mockReset()
+    runCpqMutationGuards.mockReset()
+  })
+
+  it('answers 400 Validation error for an unknown targetStatus, before guards or transition logic', async () => {
+    const res = await POST(postStatus('bogus'), params)
+
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.error).toBe('Validation error')
+    expect(body.details[0].path).toEqual(['targetStatus'])
+    expect(runCpqMutationGuards).not.toHaveBeenCalled()
+    expect(transitionStatus).not.toHaveBeenCalled()
+  })
+})

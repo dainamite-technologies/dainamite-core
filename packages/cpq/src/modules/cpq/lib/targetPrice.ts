@@ -168,7 +168,7 @@ export interface TargetSteps {
  * A target's rows as dialog steps, in `from_month` order: gaps become
  * *Regular price* steps and the open-ended row becomes *Then*. One row
  * `[1, null]` is *One price*. Any non-overlapping set reads back this way, so
- * rows stored through the API (e.g. "months 4–6 only") stay editable.
+ * rows stored through the API (e.g. "months 4-6 only") stay editable.
  */
 export function stepsFromRows(rows: ReadonlyArray<TargetRow>): TargetSteps {
   const sorted = [...rows].map((row) => ({ row, ...normalizeRange(row) })).sort((a, b) => a.fromMonth - b.fromMonth)

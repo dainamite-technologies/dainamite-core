@@ -57,7 +57,7 @@ Save these IDs — replace `<ACCESS_PORT_ID>`, `<INTERNET_PEERING_ID>`, etc. in 
 ## Test 1 — Flat pricing: Access Port (NRC + MRC)
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -85,7 +85,7 @@ console.log('Currency:', data.currencyCode)
 ## Test 2 — Flat pricing with different dimensions
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -110,7 +110,7 @@ console.log('MRC unitPrice:', mrc.unitPrice, 'total:', mrc.totalPrice)
 ## Test 3 — Tiered pricing: Internet Peering (150 MB)
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -141,7 +141,7 @@ console.log('Tiers:', JSON.stringify(charge.breakdown?.tiers, null, 2))
 ## Test 4 — Per-unit pricing: Cloud Connect flat model
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -174,7 +174,7 @@ console.log('Totals:', data.totals)
 ## Test 5 — Usage charges: Cloud Connect burstable model
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -213,7 +213,7 @@ console.log('Usage charges in totals:', data.totals.usageCharges)
 ## Test 6 — Primary + child items together
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -262,7 +262,7 @@ console.log('Totals:', data.totals)
 ## Test 7 — Currency code propagation
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -286,7 +286,7 @@ console.log('Charge unitPrices:', data.primaryCharges.map(c => c.unitPrice))
 ## Test 8 — Empty request (no primary, no children)
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -308,7 +308,7 @@ console.log('Totals:', data.totals)
 ## Test 9 — No match returns zero (wrong dimension values)
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -332,7 +332,7 @@ data.primaryCharges.forEach(c => {
 ## Test 10 — Validation error (missing productId and offeringId)
 
 ```js
-const res = await fetch('/api/cpq/cpq-quotes/price', {
+const res = await fetch('/api/cpq/quotes/price', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
@@ -348,7 +348,46 @@ console.log('Error:', data.error)
 console.log('Details:', JSON.stringify(data.details))
 ```
 
-**Expected**: Status `400`, validation error — "One of offeringId or productId is required".
+**Expected**: Status `400`, `error: "Validation error"`; `details` holds the Zod issue "One of offeringId or productId is required".
+
+---
+
+## Price phases in the response (rules and ramp deals)
+
+The calculate-price API prices the **catalog and the price rules** only. Negotiated
+prices (manual adjustments, including ramp deals) are never applied here; they live
+on a quote.
+
+- **Rule phases.** With `includeWaterfall: true`, a recurring charge priced by a
+  phased price rule (for example "50% off in months 1-3") carries `schedule`:
+  `[{ fromMonth, toMonth, unitPrice, totalPrice, standardUnitPrice, standardTotalPrice, source, name }]`,
+  `toMonth: null` = to the end. The charge's own `unitPrice` / `totalPrice` is the
+  regular price after the last phase. Without `includeWaterfall` the field is omitted.
+- **Ramp deals on a quote.** Set them on the quote line with
+  `PUT /api/cpq/quotes/{quoteId}/price-adjustments/target` (preview the same body
+  with `POST …/target/preview` first). Example: month 1 free, months 2-4 at 50% off,
+  then 110 to the end:
+
+```js
+const body = {
+  target: { level: 'line', quoteLineId: '<LINE_ID>', chargeTypeFilter: 'mrc' },
+  phases: [
+    { months: 1, adjustmentType: 'price_override', value: 0, name: 'Free trial' },
+    { months: 3, adjustmentType: 'discount_percent', value: 50, name: '50% off' },
+  ],
+  then: { adjustmentType: 'price_override', value: 110 },
+  currencyCode: 'USD', reasonCode: 'promotion', expectedRevision: <PRICING_REVISION>,
+}
+const preview = await fetch('/api/cpq/quotes/<QUOTE_ID>/price-adjustments/target/preview', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+}).then(r => r.json())
+console.log('Errors:', preview.errors) // [] = can be saved
+```
+
+  The quote then shows the phased charge's `schedule` (with `source: 'manual'`, the
+  phase `name`, `adjustmentType` and `adjustmentValue`). The AI tool
+  `cpq.set_line_price` does the same through an approval card. Full contract:
+  `manuals/cpq-price-adjustments.md` (API section) and the routes' OpenAPI docs.
 
 ---
 

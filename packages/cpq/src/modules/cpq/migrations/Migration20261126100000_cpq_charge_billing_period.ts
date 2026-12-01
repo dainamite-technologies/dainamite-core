@@ -1,7 +1,7 @@
 import { Migration } from '@mikro-orm/migrations';
 
 /**
- * Spec 2026-11-26 line period (D5) — a recurring charge has its own billing
+ * Spec 2026-11-26 line period (D5): a recurring charge has its own billing
  * period: its price is per `billing_period_interval × billing_period_unit`
  * (`month` | `year`). Defaults to every 1 month, so existing charges keep
  * today's behaviour.

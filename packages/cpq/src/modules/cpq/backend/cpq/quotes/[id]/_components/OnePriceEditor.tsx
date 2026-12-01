@@ -24,7 +24,7 @@ export function OnePriceEditor({ option, charge, value, onChange }: {
     ? t('cpq.priceAdjustments.dialog.types.price_override_total', 'Set charge total')
     : t(`cpq.priceAdjustments.dialog.types.${type}`, TYPE_FALLBACKS[type])
   const hint = value.adjustmentType === 'discount_percent'
-    ? t('cpq.priceAdjustments.dialog.percentHint', 'Percent off the standard price (0–100)')
+    ? t('cpq.priceAdjustments.dialog.percentHint', 'Percent off the standard price (0-100)')
     : option.kind !== 'charge'
       ? value.adjustmentType === 'price_override'
         ? t('cpq.priceAdjustments.dialog.lineOverrideHint', 'New {scope} total for this line (all quantities), spread over its charges', { scope })

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { runCommandRoute } from '../../../../lib/commandRoute'
 
 /**
- * `POST /api/billing/items/status-periods/bulk` — pause / suspend / grace
+ * `POST /api/billing/items/status-periods/bulk`: pause / suspend / grace
  * every live line of an account (line-period-and-status spec §4.3), e.g.
  * suspending a customer for non-payment. Undoable command
  * `billing.items.status_periods.bulk_create`.
@@ -23,9 +23,14 @@ const bodySchema = z.object({
   reason: z.string().trim().max(500).nullable().optional(),
 })
 
+const lineFields = {
+  billingItemId: z.string().uuid(),
+  description: z.string().describe('The line description (its name), for reporting.'),
+}
+
 const responseSchema = z.object({
-  created: z.array(z.object({ id: z.string().uuid(), billingItemId: z.string().uuid() })),
-  skipped: z.array(z.object({ billingItemId: z.string().uuid(), reason: z.enum(['read_only', 'overlap', 'ended']) })),
+  created: z.array(z.object({ id: z.string().uuid(), ...lineFields })),
+  skipped: z.array(z.object({ ...lineFields, reason: z.enum(['read_only', 'overlap', 'ended', 'not_recurring']) })),
 })
 
 export async function POST(req: Request) {
@@ -42,12 +47,14 @@ export const openApi = {
   methods: {
     POST: {
       tags: ['Billing'],
-      summary: 'Set a status on every line of an account',
+      summary: 'Set a status on every recurring line of an account',
       description:
-        'Creates the same dated status period (paused / suspended / grace) on every active recurring and usage line of the ' +
-        'account. Lines that cannot take it are returned in `skipped`, not failed: `read_only` (a CPQ line — its status ' +
-        'comes from the CPQ subscription), `overlap` (it already has a status in that range), `ended` (it ends before ' +
-        '`fromDate`). Charge behaviour defaults: paused → `no_charge`, suspended / grace → `charge`.',
+        'Creates the same dated status period (paused / suspended / grace) on every active recurring line of the ' +
+        'account. Lines that cannot take it are returned in `skipped` with their `description`, not failed: ' +
+        '`not_recurring` (a usage line: usage is always billed, a line status never applies to it), `read_only` (a CPQ ' +
+        'line: its status comes from the CPQ subscription), `overlap` (it already has a status in that range), `ended` ' +
+        '(it ends before `fromDate`). One-time charges are left out. Charge behaviour defaults: paused: `no_charge`, ' +
+        'suspended / grace: `charge`.',
       requestBody: { schema: bodySchema },
       responses: [{ status: 200, description: 'Created and skipped lines', schema: responseSchema }],
       errors: [{ status: 400, description: 'Invalid body' }],

@@ -51,7 +51,8 @@ Every tool calls an existing billing REST route in-process. So the tool needs th
 | `billing.list_bill_runs` | `GET /api/billing/runs` | `billing.run.view` |
 | `billing.get_bill_run` | `GET /api/billing/runs?id=` + `GET /api/billing/run-outcomes?billRunId=` | `billing.run.view` |
 | `billing.list_run_outcomes` | `GET /api/billing/run-outcomes` | `billing.run.view` |
-| `billing.list_item_status_periods` | `GET /api/billing/items/status-periods` | `billing.item.view` |
+| `billing.list_item_status_periods` | `GET /api/billing/items/status-periods` (rows with the line name and status / charging / dates labels) | `billing.item.view` |
+| `billing.get_item_schedule` | `GET /api/billing/items?id=` (one line: regular price, own period, billed-through day, phases with dates, names and prices, status periods, all with labels) | `billing.item.view` |
 | `cpq_billing_connector.get_order_setup` (connector) | `GET /api/cpq_billing_connector/order-setups/:orderId` | `cpq_billing_connector.order_setup.view` |
 
 Notes:
@@ -66,15 +67,15 @@ Notes:
 |---|---|---|---|
 | `billing.trigger_bill_run` | `POST /api/billing/runs` | `billing.run.trigger` | Starts a **dry** or **test** run, optionally for an as-of date and selected accounts. Real runs are not available to the agent. |
 | `billing.record_payment` | `POST /api/billing/payments` | `billing.payment.manage` | Records a manual payment. With an account it is matched and applied to that account's open invoices, oldest due first. |
-| `billing.update_item_schedule` | `PUT /api/billing/items` | `billing.item.manage` + `billing.item.view` | Sets a recurring item's own billing period and / or its price phases (trial, promotion, ramp). Refused when invoiced days would be re-priced (`billing.item.phase_edit_billed`). |
+| `billing.update_item_schedule` | `PUT /api/billing/items` | `billing.item.manage` + `billing.item.view` | Sets a recurring item's own billing period and / or its price phases (trial, promotion, ramp; the description has worked examples). Refused when invoiced days would be re-priced (`billing.item.phase_edit_billed`). An unsupported billing period (past every 24 months or 5 years) or a phase schedule that does not resolve is refused before the approval card, with the reason in the operator's language ("Not proposed: ..."). Returns the saved schedule in the `billing.get_item_schedule` shape. |
 | `billing.set_item_status` | `POST /api/billing/items/status-periods` | `billing.item.manage` + `billing.item.view` | Pauses, suspends or flags (grace) one line for a date range. Refused for CPQ lines and overlapping periods. |
 | `billing.end_item_status` | `PUT /api/billing/items/status-periods` | `billing.item.manage` + `billing.item.view` | Resumes a line: sets the last day of its status period. |
-| `billing.set_account_lines_status` | `POST /api/billing/items/status-periods/bulk` | `billing.item.manage` | Pauses / suspends every active line of an account; reports skipped lines. |
+| `billing.set_account_lines_status` | `POST /api/billing/items/status-periods/bulk` | `billing.item.manage` + `billing.item.view` + `billing.account.view` | Pauses / suspends every active recurring line of an account; reports skipped lines (usage, CPQ, overlap, ended) by name with a reason label. The preview names the account and counts its lines. |
 
 ## How writes are gated
 
 1. **Confirm required.** The agent ships with `readOnly: false` and `mutationPolicy: 'confirm-required'`.
-2. **Approval card.** A write tool call never runs on its own. The runtime stores a pending action and shows a preview card (run mode, as-of date, accounts; or the payment fields). The write runs only after the operator clicks **Confirm**. Pending actions expire after `AI_PENDING_ACTION_TTL_SECONDS` (default 15 minutes).
+2. **Approval card.** A write tool call never runs on its own. The runtime stores a pending action and shows a preview card (run mode, as-of date, accounts; or the payment fields). The write runs only after the operator clicks **Confirm**. The line schedule and status cards show names and words, in the operator's language: line description, account name, status, charging, billing period ("every 3 months"), phases ("Free trial: Free, 1 month (dates)"), money with the currency and localized dates; never ids or enum codes. Their results keep the ids next to those names for follow-up calls. Pending actions expire after `AI_PENDING_ACTION_TTL_SECONDS` (default 15 minutes).
 3. **Fail closed outside the chat.** Each write tool checks that the call comes from an approved pending action. A direct call, for example from an MCP client, is refused with an error and nothing is written.
 4. **Permissions twice.** The tool's permission is checked before the call, and the billing route checks it again.
 5. **Never a real run.** `billing.trigger_bill_run` accepts only `mode: dry | test`, both in the tool call and again when the approved action runs.

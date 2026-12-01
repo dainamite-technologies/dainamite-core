@@ -124,8 +124,16 @@ it('scopes and paginates reads while reporting the revision and toggle state', a
   await service.create(quoteId, input, actor, scope)
   const listed = await service.list(quoteId, scope, 1, 25)
   expect(listed).toMatchObject({ total: 1, page: 1, pageSize: 25, pricingRevision: 1, enabled: true })
-  expect(listed.reasons).toEqual([{ value: 'competitive_match', label: 'Competitive match' }])
+  expect(listed.reasons).toEqual([{ value: 'competitive_match', label: 'Competitive match', active: true }])
   expect(em.find).toHaveBeenCalledWith(CpqQuotePriceAdjustment, expect.objectContaining({ quoteConfigurationId: quoteId, ...scope, deletedAt: null, isActive: true }), { limit: 25, offset: 0, orderBy: { createdAt: 'asc', id: 'asc' } })
+})
+it('lists the reasons of an inactive dictionary as not pickable, so stored rows still read by name', async () => {
+  const { service, em } = setup()
+  const findOne = em.findOne.getMockImplementation()!
+  em.findOne.mockImplementation(async (entity: unknown, where: Record<string, unknown>) =>
+    entity === Dictionary ? (where.isActive === true ? null : ({ id: 'dictionary', isActive: false } as never)) : findOne(entity, where))
+  const listed = await service.list(quoteId, scope, 1, 25)
+  expect(listed.reasons).toEqual([{ value: 'competitive_match', label: 'Competitive match', active: false }])
 })
 it('previews a draft without persisting rows, revision, or any flush', async () => {
   const { service, em, quote, rows, recalculateLockedQuote } = setup()

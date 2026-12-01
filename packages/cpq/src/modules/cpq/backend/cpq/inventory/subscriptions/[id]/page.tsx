@@ -1,7 +1,8 @@
 "use client"
 import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
@@ -22,6 +23,16 @@ import {
   type SubscriptionStatusAction,
 } from '../../../../../lib/subscriptionStatusActions'
 import { buildInventoryStatusLabels, inventoryStatusLabel } from '../../shared'
+import { customerText, statusChangeText, type CancelledScheduledView } from '../../../../../lib/viewText'
+import {
+  alsoResumedItemNames,
+  billingCycleText,
+  scheduledStatusText,
+  statusReasonCodeLabel,
+  stopPeriodText,
+  type ScheduledStatusView,
+  visibleMetadataEntries,
+} from '../../../../../lib/statusActionText'
 
 // XD-250 — ARC integration on subscription detail.
 //   • header buttons (Amend / Renew / Cancel) call /from-subscription
@@ -49,6 +60,12 @@ type LineChangeEntry = {
   itemId?: string
   fromStatus?: string
   toStatus?: string
+  /** Status entries: the action's date; `scheduled` = taking effect then; `applied` = by the daily job. */
+  effectiveDate?: string
+  scheduled?: boolean
+  applied?: boolean
+  /** Resume: the scheduled stops it cancelled on this item. */
+  cancelledScheduled?: CancelledScheduledView[]
   quoteLineId?: string | null
   mrcDelta?: number
   mrcAmount?: number
@@ -127,6 +144,8 @@ type SubscriptionItem = {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Status changes waiting for their date, in date order (review #3). */
+  scheduledStatuses?: ScheduledStatusView[] | null
   children?: SubscriptionItem[]
 }
 
@@ -146,6 +165,8 @@ type LinkedAsset = {
 type SubscriptionDetail = {
   id: string
   customerId: string
+  /** Resolved by the GET (`?id=`); null when the customer cannot be read. */
+  customerName?: string | null
   code: string
   name: string
   description: string | null
@@ -165,6 +186,7 @@ type SubscriptionDetail = {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  scheduledStatuses?: ScheduledStatusView[] | null
   pricingSummary: Record<string, unknown> | null
   sourceQuoteId: string | null
   sourceOrderId: string | null
@@ -198,23 +220,11 @@ function statusPathAction(current: string, target: string): SubscriptionStatusAc
   return null
 }
 
-function allowedActions(status: string): SubscriptionStatusAction[] {
-  return SUBSCRIPTION_STATUS_ACTIONS.filter((action) => SUBSCRIPTION_STATUS_ACTION_FROM[action].includes(status as never))
-}
-
-/** "from 2027-01-10 until 2027-01-19 · no charge". */
-function stopPeriodText(
-  t: TranslateFn,
-  row: { status: string; statusFromDate?: string | null; statusToDate?: string | null; statusChargeBehavior?: string | null },
-): string | null {
-  if (!row.statusFromDate || (row.status !== 'paused' && row.status !== 'suspended' && row.status !== 'grace')) return null
-  const period = row.statusToDate
-    ? t('cpq.inventory.statusActions.period.fromTo', 'from {from} until {to}', { from: row.statusFromDate, to: row.statusToDate })
-    : t('cpq.inventory.statusActions.period.from', 'from {from}', { from: row.statusFromDate })
-  const charge = row.statusChargeBehavior === 'no_charge'
-    ? t('cpq.inventory.statusActions.charge.noChargeShort', 'no charge')
-    : t('cpq.inventory.statusActions.charge.chargeShort', 'charged')
-  return `${period} · ${charge}`
+function allowedActions(status: string, scheduled?: ScheduledStatusView[] | null): SubscriptionStatusAction[] {
+  // A scheduled stop can be cancelled (or given an end) with a resume, also while the row still runs.
+  const scheduledStop = (scheduled ?? []).some((entry) => entry.action !== 'terminate')
+  return SUBSCRIPTION_STATUS_ACTIONS.filter((action) =>
+    SUBSCRIPTION_STATUS_ACTION_FROM[action].includes(status as never) || (action === 'resume' && scheduledStop))
 }
 
 function fmt(amount: number | string, currency: string): string {
@@ -232,6 +242,8 @@ function StatusBadge({ status }: { status: string }) {
 
 export default function SubscriptionDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
+  const locale = useLocale()
+  const fmtDay = React.useCallback((day: string) => formatDisplayDate(day, locale) ?? day, [locale])
   const router = useRouter()
   const urlParams = useParams()
   const subId = (props.params?.id ?? urlParams?.id) as string
@@ -239,7 +251,6 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const [sub, setSub] = React.useState<SubscriptionDetail | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [customerName, setCustomerName] = React.useState<string | null>(null)
   const [assets, setAssets] = React.useState<LinkedAsset[]>([])
   const [expandedItems, setExpandedItems] = React.useState<Set<string>>(new Set())
   const [transitioning, setTransitioning] = React.useState(false)
@@ -313,11 +324,19 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
     setChangeLogReload((n) => n + 1)
   }
 
+  // Whole-subscription target; a resume lists the items it resumes on top (review #8).
+  const subscriptionTarget = (action: SubscriptionStatusAction): StatusActionTarget => ({
+    subscriptionId: sub!.id,
+    label: sub!.name,
+    action,
+    ...(action === 'resume' ? { alsoResumes: alsoResumedItemNames(sub!, sub!.items ?? []) } : {}),
+  })
+
   const onStatusPathTransition = (targetStatus: string) => {
     if (!sub) return
     const action = statusPathAction(sub.status, targetStatus)
     if (action) {
-      setStatusTarget({ subscriptionId: sub.id, label: sub.name, action })
+      setStatusTarget(subscriptionTarget(action))
       return
     }
     void transitionStatus(targetStatus)
@@ -411,14 +430,6 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
         const data: SubscriptionDetail = await res.json()
         if (!cancelled) {
           setSub(data)
-          fetch(`/api/customers/companies?id=${data.customerId}&pageSize=1`)
-            .then((r) => r.json())
-            .then((result) => {
-              const items = result.items ?? result ?? []
-              const c = items[0]
-              if (c && !cancelled) setCustomerName(c.display_name || c.displayName || c.name || null)
-            })
-            .catch(() => {})
           fetch(`/api/cpq/inventory/assets?subscriptionId=${subId}&pageSize=50`)
             .then((r) => r.json())
             .then((result) => {
@@ -522,11 +533,21 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const flatItems = flattenItems(sub.items)
 
   const canArc = sub.status === 'active' || sub.status === 'suspended'
-  const subscriptionActions = allowedActions(sub.status)
+  // ARC (XD-250) works on active or suspended subscriptions; paused / grace show the buttons disabled with the reason.
+  const showArc = canArc || sub.status === 'paused' || sub.status === 'grace'
+  const arcBlockedHint = canArc ? undefined : t('cpq.inventory.subscriptions.detail.arc.blockedHint', 'Amend, renew and cancel work on active or suspended subscriptions. Resume the subscription first.')
+  const subscriptionActions = allowedActions(sub.status, sub.scheduledStatuses)
   // Item-level actions need the subscription itself running (D6).
   const itemActionsEnabled = sub.status === 'active' || sub.status === 'grace'
-  const subStopText = stopPeriodText(t, sub)
+  const subStopText = stopPeriodText(t, sub, fmtDay)
+  const subScheduledText = scheduledStatusText(t, sub.scheduledStatuses, fmtDay)
   const statusTransitions = ALLOWED_TRANSITIONS[sub.status] ?? []
+  // A chip that runs a status action says what that action does (the header buttons say the same).
+  const statusPathHints: Record<string, string> = {}
+  for (const targetStatus of statusTransitions) {
+    const action = statusPathAction(sub.status, targetStatus)
+    if (action) statusPathHints[targetStatus] = statusActionButtonHint(t, action)
+  }
   const statusLabels = buildInventoryStatusLabels(t, SUBSCRIPTION_STATUSES)
 
   return (
@@ -548,12 +569,12 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             <Tag variant={subscriptionStatusMap[sub.status as SubscriptionStatus] ?? 'neutral'} dot>
               {inventoryStatusLabel(t, sub.status)}
             </Tag>
-            <Tag variant="neutral" className="capitalize">{sub.billingCycle}</Tag>
+            <Tag variant="neutral">{billingCycleText(t, sub.billingCycle)}</Tag>
             {transitioning && <Spinner />}
           </div>
         }
         actionsContent={
-          canArc || subscriptionActions.length > 0 ? (
+          showArc || subscriptionActions.length > 0 ? (
             <>
               {subscriptionActions.map((action) => (
                 <Button
@@ -561,16 +582,18 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                   type="button"
                   variant={action === 'terminate' ? 'destructive-outline' : 'outline'}
                   disabled={transitioning}
-                  onClick={() => setStatusTarget({ subscriptionId: sub.id, label: sub.name, action })}
+                  title={statusActionButtonHint(t, action)}
+                  onClick={() => setStatusTarget(subscriptionTarget(action))}
                 >
                   {statusActionLabel(t, action)}
                 </Button>
               ))}
-              {canArc && (<>
+              {showArc && (<>
               <Button
                 type="button"
                 variant="outline"
-                disabled={arcInFlight !== null}
+                disabled={arcInFlight !== null || !canArc}
+                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.amendHint', 'Starts an amend quote: the change applies when its order is activated.')}
                 onClick={() => startArcQuote('amend')}
               >
                 {t('cpq.inventory.subscriptions.detail.arc.amend', 'Amend')}
@@ -578,7 +601,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
               <Button
                 type="button"
                 variant="outline"
-                disabled={arcInFlight !== null}
+                disabled={arcInFlight !== null || !canArc}
+                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.renewHint', 'Starts a renewal quote for a new term.')}
                 onClick={() => startArcQuote('renew')}
               >
                 {t('cpq.inventory.subscriptions.detail.arc.renew', 'Renew')}
@@ -586,7 +610,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
               <Button
                 type="button"
                 variant="destructive-outline"
-                disabled={arcInFlight !== null}
+                disabled={arcInFlight !== null || !canArc}
+                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.cancelHint', 'Starts a cancellation quote: the subscription ends when its order is activated (an early termination fee may apply). To stop the service right away without a quote, use Terminate.')}
                 onClick={() => startArcQuote('cancel')}
               >
                 {t('cpq.inventory.subscriptions.detail.arc.cancel', 'Cancel')}
@@ -608,6 +633,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           labels={statusLabels}
           onTransition={onStatusPathTransition}
           allowedTransitions={statusTransitions}
+          hints={statusPathHints}
           disabled={transitioning}
           ariaLabel={t('cpq.inventory.subscriptions.detail.statusPath', 'Subscription status path')}
         />
@@ -618,6 +644,9 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           {t('cpq.inventory.statusActions.subscriptionPeriod', '{status} {period}', { status: inventoryStatusLabel(t, sub.status), period: subStopText })}
           {sub.statusReason ? ` · ${sub.statusReason}` : ''}
         </p>
+      )}
+      {subScheduledText && (
+        <p className="text-xs text-status-warning-text" data-testid="cpq-subscription-scheduled-status">{subScheduledText}</p>
       )}
 
       {error && <ErrorBanner message={error} />}
@@ -630,8 +659,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           <h3 className="text-sm font-medium">{t('cpq.inventory.subscriptions.detail.sections.details', 'Subscription Details')}</h3>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2">
             <Field label={t('cpq.inventory.subscriptions.detail.fields.code', 'Code')} value={sub.code} mono />
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.status', 'Status')} value={sub.status} />
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.billingCycle', 'Billing Cycle')} value={sub.billingCycle} />
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.status', 'Status')} value={inventoryStatusLabel(t, sub.status)} />
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.billingCycle', 'Billing Cycle')} value={billingCycleText(t, sub.billingCycle)} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.autoRenew', 'Auto-Renew')} value={sub.autoRenew ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')} />
             {sub.termMonths != null && <Field label={t('cpq.inventory.subscriptions.detail.fields.term', 'Term')} value={t('cpq.inventory.subscriptions.detail.fields.termMonths', '{count} months', { count: sub.termMonths })} />}
@@ -662,7 +691,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             </div>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={customerName ?? sub.customerId.slice(0, 12) + '…'} />
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={customerText(t, sub.customerName)} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={new Date(sub.createdAt).toLocaleString()} />
             {sub.sourceQuoteId && (
               <div>
@@ -691,11 +720,11 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
       </div>
 
       {/* Metadata */}
-      {sub.metadata && Object.keys(sub.metadata).length > 0 && (
+      {visibleMetadataEntries(sub.metadata).length > 0 && (
         <div className="rounded-lg border bg-card p-4">
           <h3 className="text-sm font-medium mb-2">{t('cpq.inventory.subscriptions.detail.sections.metadata', 'Metadata')}</h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
-            {Object.entries(sub.metadata).map(([key, value]) => (
+            {visibleMetadataEntries(sub.metadata).map(([key, value]) => (
               <div key={key} className="text-xs">
                 <span className="text-muted-foreground">{key}: </span>
                 <span className="font-medium">{String(value)}</span>
@@ -732,8 +761,11 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                         <span className="font-medium text-sm">{item.name}</span>
                         {item.quantity > 1 && <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">x{item.quantity}</span>}
                         <StatusBadge status={item.status} />
-                        {stopPeriodText(t, item) && (
-                          <span className="text-xs text-muted-foreground">{stopPeriodText(t, item)}</span>
+                        {stopPeriodText(t, item, fmtDay) && (
+                          <span className="text-xs text-muted-foreground">{stopPeriodText(t, item, fmtDay)}</span>
+                        )}
+                        {scheduledStatusText(t, item.scheduledStatuses, fmtDay) && (
+                          <span className="text-xs text-status-warning-text" data-testid="cpq-item-scheduled-status">{scheduledStatusText(t, item.scheduledStatuses, fmtDay)}</span>
                         )}
                       </div>
                     </div>
@@ -745,10 +777,10 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
 
                   {isExpanded && (
                     <div className="border-t bg-muted/10 px-12 py-3 space-y-3" style={{ paddingLeft: `${40 + indent * 24}px` }}>
-                      {itemActionsEnabled && allowedActions(item.status).length > 0 && (
+                      {itemActionsEnabled && allowedActions(item.status, item.scheduledStatuses).length > 0 && (
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs text-muted-foreground">{t('cpq.inventory.statusActions.itemActions', 'This item:')}</span>
-                          {allowedActions(item.status).map((action) => (
+                          {allowedActions(item.status, item.scheduledStatuses).map((action) => (
                             <Button
                               key={action}
                               type="button"
@@ -839,7 +871,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                                         </span>
                                       </td>
                                       <td className="py-1 text-right font-mono">{c.quantity ?? '—'}</td>
-                                      <td className="py-1 text-right font-mono">{c.totalPrice != null ? <ChargePeriodTotal charge={c} currency={currency} format={fmt} /> : '—'}</td>
+                                      <td className="py-1 text-right font-mono">{c.totalPrice != null ? <ChargePeriodTotal charge={c} currency={currency} format={fmt} /> : '-'}</td>
                                     </tr>
                                     {c.schedule?.length ? (
                                       <tr>
@@ -864,11 +896,11 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                         </div>
                       )}
 
-                      {item.metadata && Object.keys(item.metadata).length > 0 && (
+                      {visibleMetadataEntries(item.metadata).length > 0 && (
                         <div>
                           <p className="text-xs font-medium text-muted-foreground mb-1">{t('cpq.inventory.subscriptions.detail.items.metadata', 'Metadata')}</p>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
-                            {Object.entries(item.metadata).map(([key, value]) => (
+                            {visibleMetadataEntries(item.metadata).map(([key, value]) => (
                               <div key={key} className="text-xs">
                                 <span className="text-muted-foreground">{key}: </span>
                                 <span className="font-medium">{String(value)}</span>
@@ -935,7 +967,17 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     })}
                   </div>
                 )}
-                {row.reasonCode && (
+                {row.changeType === 'status' && (statusReasonCodeLabel(t, row.reasonCode) || row.reasonText) && (
+                  <div className="text-xs text-muted-foreground" data-testid="cpq-change-log-status-reason">
+                    {[
+                      statusReasonCodeLabel(t, row.reasonCode)
+                        ? t('cpq.inventory.subscriptions.detail.changeLog.statusAction', 'Action: {action}', { action: statusReasonCodeLabel(t, row.reasonCode) ?? '' })
+                        : null,
+                      row.reasonText ? t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: row.reasonText }) : null,
+                    ].filter(Boolean).join(' · ')}
+                  </div>
+                )}
+                {row.changeType !== 'status' && row.reasonCode && (
                   <div className="text-xs text-muted-foreground">
                     {row.reasonText
                       ? t('cpq.inventory.subscriptions.detail.changeLog.reasonWithText', 'Reason: {code} — {text}', { code: row.reasonCode, text: row.reasonText })
@@ -1022,6 +1064,17 @@ function flattenItems(items: SubscriptionItem[], depth = 0): FlatItem[] {
   return result
 }
 
+/** Tooltip of a status action button (and of the status path chip that runs it). */
+function statusActionButtonHint(t: TranslateFn, action: SubscriptionStatusAction): string {
+  switch (action) {
+    case 'pause': return t('cpq.inventory.subscriptions.detail.pauseHint', 'Stops the service for a while at the customer\'s request. By default billing does not charge paused days.')
+    case 'suspend': return t('cpq.inventory.subscriptions.detail.suspendHint', 'Cuts the service, usually for non-payment. By default billing keeps charging.')
+    case 'grace': return t('cpq.inventory.subscriptions.detail.graceHint', 'Payment is overdue but the service stays on: billed normally, a warning before a suspension.')
+    case 'resume': return t('cpq.inventory.subscriptions.detail.resumeHint', 'Runs the service again from a date; also cancels a pause, suspension or grace period scheduled on or after it.')
+    case 'terminate': return t('cpq.inventory.subscriptions.detail.terminateHint', 'Ends the service now or on a date, without a quote. Billing ends the items like a cancellation.')
+  }
+}
+
 function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div>
@@ -1095,6 +1148,10 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
     delta: number | null
     fromStatus?: string
     toStatus?: string
+    effectiveDate?: string
+    scheduled?: boolean
+    applied?: boolean
+    cancelledScheduled?: CancelledScheduledView[]
   }
 
   const derived: DerivedChange[] = []
@@ -1110,6 +1167,8 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
         derived.push({
           key: `${itemId}-${i}`, action: 'status', name: item?.name ?? itemFallback,
           beforeMrc: null, afterMrc: null, delta: null, fromStatus: lc.fromStatus, toStatus: lc.toStatus,
+          effectiveDate: lc.effectiveDate, scheduled: lc.scheduled === true, applied: lc.applied === true,
+          cancelledScheduled: lc.cancelledScheduled,
         })
         continue
       }
@@ -1224,10 +1283,15 @@ function ChangeLogLineRow({
     delta: number | null
     fromStatus?: string
     toStatus?: string
+    effectiveDate?: string
+    scheduled?: boolean
+    applied?: boolean
+    cancelledScheduled?: CancelledScheduledView[]
   }
   currency: string
 }) {
   const t = useT()
+  const locale = useLocale()
   // A change-log action this page does not know yet must not take the whole page down.
   const glyph = ACTION_GLYPH[change.action] ?? ACTION_GLYPH.modify
   const showPriceChange =
@@ -1251,7 +1315,7 @@ function ChangeLogLineRow({
       <span className="font-medium text-foreground">{change.name}</span>
       {change.action === 'status' && change.toStatus && (
         <span className="text-muted-foreground" data-testid="cpq-change-log-status">
-          {change.fromStatus ? `${inventoryStatusLabel(t, change.fromStatus)} → ` : ''}{inventoryStatusLabel(t, change.toStatus)}
+          {statusChangeText(t, change, (day) => formatDisplayDate(day, locale) ?? day, (status) => inventoryStatusLabel(t, status))}
         </span>
       )}
       {showPriceChange && (

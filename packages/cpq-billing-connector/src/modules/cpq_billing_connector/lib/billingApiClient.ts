@@ -306,7 +306,7 @@ export class BillingApiClient {
   // ─── Line status periods (contract C1) ──────────────────────────
   //
   // CPQ owns the status of its lines (D6): billing refuses status writes on
-  // an item with a `subscriptionId` unless `ctx.auth` is null — the system
+  // an item with a `subscriptionId` unless `ctx.auth` is null: the system
   // ctx below.
 
   async findStatusPeriods(scope: Scope, billingItemIds: string[]): Promise<BillingItemStatusPeriod[]> {

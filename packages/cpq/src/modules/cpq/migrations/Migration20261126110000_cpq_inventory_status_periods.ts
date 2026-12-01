@@ -1,7 +1,7 @@
 import { Migration } from '@mikro-orm/migrations';
 
 /**
- * Spec 2026-11-26 line status (D6) — CPQ subscriptions and their items can be
+ * Spec 2026-11-26 line status (D6): CPQ subscriptions and their items can be
  * paused, suspended or put in a grace period from a date to a date (open end
  * allowed), with a billing charge behaviour and a reason. The statuses
  * themselves are text values (`paused`, `grace` join the XD-215 set); these

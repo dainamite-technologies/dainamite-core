@@ -29,7 +29,7 @@ function round4(value: number): number {
 
 /**
  * D5: the monthly equivalent of an amount of `charge` (identity for NRC and
- * every 1 month), **unrounded** — totals and deal value round once at the end,
+ * every 1 month), **unrounded**: totals and deal value round once at the end,
  * so quantity × months never multiplies a 4-dp residue (review F2).
  */
 function monthly(charge: ResolvedCharge, amount: number | null | undefined): number {

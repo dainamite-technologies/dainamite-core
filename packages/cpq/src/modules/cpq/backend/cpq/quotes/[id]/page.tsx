@@ -25,11 +25,13 @@ import { ArcLineRemovalProvider, useArcLineRemoval, useArcLineRemovalUi } from '
 import { AdjustPriceAction, ManualAdjustmentActions, PriceAdjustmentProvider, usePriceAdjustmentUi } from './_components/priceAdjustmentContext'
 import { useGrantedFeatures } from '../../../../components/useGrantedFeatures'
 import { canRecalculateQuote, QUOTE_MANAGE_FEATURE } from '../../../../lib/quotePermissions'
+import { quoteStatusLabel } from '../../../../lib/viewText'
 import {
-  formatStatusLabel,
   quoteCpqStatusMap,
   type QuoteCpqStatus,
 } from '../../../../components/statusMaps'
+
+const QUOTE_PATH_STATUSES = ['new', 'incomplete', 'ready', 'in_approval', 'pre_approved', 'approved', 'with_customer', 'accepted', 'rejected', 'cancelled'] as const
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -316,6 +318,11 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
 
   const t = useT()
   const [cpqQuote, setCpqQuote] = React.useState<QuoteResult | null>(null)
+  // Translated chip labels for the status path (never the raw status code).
+  const quoteStatusLabels = React.useMemo(
+    () => Object.fromEntries(QUOTE_PATH_STATUSES.map((status) => [status, quoteStatusLabel(t, status)])),
+    [t],
+  )
   const grantedFeatures = useGrantedFeatures([QUOTE_MANAGE_FEATURE, ADJUST_PRICE_FEATURE])
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
@@ -713,7 +720,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
         statusBadge={
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Tag variant={quoteCpqStatusMap[cpqQuote.cpqStatus as QuoteCpqStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(cpqQuote.cpqStatus)}
+              {quoteStatusLabel(t, cpqQuote.cpqStatus)}
             </Tag>
             {arcQuoteType !== 'new' && (
               <Tag variant="brand" className="uppercase">{quoteTypeLabel(t, arcQuoteType)}</Tag>
@@ -806,6 +813,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           }
           terminals={['rejected', 'cancelled']}
           statusMap={quoteCpqStatusMap}
+          labels={quoteStatusLabels}
           onTransition={transitionStatus}
           disabled={transitioning}
           ariaLabel={t('cpq.quotes.detail.statusPath', 'Quote status path')}
@@ -1509,6 +1517,7 @@ function ChargeBreakdown({ line, lineIdx, pricingDetail, onTogglePricingDetail, 
     <div className="border-t bg-muted/10 px-12 py-2">
       <ChargeBreakdownTable
         charges={line.charges}
+        termMonths={line.termMonths}
         openDetailIndex={pricingDetail?.lineIdx === lineIdx ? pricingDetail.chargeIdx : null}
         onToggleDetail={(chargeIdx) => onTogglePricingDetail(lineIdx, chargeIdx)}
         {...tableProps}

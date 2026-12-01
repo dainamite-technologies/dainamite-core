@@ -7,8 +7,10 @@
 import { adjustmentErrorCode, allowedAdjustmentTypes, type AdjustmentType, type WaterfallChargeInput } from './priceAdjustmentView'
 import type { ChargeScheduleSegment } from './priceSchedule'
 import { MAX_TARGET_STEPS, isOnTarget, stepsFromRows, targetKey, targetOf, type PriceTarget, type TargetPhase, type TargetPriceBody } from './targetPrice'
+import { PHASE_COUNT, countText, phaseLabel, moneyText, pricedPhaseCount, priceText as pricedText, type Translate } from './viewText'
 
-export type Translate = (key: string, fallback: string, params?: Record<string, string | number>) => string
+export type { Translate } from './viewText'
+export { authorText, formatAmount } from './viewText'
 
 /** A stored adjustment as the list GET returns it. */
 export type StoredRow = {
@@ -36,13 +38,15 @@ export type DialogCharge = WaterfallChargeInput & { chargeCode: string; chargeNa
 export type DialogLine = { lineId: string; offeringName: string; parentLineId?: string | null; quantity?: number; termMonths?: number | null; charges: DialogCharge[] }
 
 export type TargetKind = 'line_mrc' | 'line_nrc' | 'line_all' | 'charge'
-export type TargetState = { kind: 'none' } | { kind: 'one'; adjustmentType: AdjustmentType; value: number } | { kind: 'phases'; count: number }
+export type TargetState = { kind: 'none' } | { kind: 'one'; adjustmentType: AdjustmentType; value: number; currencyCode?: string | null } | { kind: 'phases'; count: number }
 
 export type TargetOption = {
   key: string
   kind: TargetKind
   target: PriceTarget
   chargeName?: string
+  /** A charge target whose charge left the line: shown as "Removed charge", never by its code. */
+  removed?: boolean
   /** Types the target takes (D2 table). */
   types: AdjustmentType[]
   /** The One price / Price phases switcher shows only on recurring targets. */
@@ -65,8 +69,12 @@ export function bundleLines<L extends DialogLine>(line: L, lines: ReadonlyArray<
 export function targetState(rows: ReadonlyArray<StoredRow>): TargetState {
   if (!rows.length) return { kind: 'none' }
   const steps = stepsFromRows(rows)
-  if (steps.mode === 'one_price' && steps.then) return { kind: 'one', adjustmentType: steps.then.adjustmentType, value: steps.then.value }
-  return { kind: 'phases', count: rows.filter((row) => row.toMonth != null).length || rows.length }
+  if (steps.mode === 'one_price' && steps.then) {
+    const currencyCode = rows.find((row) => row.currencyCode)?.currencyCode ?? null
+    return { kind: 'one', adjustmentType: steps.then.adjustmentType, value: steps.then.value, currencyCode }
+  }
+  // The same count as the charge breakdown badge: priced phases only, no regular gaps, no tail.
+  return { kind: 'phases', count: pricedPhaseCount(rows) || 1 }
 }
 
 /**
@@ -79,9 +87,9 @@ export function targetOptions(line: DialogLine, bundle: ReadonlyArray<DialogLine
   const hasMrc = charges.some((charge) => charge.chargeType === 'mrc')
   const hasNrc = charges.some((charge) => charge.chargeType === 'nrc')
   const lineRows = rows.filter((row) => row.quoteLineId === line.lineId)
-  const option = (kind: TargetKind, target: PriceTarget, types: AdjustmentType[], takesPhases: boolean, chargeName?: string): TargetOption => {
+  const option = (kind: TargetKind, target: PriceTarget, types: AdjustmentType[], takesPhases: boolean, chargeName?: string, removed = false): TargetOption => {
     const own = lineRows.filter((row) => isOnTarget(row, target)).sort(byMonth)
-    return { key: targetKey(target), kind, target, types, takesPhases, rows: own, state: targetState(own), ...(chargeName ? { chargeName } : {}) }
+    return { key: targetKey(target), kind, target, types, takesPhases, rows: own, state: targetState(own), ...(chargeName ? { chargeName } : {}), ...(removed ? { removed } : {}) }
   }
   const all: AdjustmentType[] = ['price_override', 'discount_percent', 'discount_absolute']
   const options: TargetOption[] = []
@@ -98,7 +106,7 @@ export function targetOptions(line: DialogLine, bundle: ReadonlyArray<DialogLine
     const target = targetOf(row)
     if (options.some((entry) => entry.key === targetKey(target))) continue
     // A charge that left the line: still listed so its rows can be removed.
-    if (target.level === 'charge') options.push(option('charge', target, all, false, target.chargeCode))
+    if (target.level === 'charge') options.push(option('charge', target, all, false, undefined, true))
   }
   return options
 }
@@ -115,39 +123,34 @@ export function defaultTargetKey(options: ReadonlyArray<TargetOption>, chargeCod
   return (options.find((entry) => entry.rows.length) ?? options.find((entry) => entry.kind === 'line_mrc') ?? options.find((entry) => entry.kind === 'line_nrc') ?? options[0])?.key ?? null
 }
 
-export function formatAmount(value: number): string {
-  return (Math.round(value * 100) / 100).toFixed(2)
-}
-
-const TYPE_FALLBACKS: Record<AdjustmentType, string> = { price_override: 'Set price', discount_percent: '% off', discount_absolute: 'Amount off' }
-
-/** "Set price 80.00", "10% off", "5.00 off". */
-export function priceText(t: Translate, adjustmentType: AdjustmentType, value: number): string {
-  if (adjustmentType === 'discount_percent') return t('cpq.priceDialog.state.percentOff', '{value}% off', { value })
-  if (adjustmentType === 'discount_absolute') return t('cpq.priceDialog.state.amountOff', '{value} off', { value: formatAmount(value) })
-  return t('cpq.priceDialog.state.setPrice', 'Set price {value}', { value: formatAmount(value) })
+/** "Set price $80.00", "10% off", "$5.00 off" (money as the table cells show it). */
+export function priceText(t: Translate, adjustmentType: AdjustmentType, value: number, currencyCode?: string | null): string {
+  return pricedText(t, { adjustmentType, value, currencyCode })
 }
 
 export function stateText(t: Translate, state: TargetState): string | null {
   if (state.kind === 'none') return null
-  if (state.kind === 'phases') return t('cpq.priceDialog.state.phases', '{count} phases', { count: state.count })
-  return priceText(t, state.adjustmentType, state.value)
+  if (state.kind === 'phases') return countText(t, PHASE_COUNT, state.count)
+  return priceText(t, state.adjustmentType, state.value, state.currencyCode)
 }
 
-/** "Whole line · recurring", "Charge · Setup fee". */
-export function targetName(t: Translate, option: Pick<TargetOption, 'kind' | 'chargeName' | 'target'>): string {
+/** "Whole line · recurring", "Charge · Setup fee"; a charge that left the line reads "Removed charge" (never its code). */
+export function targetName(t: Translate, option: Pick<TargetOption, 'kind' | 'chargeName'>): string {
   switch (option.kind) {
     case 'line_mrc': return t('cpq.priceDialog.target.lineMrc', 'Whole line · recurring')
     case 'line_nrc': return t('cpq.priceDialog.target.lineNrc', 'Whole line · one-time')
     case 'line_all': return t('cpq.priceDialog.target.lineAll', 'Whole line · all charges')
-    default: return t('cpq.priceDialog.target.charge', 'Charge · {name}', { name: option.chargeName ?? (option.target.level === 'charge' ? option.target.chargeCode : '') })
+    default:
+      return option.chargeName?.trim()
+        ? t('cpq.priceDialog.target.charge', 'Charge · {name}', { name: option.chargeName.trim() })
+        : t('cpq.priceDialog.target.removedCharge', 'Removed charge')
   }
 }
 
-/** "Whole line · recurring — 2 phases" (Applies to option, §3.2). */
+/** "Whole line · recurring (2 phases)" (Applies to option, §3.2). */
 export function targetOptionLabel(t: Translate, option: TargetOption): string {
   const state = stateText(t, option.state)
-  return state ? `${targetName(t, option)} — ${state}` : targetName(t, option)
+  return state ? `${targetName(t, option)} (${state})` : targetName(t, option)
 }
 
 export function kindOfTarget(target: PriceTarget): TargetKind {
@@ -155,24 +158,31 @@ export function kindOfTarget(target: PriceTarget): TargetKind {
   return target.chargeTypeFilter === 'mrc' ? 'line_mrc' : target.chargeTypeFilter === 'nrc' ? 'line_nrc' : 'line_all'
 }
 
-/** "Month 1", "Months 2–4", "From month 5" (same keys as `useMonthRangeLabel`). */
+/** "Month 1", "Months 2-4", "From month 5" (same keys as `useMonthRangeLabel`). */
 export function monthRangeText(t: Translate, fromMonth: number, toMonth: number | null): string {
   if (toMonth === null) return t('cpq.phases.monthsFrom', 'From month {from}', { from: fromMonth })
   if (toMonth === fromMonth) return t('cpq.phases.month', 'Month {from}', { from: fromMonth })
-  return t('cpq.phases.months', 'Months {from}–{to}', { from: fromMonth, to: toMonth })
+  return t('cpq.phases.months', 'Months {from}-{to}', { from: fromMonth, to: toMonth })
 }
 
-/** One-line schedule under a phased charge: "Month 1: 0.00 · Months 2–4: 45.00 · From month 5: 90.00". */
-export function scheduleText(t: Translate, schedule: ReadonlyArray<ChargeScheduleSegment>, termMonths?: number | null): string {
+/** Month range inside running text: "month 1", "months 2-4", "from month 5" (own keys, so German keeps "Monat"). */
+export function inlineMonthRangeText(t: Translate, fromMonth: number, toMonth: number | null): string {
+  if (toMonth === null) return t('cpq.priceDialog.summary.fromMonth', 'from month {from}', { from: fromMonth })
+  if (toMonth === fromMonth) return t('cpq.priceDialog.summary.month', 'month {from}', { from: fromMonth })
+  return t('cpq.priceDialog.summary.months', 'months {from}-{to}', { from: fromMonth, to: toMonth })
+}
+
+/** One-line schedule under a phased charge: "Month 1: $0.00 · Months 2-4: $45.00 · From month 5: $90.00". */
+export function scheduleText(t: Translate, schedule: ReadonlyArray<ChargeScheduleSegment>, termMonths?: number | null, currencyCode?: string | null): string {
   return schedule
     .filter((segment) => !termMonths || segment.fromMonth <= termMonths)
-    .map((segment) => `${monthRangeText(t, segment.fromMonth, segment.toMonth)}: ${formatAmount(segment.totalPrice ?? segment.unitPrice)}`)
+    .map((segment) => `${monthRangeText(t, segment.fromMonth, segment.toMonth)}: ${moneyText(segment.totalPrice ?? segment.unitPrice, currencyCode)}`)
     .join(' · ')
 }
 
 /**
  * "Priced by" of one charge (§3.1): the manual adjustment the pricing applied
- * (most specific wins, as the server resolved it), else its price rules, else —.
+ * (most specific wins, as the server resolved it), else its price rules, else -.
  */
 export function pricedByText(t: Translate, charge: Pick<DialogCharge, 'adjustments' | 'schedule'>, lineId: string, rows: ReadonlyArray<StoredRow>): string {
   const ids = new Set<string>()
@@ -190,8 +200,8 @@ export function pricedByText(t: Translate, charge: Pick<DialogCharge, 'adjustmen
             : t('cpq.priceDialog.pricedBy.lineAll', 'Line · all charges')
     return `${scope}: ${stateText(t, targetState(own)) ?? ''}`
   }
-  const rules = [...new Set((charge.adjustments ?? []).filter((entry) => entry.origin !== 'manual').map((entry) => entry.ruleName || entry.ruleCode))]
-  return rules.length ? rules.join(', ') : '—'
+  const rules = [...new Set((charge.adjustments ?? []).filter((entry) => entry.origin !== 'manual').map((entry) => entry.ruleName?.trim() || t('cpq.phases.rulePrice', 'Price rule')))]
+  return rules.length ? rules.join(', ') : '-'
 }
 
 // ─── Editor state (D1) ───────────────────────────────────────────────
@@ -219,7 +229,7 @@ export function emptyStep(kind: StepKind = 'free'): StepForm {
 const valueText = (value: number | null | undefined) => (value == null ? '' : String(value))
 
 /** Editor state of a target's rows; rows with any month range open in Price phases (D1). */
-export function editorFromRows(t: Translate, option: Pick<TargetOption, 'rows' | 'types' | 'takesPhases'>, phasesReason: string): EditorState {
+export function editorFromRows(t: Translate, option: Pick<TargetOption, 'rows' | 'types' | 'takesPhases'>, phasesReason: string, currencyCode?: string | null): EditorState {
   const steps = stepsFromRows(option.rows)
   const firstType = option.types[0] ?? 'discount_percent'
   const base: EditorState = {
@@ -239,9 +249,10 @@ export function editorFromRows(t: Translate, option: Pick<TargetOption, 'rows' |
   return withDefaultReason({
     ...base,
     mode: 'phases',
-    // A stored name equal to the suggestion keeps following the value (§3.5); any other name
-    // (also none, on a row stored without one) counts as typed, so a resave never renames it.
-    steps: loaded.map((step, index) => ({ ...step, nameTouched: step.name !== suggestedPhaseName(t, step, index, ranges[index]) })),
+    // A stored name equal to the suggestion keeps following the value (§3.5); any other name counts
+    // as typed, so a resave never renames it. A row stored without a name gets the suggestion, so a
+    // resave names it and billing never gets an unnamed phase by accident.
+    steps: loaded.map((step, index) => ({ ...step, nameTouched: !!step.name.trim() && step.name !== suggestedPhaseName(t, step, index, ranges[index], currencyCode) })),
     then: steps.then ? { kind: steps.then.adjustmentType, value: valueText(steps.then.value), ...named(steps.then.name) } : { kind: 'regular', value: '' },
   }, phasesReason)
 }
@@ -285,29 +296,26 @@ export function stepRanges(steps: ReadonlyArray<Pick<StepForm, 'length' | 'unit'
 }
 
 /**
- * Suggested phase name (§3.5), in the rep's UI language: Free trial (first
- * step) / Free, "50% off", "10.00 off", "Year N" for a Set price over exactly
- * one year from a year boundary, otherwise "Special price". Regular price
- * steps have no name (no row is stored).
+ * Suggested phase name (§3.5), in the rep's UI language, from the same
+ * naming as everywhere else (`phaseLabel`): Free trial (first step) / Free,
+ * "50% off", "$10.00 off", "Set price $110.00"; "Year N" for a Set price
+ * over exactly one year from a year boundary. Regular price steps have no
+ * name (no row is stored); a step without a value yet has none either.
  */
-export function suggestedPhaseName(t: Translate, step: Pick<StepForm, 'kind' | 'value'>, stepIndex: number, range: { fromMonth: number; toMonth: number } | null): string {
-  const value = amount(step.value)
-  switch (step.kind) {
-    case 'regular': return ''
-    case 'free': return stepIndex === 0 ? t('cpq.priceDialog.names.freeTrial', 'Free trial') : t('cpq.priceDialog.names.free', 'Free')
-    case 'discount_percent': return value === null ? '' : t('cpq.priceDialog.names.percentOff', '{value}% off', { value })
-    case 'discount_absolute': return value === null ? '' : t('cpq.priceDialog.names.amountOff', '{value} off', { value: formatAmount(value) })
-    default:
-      if (range && range.toMonth - range.fromMonth + 1 === 12 && range.fromMonth % 12 === 1) {
-        return t('cpq.priceDialog.names.year', 'Year {year}', { year: (range.fromMonth - 1) / 12 + 1 })
-      }
-      return t('cpq.priceDialog.names.special', 'Special price')
+export function suggestedPhaseName(t: Translate, step: Pick<StepForm, 'kind' | 'value'>, stepIndex: number, range: { fromMonth: number; toMonth: number } | null, currencyCode?: string | null): string {
+  if (step.kind === 'regular') return ''
+  const value = step.kind === 'free' ? 0 : amount(step.value)
+  if (value === null) return ''
+  const type: AdjustmentType = step.kind === 'free' ? 'price_override' : step.kind
+  if (step.kind === 'price_override' && range && range.toMonth - range.fromMonth + 1 === 12 && range.fromMonth % 12 === 1) {
+    return t('cpq.priceDialog.names.year', 'Year {year}', { year: (range.fromMonth - 1) / 12 + 1 })
   }
+  return phaseLabel(t, { adjustmentType: type, value, currencyCode, fromMonth: stepIndex === 0 ? 1 : range?.fromMonth ?? 2 }) ?? ''
 }
 
-/** The name a step saves: what the rep typed, else the suggestion. */
-export function stepName(t: Translate, step: StepForm, stepIndex: number, range: { fromMonth: number; toMonth: number } | null): string {
-  return step.nameTouched ? step.name.trim() : suggestedPhaseName(t, step, stepIndex, range)
+/** The name a step saves: what the rep typed, else (also when the rep cleared it) the suggestion. */
+export function stepName(t: Translate, step: StepForm, stepIndex: number, range: { fromMonth: number; toMonth: number } | null, currencyCode?: string | null): string {
+  return (step.nameTouched ? step.name.trim() : '') || suggestedPhaseName(t, step, stepIndex, range, currencyCode)
 }
 
 export type EditorError = 'PHASE_LENGTH_INVALID' | 'PHASE_VALUE_INVALID' | 'PHASE_TOO_MANY' | 'PHASE_NONE' | 'PHASE_PAST_TERM' | 'THEN_PAST_TERM' | 'VALUE_REQUIRED' | 'REASON_REQUIRED' | 'REASON_NOTE_REQUIRED'
@@ -349,7 +357,7 @@ export function bodyFromEditor(t: Translate, state: EditorState, option: Pick<Ta
     const value = step.kind === 'free' ? 0 : amount(step.value)
     const type: AdjustmentType = step.kind === 'free' ? 'price_override' : step.kind
     if (!valid(type, value)) return fail('PHASE_VALUE_INVALID', index)
-    const name = stepName(t, step, index, range)
+    const name = stepName(t, step, index, range, currencyCode)
     phases.push({ months, adjustmentType: type, value, ...(name ? { name } : {}) })
   }
   let then: TargetPriceBody['then'] = null
@@ -413,20 +421,18 @@ export function groupByTarget(rows: ReadonlyArray<StoredRow>): PanelGroup[] {
   return [...groups.values()]
 }
 
-/** "2 phases: Free trial (month 1) → 50% off (months 2–4), then regular" or "Set price 80.00". */
+/** "2 phases: Free trial (month 1) → 50% off (months 2-4), then regular" or "Set price $80.00". */
 export function groupSummary(t: Translate, rows: ReadonlyArray<StoredRow>): string {
   const state = targetState(rows)
   if (state.kind !== 'phases') return stateText(t, state) ?? ''
   const bounded = rows.filter((row) => row.toMonth != null)
   const open = rows.find((row) => row.toMonth == null)
-  const parts = bounded.map((row) => `${row.phaseName?.trim() || priceText(t, row.adjustmentType, row.value)} (${monthRangeText(t, row.fromMonth ?? 1, row.toMonth ?? null).toLowerCase()})`)
+  const parts = bounded.map((row) => {
+    const name = phaseLabel(t, { name: row.phaseName, adjustmentType: row.adjustmentType, value: row.value, currencyCode: row.currencyCode, fromMonth: row.fromMonth ?? 1 })
+    return `${name ?? priceText(t, row.adjustmentType, row.value, row.currencyCode)} (${inlineMonthRangeText(t, row.fromMonth ?? 1, row.toMonth ?? null)})`
+  })
   const then = open
-    ? t('cpq.priceDialog.summary.thenPrice', 'then {price} from month {from}', { price: priceText(t, open.adjustmentType, open.value), from: open.fromMonth ?? 1 })
+    ? t('cpq.priceDialog.summary.thenPrice', 'then {price} from month {from}', { price: priceText(t, open.adjustmentType, open.value, open.currencyCode), from: open.fromMonth ?? 1 })
     : t('cpq.priceDialog.summary.thenRegular', 'then regular')
-  return `${t('cpq.priceDialog.state.phases', '{count} phases', { count: state.count })}: ${parts.join(' → ')}${parts.length ? ', ' : ''}${then}`
-}
-
-/** Author shown in the panels (D7): name, else email, else the short id (the full id goes in the tooltip). */
-export function authorText(row: Pick<StoredRow, 'createdByName' | 'createdByEmail' | 'createdByUserId'>): string {
-  return row.createdByName?.trim() || row.createdByEmail?.trim() || row.createdByUserId.slice(0, 8)
+  return `${countText(t, PHASE_COUNT, state.count)}: ${parts.join(' → ')}${parts.length ? ', ' : ''}${then}`
 }

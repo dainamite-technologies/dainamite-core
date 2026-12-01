@@ -129,7 +129,7 @@ describe('planStatusWrites', () => {
       toDate: '2027-01-31',
     })
     expect(plan.writes).toEqual([])
-    expect(plan.conflicts).toEqual([{ billingItemId: 'bi-1', periodId: 'sp-1', status: 'suspended', fromDate: '2027-01-15' }])
+    expect(plan.conflicts).toEqual([{ billingItemId: 'bi-1', subscriptionItemId: null, periodId: 'sp-1', status: 'suspended', fromDate: '2027-01-15' }])
   })
 
   it('a later period after the new one ends is no conflict', () => {
@@ -245,7 +245,7 @@ describe('cpq.subscription_item.status_changed subscriber', () => {
     api.createStatusPeriod.mockRejectedValueOnce(
       Object.assign(new Error('overlap'), { status: 422, body: { code: 'billing.item.status_period_overlap' } }),
     )
-    await expect(applyStatusChange(api, scope, pause, ['si-1'])).resolves.toBeUndefined()
+    await expect(applyStatusChange(api, scope, pause, ['si-1'])).resolves.toBeNull()
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
   })

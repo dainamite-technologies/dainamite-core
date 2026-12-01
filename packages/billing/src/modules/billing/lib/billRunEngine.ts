@@ -29,6 +29,7 @@ import {
 } from './invoiceWriter'
 import { computeRecurringLines, type RecurringSkip, type StatusAppliedUpdate } from './servicePeriods'
 import { loadRecurringSchedules } from './itemSchedules'
+import { loadDocumentLabelTranslator } from './documentTranslator'
 import { withTenantLock } from './tenantLock'
 import { processUsageForAccount } from './usageRunner'
 import { accountCycleSpec } from './accountCycle'
@@ -354,6 +355,10 @@ async function processPostpaidAccount(
   const usageItems = items.filter((it) => it.type === 'usage')
   // Own period, phases and status periods of the recurring items (2026-11-26 specs).
   const schedules = await loadRecurringSchedules(em, account, recurringItems)
+  // Unnamed phases print "Free period" / "Phase N" in the invoice language.
+  const documentTranslate = recurringItems.some((it) => it.phasesEnabled)
+    ? await loadDocumentLabelTranslator(account.invoiceLanguage)
+    : undefined
 
   // In-memory cycle state — persisted per cycle only in real mode.
   const watermarks = new Map<string, Date | null>(
@@ -411,7 +416,7 @@ async function processPostpaidAccount(
         watermarkUpdates.set(item.id, computed.newBilledToDate)
       }
       if (computed.lines.length > 0) {
-        lines.push(...buildRecurringLineDescriptors(item, computed.lines))
+        lines.push(...buildRecurringLineDescriptors(item, computed.lines, { translate: documentTranslate }))
         chargedItems.push(item)
       }
     }

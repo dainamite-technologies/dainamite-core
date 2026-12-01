@@ -33,7 +33,7 @@ powiela ich:
 
 ## Jak to działa — łącznik CPQ → Billing
 
-Connector ma 8 subskrybentów zdarzeń CPQ — **wszystkie 8 działają
+Connector ma 8 subskrybentów zdarzeń CPQ: **wszystkie 8 działają
 end-to-end**:
 
 | Zdarzenie CPQ | Co robi connector |
@@ -44,16 +44,23 @@ end-to-end**:
 | `cpq.subscription.cancelled` | ustawia `bill end date` na pozycjach |
 | `cpq.subscription.merged` | przepina pozycje na subskrypcję docelową |
 | `cpq.subscription.superseded` | domyka pozycje pominięte przy scaleniu |
-| `cpq.subscription_item.status_changed` | wstrzymanie / zawieszenie / grace → okres statusu linii w billingu; wznowienie → zamyka tylko okres trwający w dniu wznowienia (dzień przed); późniejszych okresów nie rusza, więc spóźnione lub powtórzone zdarzenie nie kasuje kolejnej pauzy |
+| `cpq.subscription_item.status_changed` | wstrzymanie / zawieszenie / grace → okres statusu linii w billingu (także z datą w przyszłości: CPQ wysyła zdarzenie od razu, a status w CPQ zmienia się w tym dniu); wznowienie → zamyka tylko okres trwający w dniu wznowienia (dzień przed) i usuwa zaplanowane okresy wymienione w `cancelledScheduled` (wznowienie z datą przed zaplanowaną pauzą ją anuluje); innych późniejszych okresów nie rusza, więc spóźnione lub powtórzone zdarzenie nie kasuje kolejnej pauzy |
 | `cpq.subscription.terminated` | kończy pozycje jak `cancelled` (flaga `wholeSubscription` z chwili wysłania: `true` → wszystkie pozycje subskrypcji, inaczej tylko wymienione pozycje i ich urządzenia; konektor nie czyta bieżącego statusu w CPQ) |
 
 > **Okres rozliczeniowy, fazy cen, status linii.** Opłata MRC z własnym okresem
 > (np. „480 000 / rok") tworzy pozycję z własnym okresem billingu (`annually` / 1) i
 > `sourceRef` z sufiksem `-1y`; miesięczna zostaje bez zmian. Fazy z oferty (np.
 > „Free trial" 1 mies., „Promo 50%" 2 mies.) idą do billingu jako fazy *Fixed price*
-> w tym samym zapisie. Więcej niż 12 faz na pozycję billing nie przyjmie — connector
-> **odrzuca** taką opłatę (nie obcina faz) i loguje błąd
-> `[cpq-billing-connector] charge refused…`; pozostałe opłaty powstają normalnie.
+> w tym samym zapisie. Więcej niż 12 faz na pozycję billing nie przyjmie, a okres
+> dłuższy niż co 24 miesiące lub co 5 lat też nie. CPQ blokuje to już przy definicji:
+> okres opłaty poza tym zakresem (walidacja V-CHG-3) i zmianę ceny, po której scalony
+> harmonogram pozycji miałby ponad 12 faz (`MERGED_PHASES_TOO_MANY`). Jeśli taka opłata
+> mimo to trafi do connectora (stare dane), connector ją **odrzuca** (nie obcina faz),
+> loguje błąd `[cpq-billing-connector] charge refused…` z nazwami (klient, subskrypcja,
+> produkt, opłata) i wysyła **powiadomienie** w aplikacji do użytkowników z uprawnieniem
+> `cpq.inventory.manage`, z linkiem do subskrypcji CPQ; pozostałe opłaty powstają normalnie.
+> Przy zmianie ARC odrzucona opłata zostawia w billingu poprzednią cenę i mówi o tym
+> powiadomienie.
 
 **Wniosek praktyczny:** cały handover CPQ → billing jest **automatyczny**.
 Nowa sprzedaż zakłada konto + pozycje; zmiany ARC (amend/renew/cancel)
@@ -174,11 +181,19 @@ płyną do billingu **same**:
   łączący.
 - **ARC nie zaktualizował pozycji.** Pozycje muszą mieć `Subscription ID`
   zgodne z subskrypcją CPQ (connector ustawia je przy aktywacji).
-- **Brak pozycji dla opłaty z fazami.** W logu workera szukaj
-  `[cpq-billing-connector] charge refused` — np. `too_many_phases` (ponad 12
-  scalonych faz). Uprość harmonogram w CPQ i powtórz zmianę.
+- **Brak pozycji dla opłaty z fazami.** Sprawdź powiadomienia (dzwonek):
+  „Rozliczenia nie utworzyły opłaty" podaje klienta, subskrypcję, produkt, opłatę
+  i powód. W logu workera to samo jako `[cpq-billing-connector] charge refused`,
+  np. `too_many_phases` (ponad 12 scalonych faz). Uprość harmonogram w CPQ i
+  powtórz zmianę.
 - **Status linii nie zmienia się w billingu.** Status pozycji z CPQ zmienia się
   tylko w CPQ (billing pokazuje go tylko do odczytu); przy konflikcie okresów
-  connector loguje `status period not created`.
+  connector loguje `status period not created` i wysyła powiadomienie
+  „Rozliczenia nie zapisały zmiany statusu" z nazwami pozycji i subskrypcji.
+- **Status w CPQ zmienia się w dniu z daty.** Akcja z datą w przyszłości jest
+  zaplanowana (strona subskrypcji: „Wstrzymanie: zaplanowano od …"); codzienne
+  zadanie `cpq-inventory-status-schedule` (00:15 UTC) ją stosuje i wznawia pozycje
+  po dacie końca wstrzymania. Dla istniejących tenantów zarejestruj je raz:
+  `yarn mercato cpq status-schedule` (z `--run` od razu stosuje zaległe zmiany).
 - **Przebieg nie utworzył faktury.** Konto musi mieć `Next bill date`
   w przeszłości (lub równą `asOfDate`) i aktywną, należną pozycję.

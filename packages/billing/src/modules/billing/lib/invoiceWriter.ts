@@ -7,6 +7,8 @@ import { draftNumber, testNumber } from './numbering'
 import { sumTotals } from './vat'
 import { lineVat, priceBasisOf, unitPriceNetOf, type PriceBasis } from './lineAmounts'
 import { parseCreditReason, type CreditReason } from './creditReason'
+import { phaseName, type LabelTranslate } from './itemLabels'
+import { fallbackLabelTranslate } from './documentTranslator'
 
 /**
  * Writes a billing-owned draft invoice (`billing_invoices` +
@@ -246,10 +248,18 @@ export function buildRecurringLineDescriptors(
   item: Pick<BillingItem, 'id' | 'description' | 'chargeTiming' | 'taxRate' | 'priceBasis'> &
     Partial<Pick<BillingItem, 'creditReason' | 'billingPeriodUnit' | 'billingPeriodInterval'>>,
   lines: readonly RecurringLine[],
+  options: {
+    /**
+     * Words in the invoice language (`loadDocumentLabelTranslator(account.invoiceLanguage)`),
+     * for the name of an unnamed phase. Default: English.
+     */
+    translate?: LabelTranslate
+  } = {},
 ): InvoiceLineDescriptor[] {
   // Part 2 (D8): the customer-facing reason travels with the credit lines,
   // frozen into line metadata at bill time.
   const creditReason = parseCreditReason(item.creditReason ?? null)
+  const translate = options.translate ?? fallbackLabelTranslate
   const ownPeriod = Boolean(item.billingPeriodUnit)
   return lines.map((line) => {
     const amount = format4dp(line.amount)
@@ -258,9 +268,11 @@ export function buildRecurringLineDescriptors(
     const phase = line.phase ?? null
     const reason = line.reason ?? null
     // Dated when the line is not one plain full account period: prorated,
-    // credit, phased ("Internet — Promo 50% · …"), grouped or on its own period.
+    // credit, phased ("Internet: Promo 50% · ..."), grouped or on its own period.
     const dated = line.proration !== null || line.kind === 'credit' || phase !== null || quantity > 1 || ownPeriod || reason !== null
-    const label = phase?.name ? `${item.description} — ${phase.name}` : item.description
+    // An unnamed phase prints the same fallback name as the item screens
+    // ("Free period", "Phase 2"), in the invoice language.
+    const label = phase ? `${item.description}: ${phaseName(translate, phase.name, phase.index, phase.priceType, phase.value)}` : item.description
     const lineReason = reason ? statusCreditReason(reason) : line.kind === 'credit' ? creditReason : null
     return {
       billingItemId: item.id,
@@ -309,7 +321,7 @@ export function buildRecurringLineDescriptors(
   })
 }
 
-/** Credit reason of a status line: the operator's words, else "Paused 10 Jan – 19 Jan" (rendered per language). */
+/** Credit reason of a status line: the operator's words, else "Paused 10 Jan to 19 Jan" (rendered per language). */
 function statusCreditReason(reason: NonNullable<RecurringLine['reason']>): CreditReason {
   if (reason.text) return { kind: 'text', text: reason.text }
   return {

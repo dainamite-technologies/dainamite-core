@@ -459,7 +459,7 @@ function refinePriceBasis(val: { priceBasis?: PriceBasis; rateJson: unknown }, c
 /** Contract C1: one price phase of a recurring item, back to back from its start. */
 export const billingItemPhaseInputSchema = z.object({
   name: z.string().trim().max(120).nullable().optional(),
-  // Exactly one of (durationUnit + durationCount) or endDate — checked below.
+  // Exactly one of (durationUnit + durationCount) or endDate: checked below.
   durationUnit: z.enum(PHASE_DURATION_UNITS).optional(),
   durationCount: z.coerce.number().int().min(1).max(1200).optional(),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -481,11 +481,11 @@ export const LINE_PERIOD_RECURRING_ONLY_MESSAGE = 'billingPeriod / phases can on
 
 /**
  * `BILLING_PERIOD_CHANGE_BILLED` (lib/pricePhases): the own billing period is fixed once the item was invoiced (`billed_to_date`
- * set): a new grid would not line up with the watermark — with `prorate=false`
+ * set): a new grid would not line up with the watermark: with `prorate=false`
  * the next run skips the partial period it lands in, leaving days unbilled.
  */
 export const BILLING_PERIOD_CHANGE_BILLED_MESSAGE =
-  'The billing period cannot change once the item has been invoiced — end this item and add a new one with the new period.'
+  'The billing period cannot change once the item has been invoiced. End this item and add a new one with the new period.'
 
 /** Cross-field checks of the period pair (shared by create and the update command). */
 export function billingPeriodIssue(
@@ -498,7 +498,7 @@ export function billingPeriodIssue(
   if (hasUnit && !hasInterval) return { path: 'billingPeriodInterval', message: 'billingPeriodInterval is required with a billingPeriodUnit' }
   if (hasUnit && hasInterval) {
     const max = BILL_CYCLE_INTERVAL_MAX[unit as keyof typeof BILL_CYCLE_INTERVAL_MAX]
-    if (interval! > max) return { path: 'billingPeriodInterval', message: `billingPeriodInterval must be 1–${max} for ${unit}` }
+    if (interval! > max) return { path: 'billingPeriodInterval', message: `billingPeriodInterval must be 1-${max} for ${unit}` }
   }
   return null
 }
@@ -676,7 +676,7 @@ export const billingItemUpdateSchema = scopedSchema.extend({
   // Safe to change after billing: the `billed_to_date` watermark prevents
   // any day from being billed twice.
   ...chargeTimingFields,
-  // Own period + phases: the type is not in the payload — the command checks
+  // Own period + phases: the type is not in the payload: the command checks
   // "recurring only", the merged period pair and "only unbilled periods".
   // `phases` replaces the whole schedule when sent.
   ...linePeriodFields,

@@ -6,6 +6,7 @@ import { ensureOrganizationScope, ensureTenantScope } from '@open-mercato/shared
 import { emitCrudSideEffects, emitCrudUndoSideEffects } from '@open-mercato/shared/lib/commands/helpers'
 import { extractUndoPayload } from '@open-mercato/shared/lib/commands/undo'
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
+import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import type { DataEngine } from '@open-mercato/shared/lib/data/engine'
 import { BillingItem, BillingItemStatusPeriod } from '../data/entities'
 import { billingEntityIds } from '../data/entityIds'
@@ -31,7 +32,7 @@ import {
 import { toIsoDate, toUtcMidnight } from '../lib/dateOnly'
 
 /**
- * Line status periods (line-period-and-status spec §4.3, contract C1) —
+ * Line status periods (line-period-and-status spec §4.3, contract C1):
  * create / update / delete (undoable) and the account bulk action.
  *
  * Rules enforced here:
@@ -43,10 +44,16 @@ import { toIsoDate, toUtcMidnight } from '../lib/dateOnly'
  *
  * The billing effect is applied by the Bill Run (`servicePeriods.ts`): days
  * already billed are credited (late pause) or re-charged (shortened pause) on
- * the next run — the engine-owned `applied_from` / `applied_to` guard it.
+ * the next run: the engine-owned `applied_from` / `applied_to` guard it.
  */
 
 const statusIndexer = { entityType: billingEntityIds.itemStatusPeriod } as const
+
+/** Audit / undo label in the operator's language (shown in the audit log and the undo toast). */
+async function auditLabel(key: string, fallback: string): Promise<string> {
+  const { translate } = await resolveTranslations()
+  return translate(key, fallback)
+}
 const statusEvents = { module: 'billing', entity: 'item_status_period', persistent: true } as const
 
 type StatusSnapshot = {
@@ -130,6 +137,10 @@ function assertNoOverlap(
       error: `This status overlaps the ${clash.status} period from ${toIsoDate(clash.fromDate)}`,
       code: STATUS_PERIOD_OVERLAP,
       overlapsId: clash.id,
+      // The clashing period, so the client can name it (translated status, localized dates).
+      overlapStatus: clash.status,
+      overlapFromDate: toIsoDate(clash.fromDate),
+      overlapToDate: clash.toDate ? toIsoDate(clash.toDate) : null,
     })
   }
 }
@@ -193,7 +204,7 @@ async function restore(ctx: CommandRuntimeContext, snap: StatusSnapshot): Promis
   const row = await loadRow(em, snap.id, snap, true)
   if (!row) return
   if (snap.deletedAt) {
-    // Soft-delete (undo of a create): the item may be gone already — then nothing to guard.
+    // Soft-delete (undo of a create): the item may be gone already: then nothing to guard.
     const item = await em.findOne(BillingItem, { id: row.billingItemId, tenantId: snap.tenantId, organizationId: snap.organizationId, deletedAt: null })
     if (item) assertWritable(item, ctx)
   } else {
@@ -202,7 +213,7 @@ async function restore(ctx: CommandRuntimeContext, snap: StatusSnapshot): Promis
     assertRange(snap.fromDate, snap.toDate)
     assertNoOverlap(await siblings(em, item), snap, row.id)
   }
-  // Reads and checks done — mutate.
+  // Reads and checks done: mutate.
   row.status = snap.status
   row.fromDate = snap.fromDate
   row.toDate = snap.toDate
@@ -254,10 +265,10 @@ const createStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodCreateInp
     return row ? snapshot(row) : null
   },
 
-  buildLog({ result, snapshots }) {
+  async buildLog({ result, snapshots }) {
     const after = (snapshots.after as StatusSnapshot | undefined) ?? null
     return {
-      actionLabel: 'Create line status period',
+      actionLabel: await auditLabel('billing.audit.item_status.create', 'Set line status'),
       resourceKind: 'billing.item_status_period',
       resourceId: result.id,
       parentResourceKind: 'billing.item',
@@ -299,7 +310,7 @@ const updateStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodUpdateInp
     const item = await loadItem(em, parsed, row.billingItemId)
     assertWritable(item, ctx)
     const others = await siblings(em, item)
-    // Reads done — mutate.
+    // Reads done: mutate.
     const fromDate = parsed.fromDate ?? row.fromDate
     const toDate = parsed.toDate !== undefined ? parsed.toDate : (row.toDate ?? null)
     assertRange(fromDate, toDate)
@@ -319,11 +330,11 @@ const updateStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodUpdateInp
     return row ? snapshot(row) : null
   },
 
-  buildLog({ result, snapshots }) {
+  async buildLog({ result, snapshots }) {
     const before = (snapshots.before as StatusSnapshot | undefined) ?? null
     const after = (snapshots.after as StatusSnapshot | undefined) ?? null
     return {
-      actionLabel: 'Update line status period',
+      actionLabel: await auditLabel('billing.audit.item_status.update', 'Change line status'),
       resourceKind: 'billing.item_status_period',
       resourceId: result.id,
       parentResourceKind: 'billing.item',
@@ -370,10 +381,10 @@ const deleteStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodDeleteInp
     return { id: row.id }
   },
 
-  buildLog({ result, snapshots }) {
+  async buildLog({ result, snapshots }) {
     const before = (snapshots.before as StatusSnapshot | undefined) ?? null
     return {
-      actionLabel: 'Delete line status period',
+      actionLabel: await auditLabel('billing.audit.item_status.delete', 'Remove line status'),
       resourceKind: 'billing.item_status_period',
       resourceId: result.id,
       parentResourceKind: 'billing.item',
@@ -393,17 +404,21 @@ const deleteStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodDeleteInp
 
 // ─── Bulk: every line of an account ──────────────────────────────
 
+export type BulkStatusSkipReason = 'read_only' | 'overlap' | 'ended' | 'not_recurring'
+
 export type BulkStatusResult = {
-  created: Array<{ id: string; billingItemId: string }>
-  skipped: Array<{ billingItemId: string; reason: 'read_only' | 'overlap' | 'ended' }>
+  created: Array<{ id: string; billingItemId: string; description: string }>
+  /** `description` = the line's name, so callers report skipped lines without a lookup. */
+  skipped: Array<{ billingItemId: string; description: string; reason: BulkStatusSkipReason }>
 }
 
 /**
- * Pause / suspend / grace every live line of an account from `fromDate`
- * (e.g. suspending a customer for non-payment). Lines that cannot take it
- * are reported, not failed: CPQ lines from the UI (D6), lines with an
- * overlapping status, lines that ended before `fromDate`. Usage lines take
- * the status too (shown on the Items tab) but their billing is unaffected.
+ * Pause / suspend / grace every live recurring line of an account from
+ * `fromDate` (e.g. suspending a customer for non-payment). Lines that cannot
+ * take it are reported, not failed: usage lines (`not_recurring`: usage is
+ * always billed and their status would show nowhere), CPQ lines from the UI
+ * (D6), lines with an overlapping status, lines that ended before `fromDate`.
+ * One-time charges have no service days and are left out silently.
  */
 const bulkStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodBulkInput, BulkStatusResult> = {
   id: 'billing.items.status_periods.bulk_create',
@@ -435,30 +450,35 @@ const bulkStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodBulkInput, 
     const now = new Date()
     for (const item of items) {
       if (item.type === 'one_time') continue
+      const description = item.description
+      if (item.type !== 'recurring') {
+        result.skipped.push({ billingItemId: item.id, description, reason: 'not_recurring' })
+        continue
+      }
       if (item.billEndDate && toUtcMidnight(item.billEndDate).getTime() < fromMs) {
-        result.skipped.push({ billingItemId: item.id, reason: 'ended' })
+        result.skipped.push({ billingItemId: item.id, description, reason: 'ended' })
         continue
       }
       if (!isStatusWriteAllowed(item, ctx.auth)) {
-        result.skipped.push({ billingItemId: item.id, reason: 'read_only' })
+        result.skipped.push({ billingItemId: item.id, description, reason: 'read_only' })
         continue
       }
       if (findOverlap(existing.filter((r) => r.billingItemId === item.id), parsed)) {
-        result.skipped.push({ billingItemId: item.id, reason: 'overlap' })
+        result.skipped.push({ billingItemId: item.id, description, reason: 'overlap' })
         continue
       }
       const row = newRow(em, item, parsed, now)
       rows.push(row)
-      result.created.push({ id: row.id, billingItemId: item.id })
+      result.created.push({ id: row.id, billingItemId: item.id, description })
     }
     if (rows.length > 0) await em.flush()
     for (const row of rows) await emit(ctx, 'created', row)
     return result
   },
 
-  buildLog({ input, result }) {
+  async buildLog({ input, result }) {
     return {
-      actionLabel: 'Set line status on account',
+      actionLabel: await auditLabel('billing.audit.item_status.bulk', 'Set status on all account lines'),
       resourceKind: 'billing.account',
       resourceId: input.billAccountId,
       tenantId: input.tenantId,

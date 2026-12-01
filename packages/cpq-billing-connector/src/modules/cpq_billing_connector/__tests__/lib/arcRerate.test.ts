@@ -86,7 +86,7 @@ describe('arcRerate (#126)', () => {
   })
 })
 
-describe('arcRerate — items split per billing period (C2/C3)', () => {
+describe('arcRerate: items split per billing period (C2/C3)', () => {
   const split: CpqSubscriptionItem = {
     subscriptionItemId: 'si-1',
     productName: 'Bundle',

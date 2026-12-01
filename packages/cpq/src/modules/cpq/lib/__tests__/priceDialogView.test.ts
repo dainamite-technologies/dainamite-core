@@ -18,7 +18,7 @@ describe('target options', () => {
   it('lists the line targets the charges allow and each non-usage charge, with their state', () => {
     const options = targetOptions(line, [line], [...phased, row({ level: 'charge', chargeCode: 'setup', chargeTypeFilter: null, adjustmentType: 'price_override', value: 80 })])
     expect(options.map((option) => targetOptionLabel(t, option))).toEqual([
-      'Whole line · recurring — 2 phases', 'Whole line · one-time', 'Whole line · all charges', 'Charge · Charge fee', 'Charge · Charge setup — Set price 80.00',
+      'Whole line · recurring (2 phases)', 'Whole line · one-time', 'Whole line · all charges', 'Charge · Charge fee', 'Charge · Charge setup (Set price 80.00)',
     ])
     expect(options.map((option) => [option.kind, option.takesPhases, option.types])).toEqual([
       ['line_mrc', true, ['price_override', 'discount_percent', 'discount_absolute']],
@@ -54,13 +54,18 @@ describe('target options', () => {
 })
 
 describe('suggested phase names', () => {
-  it('names Free, % off, Amount off, Year N and Special price in the UI language', () => {
+  it('names Free, % off, Amount off, Year N and Set price in the UI language (the one naming of phaseLabel)', () => {
     expect(suggestedPhaseName(t, { kind: 'free', value: '' }, 0, { fromMonth: 1, toMonth: 1 })).toBe('Free trial')
     expect(suggestedPhaseName(t, { kind: 'free', value: '' }, 2, { fromMonth: 4, toMonth: 4 })).toBe('Free')
     expect(suggestedPhaseName(t, { kind: 'discount_percent', value: '50' }, 1, { fromMonth: 2, toMonth: 4 })).toBe('50% off')
     expect(suggestedPhaseName(t, { kind: 'discount_absolute', value: '10' }, 1, null)).toBe('10.00 off')
     expect(suggestedPhaseName(t, { kind: 'price_override', value: '110' }, 1, { fromMonth: 13, toMonth: 24 })).toBe('Year 2')
-    expect(suggestedPhaseName(t, { kind: 'price_override', value: '110' }, 1, { fromMonth: 2, toMonth: 13 })).toBe('Special price')
+    expect(suggestedPhaseName(t, { kind: 'price_override', value: '110' }, 1, { fromMonth: 2, toMonth: 13 })).toBe('Set price 110.00')
+    // With the quote currency, amounts read as in the table cells.
+    expect(suggestedPhaseName(t, { kind: 'discount_absolute', value: '10' }, 1, null, 'USD')).toBe('$10.00 off')
+    expect(suggestedPhaseName(t, { kind: 'price_override', value: '110' }, 1, { fromMonth: 2, toMonth: 13 }, 'USD')).toBe('Set price $110.00')
+    // A step without a value has nothing to suggest yet.
+    expect(suggestedPhaseName(t, { kind: 'discount_percent', value: '' }, 1, null)).toBe('')
     expect(suggestedPhaseName(t, { kind: 'regular', value: '' }, 0, { fromMonth: 1, toMonth: 3 })).toBe('')
     const translated: Translate = (key) => key
     expect(suggestedPhaseName(translated, { kind: 'free', value: '' }, 0, null)).toBe('cpq.priceDialog.names.freeTrial')
@@ -110,7 +115,7 @@ describe('editor ↔ body', () => {
     expect(bodyFromEditor(t, { ...state, one: { ...state.one, value: '' } }, oneTime, 'USD')).toMatchObject({ error: 'VALUE_REQUIRED' })
   })
 
-  it('opens a legacy months 4–6 row as Regular price then the phase', () => {
+  it('opens a legacy months 4-6 row as Regular price then the phase', () => {
     const legacy = targetOptions(line, [line], [row({ value: 40, fromMonth: 4, toMonth: 6 })])[0]
     expect(editorFromRows(t, legacy, 'promotion').steps.map((step) => [step.length, step.kind])).toEqual([['3', 'regular'], ['3', 'discount_percent']])
   })
@@ -142,7 +147,7 @@ describe('default reason follows the mode', () => {
 })
 
 describe('priced by and schedules', () => {
-  it('names the adjustment the pricing applied, else the rules, else —', () => {
+  it('names the adjustment the pricing applied, else the rules, else -', () => {
     expect(pricedByText(t, { adjustments: [], schedule: [
       { fromMonth: 1, toMonth: 1, unitPrice: 0, totalPrice: 0, standardUnitPrice: 90, standardTotalPrice: 90, source: 'manual', name: 'Free trial', adjustmentId: phased[0].id },
     ] }, lineId, phased)).toBe('Line · recurring: 2 phases')
@@ -153,13 +158,13 @@ describe('priced by and schedules', () => {
     expect(pricedByText(t, { adjustments: [{ origin: 'manual', adjustmentId: parentRow.id, ruleCode: 'm', ruleName: 'm', ruleType: 'discount_percent', value: 5, unitPriceBefore: 1, unitPriceAfter: 1, delta: 0 }] }, lineId, [parentRow]))
       .toBe('Bundle: 5% off')
     expect(pricedByText(t, { adjustments: [{ origin: 'rule', ruleCode: 'R1', ruleName: 'Winter sale', ruleType: 'discount_percent', value: 5, unitPriceBefore: 1, unitPriceAfter: 1, delta: 0 }] }, lineId, [])).toBe('Winter sale')
-    expect(pricedByText(t, {}, lineId, [])).toBe('—')
+    expect(pricedByText(t, {}, lineId, [])).toBe('-')
   })
 
   it('writes the one-line schedule inside the term', () => {
     const segment = (fromMonth: number, toMonth: number | null, price: number) => ({ fromMonth, toMonth, unitPrice: price, totalPrice: price, standardUnitPrice: 90, standardTotalPrice: 90, source: 'manual' as const, name: null })
-    expect(scheduleText(t, [segment(1, 1, 0), segment(2, 4, 45), segment(5, null, 90)], 12)).toBe('Month 1: 0.00 · Months 2–4: 45.00 · From month 5: 90.00')
-    expect(scheduleText(t, [segment(1, 12, 0), segment(13, null, 90)], 12)).toBe('Months 1–12: 0.00')
+    expect(scheduleText(t, [segment(1, 1, 0), segment(2, 4, 45), segment(5, null, 90)], 12)).toBe('Month 1: 0.00 · Months 2-4: 45.00 · From month 5: 90.00')
+    expect(scheduleText(t, [segment(1, 12, 0), segment(13, null, 90)], 12)).toBe('Months 1-12: 0.00')
   })
 })
 
@@ -169,15 +174,24 @@ describe('panels', () => {
     const groups = groupByTarget([phased[1], later, phased[0]])
     expect(groups.map((group) => [group.key, group.rows.length])).toEqual([[`line:${lineId}:mrc`, 2], [`charge:${lineId}:setup`, 1]])
     expect(groups[0].rows[0].id).toBe(phased[0].id)
-    expect(groupSummary(t, groups[0].rows)).toBe('2 phases: Free trial (month 1) → 50% off (months 2–4), then regular')
-    expect(groupSummary(t, [...phased, row({ adjustmentType: 'price_override', value: 120, fromMonth: 5, toMonth: null })])).toBe('2 phases: Free trial (month 1) → 50% off (months 2–4), then Set price 120.00 from month 5')
+    expect(groupSummary(t, groups[0].rows)).toBe('2 phases: Free trial (month 1) → 50% off (months 2-4), then regular')
+    expect(groupSummary(t, [...phased, row({ adjustmentType: 'price_override', value: 120, fromMonth: 5, toMonth: null })])).toBe('2 phases: Free trial (month 1) → 50% off (months 2-4), then Set price 120.00 from month 5')
+    // Unnamed phases read by what they do, amounts with the row currency.
+    expect(groupSummary(t, [row({ adjustmentType: 'discount_absolute', value: 20, currencyCode: 'USD', fromMonth: 1, toMonth: 2 }), row({ adjustmentType: 'price_override', value: 110, currencyCode: 'USD', fromMonth: 3, toMonth: 3 })]))
+      .toBe('2 phases: $20.00 off (months 1-2) → Set price $110.00 (month 3), then regular')
     expect(groupSummary(t, groups[1].rows)).toBe('20% off')
   })
 
-  it('shows the author name, else the email, else the short id', () => {
-    expect(authorText({ createdByUserId: 'a8761ab8-0000', createdByName: 'Ann', createdByEmail: 'ann@x' })).toBe('Ann')
-    expect(authorText({ createdByUserId: 'a8761ab8-0000', createdByName: ' ', createdByEmail: 'ann@x' })).toBe('ann@x')
-    expect(authorText({ createdByUserId: 'a8761ab8-0000' })).toBe('a8761ab8')
+  it('shows the author name, else the email, else "Unknown user" (never the user id)', () => {
+    expect(authorText(t, { createdByName: 'Ann', createdByEmail: 'ann@x' })).toBe('Ann')
+    expect(authorText(t, { createdByName: ' ', createdByEmail: 'ann@x' })).toBe('ann@x')
+    expect(authorText(t, { createdByName: null, createdByEmail: null })).toBe('Unknown user')
+  })
+
+  it('counts priced phases only and reads German month ranges without lowercasing', () => {
+    const de: Translate = (key, fallback, params) => ({ 'cpq.priceDialog.summary.months': 'Monate {from}-{to}', 'cpq.priceDialog.summary.month': 'Monat {from}' } as Record<string, string>)[key]
+      ?.replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name])) ?? t(key, fallback, params)
+    expect(groupSummary(de, phased)).toBe('2 phases: Free trial (Monat 1) → 50% off (Monate 2-4), then regular')
   })
 })
 
@@ -224,15 +238,17 @@ describe('round trip of API-stored sets: an unchanged save keeps every row (D4)'
   }
   const ids = (plan: ReturnType<typeof resave>) => ({ keep: plan.keep.map((entry) => entry.id), update: plan.update.map((entry) => entry.row.id), create: plan.create.length, remove: plan.remove.map((entry) => entry.id) })
 
-  it('a named Then (Trial months 1–3, Standard from month 4)', () => {
+  it('a named Then (Trial months 1-3, Standard from month 4)', () => {
     const rows = [row({ adjustmentType: 'price_override', value: 50, currencyCode: 'USD', fromMonth: 1, toMonth: 3, phaseName: 'Trial' }),
       row({ adjustmentType: 'price_override', value: 90, currencyCode: 'USD', fromMonth: 4, toMonth: null, phaseName: 'Standard' })]
     expect(ids(resave(rows))).toEqual({ keep: rows.map((entry) => entry.id), update: [], create: 0, remove: [] })
   })
 
-  it('a legacy "months 4–6 only" row without a name', () => {
+  it('a legacy "months 4-6 only" row without a name is named on resave, in place (billing never gets an unnamed phase)', () => {
     const rows = [row({ value: 40, currencyCode: null, fromMonth: 4, toMonth: 6, phaseName: null })]
-    expect(ids(resave(rows))).toEqual({ keep: rows.map((entry) => entry.id), update: [], create: 0, remove: [] })
+    const plan = resave(rows)
+    expect(ids(plan)).toEqual({ keep: [], update: rows.map((entry) => entry.id), create: 0, remove: [] })
+    expect(plan.update[0].input.phaseName).toBe('40% off')
   })
 
   it('mixed types and currencies (Set price in USD, % off without currency, amount off)', () => {
@@ -240,7 +256,10 @@ describe('round trip of API-stored sets: an unchanged save keeps every row (D4)'
       row({ value: 50, currencyCode: null, fromMonth: 2, toMonth: 4, phaseName: 'Half price' }),
       row({ adjustmentType: 'discount_absolute', value: 10, currencyCode: 'USD', fromMonth: 7, toMonth: 9, phaseName: null }),
       row({ adjustmentType: 'discount_percent', value: 5, currencyCode: null, fromMonth: 10, toMonth: null })]
-    expect(ids(resave(rows))).toEqual({ keep: rows.map((entry) => entry.id), update: [], create: 0, remove: [] })
+    // Only the unnamed amount-off phase changes: it gets its name ("$10.00 off").
+    const plan = resave(rows)
+    expect(ids(plan)).toEqual({ keep: [rows[0].id, rows[1].id, rows[3].id], update: [rows[2].id], create: 0, remove: [] })
+    expect(plan.update[0].input.phaseName).toBe('$10.00 off')
   })
 
   it('mixed reasons: the shown (first) reason applies to every row (§3.4), so only the other-reason row is updated', () => {
@@ -267,5 +286,43 @@ describe('save gate', () => {
     expect(canSaveTarget({ previewKey: 'a', preview, saving: true, previewing: false, serverError: null })).toBe(false)
     expect(canSaveTarget({ previewKey: 'a', preview, saving: false, previewing: true, serverError: null })).toBe(false)
     expect(canSaveTarget({ previewKey: 'a', preview, saving: false, previewing: false, serverError: 'X' })).toBe(false)
+  })
+})
+
+describe('names, never codes (PR #153 review)', () => {
+  it('shows a charge that left the line as "Removed charge", not by its code', () => {
+    const orphan = row({ level: 'charge', chargeCode: 'OLD_FEE', chargeTypeFilter: null, adjustmentType: 'price_override', value: 5, currencyCode: 'USD' })
+    const option = targetOptions(line, [line], [orphan]).find((entry) => entry.target.level === 'charge' && entry.target.chargeCode === 'OLD_FEE')!
+    expect(option.removed).toBe(true)
+    expect(targetOptionLabel(t, option)).toBe('Removed charge (Set price $5.00)')
+    expect(targetOptionLabel(t, option)).not.toContain('OLD_FEE')
+  })
+
+  it('counts phases with the locale plural forms', () => {
+    const dict: Record<string, string> = {
+      'cpq.phases.count.one': '{count} faza', 'cpq.phases.count.few': '{count} fazy', 'cpq.phases.count.many': '{count} faz', 'cpq.phases.count.other': '{count} fazy',
+    }
+    const pl: Translate = Object.assign((key: string, fallback: string, params?: Record<string, string | number>) =>
+      (dict[key] ?? fallback).replace(/\{(\w+)\}/g, (_: string, name: string) => String(params?.[name])), { locale: 'pl' })
+    const phases = (count: number) => Array.from({ length: count }, (_, index) => row({ fromMonth: index + 1, toMonth: index + 1, value: 10 }))
+    expect(targetOptionLabel(pl, targetOptions(line, [line], phases(1))[0])).toBe('Whole line · recurring (1 faza)')
+    expect(targetOptionLabel(pl, targetOptions(line, [line], phases(3))[0])).toBe('Whole line · recurring (3 fazy)')
+    expect(targetOptionLabel(pl, targetOptions(line, [line], phases(5))[0])).toBe('Whole line · recurring (5 faz)')
+    // English: one / other.
+    expect(targetOptionLabel(Object.assign(t, { locale: 'en' }), targetOptions(line, [line], phases(1))[0])).toBe('Whole line · recurring (1 phase)')
+  })
+
+  it('suggests a name for a stored row without one and never saves an empty name', () => {
+    const option = targetOptions(line, [line], [row({ adjustmentType: 'discount_absolute', value: 20, currencyCode: 'USD', fromMonth: 1, toMonth: 2, phaseName: null })])[0]
+    const state = editorFromRows(t, option, 'promotion', 'USD')
+    expect(state.steps[0]).toMatchObject({ name: '', nameTouched: false })
+    const cleared = { ...state, steps: [{ ...state.steps[0], name: '  ', nameTouched: true }] }
+    const { body } = bodyFromEditor(t, cleared, option, 'USD', line.termMonths)
+    expect(body?.phases[0]).toMatchObject({ adjustmentType: 'discount_absolute', value: 20, name: '$20.00 off' })
+  })
+
+  it('writes the one-line schedule with the currency, as the table cells do', () => {
+    const segment = (fromMonth: number, toMonth: number | null, price: number) => ({ fromMonth, toMonth, unitPrice: price, totalPrice: price, standardUnitPrice: 90, standardTotalPrice: 90, source: 'manual' as const, name: null })
+    expect(scheduleText(t, [segment(1, 1, 0), segment(2, null, 90)], 12, 'USD')).toBe('Month 1: $0.00 · From month 2: $90.00')
   })
 })

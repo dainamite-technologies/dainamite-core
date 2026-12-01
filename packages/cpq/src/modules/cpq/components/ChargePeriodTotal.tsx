@@ -25,7 +25,7 @@ export function ChargePeriodTotal({
 }) {
   const t = useT()
   const value = amount !== undefined ? amount : charge.totalPrice ?? null
-  if (value == null) return <>{charge.note ?? '—'}</>
+  if (value == null) return <>{charge.note ?? '-'}</>
   const period = chargeBillingPeriod(charge as Record<string, unknown>)
   if (charge.chargeType !== 'mrc' || isDefaultBillingPeriod(period)) return <>{format(value, currency)}</>
   return (

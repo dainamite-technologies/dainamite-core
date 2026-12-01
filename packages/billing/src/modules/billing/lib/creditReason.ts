@@ -95,9 +95,9 @@ const CODE_FALLBACKS: Record<CreditReasonCode, { withRef: string; plain: string 
     withRef: 'Subscription replaced (order {reference}), effective {date}',
     plain: 'Subscription replaced, effective {date}',
   },
-  item_paused: { withRef: 'Paused {date} – {until}', plain: 'Paused from {date}' },
-  item_suspended: { withRef: 'Suspended without charge {date} – {until}', plain: 'Suspended without charge from {date}' },
-  item_status_reversed: { withRef: 'Pause shortened, {date} – {until} charged', plain: 'Pause removed, from {date} charged' },
+  item_paused: { withRef: 'Paused {date} to {until}', plain: 'Paused from {date}' },
+  item_suspended: { withRef: 'Suspended without charge {date} to {until}', plain: 'Suspended without charge from {date}' },
+  item_status_reversed: { withRef: 'Pause shortened, {date} to {until} charged', plain: 'Pause removed, from {date} charged' },
 }
 
 const STATUS_CODES: readonly CreditReasonCode[] = ['item_paused', 'item_suspended', 'item_status_reversed']
@@ -115,7 +115,7 @@ export function creditReasonText(
   const fallback = CODE_FALLBACKS[reason.code]
   const date = formatDate(reason.params.effectiveDate)
   if (STATUS_CODES.includes(reason.code)) {
-    // Status codes: `withRef` = closed period ({date} – {until}), `plain` = open.
+    // Status codes: `withRef` = closed period ({date} to {until}), `plain` = open.
     return reason.params.untilDate
       ? fill(translate(`billing.credit_reason.${reason.code}`, fallback.withRef), { date, until: formatDate(reason.params.untilDate) })
       : fill(translate(`billing.credit_reason.${reason.code}.plain`, fallback.plain), { date })

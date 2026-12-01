@@ -16,6 +16,7 @@ import {
 import { useCpqListData } from '../../../components/CpqListView'
 import { useCpqRowActions } from '../../../components/useCpqRowActions'
 import { StatusBadge, buildInventoryStatusOptions, formatCurrency } from './shared'
+import { billingCycleText } from '../../../lib/statusActionText'
 
 // `all` is a sentinel value because Radix Select disallows empty strings
 // as option values. We map it back to "no filter" before writing to the
@@ -47,6 +48,8 @@ type Subscription = {
 const PAGE_SIZE = 50
 
 const SUBSCRIPTION_STATUSES = ['pending', 'active', 'paused', 'suspended', 'grace', 'terminated', 'expired', 'cancelled'] as const
+/** Mirrors `INVENTORY_BILLING_CYCLES` (services/types.ts, server side). */
+const BILLING_CYCLES = ['monthly', 'quarterly', 'annually'] as const
 
 function buildFilterParams(values: FilterValues, params: URLSearchParams) {
   if (typeof values.status === 'string' && values.status) {
@@ -95,7 +98,8 @@ export function SubscriptionsTable() {
       {
         id: 'billingCycle',
         label: t('cpq.inventory.filters.billingCycle', 'Billing Cycle'),
-        type: 'text',
+        type: 'select',
+        options: BILLING_CYCLES.map((cycle) => ({ value: cycle, label: billingCycleText(t, cycle) })),
       },
       {
         id: 'expiringWithinDays',
@@ -143,6 +147,7 @@ export function SubscriptionsTable() {
       {
         accessorKey: 'billingCycle',
         header: t('cpq.inventory.subscriptions.table.billing', 'Billing'),
+        cell: ({ row }) => <span>{billingCycleText(t, row.original.billingCycle)}</span>,
       },
       {
         accessorKey: 'startDate',

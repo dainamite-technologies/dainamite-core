@@ -96,6 +96,11 @@ const chargeDoc = z.object({
     .describe('MRC only: unitPrice / totalPrice are per this period. Absent = every 1 month.'),
   adjustments: z.array(z.object({ origin: z.literal('rule'), ruleCode: z.string(), ruleName: z.string(),
     ruleType: z.string(), value: z.number(), unitPriceBefore: z.number(), unitPriceAfter: z.number(), delta: z.number() }).passthrough()).nullish(),
+  schedule: z.array(z.object({
+    fromMonth: z.number().int(), toMonth: z.number().int().nullable().describe('Inclusive; null = to the end (the regular price).'),
+    unitPrice: z.number(), totalPrice: z.number().nullable(), standardUnitPrice: z.number(), standardTotalPrice: z.number().nullable(),
+    source: z.enum(['list', 'rule']).describe('Never manual here: negotiated prices are not applied.'), name: z.string().nullable().describe('The phased rules\' names.'),
+  }).passthrough()).optional().describe('includeWaterfall only: month ranges of a recurring charge priced by a phased price rule.'),
 }).passthrough()
 export const openApi: OpenApiRouteDoc = { tag: 'CPQ Pricing', methods: { POST: {
   summary: 'Calculate catalog prices and price rules without saving',

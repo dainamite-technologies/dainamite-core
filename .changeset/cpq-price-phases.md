@@ -2,7 +2,7 @@
 "@dainamite/cpq": minor
 ---
 
-Price phases — trials, promotions and ramp deals (spec `2026-11-26-billing-price-phases-ramp-deals`, Phase 2):
+Price phases: trials, promotions and ramp deals (spec `2026-11-26-billing-price-phases-ramp-deals`, Phase 2):
 
 - Manual price adjustments on recurring prices accept a month range (`fromMonth` / `toMonth`) and an optional `phaseName`. Phases price MRC only (`PHASE_RECURRING_ONLY`), never overlap on one target (`ADJUSTMENT_OVERLAP`), and never pass the line term (`PHASE_PAST_TERM`).
 - Price rules get an optional month range (`from_month` / `to_month`) and campaign dates (`valid_from` / `valid_until`); migration `Migration20261127100000_cpq_price_phases`. Rules outside their campaign are skipped at pricing time; a line already priced with a rule keeps it.

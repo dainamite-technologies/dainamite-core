@@ -3,18 +3,21 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { countText } from '../../lib/plurals'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { IconButton } from '@open-mercato/ui/primitives/icon-button'
 import { Pause, X } from 'lucide-react'
-import { ItemPhaseTag, ItemStatusTag, ownPeriodText } from '../ItemLineLabels'
+import { ItemPhaseTag, ItemStatusTag, ItemUpcomingStatusTag, ownPeriodText } from '../ItemLineLabels'
 import { ItemStatusDialog, type BulkStatusResult } from '../ItemStatusDialog'
 import type { PhaseRow, StatusPeriodRow } from '../../lib/itemStatusLabel'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { itemBillingState, type ItemBillingState } from '../../lib/itemBillingState'
 import { localTodayIso } from '../../lib/dateOnly'
 import { formatDate } from './accountRow'
+import { formatBillingMoney } from '../../lib/displayMoney'
+import { bulkSkipReasonLabel } from '../../lib/itemLabels'
 
 // Snake_case projection of `GET /api/billing/items` (see its `fields`).
 type AccountItemRow = {
@@ -98,7 +101,7 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
           ? t('billing.accounts.items.recurring_arrears', 'Recurring · in arrears')
           : t('billing.accounts.items.recurring_advance', 'Recurring · in advance')
       // Own-period lines (L §4.2): "Recurring · in advance · every 1 year".
-      return row.billing_period_unit ? `${base} · ${ownPeriodText(t, row.billing_period_unit, row.billing_period_interval)}` : base
+      return row.billing_period_unit ? `${base} · ${ownPeriodText(t, row.billing_period_unit, row.billing_period_interval, locale)}` : base
     },
     [t],
   )
@@ -112,9 +115,9 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
       }
       const perUnit = row.type === 'usage' && row.uom_code ? ` / ${row.uom_code}` : ''
       const basis = row.price_basis === 'gross' ? t('billing.items.price_basis.gross', 'Gross') : t('billing.items.price_basis.net', 'Net')
-      return `${amount}${currencyCode ? ` ${currencyCode}` : ''}${perUnit} · ${basis}`
+      return `${formatBillingMoney(amount, currencyCode ?? null, locale)}${perUnit} · ${basis}`
     },
-    [currencyCode, t],
+    [currencyCode, locale, t],
   )
 
   const stateLabel = React.useCallback(
@@ -186,6 +189,7 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
               {row.original.type === 'recurring' ? (
                 <>
                   <ItemStatusTag periods={row.original.statusPeriods} today={today} />
+                  <ItemUpcomingStatusTag periods={row.original.statusPeriods} today={today} />
                   <ItemPhaseTag phases={row.original.phases} phasesEnabled={row.original.phases_enabled} today={today} />
                 </>
               ) : null}
@@ -199,14 +203,14 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
 
   const skippedSummary = React.useMemo(() => {
     if (!bulkResult || bulkResult.skipped.length === 0) return null
-    const count = (reason: 'read_only' | 'overlap' | 'ended') => bulkResult.skipped.filter((s) => s.reason === reason).length
-    const names = bulkResult.skipped.map((s) => rows.find((r) => r.id === s.billingItemId)?.description ?? s.billingItemId)
-    const parts = [
-      count('read_only') ? t('billing.accounts.items.bulk_status.skipped_read_only', '{count} CPQ lines (status comes from CPQ)', { count: count('read_only') }) : null,
-      count('overlap') ? t('billing.accounts.items.bulk_status.skipped_overlap', '{count} already have a status in that period', { count: count('overlap') }) : null,
-      count('ended') ? t('billing.accounts.items.bulk_status.skipped_ended', '{count} ended before the start date', { count: count('ended') }) : null,
-    ].filter((part): part is string => Boolean(part))
-    return { total: bulkResult.skipped.length, parts, names }
+    // The bulk API returns each skipped line's description, so lines on other pages are named too.
+    const unknown = t('billing.accounts.items.bulk_status.unknown_line', 'Unknown line')
+    const lines = bulkResult.skipped.map((s) => ({
+      key: s.billingItemId,
+      name: s.description?.trim() || rows.find((r) => r.id === s.billingItemId)?.description || unknown,
+      reason: bulkSkipReasonLabel(t, s.reason),
+    }))
+    return { total: bulkResult.skipped.length, lines }
   }, [bulkResult, rows, t])
 
   return (
@@ -215,10 +219,15 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
         <div className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-status-warning-border bg-status-warning-bg p-3 text-sm text-status-warning-text">
           <div>
             <div className="font-medium">
-              {t('billing.accounts.items.bulk_status.skipped_title', '{count} lines were skipped', { count: skippedSummary.total })}
+              {countText(t, 'billing.accounts.items.bulk_status.skipped_title', { one: '{count} line was skipped', other: '{count} lines were skipped' }, skippedSummary.total, locale)}
             </div>
-            <div>{skippedSummary.parts.join(' · ')}</div>
-            <div className="text-xs">{skippedSummary.names.join(', ')}</div>
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {skippedSummary.lines.map((line) => (
+                <li key={line.key}>
+                  <span className="font-medium">{line.name}</span>: {line.reason}
+                </li>
+              ))}
+            </ul>
           </div>
           <IconButton
             type="button"

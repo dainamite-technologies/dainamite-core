@@ -42,7 +42,7 @@ describe('mapChargeToBillingItem — one_time', () => {
     })
     expect(result).toMatchObject({
       type: 'one_time',
-      description: 'Plan Pro — Activation fee',
+      description: 'Plan Pro - Activation fee',
       rateJson: { amount: 99 },
       subscriptionId: SUB_ID,
       subscriptionItemId: SUB_ITEM_ID,
@@ -74,7 +74,7 @@ describe('mapChargeToBillingItem — recurring', () => {
     })
     expect(result).toMatchObject({
       type: 'recurring',
-      description: 'Plan Pro — MRC',
+      description: 'Plan Pro - MRC',
       rateJson: { unit_price: 49.99 },
       sourceRef: `cpq-${SUB_ID}-${SUB_ITEM_ID}-recurring`,
     })
@@ -141,8 +141,8 @@ describe('mapSubscriptionItemsToBillingItems', () => {
     })
     expect(result.map((r) => r.subscriptionItemId)).toEqual(['i-a', 'i-b'])
     expect(result.map((r) => r.description)).toEqual([
-      'Plan A — Plan A MRC',
-      'Plan B — Plan B MRC',
+      'Plan A - Plan A MRC',
+      'Plan B - Plan B MRC',
     ])
   })
 

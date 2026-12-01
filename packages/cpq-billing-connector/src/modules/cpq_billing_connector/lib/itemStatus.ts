@@ -14,13 +14,13 @@ import { toIsoDate } from './orderSetupResolution'
  *     so the two never overlap.
  *   - **active** (resume) → the item runs again from `fromDate`: the period
  *     in force on `fromDate` gets `toDate = fromDate − 1` (one starting on
- *     `fromDate` itself is removed — it never took effect). A period starting
+ *     `fromDate` itself is removed: it never took effect). A period starting
  *     after `fromDate` is a later change and is never touched; with no period
  *     covering `fromDate` the resume is a no-op.
  *
  * Idempotent on replay: a period with the same status and `fromDate` already
  * there is the earlier delivery's, so nothing is written; after a resume no
- * period covers `fromDate`, so a replayed resume writes nothing either — even
+ * period covers `fromDate`, so a replayed resume writes nothing either: even
  * when a later pause has been recorded since. A
  * period that cannot be reconciled (a different status already starting
  * inside the new period) is reported as a conflict instead of failing the
@@ -46,6 +46,8 @@ export type StatusTargetItem = {
   id: string
   type: string
   billEndDate?: Date | string | null
+  /** The CPQ key the Billing Item carries (subscription item, or asset for a device). */
+  subscriptionItemId?: string | null
 }
 
 export type ExistingStatusPeriod = {
@@ -72,10 +74,15 @@ export type StatusWrite =
 
 export type StatusConflict = {
   billingItemId: string
+  /** CPQ key of the Billing Item (for naming it in the notification). */
+  subscriptionItemId: string | null
   periodId: string
   status: string
   fromDate: string
 }
+
+/** A scheduled stop CPQ cancelled (`cancelledScheduled` in the event). */
+export type CancelledPeriod = { status: string; fromDate: string }
 
 export type StatusPlan = { writes: StatusWrite[]; conflicts: StatusConflict[] }
 
@@ -128,7 +135,7 @@ function planItem(item: StatusTargetItem, periods: ExistingStatusPeriod[], chang
     }
     // Starts on / after `fromDate`: a clash unless it lies after the new period.
     if (to === null || pFrom <= to) {
-      plan.conflicts.push({ billingItemId: item.id, periodId: period.id, status: period.status, fromDate: pFrom })
+      plan.conflicts.push({ billingItemId: item.id, subscriptionItemId: item.subscriptionItemId ?? null, periodId: period.id, status: period.status, fromDate: pFrom })
       return
     }
   }
@@ -155,4 +162,27 @@ export function planStatusWrites(
     planItem(item, periods, change, plan)
   }
   return plan
+}
+
+/**
+ * Review #2: the periods of scheduled stops CPQ cancelled (a resume dated on
+ * or before them, or another action replacing them). Only a live period with
+ * exactly that status and start is removed, so a replay finds nothing and a
+ * later pause recorded since is never touched.
+ */
+export function planCancelledPeriods(
+  items: StatusTargetItem[],
+  periods: ExistingStatusPeriod[],
+  cancelled: CancelledPeriod[],
+): StatusWrite[] {
+  const ids = new Set(items.filter((item) => item.type !== 'one_time').map((item) => item.id))
+  const writes: StatusWrite[] = []
+  for (const period of periods) {
+    if (period.deletedAt || !ids.has(period.billingItemId)) continue
+    const pFrom = iso(period.fromDate)
+    if (cancelled.some((entry) => entry.status === period.status && entry.fromDate.slice(0, 10) === pFrom)) {
+      writes.push({ kind: 'delete', id: period.id, billingItemId: period.billingItemId })
+    }
+  }
+  return writes
 }

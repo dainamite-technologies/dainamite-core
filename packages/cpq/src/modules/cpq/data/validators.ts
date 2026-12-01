@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { normalizeChargePricing } from './charge-pricing'
-import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, CHARGE_BILLING_PERIOD_UNITS } from '../lib/chargeBillingPeriod'
+import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, CHARGE_BILLING_PERIOD_UNITS, isSupportedBillingPeriod } from '../lib/chargeBillingPeriod'
 import { MAX_PHASE_MONTH } from '../lib/priceSchedule'
 import { INVENTORY_SUBSCRIPTION_STATUSES, STATUS_CHARGE_BEHAVIORS, SUBSCRIPTION_STATUS_ACTIONS } from '../services/types'
 
@@ -223,17 +223,33 @@ const cpqProductChargeBase = z.object({
   billingPeriodUnit: z.enum(CHARGE_BILLING_PERIOD_UNITS).optional()
     .describe('Unit of the billing period the price is for: month or year (default month).'),
   billingPeriodInterval: z.number().int().min(1).max(CHARGE_BILLING_PERIOD_MAX_INTERVAL).optional()
-    .describe('Number of units per billing period, e.g. 1 with unit year = every 1 year (default 1).'),
+    .describe('Number of units per billing period, e.g. 1 with unit year = every 1 year (default 1). Billing supports up to every 24 months (or 36, 48, 60) or every 5 years.'),
   sortOrder: z.number().int().optional().default(0),
   isActive: z.boolean().optional().default(true),
 })
 
 // V-CHG-2: only a recurring (MRC) charge can have a period other than every
 // 1 month; a one-time or usage price has no period.
+// V-CHG-3 (review #1): the period must be one billing can bill (up to every 24
+// months, whole years of months up to 60, or every 5 years). Checked here when
+// the unit and the interval are both known (create, or an update sending both);
+// the PUT route checks the stored charge merged with a partial update.
+export const CHARGE_BILLING_PERIOD_LIMIT_MESSAGE =
+  'V-CHG-3: billing supports a billing period of up to every 24 months (36, 48 or 60 months as whole years) or every 5 years'
+
 const refineChargeBillingPeriod = (
   ctx: z.RefinementCtx,
   charge: { chargeType?: string; billingPeriodUnit?: string; billingPeriodInterval?: number },
+  partial = false,
 ) => {
+  const bothKnown = !partial || (charge.billingPeriodUnit !== undefined && charge.billingPeriodInterval !== undefined)
+  if (bothKnown && !isSupportedBillingPeriod({ unit: charge.billingPeriodUnit ?? 'month', interval: charge.billingPeriodInterval ?? 1 })) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['billingPeriodInterval'],
+      message: CHARGE_BILLING_PERIOD_LIMIT_MESSAGE,
+    })
+  }
   if (charge.chargeType === undefined || charge.chargeType === 'mrc') return
   const unit = charge.billingPeriodUnit ?? 'month'
   const interval = charge.billingPeriodInterval ?? 1
@@ -313,7 +329,7 @@ export const cpqProductChargeUpdateSchema = partialWithoutDefaults(cpqProductCha
   if (data.pricingMethod !== undefined || data.chargeModel !== undefined) {
     refineChargePricingShape(ctx, data)
   }
-  refineChargeBillingPeriod(ctx, data)
+  refineChargeBillingPeriod(ctx, data, true)
 })
 
 // ─── Price Rule ──────────────────────────────────────────────────
@@ -335,7 +351,7 @@ export const cpqPriceRuleBaseSchema = z.object({
   // Price phases spec (D9): months of the subscription the rule prices (1-based,
   // inclusive). Omitted / 1 → null = every month (today). Recurring charges only.
   fromMonth: z.number().int().min(1).max(MAX_PHASE_MONTH).optional()
-    .describe('First month of the subscription the rule prices (1 = from the start). With toMonth, the rule is a phase, e.g. 1–1 = "first month free". Recurring (MRC) charges only.'),
+    .describe('First month of the subscription the rule prices (1 = from the start). With toMonth, the rule is a phase, e.g. 1-1 = "first month free". Recurring (MRC) charges only.'),
   toMonth: z.number().int().min(1).max(MAX_PHASE_MONTH).nullish()
     .describe('Last month the rule prices (inclusive); null = to the end of the subscription.'),
   // D10 campaign dates: the quotes priced inside them get the rule; a priced quote keeps it.
@@ -716,7 +732,7 @@ export const cpqInventoryStatusTransitionSchema = z.object({
   ...statusActionOptions,
 })
 
-/** D6 — pause / suspend / grace / resume / terminate a subscription or one item. */
+/** D6: pause / suspend / grace / resume / terminate a subscription or one item. */
 export const cpqSubscriptionStatusActionSchema = z.object({
   subscriptionId: z.string().uuid().describe('Subscription id (UUID).'),
   subscriptionItemId: z.string().uuid().nullish()

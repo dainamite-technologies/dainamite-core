@@ -14,6 +14,9 @@ Entry format (newest first within a section):
 
 ## Open Mercato framework
 
+- **An `apiCallOrThrow` error has no `.body`: the response JSON is spread onto the error itself (`err.code`, `err.error`, `err.status`).** (2026-12-01, PR #153 review fixes)
+  `raiseCrudError` (`@open-mercato/ui/backend/utils/serverErrors.ts`) builds the thrown Error with `...data`. Code that reads `err.body.code` never matches, so every translated message keyed on an API error code silently falls back to the raw English server text. Read `err.code` (billing: `lib/apiErrors.ts`) and unit-test the reader against the real `raiseCrudError`.
+
 - **`DataTable` ignores a column's `cell` when its id / `accessorKey` ends in `_at`.** (2026-11-18, #129)
   It renders the value with `formatDisplayDateTime` in the app locale (`useLocale()`). Format every other date with `formatDisplayDate` / `formatDisplayDateTime` and the same locale (billing: `lib/displayDate.ts`), never `toLocaleString()`, or one screen mixes formats.
 
@@ -48,6 +51,8 @@ Entry format (newest first within a section):
 
 ## CPQ
 
+- **The framework translator has no plurals, and the CPQ i18n guard only sees literal keys.** (2026-12-01, PR #153 review)
+  `t()` only substitutes `{params}`, so "{count} phases" read "1 phases" and Polish needs 1 / 2-4 / 5+ forms. Use `countText` with a `PluralForms` object (`lib/viewText.ts`): its `oneKey` / `fewKey` / `manyKey` / `otherKey` are literal `*Key` properties, which `__tests__/i18n/sourceScan.ts` counts as used; a key built as `` `${base}.${category}` `` reads as an orphan. Every dictionary carries all four forms (en repeats `other`). Components pass `useViewText()` (translate plus locale).
 - **Order activation leaves a new subscription `pending`; nothing moves it to `active` on its own.** (2026-11-27, PR #153 CI, TC-CONN-001)
   The operator activates it (XD-215): `POST /api/cpq/inventory/subscriptions/status { targetStatus: 'active' }`. Status actions (pause, suspend, …) answer 409 "item status actions need an active subscription" until then. An integration test that sells → activates → pauses must make that move, as `seedActiveSubscription` does.
 - **A new `lineChanges` action needs a renderer on the subscription page, or the page crashed.** (2026-11-27, PR #153 CI, TC-CPQ-ARC-008/009)

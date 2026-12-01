@@ -1,14 +1,15 @@
 'use client'
 
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Alert, AlertDescription } from '@open-mercato/ui/primitives/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@open-mercato/ui/primitives/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@open-mercato/ui/primitives/select'
-import { ADJUSTMENT_ERROR_FALLBACKS } from '../../../../../lib/priceAdjustmentView'
+import { adjustmentErrorText } from '../../../../../lib/priceAdjustmentView'
+import { TERM_MONTHS, countText } from '../../../../../lib/viewText'
+import { useViewText } from '../../../../../components/useViewText'
 import {
   bodyFromEditor, bundleLines, canSaveTarget, defaultTargetKey, editorFromRows, serverEditorError, targetOptions, withMode,
   type DialogLine, type EditorState, type StoredRow, type TargetOption,
@@ -19,11 +20,12 @@ import { OnePriceEditor } from './OnePriceEditor'
 import { PhaseScheduleEditor } from './PhaseScheduleEditor'
 import { PricePreview, type PreviewError } from './PricePreview'
 
-export type AdjustmentReason = { value: string; label: string }
+/** A reason option; `active: false` = still names stored rows, no longer pickable. */
+export type AdjustmentReason = { value: string; label: string; active?: boolean }
 type PreviewQuote = { pricingRevision?: number; lines: DialogLine[] }
 
 /** English fallbacks of the editor's own codes (server codes use `ADJUSTMENT_ERROR_FALLBACKS`). */
-const EDITOR_ERROR_FALLBACKS: Record<string, string> = {
+export const EDITOR_ERROR_FALLBACKS: Record<string, string> = {
   PHASE_LENGTH_INVALID: 'Enter a whole number of months or years (1 or more)',
   PHASE_VALUE_INVALID: 'Enter a valid price, percentage (above 0, up to 100) or amount',
   PHASE_TOO_MANY: 'At most 12 phases',
@@ -31,6 +33,7 @@ const EDITOR_ERROR_FALLBACKS: Record<string, string> = {
   THEN_PAST_TERM: 'The phases fill the term, so a Then price would never apply: shorten a phase or set Then to Regular price',
   VALUE_REQUIRED: 'Enter a value to preview the new price',
   REASON_REQUIRED: 'Pick a reason',
+  REASON_NOTE_REQUIRED: 'Add a note when the reason is “Other”',
 }
 
 /**
@@ -57,14 +60,17 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
   onRemove: (option: TargetOption) => Promise<boolean>
 }) {
   const { open, quoteId, currency, pricingRevision, line, lines, rows, chargeCode, reasons, onClose, onSaved, onStale, onRemove } = props
-  const t = useT()
+  const t = useViewText()
   const bundle = React.useMemo(() => bundleLines(line, lines), [line, lines])
   const options = React.useMemo(() => targetOptions(line, bundle, rows), [line, bundle, rows])
   // Promotion is the default only in Price phases; One price starts without a reason, for the rep to pick.
   const phasesReason = reasons.some((reason) => reason.value === 'promotion') ? 'promotion' : ''
   const [key, setKey] = React.useState<string>(() => props.targetKey ?? defaultTargetKey(options, chargeCode) ?? '')
   const option = options.find((entry) => entry.key === key) ?? options[0]
-  const [editor, setEditor] = React.useState<EditorState>(() => editorFromRows(t, option ?? { rows: [], types: [], takesPhases: false }, phasesReason))
+  const [editor, setEditor] = React.useState<EditorState>(() => editorFromRows(t, option ?? { rows: [], types: [], takesPhases: false }, phasesReason, currency))
+  // Only active reasons can be picked; the reason a stored set already uses stays listed so it reads by name.
+  const reasonOptions = reasons.filter((reason) => reason.active !== false || reason.value === editor.reasonCode)
+  const noReasons = !reasons.some((reason) => reason.active !== false)
   // `key` is the body the preview priced: Save needs the preview of the current body.
   const [preview, setPreview] = React.useState<{ key: string; quote: Q; errors: PreviewError[] } | null>(null)
   const [previewing, setPreviewing] = React.useState(false)
@@ -74,14 +80,14 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
   const selectTarget = (next: string) => {
     const picked = options.find((entry) => entry.key === next)
     setKey(next)
-    if (picked) setEditor(editorFromRows(t, picked, phasesReason))
+    if (picked) setEditor(editorFromRows(t, picked, phasesReason, currency))
     setPreview(null); setServerError(null)
   }
 
   const built = option ? bodyFromEditor(t, editor, option, currency, line.termMonths) : { body: null, error: null }
   const previewKey = built.body ? JSON.stringify({ ...built.body, expectedRevision: pricingRevision }) : null
   const stepCount = editor.mode === 'phases' && option?.takesPhases ? editor.steps.length : 0
-  const message = (code: string) => t(`cpq.priceAdjustments.errors.${code}`, EDITOR_ERROR_FALLBACKS[code] ?? ADJUSTMENT_ERROR_FALLBACKS[code] ?? code)
+  const message = (code: string) => adjustmentErrorText(t, code, EDITOR_ERROR_FALLBACKS)
 
   // Debounced, side-effect-free preview of the draft (400 ms, §3.4).
   React.useEffect(() => {
@@ -89,8 +95,9 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
     setPreview(null)
     if (!open || !previewKey) return
     let cancelled = false
+    // "Checking prices…" shows from the first keystroke, so Save never looks dead.
+    setPreviewing(true)
     const timer = window.setTimeout(async () => {
-      setPreviewing(true)
       const call = await apiCall<{ quote: Q; errors: PreviewError[] }>(`/api/cpq/quotes/${quoteId}/price-adjustments/target/preview`,
         { method: 'POST', headers: { 'content-type': 'application/json' }, body: previewKey })
       if (cancelled) return
@@ -98,7 +105,7 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
       if (call.ok && call.result) { setPreview({ ...call.result, key: previewKey }); setServerError(null) }
       else { setPreview(null); setServerError(serverEditorError(call.status, call.result, stepCount)) }
     }, 400)
-    return () => { cancelled = true; window.clearTimeout(timer) }
+    return () => { cancelled = true; window.clearTimeout(timer); setPreviewing(false) }
   }, [open, previewKey, quoteId, stepCount])
 
   const errors = preview?.errors ?? []
@@ -127,15 +134,16 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
       {/* `sm:` prefix required: DialogContent's default size is `sm:max-w-lg`, which beats an unprefixed max-w on desktop. */}
-      <DialogContent onKeyDown={onKeyDown} className="sm:max-w-5xl" data-testid="cpq-price-dialog">
+      {/* The body scrolls (12 phases, small screens); header and footer (Save) stay in view. */}
+      <DialogContent onKeyDown={onKeyDown} className="flex max-h-[90vh] flex-col sm:max-w-5xl" data-testid="cpq-price-dialog">
         <DialogHeader>
-          <DialogTitle>{t('cpq.priceDialog.title', 'Adjust price — {line}', { line: line.offeringName })}</DialogTitle>
+          <DialogTitle>{t('cpq.priceDialog.title', 'Adjust price: {line}', { line: line.offeringName })}</DialogTitle>
           <DialogDescription>
-            {line.termMonths ? <>{t('cpq.phases.dialog.term', 'term {months} months', { months: line.termMonths })} · </> : null}{currency}
+            {line.termMonths ? <>{countText(t, TERM_MONTHS, line.termMonths)} · </> : null}{currency}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 text-sm">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto text-sm" data-testid="cpq-price-dialog-body">
           <CurrentPricesTable rootLineId={line.lineId} bundle={bundle} rows={rows} currency={currency} />
           <div className="space-y-3 border-t pt-3">
             <TargetPicker options={options} value={option.key} onChange={selectTarget} mode={phases ? 'phases' : 'one_price'}
@@ -146,23 +154,28 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
             ) : (
               <OnePriceEditor option={option} charge={charge} value={editor.one} onChange={(one) => setEditor((current) => ({ ...current, one }))} />
             )}
-            <div className="grid grid-cols-[16rem_1fr] gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[16rem_1fr]">
               <label className="block space-y-1">
                 <span className="text-xs font-medium">{t('cpq.priceAdjustments.dialog.reason', 'Reason')}</span>
                 <Select value={editor.reasonCode} onValueChange={(reasonCode) => setEditor((current) => ({ ...current, reasonCode, reasonDefaulted: false }))}>
                   <SelectTrigger data-testid="cpq-price-reason"><SelectValue placeholder={t('cpq.priceAdjustments.dialog.reasonPlaceholder', 'Pick a reason')} /></SelectTrigger>
                   <SelectContent>
-                    {reasons.map((reason) => <SelectItem key={reason.value} value={reason.value}>{reason.label}</SelectItem>)}
+                    {reasonOptions.map((reason) => <SelectItem key={reason.value} value={reason.value}>{reason.label}</SelectItem>)}
                   </SelectContent>
                 </Select>
+                {noReasons && (
+                  <span className="block text-xs text-destructive" data-testid="cpq-price-no-reasons">
+                    {t('cpq.priceAdjustments.dialog.noReasons', 'No reasons can be picked: an administrator must activate the price adjustment reason dictionary.')}
+                  </span>
+                )}
               </label>
               <label className="block space-y-1">
                 <span className="text-xs font-medium">{t('cpq.priceAdjustments.dialog.note', 'Note')}{editor.reasonCode === 'other' ? ' *' : ''}</span>
                 <Input maxLength={500} value={editor.reasonNote} onChange={(event) => setEditor((current) => ({ ...current, reasonNote: event.target.value }))} />
               </label>
             </div>
-            <PricePreview option={option} options={options} rows={rows} bundle={bundle} previewBundle={previewBundle} errors={errors}
-              invalidText={invalidText} />
+            <PricePreview option={option} options={options} rows={rows} bundle={bundle} lines={lines} previewBundle={previewBundle} errors={errors}
+              invalidText={invalidText} previewing={previewing && !!previewKey} />
             {serverError && (
               <Alert variant="warning">
                 <AlertDescription>
@@ -178,7 +191,7 @@ export function PriceDialog<Q extends PreviewQuote>(props: {
           </div>
         </div>
 
-        <DialogFooter className="sm:justify-between">
+        <DialogFooter className="shrink-0 border-t pt-3 sm:justify-between">
           <div>
             {option.rows.length > 0 && (
               <Button type="button" variant="destructive-outline" onClick={() => { void onRemove(option).then((done) => { if (done) onClose() }) }} data-testid="cpq-price-remove">

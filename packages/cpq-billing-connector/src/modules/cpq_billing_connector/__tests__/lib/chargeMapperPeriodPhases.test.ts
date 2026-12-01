@@ -67,14 +67,14 @@ describe('sourceRef suffix (C3)', () => {
   })
 })
 
-describe('mapCharge — period and phases', () => {
+describe('mapCharge: period and phases', () => {
   it('a monthly charge without phases maps exactly as before (no period / phase fields)', () => {
     const result = map({ type: 'recurring', unitPrice: 79_900, description: 'Recurring charge' })
     expect(result).toEqual({
       ok: true,
       payload: {
         type: 'recurring',
-        description: 'Mobile — Recurring charge',
+        description: 'Mobile - Recurring charge',
         rateJson: { unit_price: 79_900 },
         subscriptionId: 'sub-1',
         subscriptionItemId: 'si-1',
@@ -125,7 +125,7 @@ describe('mapCharge — period and phases', () => {
   })
 })
 
-describe('mapCharge — refusals (never trimmed)', () => {
+describe('mapCharge: refusals (never trimmed)', () => {
   it('refuses more than 12 merged phases instead of dropping the extra ones', () => {
     const phases = Array.from({ length: 13 }, (_, i) => phase(1, i))
     const result = map({ type: 'recurring', unitPrice: 10, description: 'R', phases, billingPeriod: { unit: 'month', interval: 3 } })
@@ -160,7 +160,7 @@ describe('mapCharge — refusals (never trimmed)', () => {
   })
 })
 
-describe('mapSubscriptionItemsToBillingItems — failure path', () => {
+describe('mapSubscriptionItemsToBillingItems: failure path', () => {
   let errorSpy: jest.SpyInstance
   beforeEach(() => {
     errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined)

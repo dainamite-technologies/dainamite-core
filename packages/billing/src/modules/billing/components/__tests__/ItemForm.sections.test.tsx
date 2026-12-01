@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * Item form layout (2026-11-27 UX spec §4.4): Rate section (price, VAT,
- * phases) + Billing settings section (recurring only). Layout only — the
+ * phases) + Billing settings section (recurring only). Layout only: the
  * submitted payload is unchanged. Rendered with react-dom/server and light
  * primitive stubs; the save button's onClick is captured to run the real
  * submit handler.
@@ -14,6 +14,7 @@ let captured: Array<{ label: string; onClick?: () => void }> = []
 
 jest.mock('@open-mercato/shared/lib/i18n/context', () => ({
   useT: () => (_key: string, fallback?: string) => fallback ?? _key,
+  useLocale: () => 'en',
 }))
 jest.mock('next/link', () => ({ __esModule: true, default: (p: { children: React.ReactNode }) => <a>{p.children}</a> }))
 jest.mock('@open-mercato/ui/backend/utils/apiCall', () => ({
@@ -38,9 +39,22 @@ jest.mock('@open-mercato/ui/primitives/segmented-control', () => ({
 }))
 jest.mock('@open-mercato/ui/primitives/select', () => {
   const Pass = (p: { children?: React.ReactNode }) => <>{p.children}</>
-  return { Select: Pass, SelectTrigger: Pass, SelectValue: () => null, SelectContent: Pass, SelectItem: Pass }
+  // A disabled select renders a marker so tests can see what the form locks.
+  const Select = (p: { children?: React.ReactNode; disabled?: boolean }) => (
+    <>
+      {p.disabled ? <i>SELECT-DISABLED</i> : null}
+      {p.children}
+    </>
+  )
+  return { Select, SelectTrigger: Pass, SelectValue: () => null, SelectContent: Pass, SelectItem: Pass }
 })
-jest.mock('../PhaseEditor', () => ({ PhaseEditor: () => <div>PHASE-EDITOR</div> }))
+let phaseEditorProps: Record<string, unknown> | null = null
+jest.mock('../PhaseEditor', () => ({
+  PhaseEditor: (p: Record<string, unknown>) => {
+    phaseEditorProps = p
+    return <div>PHASE-EDITOR</div>
+  },
+}))
 jest.mock('../ItemPriceField', () => ({
   ItemPriceField: (p: { label: string }) => <div>{`FIELD:${p.label}`}</div>,
 }))
@@ -51,14 +65,16 @@ jest.mock('../CreditReasonField', () => ({
 
 import { ItemForm } from '../ItemForm'
 
-function render(initial: Record<string, unknown>, onSubmit = jest.fn()) {
+function render(initial: Record<string, unknown>, onSubmit = jest.fn(), extra: { billedToDate?: string | null } = {}) {
   captured = []
+  phaseEditorProps = null
   const html = renderToStaticMarkup(
     <ItemForm
       mode="edit"
       initial={{ billStartDate: '2026-01-01', description: 'Line', billAccountId: 'acc', ...initial } as never}
       onSubmit={onSubmit}
       onCancel={() => {}}
+      billedToDate={extra.billedToDate ?? null}
     />,
   )
   const headings = Array.from(html.matchAll(/<h3[^>]*>([^<]*)<\/h3>/g)).map((m) => m[1])
@@ -82,6 +98,29 @@ describe('ItemForm sections', () => {
     for (const needle of ['Charge timing', 'Prorate partial periods', 'Bill this line']) {
       expect(between(needle)).toBeGreaterThan(settingsIdx)
     }
+  })
+
+  it('Billing settings and external references stack on narrow screens (responsive grid)', () => {
+    const { html } = render({ type: 'recurring', recurringUnitPrice: '10' })
+    expect(html.match(/grid grid-cols-1 gap-4 md:grid-cols-2/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
+  })
+
+  it('once invoiced, the billing period is locked with a hint and the phase editor gets the billed-through day', () => {
+    const open = render({ type: 'recurring', recurringUnitPrice: '10', phasesEnabled: true })
+    expect(open.html).not.toContain('Fixed after the first invoice')
+    expect(open.html).not.toContain('SELECT-DISABLED')
+    expect(phaseEditorProps?.billedToDate).toBeNull()
+
+    const billed = render({ type: 'recurring', recurringUnitPrice: '10', phasesEnabled: true }, jest.fn(), { billedToDate: '2026-01-31' })
+    expect(billed.html).toContain('Fixed after the first invoice')
+    expect(billed.html).toContain('SELECT-DISABLED')
+    expect(phaseEditorProps?.billedToDate).toBe('2026-01-31')
+  })
+
+  it('labels the subscription ids as external references', () => {
+    const { html } = render({ type: 'recurring', recurringUnitPrice: '10' })
+    expect(html).toContain('Subscription ID (external reference)')
+    expect(html).toContain('Subscription item ID (external reference)')
   })
 
   it('one-time: Rate only (amount, VAT); no Billing settings, no phases', () => {

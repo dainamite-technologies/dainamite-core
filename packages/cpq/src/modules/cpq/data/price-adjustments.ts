@@ -9,7 +9,7 @@ const adjustmentFields = {
   adjustmentType: adjustmentTypeSchema,
   // Match numeric(18,4), so saving never silently rounds the previewed input.
   value: z.number().finite().min(0).max(99_999_999_999_999).multipleOf(0.0001)
-    .describe('Percent (0–100] for discount_percent; otherwise an amount in the quote currency. A line-level amount is the line total (all line quantities); a Set price of 0 makes it free.'),
+    .describe('Percent (0-100] for discount_percent; otherwise an amount in the quote currency. A line-level amount is the line total (all line quantities); a Set price of 0 makes it free.'),
   currencyCode: z.string().regex(/^[A-Z]{3}$/).nullish().describe('Quote currency; required for price_override and discount_absolute.'),
   chargeTypeFilter: z.enum(['nrc', 'mrc']).nullish()
     .describe('Line level only. mrc = recurring, nrc = one-time; omitted = both (discount_percent only). Required for a line-level price_override or discount_absolute.'),
@@ -64,7 +64,9 @@ export const adjustmentErrorSchema = z.object({
   // ABOVE_STANDARD is no longer raised (spec F-D1); kept so stored validation errors still parse.
   code: z.enum(['ADJUSTMENT_TARGET_MISSING', 'TARGET_AMBIGUOUS', 'ABOVE_STANDARD', 'CURRENCY_MISMATCH', 'TYPE_NOT_ALLOWED', 'LINE_NOT_ELIGIBLE', 'ADJUSTMENT_OVERLAP',
     // Price phases: a phase on a non-recurring charge, or past the line's term.
-    'PHASE_RECURRING_ONLY', 'PHASE_PAST_TERM']),
+    'PHASE_RECURRING_ONLY', 'PHASE_PAST_TERM',
+    // Review #1: the line's merged price schedule would exceed billing's 12 phases per item.
+    'MERGED_PHASES_TOO_MANY']),
 })
 export type AdjustmentError = z.infer<typeof adjustmentErrorSchema>
 
@@ -102,8 +104,12 @@ export const cpqTargetPriceInputSchema = z.object({
 }).strict()
 export type TargetPriceInput = z.infer<typeof cpqTargetPriceInputSchema>
 export const targetPreviewErrorSchema = z.object({
-  adjustmentId: z.string(), code: z.string(),
+  adjustmentId: z.string().describe('Temporary id of the draft row (a kept row keeps its id).'),
+  code: z.string().describe('ADJUSTMENT_OVERLAP; MERGED_PHASES_TOO_MANY (with the line\'s other price changes a charge would carry more than 12 merged price phases, the billing cap; on the first draft row); or a pricing error of the draft row: TYPE_NOT_ALLOWED, CURRENCY_MISMATCH, PHASE_RECURRING_ONLY, PHASE_PAST_TERM, ADJUSTMENT_TARGET_MISSING, TARGET_AMBIGUOUS, LINE_NOT_ELIGIBLE.'),
   conflictsWith: z.string().optional().describe('ADJUSTMENT_OVERLAP: the other target\'s row.'),
+  chargeCode: z.string().optional().describe('The charge a pricing error hit.'),
+  fromMonth: z.number().int().optional().describe('First month of the draft phase the error belongs to; absent on a One price.'),
+  toMonth: z.number().int().nullable().optional().describe('Last month of that phase; null = to the end (the Then price).'),
 })
 
 export const ADJUSTMENT_TOGGLE ='cpq.manual_price_adjustments'

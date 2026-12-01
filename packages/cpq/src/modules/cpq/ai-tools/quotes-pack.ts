@@ -26,6 +26,9 @@ import { CPQ_STATUSES, SUBMIT_FOR_APPROVAL_FROM_STATUSES, type CpqStatus } from 
 import type { McpToolContext } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/types'
 import type { BundleTreeNode } from '../services/cpqBundleService'
 import { selectDefaultComponents } from '../lib/bundleDefaults'
+import { englishText, segmentLabel, type Translate } from '../lib/viewText'
+import { toolTranslate } from './_i18n'
+import type { ChargeScheduleSegment } from '../lib/priceSchedule'
 import {
   compactQuery,
   configurationField,
@@ -101,18 +104,46 @@ const quoteIdField = z
 export const getQuoteInput = z.object({ quoteId: quoteIdField })
 type GetQuoteInput = z.infer<typeof getQuoteInput>
 
+/**
+ * Names every phase of a phased charge (`schedule[].label`): its own name,
+ * else what priced it ("Free trial", "50% off", "Set price $110.00"), else
+ * "Regular price" / "Price rule". The same naming as the UI and billing, so
+ * the agent can explain a ramp without codes.
+ */
+export function withPhaseLabels(quote: Record<string, unknown>, t: Translate = englishText): Record<string, unknown> {
+  const lines = quote.lines
+  if (!Array.isArray(lines)) return quote
+  const currency = typeof quote.currencyCode === 'string' ? quote.currencyCode : null
+  let changed = false
+  const labelled = lines.map((line) => {
+    const charges = (line as { charges?: unknown })?.charges
+    if (!Array.isArray(charges) || !charges.some((charge) => Array.isArray((charge as { schedule?: unknown })?.schedule))) return line
+    changed = true
+    return {
+      ...(line as Record<string, unknown>),
+      charges: charges.map((charge) => {
+        const schedule = (charge as { schedule?: unknown }).schedule
+        if (!Array.isArray(schedule)) return charge
+        return { ...(charge as Record<string, unknown>), schedule: (schedule as ChargeScheduleSegment[]).map((segment) => ({ ...segment, label: segmentLabel(t, segment, currency) })) }
+      }),
+    }
+  })
+  return changed ? { ...quote, lines: labelled } : quote
+}
+
 const getQuoteTool = defineCpqApiTool<GetQuoteInput, Record<string, unknown>, { quote: Record<string, unknown> }>({
   name: 'cpq.get_quote',
   displayName: 'Get CPQ quote',
   description:
-    'Fetch one CPQ quote with every line (offering, configuration, quantity, term, resolved charges, NRC / MRC totals, validation errors), the pricing summary (NRC / MRC totals, discounts, deal value) and the quote-level validation result. A recurring charge with price phases (trial, promotion, ramp) carries `schedule`: month ranges with their price and source (rule or manual); its own unitPrice / totalPrice and the MRC totals are the regular price after the last phase, and the deal value sums the schedule over the term (`hasTimeBasedAdjustments: true`). Returns { quote }.',
+    'Fetch one CPQ quote with every line (offering, configuration, quantity, term, resolved charges, NRC / MRC totals, validation errors), the pricing summary (NRC / MRC totals, discounts, deal value) and the quote-level validation result. A recurring charge with price phases (trial, promotion, ramp) carries `schedule`: month ranges (fromMonth, toMonth; null = to the end) with their price (unitPrice, totalPrice, per billing period), the standard price, the source (rule or manual) and `label`, the phase name to show ("Free trial", "50% off", "Regular price"); its own unitPrice / totalPrice and the MRC totals are the regular price after the last phase, and the deal value sums the schedule over the term (`hasTimeBasedAdjustments: true`). Who set a negotiated price and why: cpq.list_price_adjustments. Returns { quote }.',
   inputSchema: getQuoteInput,
   requiredFeatures: ['cpq.quotes.view'],
   toOperation: (input) => ({
     method: 'GET',
     path: `/cpq/quotes/${seg(input.quoteId)}`,
   }),
-  mapResponse: (response) => ({ quote: responseRecord(response) }),
+  // Phase labels in the operator's language (`toolText()`), like the inventory tools.
+  mapResponse: async (response) => ({ quote: withPhaseLabels(responseRecord(response), await toolTranslate()) }),
 })
 
 /* -------------------------------------------------------------------------- */

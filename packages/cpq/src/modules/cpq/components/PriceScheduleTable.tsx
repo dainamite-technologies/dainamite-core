@@ -5,14 +5,16 @@ import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { formatMoney } from '../lib/formatMoney'
 import type { ChargeScheduleSegment } from '../lib/priceSchedule'
+import { segmentLabel } from '../lib/viewText'
+import { useViewText } from './useViewText'
 
-/** "Month 1", "Months 2–3", "From month 25". */
+/** "Month 1", "Months 2-3", "From month 25". */
 export function useMonthRangeLabel() {
   const t = useT()
   return React.useCallback((fromMonth: number, toMonth: number | null) => {
     if (toMonth === null) return t('cpq.phases.monthsFrom', 'From month {from}', { from: fromMonth })
     if (toMonth === fromMonth) return t('cpq.phases.month', 'Month {from}', { from: fromMonth })
-    return t('cpq.phases.months', 'Months {from}–{to}', { from: fromMonth, to: toMonth })
+    return t('cpq.phases.months', 'Months {from}-{to}', { from: fromMonth, to: toMonth })
   }, [t])
 }
 
@@ -29,7 +31,7 @@ export function PriceScheduleTable({ schedule, currency, termMonths }: {
   /** Line term; months after it are greyed out. */
   termMonths?: number | null
 }) {
-  const t = useT()
+  const t = useViewText()
   const rangeLabel = useMonthRangeLabel()
   return (
     <table className="w-full" data-testid="cpq-price-schedule">
@@ -49,8 +51,10 @@ export function PriceScheduleTable({ schedule, currency, termMonths }: {
           return (
             <tr key={segment.fromMonth} className={`border-t border-border/30 ${outsideTerm ? 'text-muted-foreground' : ''}`} data-testid="cpq-price-schedule-row">
               <td className="py-0.5">{rangeLabel(segment.fromMonth, segment.toMonth)}</td>
-              <td className="py-0.5">
-                {regular ? t('cpq.phases.regularPrice', 'Regular price') : segment.name ?? '—'}
+              <td className="py-0.5" data-testid="cpq-price-schedule-name">
+                {/* One naming everywhere (panel, dialog, billing): own name, else "50% off", "Free trial", … */}
+                {regular ? t('cpq.phases.regularPrice', 'Regular price') : segmentLabel(t, segment, currency)}
+                {outsideTerm && <span className="ml-1 text-xs">({t('cpq.phases.afterTerm', 'after the term')})</span>}
               </td>
               <td className="py-0.5">
                 <Tag variant={segment.source === 'manual' ? 'warning' : 'neutral'} className="px-1.5 text-xs">
@@ -58,9 +62,9 @@ export function PriceScheduleTable({ schedule, currency, termMonths }: {
                 </Tag>
               </td>
               <td className="py-0.5 text-right font-mono text-muted-foreground">
-                {segment.standardTotalPrice != null ? formatMoney(segment.standardTotalPrice, currency) : '—'}
+                {segment.standardTotalPrice != null ? formatMoney(segment.standardTotalPrice, currency) : '-'}
               </td>
-              <td className="py-0.5 text-right font-mono">{segment.totalPrice != null ? formatMoney(segment.totalPrice, currency) : '—'}</td>
+              <td className="py-0.5 text-right font-mono">{segment.totalPrice != null ? formatMoney(segment.totalPrice, currency) : '-'}</td>
             </tr>
           )
         })}

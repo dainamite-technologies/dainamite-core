@@ -106,7 +106,7 @@ describe('stepsFromRows', () => {
     expect(rowsForTarget({ ...input, phases: steps.phases, then: steps.then })).toEqual(rowsForTarget(input))
   })
 
-  it('reads a legacy "months 4–6 only" row as Regular price 3 months → the phase', () => {
+  it('reads a legacy "months 4-6 only" row as Regular price 3 months → the phase', () => {
     const steps = stepsFromRows([{ level: 'line', quoteLineId: lineId, chargeTypeFilter: 'mrc', adjustmentType: 'discount_percent', value: '40', reasonCode: 'loyalty', fromMonth: 4, toMonth: 6, phaseName: null }])
     expect(steps).toEqual({
       mode: 'phases', then: null, reasonCode: 'loyalty', reasonNote: null,

@@ -72,6 +72,7 @@ export default function BillingAccountsListPage() {
   const [totalPages, setTotalPages] = React.useState(1)
   const [loading, setLoading] = React.useState(true)
   const [customerNames, setCustomerNames] = React.useState<Record<string, CustomerSummary>>({})
+  const [customerNamesPending, setCustomerNamesPending] = React.useState(true)
 
   const filterDefs = React.useMemo<FilterDef[]>(
     () => [
@@ -161,10 +162,15 @@ export default function BillingAccountsListPage() {
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
       // One batched lookup per customer kind for the whole page (no N+1).
-      // Names arrive after the rows; until then the raw id is shown.
+      // Names arrive after the rows; until then a placeholder is shown, and
+      // a customer the lookup cannot find reads "Unknown customer".
+      setCustomerNamesPending(true)
       void fetchCustomerNames(
         items.map((row) => ({ customerId: row.customer_id, customerKind: row.customer_kind })),
-      ).then(setCustomerNames)
+      ).then((names) => {
+        setCustomerNames(names)
+        setCustomerNamesPending(false)
+      })
     } finally {
       setLoading(false)
     }
@@ -201,6 +207,7 @@ export default function BillingAccountsListPage() {
             customerId={row.original.customer_id}
             customerKind={row.original.customer_kind ?? 'company'}
             name={customerNames[row.original.customer_id]?.name}
+            pending={customerNamesPending}
           />
         ),
       },
@@ -271,7 +278,7 @@ export default function BillingAccountsListPage() {
           ),
       },
     ],
-    [customerNames, summarizeCycle, t, today, locale],
+    [customerNames, customerNamesPending, summarizeCycle, t, today, locale],
   )
 
   return (

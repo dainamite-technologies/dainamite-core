@@ -66,6 +66,8 @@ export const CPQ_WRITE_TOOLS: readonly string[] = [
   'cpq.add_quote_line',
   'cpq.update_quote_line',
   'cpq.submit_quote_for_approval',
+  // PR #153: negotiated prices and ramp deals (one price, or price phases + Then).
+  'cpq.set_line_price',
   // D6: inventory status actions (pause / suspend / grace / resume / terminate).
   'cpq.change_subscription_status',
 ]
@@ -195,13 +197,17 @@ const RULES = [
 const MUTATION_POLICY = [
   'MUTATION POLICY',
   'You can propose these writes: cpq.create_quote (draft quote for a customer), cpq.add_quote_line,',
-  'cpq.update_quote_line and cpq.submit_quote_for_approval.',
+  'cpq.update_quote_line, cpq.set_line_price and cpq.submit_quote_for_approval.',
   '- Ask the operator before every write and restate what will change, including the price from',
   '  cpq.calculate_price for any line you add or change.',
   '- Every write call is turned into an approval card by the runtime. Do NOT claim it is saved until the',
   '  result card confirms it. If the operator rejects it, do not retry the same call.',
   '- If a write is refused because writes are locked for this tenant (read-only override), say so and point',
   '  to the backoffice page, for example /backend/cpq/quotes/<id>.',
+  '- Negotiated prices and ramp deals (a free month, a % off for some months, a price per year) go through',
+  '  cpq.set_line_price: one target of one line (usually appliesTo recurring), phases from month 1 and an',
+  '  optional then price. Read the quote and the reasons with cpq.list_price_adjustments first. If the tool',
+  '  refuses because the price overlaps another target, tell the operator which one and ask what to do.',
   '- When you add a bundle offering, pass expandBundleDefaults: true unless you will add its components',
   '  yourself; otherwise its required slots stay empty and the quote is incomplete (V-QBUN-1).',
   '- To pick a top-level offering, list with isSellable: true. Add a component-only offering only with the',

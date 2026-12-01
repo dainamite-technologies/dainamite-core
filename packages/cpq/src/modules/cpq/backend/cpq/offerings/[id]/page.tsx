@@ -9,7 +9,7 @@ import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { NumberInput } from '../../../../components/NumberInput'
 import { normalizeChargePricing } from '../../../../data/charge-pricing'
 import { billingPeriodLabel, catalogChargePeriodSuffix } from '../../../../lib/chargeBillingPeriodLabel'
-import { normalizeBillingPeriod } from '../../../../lib/chargeBillingPeriod'
+import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, isSupportedBillingPeriod, normalizeBillingPeriod } from '../../../../lib/chargeBillingPeriod'
 import {
   chargeTypeMap,
   formatStatusLabel,
@@ -901,7 +901,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
                         <NumberInput
                           integer
                           value={editingCharge.billingPeriodInterval ?? 1}
-                          onChange={(n) => setEditingCharge({ ...editingCharge, billingPeriodInterval: Math.min(120, Math.max(1, n ?? 1)) })}
+                          onChange={(n) => setEditingCharge({ ...editingCharge, billingPeriodInterval: Math.min(CHARGE_BILLING_PERIOD_MAX_INTERVAL, Math.max(1, n ?? 1)) })}
                         />
                       </div>
                       <select
@@ -917,6 +917,11 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
                     <p className="mt-1 text-xs text-muted-foreground">
                       {t('cpq.billingPeriod.field.hint', 'The price is per this period. MRC totals use the monthly equivalent.')}
                     </p>
+                    {!isSupportedBillingPeriod({ unit: editingCharge.billingPeriodUnit, interval: editingCharge.billingPeriodInterval }) && (
+                      <p className="mt-1 text-xs text-destructive" data-testid="cpq-charge-period-unsupported">
+                        {t('cpq.billingPeriod.field.unsupported', 'Billing supports a period of up to every 24 months (36, 48 or 60 months also work) or every 5 years.')}
+                      </p>
+                    )}
                   </div>
                 )}
                 <div>
@@ -1052,7 +1057,9 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
               </div>
               {(() => {
                 const missing = chargeMissingFields(editingCharge)
-                const blocked = saving || !editingCharge.code || !editingCharge.name || missing.length > 0
+                const periodUnsupported = editingCharge.chargeType === 'mrc'
+                  && !isSupportedBillingPeriod({ unit: editingCharge.billingPeriodUnit, interval: editingCharge.billingPeriodInterval })
+                const blocked = saving || !editingCharge.code || !editingCharge.name || missing.length > 0 || periodUnsupported
                 return (
                   <>
                     {missing.length > 0 && (

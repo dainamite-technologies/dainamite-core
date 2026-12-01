@@ -260,7 +260,7 @@ export const openApi: OpenApiRouteDoc = {
     POST: {
       summary: 'Create a CPQ price rule',
       description:
-        'A rule may be a price phase (D9): `fromMonth` / `toMonth` limit it to months of the subscription (e.g. 1–1 = first month free), recurring charges only. Campaign dates `validFrom` / `validUntil` (D10) limit which quotes get it: quotes priced inside them; a priced quote keeps the promotion after the campaign ends. Errors: PHASE_RANGE_INVALID, PHASE_RECURRING_ONLY, CAMPAIGN_RANGE_INVALID.',
+        'A rule may be a price phase (D9): `fromMonth` / `toMonth` limit it to months of the subscription (e.g. 1-1 = first month free), recurring charges only. Campaign dates `validFrom` / `validUntil` (D10) limit which quotes get it: quotes priced inside them; a priced quote keeps the promotion after the campaign ends. Errors: PHASE_RANGE_INVALID, PHASE_RECURRING_ONLY, CAMPAIGN_RANGE_INVALID.',
       requestBody: { schema: cpqPriceRuleCreateSchema },
       responses: [{ status: 201, description: 'Created price rule' }],
       errors: CPQ_CRUD_WRITE_ERRORS,

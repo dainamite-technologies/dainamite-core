@@ -9,7 +9,7 @@ import type { CycleInput, CycleSpec } from '../../lib/billCycle'
 
 /**
  * Line period (L §4.2), line status (L §4.3) and price phases (P §4.2) on the
- * shared recurring engine — every worked example of both specs plus the
+ * shared recurring engine: every worked example of both specs plus the
  * boundary table (month ends, leap year, prorate off, catch-up, weekly line
  * on a monthly account, in arrears, end mid-period).
  */
@@ -66,8 +66,8 @@ const freeThenHalf: PhaseDefinition[] = [
   { name: 'Promo 50%', durationUnit: 'month', durationCount: 2, priceType: 'percent_off', value: 50 },
 ]
 
-describe('price phases — spec P §4.2 worked examples', () => {
-  it('A: start on the bill date — free month, then 50% for two months, then regular', () => {
+describe('price phases: spec P §4.2 worked examples', () => {
+  it('A: start on the bill date: free month, then 50% for two months, then regular', () => {
     const series = runSeries(item({ phaseDefs: freeThenHalf }), ['2026-12-01', '2027-01-01', '2027-02-01', '2027-03-01'])
     expect(series.map((s) => s.rows)).toEqual([
       [['2026-12-01', '2026-12-31', 0, 'Free trial', 1]],
@@ -77,7 +77,7 @@ describe('price phases — spec P §4.2 worked examples', () => {
     ])
   })
 
-  it('B: mid-cycle start — the free month is split on the exact date (prorate on)', () => {
+  it('B: mid-cycle start: the free month is split on the exact date (prorate on)', () => {
     const phaseDefs: PhaseDefinition[] = [{ name: 'Free trial', durationUnit: 'month', durationCount: 1, priceType: 'free' }]
     const series = runSeries(item({ billStartDate: d('2026-11-14'), phaseDefs }), ['2026-12-01', '2027-01-01'])
     expect(series[0].rows).toEqual([
@@ -166,7 +166,7 @@ describe('price phases — spec P §4.2 worked examples', () => {
   })
 })
 
-describe('own billing period per line — spec L §4.2', () => {
+describe('own billing period per line: spec L §4.2', () => {
   const mobile = (overrides: Partial<RecurringItemState> = {}) =>
     item({
       id: 'mobile',
@@ -205,13 +205,13 @@ describe('own billing period per line — spec L §4.2', () => {
     expect(series[1].rows).toEqual([['2026-12-10', '2027-12-09', 480_000, null, 1]])
   })
 
-  it('weekly line on a monthly account, in arrears: one line, 4 weeks (1–28 Dec) × 15,000', () => {
+  it('weekly line on a monthly account, in arrears: one line, 4 weeks (1-28 Dec) × 15,000', () => {
     const weekly = item({ unitPrice: 15_000, billingPeriod: { unit: 'weekly', interval: 1 }, chargeTiming: 'in_arrears' })
     const res = run(weekly, '2027-01-01')
     expect(rows(res)).toEqual([['2026-12-01', '2026-12-28', 60_000, null, 4]])
     expect(res.lines[0].unitAmount).toBe(15_000)
     expect(iso(res.newBilledToDate)).toBe('2026-12-28')
-    // The week 29 Dec – 4 Jan ends in January → the 1 Feb invoice.
+    // The week 29 Dec to 4 Jan ends in January → the 1 Feb invoice.
     const feb = run({ ...weekly, billedToDate: d('2026-12-28') }, '2027-02-01')
     expect(rows(feb)).toEqual([['2026-12-29', '2027-01-25', 60_000, null, 4]])
   })
@@ -229,7 +229,7 @@ describe('own billing period per line — spec L §4.2', () => {
 
   it('end date inside a period prorates it (in advance, known before billing)', () => {
     const res = run(mobile({ billEndDate: d('2027-06-09') }), '2027-01-01')
-    // 10 Dec 2026 – 9 Jun 2027 = 182 of 365 days.
+    // 10 Dec 2026 to 9 Jun 2027 = 182 of 365 days.
     expect(rows(res)).toEqual([['2026-12-10', '2027-06-09', 239_342.47, null, 1]])
     expect(res.lines[0].proration).toEqual({ activeDays: 182, periodDays: 365 })
   })
@@ -268,7 +268,7 @@ describe('own billing period per line — spec L §4.2', () => {
   })
 })
 
-describe('line status — spec L §4.3', () => {
+describe('line status: spec L §4.3', () => {
   const pause = (overrides: Partial<ItemStatusPeriodState> = {}): ItemStatusPeriodState => ({
     id: 'sp-1',
     status: 'paused',
@@ -290,7 +290,7 @@ describe('line status — spec L §4.3', () => {
     expect(res.statusApplied.map((u) => [u.id, iso(u.appliedFrom), iso(u.appliedTo)])).toEqual([['sp-1', '2027-01-10', '2027-01-19']])
   })
 
-  it('the credit is issued once — a re-run with the applied range does nothing more', () => {
+  it('the credit is issued once: a re-run with the applied range does nothing more', () => {
     const series = runSeries(item({ billedToDate: d('2027-01-31'), statusPeriods: [pause()] }), ['2027-02-01', '2027-03-01'])
     expect(series[1].rows).toEqual([['2027-03-01', '2027-03-31', 79_900, null, 1]])
   })

@@ -1,8 +1,10 @@
 'use client'
 
 import * as React from 'react'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
+import { flash } from '@open-mercato/ui/backend/FlashMessages'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Textarea } from '@open-mercato/ui/primitives/textarea'
@@ -10,6 +12,16 @@ import { Alert, AlertDescription } from '@open-mercato/ui/primitives/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@open-mercato/ui/primitives/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@open-mercato/ui/primitives/select'
 import type { SubscriptionStatusAction } from '../../../../../../lib/subscriptionStatusActions'
+import {
+  localToday,
+  statusActionErrorText,
+  statusActionLabel,
+  statusActionSuccessText,
+  type StatusActionErrorBody,
+} from '../../../../../../lib/statusActionText'
+import { inventoryStatusLabel } from '../../../shared'
+
+export { statusActionLabel }
 
 /**
  * D6 (spec 2026-11-26 line status): pause / suspend / grace / resume /
@@ -24,16 +36,8 @@ export type StatusActionTarget = {
   /** Subscription or item name, for the title. */
   label: string
   action: SubscriptionStatusAction
-}
-
-export function statusActionLabel(t: TranslateFn, action: SubscriptionStatusAction): string {
-  switch (action) {
-    case 'pause': return t('cpq.inventory.statusActions.action.pause', 'Pause')
-    case 'suspend': return t('cpq.inventory.statusActions.action.suspend', 'Suspend')
-    case 'grace': return t('cpq.inventory.statusActions.action.grace', 'Grace period')
-    case 'resume': return t('cpq.inventory.statusActions.action.resume', 'Resume')
-    case 'terminate': return t('cpq.inventory.statusActions.action.terminate', 'Terminate')
-  }
+  /** Whole-subscription resume: items stopped on their own that it resumes too (review #8). */
+  alsoResumes?: string[]
 }
 
 function actionHint(t: TranslateFn, action: SubscriptionStatusAction): string {
@@ -41,12 +45,13 @@ function actionHint(t: TranslateFn, action: SubscriptionStatusAction): string {
     case 'pause': return t('cpq.inventory.statusActions.hint.pause', 'The customer asked to stop for a while. By default billing does not charge paused days.')
     case 'suspend': return t('cpq.inventory.statusActions.hint.suspend', 'The service is cut, usually for non-payment. By default billing keeps charging.')
     case 'grace': return t('cpq.inventory.statusActions.hint.grace', 'Payment is overdue but the service stays on. Billed normally; a warning before a suspension.')
-    case 'resume': return t('cpq.inventory.statusActions.hint.resume', 'The service runs again from the date below; billing ends the open stop period the day before.')
+    case 'resume': return t('cpq.inventory.statusActions.hint.resume', 'The service runs again from the date below; billing ends the open stop period the day before. A resume dated on or before a scheduled stop cancels it.')
     case 'terminate': return t('cpq.inventory.statusActions.hint.terminate', 'Ends the service on the date below. Billing ends the billing items like a cancellation.')
   }
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+// The operator's calendar day (review #6: the UTC date was a day off in the evening east of UTC / west of it in the morning).
+const today = () => localToday()
 
 export function StatusActionDialog({
   target,
@@ -58,6 +63,9 @@ export function StatusActionDialog({
   onDone: () => void
 }) {
   const t = useT()
+  const locale = useLocale()
+  const fmtDay = React.useCallback((day: string) => formatDisplayDate(day, locale) ?? day, [locale])
+  const statusLabel = React.useCallback((status: string) => inventoryStatusLabel(t, status), [t])
   const open = target !== null
   const action = target?.action ?? 'pause'
   const isStop = action === 'pause' || action === 'suspend' || action === 'grace'
@@ -93,14 +101,20 @@ export function StatusActionDialog({
       ...(isStop ? { chargeBehavior } : {}),
       ...(reason.trim() ? { reason: reason.trim() } : {}),
     }
-    const call = await apiCall<{ error?: string }>('/api/cpq/inventory/subscriptions/actions', {
+    const call = await apiCall<StatusActionErrorBody & { effect?: 'now' | 'scheduled' | 'dates_only' }>('/api/cpq/inventory/subscriptions/actions', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
     setSaving(false)
-    if (call.ok) { onDone(); onClose(); return }
-    setError(call.result?.error ?? t('cpq.inventory.statusActions.error', 'The status change failed.'))
+    if (call.ok) {
+      flash(statusActionSuccessText(t, { action: target.action, target: target.label, fromDate, effect: call.result?.effect ?? 'now', today: today() }, statusLabel, fmtDay), 'success')
+      onDone()
+      onClose()
+      return
+    }
+    // The route answers a `code` (and the facts) at the top level of the body; translate it here.
+    setError(statusActionErrorText(t, call.result, target.label, statusLabel))
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {
@@ -152,6 +166,11 @@ export function StatusActionDialog({
             <span className="text-xs font-medium">{t('cpq.inventory.statusActions.fields.reason', 'Reason')}</span>
             <Textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} />
           </label>
+          {action === 'resume' && (target?.alsoResumes?.length ?? 0) > 0 && (
+            <p className="text-xs text-muted-foreground" data-testid="cpq-status-action-also-resumes">
+              {t('cpq.inventory.statusActions.alsoResumes', 'This also resumes: {items}', { items: (target?.alsoResumes ?? []).join(', ') })}
+            </p>
+          )}
           {datesInvalid && fromDate && (
             <p className="text-xs text-destructive">{t('cpq.inventory.statusActions.toBeforeFrom', 'The end date cannot be before the start date.')}</p>
           )}

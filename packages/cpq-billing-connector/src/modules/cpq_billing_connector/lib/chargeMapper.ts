@@ -13,7 +13,7 @@
  * Contract C3 (run plan 2026-11-26 billing/CPQ flex):
  *   - A recurring charge's `billingPeriod` (absent = every 1 month) becomes
  *     the item's own billing period. Every 1 month maps to `null` (follow the
- *     account cycle — unchanged behaviour); `{month,N}` → `monthly`/N,
+ *     account cycle: unchanged behaviour); `{month,N}` → `monthly`/N,
  *     `{year,N}` → `annually`/N. A month count above billing's monthly cap
  *     that is a whole number of years goes out as `annually` (same period).
  *   - `charges[].phases` (CPQ's merged item schedule) becomes billing price
@@ -33,8 +33,9 @@
  * price, an invalid period, or more phases than billing's cap
  * (`MAX_PHASES_PER_ITEM`). Billing would reject the whole bulk write for one
  * bad entry; dropping phases silently would bill the regular price during a
- * sold promotion. The refusal is returned to the subscriber, which logs it
- * (`reportRejectedCharges`) and creates the item's other charges.
+ * sold promotion. The refusal is returned to the subscriber, which reports
+ * it (`reportRefusedCharges`: log with names + notification) and creates the
+ * item's other charges.
  */
 import { BILL_CYCLE_INTERVAL_MAX } from '@dainamite/billing/modules/billing/lib/billCycle'
 import { MAX_PHASES_PER_ITEM } from '@dainamite/billing/modules/billing/lib/pricePhases'
@@ -114,6 +115,8 @@ export type RejectedCharge = {
   sourceRef: string
   reason: ChargeRejectionReason
   detail: string
+  /** Recurring charges: the charge's period (names the CPQ charges in the notification). */
+  billingPeriod?: CpqChargeBillingPeriod
 }
 
 export type ChargeMapResult =
@@ -213,9 +216,17 @@ export function mapCharge(params: {
   const itemId = subscriptionItem.subscriptionItemId
   const reject = (reason: ChargeRejectionReason, detail: string, sourceRef: string): ChargeMapResult => ({
     ok: false,
-    rejection: { subscriptionId, subscriptionItemId: itemId, chargeType: charge.type, sourceRef, reason, detail },
+    rejection: {
+      subscriptionId,
+      subscriptionItemId: itemId,
+      chargeType: charge.type,
+      sourceRef,
+      reason,
+      detail,
+      ...(charge.type === 'recurring' && charge.billingPeriod ? { billingPeriod: charge.billingPeriod } : {}),
+    },
   })
-  const description = `${subscriptionItem.productName} — ${charge.description}`
+  const description = `${subscriptionItem.productName} - ${charge.description}`
 
   if (charge.type === 'one_time') {
     const sourceRef = buildSourceRef(subscriptionId, itemId, 'one_time')
@@ -304,10 +315,12 @@ export function mapSubscriptionItemsWithRejections(params: {
 }
 
 /**
- * The connector's failure path for a charge billing cannot take: one
- * `console.error` per refused charge, with the event and the ref, so the
- * operator finds it in the worker log. The event itself succeeds (the queue
- * would otherwise retry a payload that can never pass).
+ * The ids-only failure log for a charge billing cannot take: one
+ * `console.error` per refused charge, with the event and the ref. The event
+ * itself succeeds (the queue would otherwise retry a payload that can never
+ * pass). Subscribers report through `reportRefusedCharges`
+ * (`lib/billingSyncProblems.ts`) instead: the log with names plus a
+ * notification to the users who manage CPQ subscriptions (review #1).
  */
 export function reportRejectedCharges(event: string, rejected: RejectedCharge[]): void {
   for (const rejection of rejected) {
@@ -326,9 +339,12 @@ export function mapSubscriptionItemsToBillingItems(params: {
   billStartDateFor?: (item: CpqSubscriptionItem) => string
   /** Event name used in the failure log. */
   event?: string
+  /** Collects refused charges for the caller to report (`reportRefusedCharges`) instead of the ids-only log. */
+  rejectedOut?: RejectedCharge[]
 }): BillingItemPayload[] {
   const { payloads, rejected } = mapSubscriptionItemsWithRejections(params)
-  reportRejectedCharges(params.event ?? 'cpq.subscription', rejected)
+  if (params.rejectedOut) params.rejectedOut.push(...rejected)
+  else reportRejectedCharges(params.event ?? 'cpq.subscription', rejected)
   return payloads
 }
 

@@ -1,6 +1,7 @@
 import { BillingAccount, BillingItem, BillingItemPhase, BillingItemStatusPeriod } from '../../data/entities'
 import { changeItemPriceCommand, createItemCommand, updateItemCommand } from '../../commands/items'
 import { billingItemCreateSchema } from '../../data/validators'
+import { phaseRowsToPayload, startingPhaseRows } from '../../lib/phaseEditorRows'
 
 /**
  * Item commands with own billing period and price phases (contract C1):
@@ -69,7 +70,7 @@ const baseCreate = {
   taxRate: 19,
 }
 
-describe('billing.items.create — own period and phases', () => {
+describe('billing.items.create: own period and phases', () => {
   it('stores the period and the phases with the item in one flush', async () => {
     const { ctx, of, flushes } = env()
     const result = await createItemCommand.execute(
@@ -136,7 +137,7 @@ describe('billing.items.create — own period and phases', () => {
   })
 })
 
-describe('billing.items.update — phases only change unbilled periods', () => {
+describe('billing.items.update: phases only change unbilled periods', () => {
   const phased = (billedToDate: string | null): Row => ({
     id: ITEM,
     tenantId: TENANT,
@@ -166,7 +167,11 @@ describe('billing.items.update — phases only change unbilled periods', () => {
         } as never,
         ctx as never,
       ),
-    ).rejects.toMatchObject({ status: 422, body: { code: 'billing.item.phase_edit_billed' } })
+    ).rejects.toMatchObject({
+      status: 422,
+      // The last invoiced day travels with the refusal: the UI names it in the message.
+      body: { code: 'billing.item.phase_edit_billed', billedToDate: '2026-12-31' },
+    })
   })
 
   it('allows a change that only touches periods after billed_to_date and replaces the rows', async () => {
@@ -195,6 +200,44 @@ describe('billing.items.update — phases only change unbilled periods', () => {
     ).rejects.toMatchObject({ body: { code: 'billing.item.phase_edit_billed' } })
   })
 
+  it('enabling phases on a billed item: the editor default (billed days at the regular price, then a promo) saves', async () => {
+    // Billed through 30 Nov 2026, 199 / month, no phases yet (UI test finding, round 2).
+    const item: Row = { ...phased('2026-11-30'), billStartDate: '2026-11-01', rateJson: { unit_price: 199 }, phasesEnabled: false }
+    const rows = startingPhaseRows({ billStartDate: '2026-11-01', billedToDate: '2026-11-30', regularPrice: '199' })
+    expect(rows.map((r) => [r.mode, r.untilDate, r.priceType, r.value])).toEqual([
+      ['until', '2026-11-30', 'fixed', '199'],
+      ['duration', '', 'free', ''],
+    ])
+    rows[1] = { ...rows[1], name: 'Promo 50%', priceType: 'percent_off', value: '50', durationCount: '2' }
+    const { ctx, of } = env({ item, phases: [] })
+    await updateItemCommand.execute(
+      { tenantId: TENANT, organizationId: ORG, id: ITEM, phasesEnabled: true, phases: phaseRowsToPayload(rows) } as never,
+      ctx as never,
+    )
+    expect(item).toMatchObject({ phasesEnabled: true })
+    expect(of(BillingItemPhase).map((p) => [p.priceType, p.value, p.name])).toEqual([
+      ['fixed', '199', null],
+      ['percent_off', '50', 'Promo 50%'],
+    ])
+  })
+
+  it('enabling phases on a billed item with a free first month over the billed days is still refused', async () => {
+    const item: Row = { ...phased('2026-11-30'), billStartDate: '2026-11-01', rateJson: { unit_price: 199 }, phasesEnabled: false }
+    const { ctx } = env({ item, phases: [] })
+    await expect(
+      updateItemCommand.execute(
+        {
+          tenantId: TENANT,
+          organizationId: ORG,
+          id: ITEM,
+          phasesEnabled: true,
+          phases: [{ durationUnit: 'month', durationCount: 1, priceType: 'free' }],
+        } as never,
+        ctx as never,
+      ),
+    ).rejects.toMatchObject({ body: { code: 'billing.item.phase_edit_billed' } })
+  })
+
   it('sets and clears the own billing period on a recurring item; refuses it on usage', async () => {
     const item = phased(null)
     const { ctx } = env({ item })
@@ -215,7 +258,7 @@ describe('billing.items.update — phases only change unbilled periods', () => {
   })
 })
 
-describe('billing.items.update — own billing period is fixed once billed (review G1)', () => {
+describe('billing.items.update: own billing period is fixed once billed (review G1)', () => {
   const billed = (billedToDate: string | null, period: Row = {}): Row => ({
     id: ITEM,
     tenantId: TENANT,
@@ -241,7 +284,7 @@ describe('billing.items.update — own billing period is fixed once billed (revi
         { tenantId: TENANT, organizationId: ORG, id: ITEM, billingPeriodUnit: 'monthly', billingPeriodInterval: 3 } as never,
         ctx as never,
       ),
-    ).rejects.toMatchObject({ status: 422, body: { code: 'billing.item.billing_period_change_billed' } })
+    ).rejects.toMatchObject({ status: 422, body: { code: 'billing.item.billing_period_change_billed', billedToDate: '2026-12-31' } })
     expect(item.billingPeriodUnit).toBeNull()
   })
 
@@ -268,7 +311,7 @@ describe('billing.items.update — own billing period is fixed once billed (revi
   })
 })
 
-describe('billing.items.change_price — phases keep their dates', () => {
+describe('billing.items.change_price: phases keep their dates', () => {
   it('copies the remaining phases as "until" dates and the running pause', async () => {
     const item: Row = {
       id: ITEM,

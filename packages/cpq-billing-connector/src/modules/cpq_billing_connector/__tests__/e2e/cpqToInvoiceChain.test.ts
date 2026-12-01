@@ -96,7 +96,7 @@ function billRuns(states: Array<{ state: RecurringItemState; from?: string }>, b
 }
 
 describe('CPQ → connector → billing: spec P Example A (free month, then 50% for two months)', () => {
-  // Internet 79,900 / month; CPQ schedule: month 1 free, months 2–3 at 50%.
+  // Internet 79,900 / month; CPQ schedule: month 1 free, months 2-3 at 50%.
   const internet: StoredCharge = {
     chargeType: 'mrc',
     totalPrice: 79_900,
@@ -147,7 +147,7 @@ describe('CPQ → connector → billing: spec L yearly mobile plan on a monthly 
     ])
   })
 
-  it('invoices: Dec internet only; Jan internet + mobile 10 Dec – 9 Dec; Feb–Nov internet only; Dec again both', () => {
+  it('invoices: Dec internet only; Jan internet + mobile 10 Dec to 9 Dec; Feb-Nov internet only; Dec again both', () => {
     const [internetItem] = mapItems([cpqItem('si-net', [internet], 79_900)], '2026-12-01')
     const [, mobileItem] = mapItems([cpqItem('si-mob', [internet, mobile], 119_900, 'Mobile')], '2026-12-10')
     expect(mobileItem.sourceRef).toBe('cpq-sub-1-si-mob-recurring-1y')

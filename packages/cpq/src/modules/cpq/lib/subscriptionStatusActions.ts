@@ -1,5 +1,5 @@
 /**
- * D6 (spec 2026-11-26 line status) — subscription / item status actions.
+ * D6 (spec 2026-11-26 line status): subscription / item status actions.
  * Pure constants (no ORM / server imports) so client pages can use them;
  * re-exported from `services/types.ts`.
  */

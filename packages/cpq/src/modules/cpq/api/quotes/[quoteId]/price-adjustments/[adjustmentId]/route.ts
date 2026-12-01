@@ -34,7 +34,7 @@ export async function DELETE(req: Request, { params }: Params) {
     return await adjustmentCommandRoute(req, ctx, quoteId, body, deletionSchema, 'delete', adjustmentId)
   } catch (error) { return handleArcError(error, 'cpq/price-adjustments.DELETE') }
 }
-const errors = [cpqErrorDoc(400, 'Invalid input'), cpqErrorDoc(403, 'Missing permission or disabled feature'), cpqErrorDoc(404, 'Quote or adjustment not found'), cpqErrorDoc(409, 'Adjustment locked, stale revision or changed undo target'), cpqErrorDoc(422, 'Invalid adjustment or guard rejection')]
+const errors = [cpqErrorDoc(400, 'Invalid input'), cpqErrorDoc(403, 'Missing permission or disabled feature'), cpqErrorDoc(404, 'Quote or adjustment not found'), cpqErrorDoc(409, 'Adjustment locked, stale revision or changed undo target'), cpqErrorDoc(422, 'Invalid adjustment or guard rejection; MERGED_PHASES_TOO_MANY when the line would carry more than 12 merged price phases (billing\'s cap)')]
 export const openApi: OpenApiRouteDoc = { tag: 'CPQ Quotes', pathParams, methods: {
   PATCH: { summary: 'Update a negotiated quote price adjustment',
     description: 'Changes type, value, chargeTypeFilter or reason; the target stays. The merged adjustment is validated like a create (a line Set price / Amount off needs chargeTypeFilter).',

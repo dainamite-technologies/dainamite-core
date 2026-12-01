@@ -114,6 +114,7 @@ export function resolveManualAdjustments(
           name: manual ? (row?.phaseName ?? null) : ruleSegment?.name ?? null,
           ...(ruleCodes.length ? { ruleCodes } : {}),
           ...(manual?.adjustmentId ? { adjustmentId: manual.adjustmentId } : {}),
+          ...(manual && row ? { adjustmentType: row.adjustmentType, adjustmentValue: Number(row.value) } : {}),
         }
       }))
       return schedule ? { ...merged, schedule } : merged
@@ -328,7 +329,7 @@ function applyLineSpread(row: PriceAdjustment, scope: ChargeRef[], won: ChargeRe
  * quantity, then the remainder goes to the largest charges in whole
  * per-instance cents. A remainder smaller than every quantity rounds to the
  * nearest cent on the largest charge, so the line total is always whole cents
- * — the typed price exactly whenever the quantities allow it (100 over 3
+ *: the typed price exactly whenever the quantities allow it (100 over 3
  * instances lands on 99.99).
  */
 function perInstanceCents(shares: number[], weights: number[], quantities: number[]): number[] {

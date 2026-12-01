@@ -3,7 +3,7 @@ import type { PhasePriceType, PhaseDurationUnit } from './pricePhases'
 
 /**
  * Pure helpers behind the line status / phase / own-period pills of the
- * billing item UI (line-period-and-status spec §4.2–4.3, price-phases spec
+ * billing item UI (line-period-and-status spec §4.2-4.3, price-phases spec
  * §4.1). They take the `GET /api/billing/items` row projection (`statusPeriods[]`,
  * `phases[]` with computed dates, `billing_period_unit` / `_interval`) and say
  * WHAT to show; the components translate it. No i18n, no React.
@@ -60,7 +60,7 @@ export function currentStatusPill(periods: readonly StatusPeriodRow[] | null | u
   }
 }
 
-/** The next status period that starts after `today`, if any (for "Pauses from …" hints). */
+/** The next status period that starts after `today`, if any (the "Paused from ..." pill). */
 export function upcomingStatusPeriod(
   periods: readonly StatusPeriodRow[] | null | undefined,
   today: string,
@@ -92,6 +92,8 @@ export type ItemPhasePill = {
   name: string | null
   priceType: PhasePriceType
   value: number | null
+  /** First day of the phase. */
+  startDate: string
   /** Last day of the phase (inclusive). */
   endDate: string
   /** True when the phase has not started yet (today is before the schedule). */
@@ -100,7 +102,7 @@ export type ItemPhasePill = {
 
 /**
  * The phase in force on `today`, else the first phase still to come, else null
- * (the schedule is over — the regular price applies).
+ * (the schedule is over: the regular price applies).
  */
 export function currentPhasePill(
   phases: readonly PhaseRow[] | null | undefined,
@@ -120,6 +122,7 @@ export function currentPhasePill(
     name: pick.name,
     priceType: pick.priceType,
     value: pick.value,
+    startDate: day(pick.startDate)!,
     endDate: day(pick.endDate)!,
     upcoming: !current,
   }
@@ -140,7 +143,7 @@ export function ownBillingPeriod(
 
 /**
  * D6: a CPQ line (with a subscription id) gets its status from the CPQ
- * subscription — billing shows it read-only.
+ * subscription: billing shows it read-only.
  */
 export function isStatusReadOnly(item: { subscription_id?: string | null }): boolean {
   return Boolean(item.subscription_id && item.subscription_id.trim())

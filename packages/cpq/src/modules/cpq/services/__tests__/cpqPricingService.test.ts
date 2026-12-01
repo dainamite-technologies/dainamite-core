@@ -1239,7 +1239,7 @@ describe('negotiated-pricing baseline — all rule types across charge models', 
   )
 })
 
-describe('D5 — charge billing period on resolved charges', () => {
+describe('D5: charge billing period on resolved charges', () => {
   const resolve = async (overrides: Record<string, unknown>) => {
     const em = createMockEm()
     const service = new DefaultCpqPricingService(em as unknown as never)

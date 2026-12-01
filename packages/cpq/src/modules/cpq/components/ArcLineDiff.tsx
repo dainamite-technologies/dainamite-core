@@ -4,6 +4,7 @@ import * as React from 'react'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { formatMoney } from '../lib/formatMoney'
+import { lineActionLabel } from '../lib/viewText'
 
 export type LineAction = 'add' | 'modify' | 'cancel'
 
@@ -15,10 +16,11 @@ const ACTION_VARIANTS: Record<LineAction, 'info' | 'warning' | 'error'> = {
 
 /** Coloured add / modify / cancel tag on quote and order lines. */
 export function LineActionBadge({ action, label, title }: { action: string; label?: string; title?: string }) {
+  const t = useT()
   const variant = ACTION_VARIANTS[action as LineAction] ?? 'info'
   return (
-    <Tag variant={variant} className="px-1.5 text-xs" title={title}>
-      {label ?? action}
+    <Tag variant={variant} className="px-1.5 text-xs" title={title} data-testid="cpq-line-action">
+      {label ?? lineActionLabel(t, action)}
     </Tag>
   )
 }

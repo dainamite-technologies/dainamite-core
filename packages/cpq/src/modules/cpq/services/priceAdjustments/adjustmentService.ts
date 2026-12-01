@@ -1,3 +1,4 @@
+import { MERGED_PHASES_TOO_MANY, linesOverPhaseLimit } from './phaseLimit'
 import { isArcMirrorLine } from '../arcPriceFreeze'
 import { ADJUSTMENT_TOGGLE, REASON_DICTIONARY } from '../../data/price-adjustments'
 export { ADJUSTMENT_TOGGLE, REASON_DICTIONARY } from '../../data/price-adjustments'
@@ -86,14 +87,17 @@ export class CpqAdjustmentService {
 
   /**
    * Reason options for the adjustment dialog. Served here so reps need only
-   * `cpq.quotes.view`, not `dictionaries.view`. An inactive dictionary yields
-   * no options, matching `requireReason`.
+   * `cpq.quotes.view`, not `dictionaries.view`. Every entry is listed, so
+   * stored rows always read by name (as the order read does); `active` is
+   * false when the dictionary is inactive, matching `requireReason`: such a
+   * reason names old rows but cannot be picked.
    */
-  async reasons(em: EntityManager, scope: TenantScope): Promise<Array<{ value: string; label: string }>> {
-    const dictionary = await findOneWithDecryption(em, Dictionary, { key: REASON_DICTIONARY, ...scope, deletedAt: null, isActive: true }, undefined, scope)
+  async reasons(em: EntityManager, scope: TenantScope): Promise<Array<{ value: string; label: string; active: boolean }>> {
+    const dictionary = await findOneWithDecryption(em, Dictionary, { key: REASON_DICTIONARY, ...scope, deletedAt: null }, undefined, scope)
     if (!dictionary) return []
     const entries = await findWithDecryption(em, DictionaryEntry, { dictionary: dictionary.id, ...scope }, { orderBy: { position: 'asc', label: 'asc' } }, scope)
-    return entries.map((entry) => ({ value: entry.value, label: entry.label }))
+    const active = dictionary.isActive !== false
+    return entries.map((entry) => ({ value: entry.value, label: entry.label, active }))
   }
 
   async preview(quoteId: string, input: PriceAdjustmentInput, replaceAdjustmentId: string | undefined, scope: TenantScope) {
@@ -115,7 +119,12 @@ export class CpqAdjustmentService {
     const draft = { ...parsed, id: replaceAdjustmentId ?? randomUUID() }
     const adjustments = [...stored.filter((row) => row.id !== replaceAdjustmentId), draft]
     const result = await this.deps.quotingService.recalculateLockedQuote(em, quote, scope, false, adjustments)
-    return { quote: result, errors: result.adjustmentErrors ?? [] }
+    const errors = [...(result.adjustmentErrors ?? [])]
+    // Review #1: billing takes at most 12 phases per item (merged schedule).
+    if (linesOverPhaseLimit(result, [parsed.quoteLineId]).length > 0) {
+      errors.push({ adjustmentId: draft.id, quoteLineId: parsed.quoteLineId, code: MERGED_PHASES_TOO_MANY })
+    }
+    return { quote: result, errors }
   }
 
   async create(quoteId: string, input: PriceAdjustmentInput, actor: string, scope: TenantScope): Promise<AdjustmentWriteResult> {
@@ -211,6 +220,9 @@ export class CpqAdjustmentService {
     if (!priced) throw new Error('Adjustment recalculation did not return a quote')
     const invalid = priced.adjustmentErrors?.find((error) => error.adjustmentId === row.id)
     if (rejectInvalid && invalid) throw new QuotingError(422, invalid.code, undefined, { code: invalid.code, adjustmentId: row.id })
+    if (rejectInvalid && linesOverPhaseLimit(priced, [row.quoteLineId]).length > 0) {
+      throw new QuotingError(422, MERGED_PHASES_TOO_MANY, undefined, { code: MERGED_PHASES_TOO_MANY, adjustmentId: row.id })
+    }
     return { adjustment: adjustmentSnapshot(row), before, quote: priced }
   }
 

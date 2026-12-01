@@ -11,7 +11,7 @@ import { createCompanyFixture } from '@open-mercato/core/helpers/integration/crm
  * the run plan `.ai/runs/2026-11-26-billing-cpq-flex/PLAN.md`.
  *
  * 1. Catalog: Internet 79,900 / month; Mobile 480,000 every 1 year.
- * 2. Quote both; on Internet: month 1 free ("Free trial"), months 2–3 at 50%
+ * 2. Quote both; on Internet: month 1 free ("Free trial"), months 2-3 at 50%
  *    ("Promo 50%"). Accept, convert, activate.
  * 3. Billing gets two recurring items: Internet with its two fixed month
  *    phases on the account cycle (ref `…-recurring`), Mobile with its own

@@ -108,8 +108,8 @@ function phasesFromInput(input: { phasesEnabled?: boolean; phases?: PhaseDefinit
   return { enabled: input.phasesEnabled ?? phases.length > 0, phases }
 }
 
-function invalid(message: string, code: string): CrudHttpError {
-  return new CrudHttpError(422, { error: message, code })
+function invalid(message: string, code: string, extra: Record<string, unknown> = {}): CrudHttpError {
+  return new CrudHttpError(422, { error: message, code, ...extra })
 }
 
 const itemIndexer = { entityType: billingEntityIds.item } as const
@@ -324,7 +324,10 @@ const updateItemCommand: CommandHandler<BillingItemUpdateInput, { id: string }> 
       if (issue) throw invalid(issue.message, 'billing.item.billing_period_invalid')
       const nextInterval = unit ? interval : null
       const changed = (unit ?? null) !== (record.billingPeriodUnit ?? null) || nextInterval !== (record.billingPeriodInterval ?? null)
-      if (changed && record.billedToDate) throw invalid(BILLING_PERIOD_CHANGE_BILLED_MESSAGE, BILLING_PERIOD_CHANGE_BILLED)
+      if (changed && record.billedToDate) {
+        // `billedToDate`: the client names the day in its message (YYYY-MM-DD).
+        throw invalid(BILLING_PERIOD_CHANGE_BILLED_MESSAGE, BILLING_PERIOD_CHANGE_BILLED, { billedToDate: toIsoDate(record.billedToDate) })
+      }
       record.billingPeriodUnit = (unit ?? null) as BillingItem['billingPeriodUnit']
       record.billingPeriodInterval = unit ? interval : null
     }
@@ -347,8 +350,10 @@ const updateItemCommand: CommandHandler<BillingItemUpdateInput, { id: string }> 
       if (phaseEditTouchesBilled(scheduleBefore, scheduleAfter, record.billedToDate ?? null, regular, regular, firstDay)) {
         throw new CrudHttpError(422, {
           error:
-            'This change would re-price days that are already invoiced. Only periods not yet invoiced can change — issue a credit memo to correct an invoiced period.',
+            'This change would re-price days that are already invoiced. Only periods not yet invoiced can change. To correct an invoiced period, issue a credit memo.',
           code: PHASE_EDIT_BILLED,
+          // The last invoiced day (YYYY-MM-DD): phases may change only after it.
+          billedToDate: toIsoDate(record.billedToDate!),
         })
       }
       record.phasesEnabled = enabled

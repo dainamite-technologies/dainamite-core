@@ -1,10 +1,10 @@
 'use client'
 
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatMoney } from '../../../../../lib/formatMoney'
 import { lineTypeTotals } from '../../../../../lib/priceAdjustmentView'
 import { pricedByText, scheduleText, type DialogLine, type StoredRow } from '../../../../../lib/priceDialogView'
+import { useViewText } from '../../../../../components/useViewText'
 
 /**
  * Current prices (§3.1): the line's non-usage charges (the whole bundle for a
@@ -18,8 +18,8 @@ export function CurrentPricesTable({ rootLineId, bundle, rows, currency }: {
   rows: StoredRow[]
   currency: string
 }) {
-  const t = useT()
-  const money = (value: number | null | undefined) => (value == null ? '—' : formatMoney(value, currency))
+  const t = useViewText()
+  const money = (value: number | null | undefined) => (value == null ? '-' : formatMoney(value, currency))
   const totals = bundle.reduce((sum, line) => ({
     mrc: sum.mrc + lineTypeTotals(line, 'mrc').offer,
     nrc: sum.nrc + lineTypeTotals(line, 'nrc').offer,
@@ -27,7 +27,9 @@ export function CurrentPricesTable({ rootLineId, bundle, rows, currency }: {
   return (
     <section className="space-y-1" data-testid="cpq-current-prices">
       <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('cpq.priceDialog.current.title', 'Current prices')}</h4>
-      <table className="w-full text-xs">
+      {/* Scrolls sideways under ~1024px instead of squeezing the columns. */}
+      <div className="overflow-x-auto">
+      <table className="w-full min-w-[40rem] text-xs">
         <thead>
           <tr className="text-muted-foreground">
             <th className="py-1 text-left font-medium">{t('cpq.priceDialog.current.charge', 'Charge')}</th>
@@ -42,7 +44,7 @@ export function CurrentPricesTable({ rootLineId, bundle, rows, currency }: {
         </thead>
         <tbody>
           {bundle.flatMap((line) => line.charges.filter((charge) => charge.chargeType !== 'usage').map((charge) => {
-            const schedule = charge.schedule?.length ? scheduleText(t, charge.schedule, line.termMonths) : null
+            const schedule = charge.schedule?.length ? scheduleText(t, charge.schedule, line.termMonths, currency) : null
             return (
               <React.Fragment key={`${line.lineId}:${charge.chargeCode}`}>
                 <tr className="border-t" data-testid="cpq-current-price-row">
@@ -77,6 +79,7 @@ export function CurrentPricesTable({ rootLineId, bundle, rows, currency }: {
           </tr>
         </tfoot>
       </table>
+      </div>
     </section>
   )
 }

@@ -34,7 +34,7 @@ export type PhaseDefinition = {
   name?: string | null
   durationUnit?: PhaseDurationUnit | null
   durationCount?: number | null
-  /** Inclusive last day ('YYYY-MM-DD' or Date) — alternative to a duration. */
+  /** Inclusive last day ('YYYY-MM-DD' or Date): alternative to a duration. */
   endDate?: Date | string | null
   priceType: PhasePriceType
   value?: number | string | null
@@ -79,7 +79,7 @@ export function phaseEnd(start: Date, phase: PhaseDefinition): Date | null {
 /**
  * Dates of every phase, back to back from `billStartDate`. A phase whose end
  * is before its start (an "until" date already passed by the previous phase)
- * is dropped — the validators reject such schedules on write.
+ * is dropped: the validators reject such schedules on write.
  */
 export function resolvePhases(billStartDate: Date | string, phases: readonly PhaseDefinition[]): ResolvedPhase[] {
   const resolved: ResolvedPhase[] = []
@@ -151,7 +151,7 @@ export function validatePhaseSchedule(
     if (phase.priceType !== 'free') {
       if (value === null || value < 0) return { index, path: 'value', message: 'value must be a number ≥ 0' }
       if (phase.priceType === 'percent_off' && value > 100) {
-        return { index, path: 'value', message: 'percent_off must be 0–100' }
+        return { index, path: 'value', message: 'percent_off must be 0-100' }
       }
     }
     if (start) {

@@ -4,7 +4,7 @@ import { apiRequest, getAuthToken } from '@open-mercato/core/helpers/integration
 import { deleteCustomer, hideFloatingOverlays, seedCustomer, uniq } from './_helpers/cpqArcFixtures'
 
 /**
- * TC-CPQ-015 — The quote's Price dialog and the target API
+ * TC-CPQ-015: The quote's Price dialog and the target API
  * (spec .ai/specs/2026-11-27-cpq-billing-phases-ux-feedback.md, §9 Phase 2.6).
  *
  * 1. Recurring phases (Free trial → 50% off) and a one-time 20% off on the
@@ -100,7 +100,7 @@ test.describe('TC-CPQ-015: Price dialog, target API and the order panel', () => 
     await hideFloatingOverlays(page)
     const panel = page.getByTestId('cpq-price-adjustments-panel')
     await expect(panel.getByTestId('cpq-price-adjustment-row')).toHaveCount(2, { timeout: 15_000 })
-    await expect(panel).toContainText('2 phases: Free trial (month 1) → 50% off (months 2–4), then regular')
+    await expect(panel).toContainText('2 phases: Free trial (month 1) → 50% off (months 2-4), then regular')
     await expect(panel.getByTestId('cpq-price-adjustment-author').first()).not.toHaveText(/^[0-9a-f]{8}$/)
 
     // The line's % opens the first target that has an adjustment, with the current prices on top.
@@ -108,7 +108,7 @@ test.describe('TC-CPQ-015: Price dialog, target API and the order panel', () => 
     const dialog = page.getByTestId('cpq-price-dialog')
     await expect(dialog.getByTestId('cpq-current-prices')).toContainText('Monthly fee')
     await expect(dialog.getByTestId('cpq-current-priced-by').first()).toContainText('Line · recurring: 2 phases')
-    await expect(dialog.getByTestId('cpq-price-target')).toContainText('Whole line · recurring — 2 phases')
+    await expect(dialog.getByTestId('cpq-price-target')).toContainText('Whole line · recurring (2 phases)')
     await expect(dialog.getByTestId('cpq-price-step')).toHaveCount(2)
     await expect(dialog.getByTestId('cpq-price-step-name').first()).toHaveValue('Free trial')
   })
@@ -155,7 +155,7 @@ test.describe('TC-CPQ-015: Price dialog, target API and the order panel', () => 
     // One price starts without a reason (Promotion is the default only in Price phases).
     await dialog.getByTestId('cpq-price-reason').click()
     await page.getByRole('option', { name: 'Competitive match' }).click()
-    await expect(dialog.getByTestId('cpq-price-conflict')).toContainText('Overlaps Whole line · recurring — 2 phases', { timeout: 10_000 })
+    await expect(dialog.getByTestId('cpq-price-conflict')).toContainText('Overlaps another negotiated price: Whole line · recurring (2 phases)', { timeout: 10_000 })
     await expect(dialog.getByTestId('cpq-price-save')).toBeDisabled()
   })
 
@@ -183,7 +183,7 @@ test.describe('TC-CPQ-015: Price dialog, target API and the order panel', () => 
     await page.goto(`/backend/cpq/orders/${orderId}`, { waitUntil: 'domcontentloaded' })
     await hideFloatingOverlays(page)
     const panel = page.getByTestId('cpq-order-price-adjustments-panel')
-    await expect(panel).toContainText('2 phases: Free trial (month 1) → 50% off (months 2–4), then regular', { timeout: 15_000 })
+    await expect(panel).toContainText('2 phases: Free trial (month 1) → 50% off (months 2-4), then regular', { timeout: 15_000 })
     await expect(panel.getByRole('button', { name: 'Delete adjustment' })).toHaveCount(0)
   })
 })

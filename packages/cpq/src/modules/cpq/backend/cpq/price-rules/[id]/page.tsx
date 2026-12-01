@@ -3,7 +3,8 @@ import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { NumberInput } from '../../../../components/NumberInput'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { buildRuleTypeLabels } from '../PriceRuleForm'
@@ -74,6 +75,8 @@ function ruleToForm(rule: PriceRule): FormData {
 
 export default function PriceRuleDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
+  const locale = useLocale()
+  const fmtDay = (day: string | null | undefined) => (day ? formatDisplayDate(day, locale) ?? day : '…')
   const ruleTypeLabels = React.useMemo(() => buildRuleTypeLabels(t), [t])
   const router = useRouter()
   const urlParams = useParams()
@@ -369,7 +372,7 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
             </label>
             <div className="col-span-2 space-y-1" data-testid="cpq-price-rule-phase">
               <span className="text-sm font-medium">{t('cpq.priceRules.form.phase', 'Price phase (months)')}</span>
-              <span className="ml-2 text-xs text-muted-foreground">{t('cpq.priceRules.form.phaseHint', '(optional — e.g. 1 to 1 = first month free; empty = every month; recurring charges only)')}</span>
+              <span className="ml-2 text-xs text-muted-foreground">{t('cpq.priceRules.form.phaseHint', '(optional: e.g. 1 to 1 = first month free; empty = every month; recurring charges only)')}</span>
               <div className="grid grid-cols-2 gap-2">
                 <NumberInput integer placeholder={t('cpq.priceRules.form.fromMonth', 'From month (1)')}
                   value={form.fromMonth === '' ? null : Number(form.fromMonth)}
@@ -381,7 +384,7 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
             </div>
             <div className="col-span-2 space-y-1" data-testid="cpq-price-rule-campaign">
               <span className="text-sm font-medium">{t('cpq.priceRules.form.campaign', 'Campaign dates')}</span>
-              <span className="ml-2 text-xs text-muted-foreground">{t('cpq.priceRules.form.campaignHint', '(optional — quotes priced in these dates get the rule; a priced quote keeps it after the end)')}</span>
+              <span className="ml-2 text-xs text-muted-foreground">{t('cpq.priceRules.form.campaignHint', '(optional: quotes priced in these dates get the rule; a priced quote keeps it after the end)')}</span>
               <div className="grid grid-cols-2 gap-2">
                 <Input type="date" aria-label={t('cpq.priceRules.form.validFrom', 'Valid from')} value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} />
                 <Input type="date" aria-label={t('cpq.priceRules.form.validUntil', 'Valid until')} value={form.validUntil} onChange={(e) => setForm({ ...form, validUntil: e.target.value })} />
@@ -445,14 +448,14 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
                     ? t('cpq.priceRules.detail.everyMonth', 'Every month')
                     : rule.toMonth == null
                       ? t('cpq.phases.monthsFrom', 'From month {from}', { from: rule.fromMonth ?? 1 })
-                      : t('cpq.phases.months', 'Months {from}–{to}', { from: rule.fromMonth ?? 1, to: rule.toMonth })}
+                      : t('cpq.phases.months', 'Months {from}-{to}', { from: rule.fromMonth ?? 1, to: rule.toMonth })}
                 </dd>
               </div>
               <div className="flex justify-between border-t pt-3">
                 <dt className="text-sm text-muted-foreground">{t('cpq.priceRules.form.campaign', 'Campaign dates')}</dt>
                 <dd className="text-sm">
                   {rule.validFrom || rule.validUntil
-                    ? `${rule.validFrom ?? '…'} – ${rule.validUntil ?? '…'}`
+                    ? t('cpq.priceRules.detail.campaignRange', '{from} to {to}', { from: fmtDay(rule.validFrom), to: fmtDay(rule.validUntil) })
                     : t('cpq.priceRules.detail.noCampaign', 'Always')}
                 </dd>
               </div>

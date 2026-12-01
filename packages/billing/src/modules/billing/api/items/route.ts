@@ -328,7 +328,7 @@ export const openApi = createBillingCrudOpenApi({
       'period ends; short periods on a longer account cycle are grouped into one line (`quantity` periods). Omitted / null = ' +
       'follow the account cycle. `phases[]` (≤ 12, with `phasesEnabled`, which defaults to true when phases are sent) override ' +
       'the price back to back from `billStartDate`: each has `durationUnit` (`day` | `week` | `month` | `year`) + `durationCount` ' +
-      'OR an inclusive `endDate`, and `priceType` `free` | `fixed` (price per billing period) | `percent_off` (0–100) | ' +
+      'OR an inclusive `endDate`, and `priceType` `free` | `fixed` (price per billing period) | `percent_off` (0-100) | ' +
       '`amount_off`. Lines split on phase boundaries (prorated by days; `prorate=false` → the phase on the period\'s first day). ' +
       'After the last phase the regular `rateJson.unit_price` applies.',
   },
@@ -345,10 +345,11 @@ export const openApi = createBillingCrudOpenApi({
       '`billing.item.credit_reason_required`. A reason sent when nothing is credited is ignored. ' +
       '422 `billing.item.end_before_start` when the end date is more than one day before the start. ' +
       '`billingPeriodUnit` / `billingPeriodInterval` (recurring only; null clears = follow the account) may change only ' +
-      'until the item is first invoiced — then 422 `billing.item.billing_period_change_billed` (end the item and add a new ' +
+      'until the item is first invoiced: then 422 `billing.item.billing_period_change_billed` (end the item and add a new ' +
       'one; re-sending the unchanged period is fine). `phases` REPLACES the whole schedule; `phasesEnabled` toggles it. A ' +
       'phase change that would re-price a day already invoiced (on or before `billed_to_date`) is refused with 422 ' +
-      '`billing.item.phase_edit_billed` — correct invoiced periods with a credit memo. 422 `billing.item.phases_recurring_only` / ' +
+      '`billing.item.phase_edit_billed`: correct invoiced periods with a credit memo. Both "billed" refusals carry ' +
+      '`billedToDate` (YYYY-MM-DD, the last invoiced day). 422 `billing.item.phases_recurring_only` / ' +
       '`billing.item.billing_period_recurring_only` on other item types. Ending an item drops its later phases.',
   },
   del: {

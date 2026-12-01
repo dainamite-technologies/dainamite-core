@@ -27,6 +27,7 @@ import {
 import { shouldIncludeItem, type SelectableItem } from './itemSelector'
 import { computeRecurringLines, type RecurringSkip, type StatusAppliedUpdate } from './servicePeriods'
 import { loadRecurringSchedules } from './itemSchedules'
+import { loadDocumentLabelTranslator } from './documentTranslator'
 import { absMoney, addMoney, fromUnits, subMoney, toUnits } from './money'
 import {
   getLowBalanceThresholdDefault,
@@ -216,6 +217,10 @@ export async function processPrepaidAccount(
   const billingStart = earliestBillStart(items)
   // Own period, phases and status periods of the recurring items (same engine as postpaid).
   const schedules = await loadRecurringSchedules(em, account, recurringItems)
+  // Unnamed phases print "Free period" / "Phase N" in the invoice language.
+  const documentTranslate = recurringItems.some((it) => it.phasesEnabled)
+    ? await loadDocumentLabelTranslator(account.invoiceLanguage)
+    : undefined
 
   // In-memory cycle state — persisted per cycle only in real mode.
   const watermarks = new Map<string, Date | null>(
@@ -271,7 +276,7 @@ export async function processPrepaidAccount(
       if (computed.newBilledToDate?.getTime() !== watermarks.get(item.id)?.getTime()) {
         watermarkUpdates.set(item.id, computed.newBilledToDate)
       }
-      const descriptors = buildRecurringLineDescriptors(item, computed.lines)
+      const descriptors = buildRecurringLineDescriptors(item, computed.lines, { translate: documentTranslate })
       descriptors.forEach((descriptor, index) => {
         charges.push(toCharge(descriptor, computed.lines[index]?.kind ?? 'charge', ctx.taxPoint))
       })

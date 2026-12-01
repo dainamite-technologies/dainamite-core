@@ -1,5 +1,5 @@
 /**
- * D6 — `cpq.change_subscription_status`: approval guard, preview card, the
+ * D6: `cpq.change_subscription_status`: approval guard, preview card, the
  * built request (parity with the route validator) and route features.
  */
 import { createAiApiOperationRunner } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-api-operation-runner'
@@ -26,9 +26,15 @@ beforeEach(() => {
     code: 'SUB-1',
     name: 'Internet + Mobile',
     status: 'active',
+    customerName: 'Acme Logistics',
     items: [{ id: 'root', name: 'Internet', status: 'active', children: [{ id: ITEM_ID, name: 'Mobile', status: 'active', children: [] }] }],
   })
 })
+beforeAll(() => { jest.useFakeTimers({ now: new Date('2026-12-01T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }) })
+afterAll(() => { jest.useRealTimers() })
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/
+const RAW = /\b(paused|suspended|grace|no_charge|today|active)\b|\d{4}-\d{2}-\d{2}/
 
 describe('cpq.change_subscription_status', () => {
   const tool = () => getTool('cpq.change_subscription_status')
@@ -55,7 +61,14 @@ describe('cpq.change_subscription_status', () => {
       toDate: '2027-01-19',
       reason: 'Customer travelling',
     })
-    await expect(tool().handler(input, approvedCtx())).resolves.toEqual({ subscription: { id: SUBSCRIPTION_ID }, subscriptionItemIds: [ITEM_ID] })
+    await expect(tool().handler(input, approvedCtx())).resolves.toEqual({
+      subscription: { id: SUBSCRIPTION_ID, name: 'Internet + Mobile', status: 'Active' },
+      customer: 'Acme Logistics',
+      action: 'Pause',
+      effect: 'Changed now',
+      fromDate: 'Jan 10, 2027',
+      items: [{ id: ITEM_ID, name: 'Mobile', fromStatus: 'Active', toStatus: 'Active' }],
+    })
     const [write] = api.writes()
     expect(write).toMatchObject({ method: 'POST', path: '/cpq/inventory/subscriptions/actions' })
     expect(write.body).toEqual({
@@ -69,15 +82,31 @@ describe('cpq.change_subscription_status', () => {
     expect(() => cpqSubscriptionStatusActionSchema.parse(write.body)).not.toThrow()
   })
 
-  it('previews the item (found in the item tree) with its current and next status', async () => {
+  it('previews the item with names, labels and the concrete date (review #4)', async () => {
     const preview = await tool().loadBeforeRecord!(
       { subscriptionId: SUBSCRIPTION_ID, subscriptionItemId: ITEM_ID, action: 'suspend', chargeBehavior: 'no_charge' },
       makeCtx(),
     )
     expect(preview).toMatchObject({
       recordId: SUBSCRIPTION_ID,
-      before: { target: 'Mobile', status: 'active' },
-      after: { target: 'Mobile', status: 'suspended', chargeBehavior: 'no_charge', fromDate: 'today' },
+      before: { customer: 'Acme Logistics', subscription: 'Internet + Mobile', items: '1: Mobile', status: 'Active' },
+      after: { items: '1: Mobile', status: 'Suspended', chargeBehavior: 'No charge for these days', fromDate: 'Dec 1, 2026' },
+    })
+    expect((preview as { display: { fieldLabels: Record<string, string> } }).display.fieldLabels).toMatchObject({ customer: 'Customer', items: 'Items affected' })
+    const shown = JSON.stringify([(preview as { before: unknown }).before, (preview as { after: unknown }).after])
+    expect(shown).not.toMatch(UUID)
+    expect(shown).not.toMatch(RAW)
+  })
+
+  it('a whole-subscription pause lists and counts the items, applies the no-charge default and marks a future date as scheduled', async () => {
+    const preview = await tool().loadBeforeRecord!({ subscriptionId: SUBSCRIPTION_ID, action: 'pause', fromDate: '2027-02-01' }, makeCtx())
+    expect(preview).toMatchObject({
+      after: {
+        items: '2: Internet, Mobile',
+        chargeBehavior: 'No charge for these days',
+        status: 'Paused from Feb 1, 2027 (scheduled; the status stays until then)',
+        toDate: 'Open-ended',
+      },
     })
   })
 

@@ -144,7 +144,7 @@ describe('manual phases (month ranges on recurring adjustments)', () => {
     const [pricedA, pricedB] = result.lines[0].charges
     // Regular: the line Set price 100 is spread 50 / 50.
     expect([pricedA.totalPrice, pricedB.totalPrice]).toEqual([50, 50])
-    // Months 1–3: A is free and B keeps its regular share, so the trial saves 50 a month.
+    // Months 1-3: A is free and B keeps its regular share, so the trial saves 50 a month.
     expect(pricedA.schedule?.map((segment) => [segment.fromMonth, segment.toMonth, segment.totalPrice, segment.source, segment.name])).toEqual([
       [1, 3, 0, 'manual', 'Trial'], [4, null, 50, 'manual', null],
     ])
@@ -166,7 +166,7 @@ describe('manual phases (month ranges on recurring adjustments)', () => {
   })
 
   it('combines a rule phase and a manual phase in the same month (rule → standard, manual → offer)', () => {
-    // Rule: 50% off months 1–3 (standard 50). Manual: an extra Set price 30 in month 1 only.
+    // Rule: 50% off months 1-3 (standard 50). Manual: an extra Set price 30 in month 1 only.
     const ruled: ResolvedCharge = { ...mrc, standardUnitPrice: 100, standardTotalPrice: 100, schedule: [
       { fromMonth: 1, toMonth: 3, unitPrice: 50, totalPrice: 50, standardUnitPrice: 50, standardTotalPrice: 50, source: 'rule', name: 'Promo 50%', ruleCodes: ['PROMO'] },
       { fromMonth: 4, toMonth: null, unitPrice: 100, totalPrice: 100, standardUnitPrice: 100, standardTotalPrice: 100, source: 'list', name: null },
@@ -249,6 +249,25 @@ describe('C2 payload phases', () => {
       { name: 'Promo 50%', months: 2, priceType: 'fixed', value: 270 },
     ])
     expect(mergeRecurringPhases([flat], 1)).toEqual([])
+  })
+
+  it('sends an unnamed manual phase without a name, so billing names it in the invoice language', () => {
+    const net = { chargeType: 'mrc', totalPrice: 100, currencyCode: 'USD', schedule: [
+      { ...segment(1, 3, 50), adjustmentType: 'discount_percent' as const, adjustmentValue: 50 },
+      { ...segment(4, 6, 80), adjustmentType: 'price_override' as const, adjustmentValue: 80 },
+      segment(7, null, 100),
+    ] }
+    expect(mergeRecurringPhases([net], 1)).toEqual([
+      { name: null, months: 3, priceType: 'fixed', value: 50 },
+      { name: null, months: 3, priceType: 'fixed', value: 80 },
+    ])
+  })
+
+  it('carries the type and value of the manual adjustment on each manual segment (phase naming)', () => {
+    const priced = resolveManualAdjustments([lineOf([mrc])], [phase({ adjustmentType: 'discount_percent', value: 50, currencyCode: undefined, fromMonth: 1, toMonth: 3 })], 'USD')
+    const schedule = priced.lines[0].charges[0].schedule!
+    expect(schedule[0]).toMatchObject({ source: 'manual', adjustmentType: 'discount_percent', adjustmentValue: 50 })
+    expect(schedule.at(-1)).not.toHaveProperty('adjustmentType')
   })
 
   it('rides on the recurring charge of its billing period; unitPrice stays the regular price', () => {

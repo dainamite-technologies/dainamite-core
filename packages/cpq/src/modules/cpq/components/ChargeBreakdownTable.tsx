@@ -1,12 +1,13 @@
 'use client'
 
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Info } from 'lucide-react'
 import { SimpleTooltip } from '@open-mercato/ui/primitives/tooltip'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { DepthBadge, PriceWaterfall } from './PriceWaterfall'
-import { ADJUSTMENT_ERROR_FALLBACKS, isAboveStandard, type WaterfallChargeInput } from '../lib/priceAdjustmentView'
+import { adjustmentErrorText, isAboveStandard, type WaterfallChargeInput } from '../lib/priceAdjustmentView'
+import { PHASE_COUNT, countText, pricedPhaseCount, pricingMethodLabel } from '../lib/viewText'
+import { useViewText } from './useViewText'
 import { formatMoney } from '../lib/formatMoney'
 import { ChargePeriodTotal } from './ChargePeriodTotal'
 import { PriceScheduleTable } from './PriceScheduleTable'
@@ -52,16 +53,19 @@ export function ChargeBreakdownTable<C extends ChargeRowView>({
   reasonLabels,
   renderChargeActions,
   renderManualActions,
+  termMonths,
 }: {
   charges: C[]
   currency: string
+  /** The line's term: schedule months past it are marked. */
+  termMonths?: number | null
   openDetailIndex: number | null
   onToggleDetail: (chargeIndex: number) => void
   reasonLabels?: Record<string, string>
   renderChargeActions?: (charge: C) => React.ReactNode
   renderManualActions?: (adjustmentId: string) => React.ReactNode
 }) {
-  const t = useT()
+  const t = useViewText()
   return (
     <table className="w-full text-xs" data-testid="cpq-charge-breakdown">
       <thead>
@@ -97,15 +101,15 @@ export function ChargeBreakdownTable<C extends ChargeRowView>({
               <tr className="border-t border-dashed border-border/50">
                 <td className="py-1">
                   <span>{c.chargeName}</span>
-                  {c.schedule?.length ? (
+                  {c.schedule?.length && pricedPhaseCount(c.schedule) > 0 ? (
                     <Tag variant="info" className="ml-1.5 px-1.5 text-xs" data-testid="cpq-charge-phases">
-                      {t('cpq.phases.badge', '{count} phases', { count: c.schedule.length - 1 })}
+                      {countText(t, PHASE_COUNT, pricedPhaseCount(c.schedule))}
                     </Tag>
                   ) : null}
                   {errors.length > 0 && (
                     <Tag variant="warning" className="ml-1.5 px-1.5 text-xs" data-testid="cpq-adjustment-invalid">
                       {t('cpq.priceAdjustments.invalidReason', 'Invalid: {reason}', {
-                        reason: t(`cpq.priceAdjustments.errors.${errors[0].code}`, ADJUSTMENT_ERROR_FALLBACKS[errors[0].code] ?? errors[0].code),
+                        reason: adjustmentErrorText(t, errors[0].code),
                       })}
                     </Tag>
                   )}
@@ -142,7 +146,7 @@ export function ChargeBreakdownTable<C extends ChargeRowView>({
               {isDetailOpen && (
                 <tr>
                   <td colSpan={8} className="pb-3 pt-1">
-                    <ChargePricingDetail charge={c} currency={currency} reasonLabels={reasonLabels} renderManualActions={renderManualActions} />
+                    <ChargePricingDetail charge={c} currency={currency} termMonths={termMonths} reasonLabels={reasonLabels} renderManualActions={renderManualActions} />
                   </td>
                 </tr>
               )}
@@ -154,19 +158,20 @@ export function ChargeBreakdownTable<C extends ChargeRowView>({
   )
 }
 
-function ChargePricingDetail({ charge: c, currency, reasonLabels, renderManualActions }: {
+function ChargePricingDetail({ charge: c, currency, termMonths, reasonLabels, renderManualActions }: {
   charge: ChargeRowView
   currency: string
+  termMonths?: number | null
   reasonLabels?: Record<string, string>
   renderManualActions?: (adjustmentId: string) => React.ReactNode
 }) {
-  const t = useT()
+  const t = useViewText()
   const tiers = c.breakdown?.tiers ?? []
   return (
     <div className="rounded border bg-background p-3 space-y-3 text-xs">
       <div className="flex items-center justify-between">
         <span className="font-semibold text-sm">{t('cpq.charges.pricingDetailsFor', 'Pricing Details — {name}', { name: c.chargeName })}</span>
-        <span className="text-muted-foreground">{c.pricingMethod ?? 'flat'}</span>
+        <span className="text-muted-foreground" data-testid="cpq-charge-pricing-method">{pricingMethodLabel(t, c.pricingMethod)}</span>
       </div>
 
       {tiers.length > 0 && (
@@ -206,7 +211,7 @@ function ChargePricingDetail({ charge: c, currency, reasonLabels, renderManualAc
       {c.schedule?.length ? (
         <div>
           <div className="font-medium text-muted-foreground mb-1">{t('cpq.phases.scheduleTitle', 'Price phases')}</div>
-          <PriceScheduleTable schedule={c.schedule} currency={currency} />
+          <PriceScheduleTable schedule={c.schedule} currency={currency} termMonths={termMonths} />
           <p className="mt-1 text-muted-foreground">
             {t('cpq.phases.regularHint', 'After the last phase the regular price applies. The waterfall below is the regular price.')}
           </p>
@@ -220,7 +225,7 @@ function ChargePricingDetail({ charge: c, currency, reasonLabels, renderManualAc
 
       <div className="flex items-center justify-between pt-1 border-t text-sm font-semibold">
         <span>{t('cpq.charges.finalTotal', 'Final Total')}</span>
-        <span className="font-mono">{c.totalPrice != null ? <ChargePeriodTotal charge={c} currency={currency} /> : '—'}</span>
+        <span className="font-mono">{c.totalPrice != null ? <ChargePeriodTotal charge={c} currency={currency} /> : '-'}</span>
       </div>
     </div>
   )

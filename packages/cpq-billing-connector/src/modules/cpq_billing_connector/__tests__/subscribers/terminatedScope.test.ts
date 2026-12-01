@@ -1,6 +1,6 @@
 /**
  * Review F6: the terminate scope (whole subscription vs listed items) comes
- * from the event's `wholeSubscription` flag, decided by CPQ at emit time —
+ * from the event's `wholeSubscription` flag, decided by CPQ at emit time:
  * never from CPQ's current subscription status, which a replayed / late
  * item-level terminate would misread once the subscription ended later.
  */

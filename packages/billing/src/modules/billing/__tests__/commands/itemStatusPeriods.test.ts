@@ -1,3 +1,8 @@
+// Audit labels go through the request translator: the mock echoes the key so the test sees what is looked up.
+jest.mock('@open-mercato/shared/lib/i18n/server', () => ({
+  resolveTranslations: async () => ({ translate: (key: string, fallback?: string) => `${key}=${fallback}` }),
+}))
+
 import { BillingItem, BillingItemStatusPeriod } from '../../data/entities'
 import {
   bulkStatusPeriodCommand,
@@ -81,7 +86,11 @@ describe('billing.items.status_periods.create', () => {
     })
     await expect(
       createStatusPeriodCommand.execute({ ...scope, billingItemId: ITEM, status: 'suspended', fromDate: d('2027-03-01') } as never, ctx as never),
-    ).rejects.toMatchObject({ status: 422, body: { code: 'billing.item.status_period_overlap' } })
+    ).rejects.toMatchObject({
+      status: 422,
+      // The clashing period travels with the error so the UI can name it.
+      body: { code: 'billing.item.status_period_overlap', overlapStatus: 'paused', overlapFromDate: '2027-01-01', overlapToDate: null },
+    })
   })
 
   it('D6: a CPQ line is read-only for UI / REST callers, writable from the connector (auth null)', async () => {
@@ -107,7 +116,7 @@ describe('billing.items.status_periods.create', () => {
   })
 })
 
-describe('billing.items.status_periods.update — resume', () => {
+describe('billing.items.status_periods.update: resume', () => {
   const open = (): Row => ({ id: '55555555-5555-4555-8555-555555555555', billingItemId: ITEM, tenantId: TENANT, organizationId: ORG, status: 'paused', fromDate: '2027-01-10', toDate: null, chargeBehavior: 'no_charge', deletedAt: null })
 
   it('sets the end of the open period', async () => {
@@ -148,7 +157,7 @@ describe('billing.items.status_periods.update — resume', () => {
   })
 })
 
-describe('billing.items.status_periods — undo re-validates (review F2)', () => {
+describe('billing.items.status_periods: undo re-validates (review F2)', () => {
   const ID_A = '55555555-5555-4555-8555-555555555555'
   const pauseRow = (overrides: Row = {}): Row => ({
     id: ID_A, billingItemId: ITEM, tenantId: TENANT, organizationId: ORG, status: 'paused',
@@ -210,7 +219,7 @@ describe('billing.items.status_periods — undo re-validates (review F2)', () =>
   })
 })
 
-describe('billing.items.status_periods.create — item type (nit)', () => {
+describe('billing.items.status_periods.create: item type (nit)', () => {
   it('refuses a status on a one-time item (the bulk action skips them too)', async () => {
     const { ctx, created } = env({ items: [{ id: ITEM, tenantId: TENANT, organizationId: ORG, type: 'one_time', subscriptionId: null }] })
     await expect(
@@ -221,15 +230,15 @@ describe('billing.items.status_periods.create — item type (nit)', () => {
 })
 
 describe('billing.items.status_periods.bulk_create', () => {
-  it('suspends every live line, skipping CPQ lines, overlaps, ended and one-time lines', async () => {
+  it('suspends every live recurring line, skipping usage lines, CPQ lines, overlaps, ended and one-time lines', async () => {
     const base = { tenantId: TENANT, organizationId: ORG, billAccountId: ACCOUNT, isActive: true, deletedAt: null, billEndDate: null, subscriptionId: null }
     const items = [
-      { ...base, id: 'a', type: 'recurring' },
-      { ...base, id: 'b', type: 'usage' },
-      { ...base, id: 'c', type: 'recurring', subscriptionId: 'sub-1' },
-      { ...base, id: 'd', type: 'recurring', billEndDate: '2027-01-31' },
-      { ...base, id: 'e', type: 'recurring' },
-      { ...base, id: 'f', type: 'one_time' },
+      { ...base, id: 'a', type: 'recurring', description: 'Internet 200 Mb' },
+      { ...base, id: 'b', type: 'usage', description: 'Mobile data' },
+      { ...base, id: 'c', type: 'recurring', subscriptionId: 'sub-1', description: 'TV pack' },
+      { ...base, id: 'd', type: 'recurring', billEndDate: '2027-01-31', description: 'Router rental' },
+      { ...base, id: 'e', type: 'recurring', description: 'Static IP' },
+      { ...base, id: 'f', type: 'one_time', description: 'Installation' },
     ]
     const periods = [{ id: 'x', billingItemId: 'e', tenantId: TENANT, organizationId: ORG, status: 'paused', fromDate: '2027-02-10', toDate: null, deletedAt: null }]
     const { ctx, created } = env({ items, periods })
@@ -237,12 +246,15 @@ describe('billing.items.status_periods.bulk_create', () => {
       { ...scope, billAccountId: ACCOUNT, status: 'suspended', fromDate: d('2027-02-01'), chargeBehavior: 'no_charge', reason: 'Non-payment' } as never,
       ctx as never,
     )
-    expect(result.created.map((c) => c.billingItemId)).toEqual(['a', 'b'])
+    expect(result.created).toEqual([{ id: expect.any(String), billingItemId: 'a', description: 'Internet 200 Mb' }])
+    // Usage lines are billed from usage and never paused: reported, no hidden status period.
     expect(result.skipped).toEqual([
-      { billingItemId: 'c', reason: 'read_only' },
-      { billingItemId: 'd', reason: 'ended' },
-      { billingItemId: 'e', reason: 'overlap' },
+      { billingItemId: 'b', description: 'Mobile data', reason: 'not_recurring' },
+      { billingItemId: 'c', description: 'TV pack', reason: 'read_only' },
+      { billingItemId: 'd', description: 'Router rental', reason: 'ended' },
+      { billingItemId: 'e', description: 'Static IP', reason: 'overlap' },
     ])
+    expect(created.map((row) => row.billingItemId)).toEqual(['a'])
     expect(created.every((row) => row.chargeBehavior === 'no_charge' && row.reason === 'Non-payment')).toBe(true)
   })
 
@@ -255,6 +267,25 @@ describe('billing.items.status_periods.bulk_create', () => {
       logEntry: { commandPayload: { undo: { createdIds: ['55555555-5555-4555-8555-555555555555'] } }, tenantId: TENANT, organizationId: ORG },
     })
     expect(row.deletedAt).toBeInstanceOf(Date)
+  })
+})
+
+describe('billing.items.status_periods: audit labels', () => {
+  it('builds translated action labels, never a hard-coded English string', async () => {
+    const after = { id: 'sp', billingItemId: ITEM, tenantId: TENANT, organizationId: ORG }
+    const create = await createStatusPeriodCommand.buildLog!({ result: { id: 'sp' }, snapshots: { after } } as never)
+    const update = await updateStatusPeriodCommand.buildLog!({ result: { id: 'sp' }, snapshots: { before: after, after } } as never)
+    const remove = await deleteStatusPeriodCommand.buildLog!({ result: { id: 'sp' }, snapshots: { before: after } } as never)
+    const bulk = await bulkStatusPeriodCommand.buildLog!({
+      input: { ...scope, billAccountId: ACCOUNT },
+      result: { created: [], skipped: [] },
+    } as never)
+    expect([create, update, remove, bulk].map((log) => (log as { actionLabel: string }).actionLabel)).toEqual([
+      'billing.audit.item_status.create=Set line status',
+      'billing.audit.item_status.update=Change line status',
+      'billing.audit.item_status.delete=Remove line status',
+      'billing.audit.item_status.bulk=Set status on all account lines',
+    ])
   })
 })
 

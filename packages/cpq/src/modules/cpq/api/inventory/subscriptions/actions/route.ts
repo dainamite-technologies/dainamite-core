@@ -34,6 +34,7 @@ export async function POST(req: Request) {
       subscription: result.subscription,
       subscriptionItemIds: result.subscriptionItemIds,
       event: result.event,
+      effect: result.effect,
     })
   } catch (err) {
     return handleArcError(err, 'cpq/inventory/subscriptions/actions.POST')
@@ -47,6 +48,8 @@ const statusActionResponse = z.object({
     id: z.enum(['cpq.subscription_item.status_changed', 'cpq.subscription.terminated']),
     payload: z.record(z.string(), z.unknown()),
   }).describe('The event emitted after commit (contract C2)'),
+  effect: z.enum(['now', 'scheduled', 'dates_only'])
+    .describe('now: the status changed; scheduled: it changes on fromDate (daily job); dates_only: a stop got an end date or a scheduled stop was cancelled'),
 })
 
 export const openApi: OpenApiRouteDoc = {
@@ -60,13 +63,16 @@ export const openApi: OpenApiRouteDoc = {
         'Pause / suspend / grace take fromDate (default today), an optional inclusive toDate (null = open-ended) and chargeBehavior ' +
         '(default paused → no_charge, suspended / grace → charge). Resume sets status active from fromDate. Terminate ends the items on fromDate; ' +
         'the last item terminated also terminates the subscription. Every action except terminate emits cpq.subscription_item.status_changed; ' +
-        'terminate emits cpq.subscription.terminated. Billing applies both to the subscription\'s billing items.',
+        'terminate emits cpq.subscription.terminated. Billing applies both to the subscription\'s billing items. ' +
+        'Effective-dated: a fromDate after today schedules the change (the status stays until then, `scheduledStatuses` on the rows; billing is told at once). ' +
+        'A resume cancels the scheduled stops dated on or after it (event `cancelledScheduled`); another action replaces them. Refusals (409) carry `code`: ' +
+        'action_not_allowed (checked on the status the row has on fromDate), subscription_not_running, nothing_to_resume; plus action and currentStatus.',
       requestBody: { schema: cpqSubscriptionStatusActionSchema },
       responses: [{ status: 200, description: 'Subscription after the action, the affected item ids and the emitted event', schema: statusActionResponse }],
       errors: [
         cpqErrorDoc(400, 'Validation error (dates, options not allowed for the action)'),
         cpqErrorDoc(404, 'Subscription or item not found'),
-        cpqErrorDoc(409, 'Action not allowed from the current status (XD-215 state machine)'),
+        cpqErrorDoc(409, 'Action not allowed: XD-215 state machine on the action date, item action on a subscription that is not running, or nothing to resume; see `code`'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

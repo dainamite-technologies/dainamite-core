@@ -8,10 +8,10 @@ import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { CpqListView, useCpqListData } from '../../../components/CpqListView'
 import {
-  formatStatusLabel,
   orderCpqStatusMap,
   type OrderCpqStatus,
 } from '../../../components/statusMaps'
+import { orderStatusLabel } from '../../../lib/viewText'
 
 type OrderConfig = {
   id: string
@@ -99,7 +99,7 @@ export default function CpqOrdersListPage() {
         header: t('cpq.orders.table.status', 'Status'),
         cell: ({ row }) => (
           <Tag variant={orderCpqStatusMap[row.original.cpqStatus as OrderCpqStatus] ?? 'neutral'} dot>
-            {formatStatusLabel(row.original.cpqStatus)}
+            {orderStatusLabel(t, row.original.cpqStatus)}
           </Tag>
         ),
       },

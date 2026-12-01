@@ -14,7 +14,12 @@ import {
   INVENTORY_SUBSCRIPTION_STATUSES,
   STATUS_CHARGE_BEHAVIORS,
   SUBSCRIPTION_STATUS_ACTIONS,
+  SUBSCRIPTION_STATUS_ACTION_FROM,
+  SUBSCRIPTION_STATUS_ACTION_TARGET,
+  defaultChargeBehavior,
 } from '../services/types'
+import { inventoryStatusText, statusActionLabel } from '../lib/statusActionText'
+import { toolText, type ToolText } from './_i18n'
 import {
   compactQuery,
   defineCpqApiTool,
@@ -284,21 +289,36 @@ export const changeSubscriptionStatusInput = z
   .strict()
 type ChangeSubscriptionStatusInput = z.infer<typeof changeSubscriptionStatusInput>
 
+type SnapshotItem = {
+  id?: string
+  name?: string
+  status?: string
+  statusFromDate?: string | null
+  scheduledStatuses?: Array<{ action?: string; fromDate?: string }> | null
+  children?: SnapshotItem[]
+}
+
 type SubscriptionSnapshot = {
   id?: string
   code?: string
   name?: string
   status?: string
-  items?: Array<{ id?: string; name?: string; status?: string; children?: SubscriptionSnapshot['items'] }>
+  customerName?: string | null
+  statusFromDate?: string | null
+  scheduledStatuses?: Array<{ action?: string; fromDate?: string }> | null
+  items?: SnapshotItem[]
 }
 
-function findItem(items: SubscriptionSnapshot['items'], id: string): { name?: string; status?: string } | null {
+function flattenItems(items: SnapshotItem[] | undefined, out: SnapshotItem[] = []): SnapshotItem[] {
   for (const item of items ?? []) {
-    if (item.id === id) return item
-    const nested = findItem(item.children, id)
-    if (nested) return nested
+    out.push(item)
+    flattenItems(item.children, out)
   }
-  return null
+  return out
+}
+
+function findItem(items: SnapshotItem[] | undefined, id: string): SnapshotItem | null {
+  return flattenItems(items).find((item) => item.id === id) ?? null
 }
 
 async function readSubscription(tool: CpqAiToolDefinition, ctx: McpToolContext, id: string): Promise<SubscriptionSnapshot | null> {
@@ -310,20 +330,153 @@ async function readSubscription(tool: CpqAiToolDefinition, ctx: McpToolContext, 
   }
 }
 
-const ACTION_TARGET_LABEL: Record<ChangeSubscriptionStatusInput['action'], string> = {
-  pause: 'paused',
-  suspend: 'suspended',
-  grace: 'grace',
-  resume: 'active',
-  terminate: 'terminated',
+const STOP = new Set(['paused', 'suspended', 'grace'])
+const TERMINAL = new Set(['terminated', 'expired', 'superseded'])
+
+/**
+ * The items a whole-subscription action would touch (the service decides on
+ * save; this is the operator's preview): resume = stopped items or with a stop
+ * scheduled; other actions = live items whose status allows it.
+ */
+export function previewAffectedItems(sub: SubscriptionSnapshot, action: ChangeSubscriptionStatusInput['action']): SnapshotItem[] {
+  const live = flattenItems(sub.items).filter((item) => !TERMINAL.has(String(item.status)))
+  if (action === 'resume') return live.filter((item) => STOP.has(String(item.status)) || (item.scheduledStatuses ?? []).some((entry) => entry.action !== 'terminate'))
+  const from: readonly string[] = SUBSCRIPTION_STATUS_ACTION_FROM[action]
+  return live.filter((item) => from.includes(String(item.status)))
 }
+
+const MAX_LISTED_NAMES = 20
+
+function nameList(text: ToolText, names: string[]): string {
+  if (names.length <= MAX_LISTED_NAMES) return names.join(', ')
+  const { t } = text
+  return t('cpq.ai.statusTool.namesAndMore', '{names} and {count} more', { names: names.slice(0, MAX_LISTED_NAMES).join(', '), count: names.length - MAX_LISTED_NAMES })
+}
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+/**
+ * Review #4: the approval card in the operator's language, with names only:
+ * customer, subscription, the affected items (named and counted), the status
+ * before and after, the concrete date (today when omitted), the charge
+ * behaviour the server will apply (pause defaults to no charge) and whether
+ * the change is scheduled.
+ */
+export async function buildStatusChangePreview(input: ChangeSubscriptionStatusInput, sub: SubscriptionSnapshot, text: ToolText) {
+  const { t, day } = text
+  const itemFallback = t('cpq.inventory.subscriptions.detail.changeLog.item', 'Item')
+  const item = input.subscriptionItemId ? findItem(sub.items, input.subscriptionItemId) : null
+  const affected = input.subscriptionItemId ? (item ? [item] : []) : previewAffectedItems(sub, input.action)
+  const names = affected.map((entry) => entry.name ?? itemFallback)
+  const target = SUBSCRIPTION_STATUS_ACTION_TARGET[input.action]
+  const today = todayIso()
+  const fromDate = input.fromDate ?? today
+  const scheduled = fromDate > today
+  const isStop = input.action === 'pause' || input.action === 'suspend' || input.action === 'grace'
+  const chargeBehavior = isStop ? input.chargeBehavior ?? defaultChargeBehavior(target as 'paused' | 'suspended' | 'grace') : null
+  const currentStatus = (item ? item.status : sub.status) ?? ''
+  const after = inventoryStatusText(t, target)
+  const empty = t('cpq.ai.statusTool.none', 'None')
+  const common = {
+    customer: sub.customerName ?? t('cpq.ai.statusTool.unknownCustomer', 'Not available'),
+    subscription: sub.name ?? t('cpq.inventory.subscriptions.detail.entityType', 'Subscription'),
+  }
+  const itemsLine = names.length > 0
+    ? t('cpq.ai.statusTool.itemsCount', '{count}: {names}', { count: names.length, names: nameList(text, names) })
+    : empty
+  return {
+    target: item?.name ?? sub.name ?? itemFallback,
+    names,
+    before: {
+      ...common,
+      items: itemsLine,
+      status: currentStatus ? inventoryStatusText(t, currentStatus) : empty,
+      fromDate: empty,
+      toDate: empty,
+      chargeBehavior: empty,
+      reason: empty,
+    },
+    after: {
+      ...common,
+      items: itemsLine,
+      status: scheduled
+        ? t('cpq.ai.statusTool.scheduledStatus', '{status} from {date} (scheduled; the status stays until then)', { status: after, date: day(fromDate) })
+        : after,
+      fromDate: day(fromDate),
+      toDate: isStop && input.toDate ? day(input.toDate) : isStop ? t('cpq.ai.statusTool.openEnded', 'Open-ended') : empty,
+      chargeBehavior: chargeBehavior === 'no_charge'
+        ? t('cpq.inventory.statusActions.charge.noCharge', 'No charge for these days')
+        : chargeBehavior === 'charge' ? t('cpq.inventory.statusActions.charge.charge', 'Keep charging') : empty,
+      reason: input.reason ?? empty,
+    },
+    fieldLabels: {
+      customer: t('cpq.ai.statusTool.fields.customer', 'Customer'),
+      subscription: t('cpq.inventory.subscriptions.detail.entityType', 'Subscription'),
+      items: t('cpq.ai.statusTool.fields.items', 'Items affected'),
+      status: t('cpq.inventory.subscriptions.detail.fields.status', 'Status'),
+      fromDate: input.action === 'resume'
+        ? t('cpq.inventory.statusActions.fields.resumeDate', 'Running again from')
+        : input.action === 'terminate'
+          ? t('cpq.inventory.statusActions.fields.effectiveDate', 'Effective date')
+          : t('cpq.inventory.statusActions.fields.fromDate', 'From'),
+      toDate: t('cpq.inventory.statusActions.fields.toDate', 'To (optional)'),
+      chargeBehavior: t('cpq.inventory.statusActions.fields.chargeBehavior', 'Billing'),
+      reason: t('cpq.inventory.statusActions.fields.reason', 'Reason'),
+    },
+  }
+}
+
+/** Review #4: the tool result with names and labels (no raw route response, no codes). */
+export function mapStatusChangeResult(
+  response: { subscription?: { id?: string; name?: string; status?: string }; subscriptionItemIds?: string[]; effect?: string },
+  input: ChangeSubscriptionStatusInput,
+  before: SubscriptionSnapshot | null,
+  after: SubscriptionSnapshot | null,
+  text: ToolText,
+) {
+  const { t, day } = text
+  const itemFallback = t('cpq.inventory.subscriptions.detail.changeLog.item', 'Item')
+  const fromDate = input.fromDate ?? todayIso()
+  const effect = response.effect === 'scheduled'
+    ? t('cpq.ai.statusTool.effect.scheduled', 'Scheduled from {date}; the status changes on that day', { date: day(fromDate) })
+    : response.effect === 'dates_only'
+      ? t('cpq.ai.statusTool.effect.datesOnly', 'Dates updated: the stop ends or the scheduled stop is cancelled')
+      : t('cpq.ai.statusTool.effect.now', 'Changed now')
+  const items = (response.subscriptionItemIds ?? []).map((id) => {
+    const was = before ? findItem(before.items, id) : null
+    const now = after ? findItem(after.items, id) : null
+    return {
+      id,
+      name: now?.name ?? was?.name ?? itemFallback,
+      fromStatus: was?.status ? inventoryStatusText(t, was.status) : null,
+      toStatus: now?.status ? inventoryStatusText(t, now.status) : null,
+    }
+  })
+  return {
+    subscription: {
+      id: response.subscription?.id ?? input.subscriptionId,
+      name: after?.name ?? response.subscription?.name ?? before?.name ?? t('cpq.inventory.subscriptions.detail.entityType', 'Subscription'),
+      status: inventoryStatusText(t, after?.status ?? response.subscription?.status ?? ''),
+    },
+    customer: after?.customerName ?? before?.customerName ?? null,
+    action: statusActionLabel(t, input.action),
+    effect,
+    fromDate: day(fromDate),
+    items,
+  }
+}
+
+/** The subscription read before the write, per tool input (same object reaches `toOperation` and `mapResponse`). */
+const beforeWrite = new WeakMap<object, SubscriptionSnapshot | null>()
 
 let changeSubscriptionStatusTool: CpqAiToolDefinition
 changeSubscriptionStatusTool = defineCpqApiTool<ChangeSubscriptionStatusInput, Record<string, unknown>, Record<string, unknown>>({
   name: 'cpq.change_subscription_status',
   displayName: 'Change subscription status',
   description:
-    'Pause, suspend, put in grace, resume or terminate a whole subscription or one of its items, with dates, the billing charge behaviour and a reason. Billing follows through the emitted event (no charge while paused by default; a terminate ends the billing items). Goes through the operator approval card before anything is saved. Returns { subscription, subscriptionItemIds, event }.',
+    'Pause, suspend, put in grace, resume or terminate a whole subscription or one of its items, with dates, the billing charge behaviour and a reason. A fromDate after today schedules the change (the status changes on that day); a resume dated on or before a scheduled stop cancels it. Billing follows through the emitted event (no charge while paused by default; a terminate ends the billing items). Goes through the operator approval card before anything is saved. Returns { subscription: { id, name, status }, customer, action, effect, fromDate, items: [{ id, name, fromStatus, toStatus }] } with labels in the operator\'s language.',
   inputSchema: changeSubscriptionStatusInput,
   requiredFeatures: ['cpq.inventory.manage', 'cpq.inventory.view'],
   isMutation: true,
@@ -331,40 +484,38 @@ changeSubscriptionStatusTool = defineCpqApiTool<ChangeSubscriptionStatusInput, R
     const input = changeSubscriptionStatusInput.parse(rawInput)
     const sub = await readSubscription(changeSubscriptionStatusTool, ctx, input.subscriptionId)
     if (!sub) return null
-    const item = input.subscriptionItemId ? findItem(sub.items, input.subscriptionItemId) : null
-    const target = item ? `${item.name ?? input.subscriptionItemId}` : `${sub.code ?? ''} ${sub.name ?? ''}`.trim()
+    const preview = await buildStatusChangePreview(input, sub, await toolText())
     return {
       recordId: input.subscriptionId,
       entityType: 'cpq:cpq_inventory_subscription',
       recordVersion: null,
-      before: { target, status: (item ? item.status : sub.status) ?? null, fromDate: null, toDate: null, chargeBehavior: null, reason: null },
-      after: {
-        target,
-        status: ACTION_TARGET_LABEL[input.action],
-        fromDate: input.fromDate ?? 'today',
-        toDate: input.toDate ?? null,
-        chargeBehavior: input.chargeBehavior ?? null,
-        reason: input.reason ?? null,
-      },
-      display: {
-        fieldLabels: { target: 'Subscription / item', status: 'Status', fromDate: 'From', toDate: 'To', chargeBehavior: 'Billing', reason: 'Reason' },
+      before: preview.before,
+      after: preview.after,
+      display: { fieldLabels: preview.fieldLabels },
+    }
+  },
+  toOperation: async (input, ctx) => {
+    beforeWrite.set(input as object, await readSubscription(changeSubscriptionStatusTool, ctx, input.subscriptionId))
+    return {
+      method: 'POST',
+      path: '/cpq/inventory/subscriptions/actions',
+      body: {
+        subscriptionId: input.subscriptionId,
+        action: input.action,
+        ...(input.subscriptionItemId ? { subscriptionItemId: input.subscriptionItemId } : {}),
+        ...(input.fromDate ? { fromDate: input.fromDate } : {}),
+        ...(input.toDate ? { toDate: input.toDate } : {}),
+        ...(input.chargeBehavior ? { chargeBehavior: input.chargeBehavior } : {}),
+        ...(input.reason ? { reason: input.reason } : {}),
       },
     }
   },
-  toOperation: (input) => ({
-    method: 'POST',
-    path: '/cpq/inventory/subscriptions/actions',
-    body: {
-      subscriptionId: input.subscriptionId,
-      action: input.action,
-      ...(input.subscriptionItemId ? { subscriptionItemId: input.subscriptionItemId } : {}),
-      ...(input.fromDate ? { fromDate: input.fromDate } : {}),
-      ...(input.toDate ? { toDate: input.toDate } : {}),
-      ...(input.chargeBehavior ? { chargeBehavior: input.chargeBehavior } : {}),
-      ...(input.reason ? { reason: input.reason } : {}),
-    },
-  }),
-  mapResponse: (response) => responseRecord(response),
+  mapResponse: async (response, input, ctx) => {
+    const before = beforeWrite.get(input as object) ?? null
+    beforeWrite.delete(input as object)
+    const after = await readSubscription(changeSubscriptionStatusTool, ctx, input.subscriptionId)
+    return mapStatusChangeResult(responseRecord(response) as never, input, before, after, await toolText())
+  },
 })
 
 export const inventoryAiTools: CpqAiToolDefinition[] = [

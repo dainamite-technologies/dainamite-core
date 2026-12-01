@@ -176,7 +176,7 @@ export class DefaultCpqPricingService {
     })
     const regular = priced.at(-1)!
     // Phases price recurring charges only (spec §4.3): one-time / usage get the
-    // rules without a month range — also not an open-ended phase (13+), which
+    // rules without a month range: also not an open-ended phase (13+), which
     // is in force in the regular segment (review F4).
     const permanentOnly = results.map((charge) => ({ ...charge, adjustments: [...(charge.adjustments ?? [])] }))
     this.applyPriceRules(permanentOnly, rules.filter((rule) => !isPhasedRange(rule)), configuration)

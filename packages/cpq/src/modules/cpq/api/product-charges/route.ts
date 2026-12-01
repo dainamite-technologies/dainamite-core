@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { CpqProductCharge, CpqProductOffering, CpqProductSpecification } from '../../data/entities'
-import { cpqProductChargeCreateSchema, cpqProductChargeUpdateSchema } from '../../data/validators'
+import { CHARGE_BILLING_PERIOD_LIMIT_MESSAGE, cpqProductChargeCreateSchema, cpqProductChargeUpdateSchema } from '../../data/validators'
+import { isSupportedBillingPeriod } from '../../lib/chargeBillingPeriod'
 import { normalizeChargePricing } from '../../data/charge-pricing'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
@@ -165,6 +166,17 @@ export async function PUT(req: Request) {
     const periodUpdates = nextChargeType !== 'mrc'
       ? { billingPeriodUnit: 'month', billingPeriodInterval: 1 }
       : {}
+    // V-CHG-3 on the result: a partial update (only the interval, or only the
+    // unit) is checked against the stored charge it lands on. An update that
+    // leaves the period alone keeps an older charge editable.
+    const touchesPeriod = updates.billingPeriodUnit !== undefined || updates.billingPeriodInterval !== undefined
+    const nextPeriod = { ...entity, ...normalizedUpdates, ...periodUpdates }
+    if (touchesPeriod && !isSupportedBillingPeriod({ unit: nextPeriod.billingPeriodUnit, interval: nextPeriod.billingPeriodInterval })) {
+      return NextResponse.json({
+        error: 'Validation error',
+        details: [{ code: 'custom', path: ['billingPeriodInterval'], message: CHARGE_BILLING_PERIOD_LIMIT_MESSAGE }],
+      }, { status: 400 })
+    }
     ctx.em.assign(entity, { ...normalizedUpdates, ...periodUpdates })
     await ctx.em.flush()
 
@@ -246,7 +258,8 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a product charge',
-      description: 'Changing `pricingMethod` or `chargeModel` re-normalizes the charge and clears the fields of the other pricing source (fixedPrice vs pricingTableId and priceColumnKey).',
+      description: 'Changing `pricingMethod` or `chargeModel` re-normalizes the charge and clears the fields of the other pricing source (fixedPrice vs pricingTableId and priceColumnKey). ' +
+        'A billing period change is checked on the charge it results in (V-CHG-3, 400): up to every 24 months, 36, 48 or 60 months, or up to every 5 years, also when only the unit or only the interval is sent.',
       requestBody: { schema: cpqProductChargeUpdateSchema },
       responses: [{ status: 200, description: 'Updated charge' }],
       errors: CPQ_CRUD_BY_ID_ERRORS,

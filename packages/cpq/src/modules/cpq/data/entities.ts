@@ -972,7 +972,7 @@ export class CpqInventorySubscription {
   @Property({ type: 'text', default: 'pending' })
   status: string = 'pending'
 
-  // Spec 2026-11-26 line status (D6): the current stop period — paused /
+  // Spec 2026-11-26 line status (D6): the current stop period: paused /
   // suspended / grace from a date (to a date; null = open), its billing
   // charge behaviour and reason. A resume sets status `active` with
   // `statusFromDate` = the first day running again and clears the rest.
@@ -1103,7 +1103,7 @@ export class CpqInventorySubscriptionItem {
   @Property({ type: 'text', default: 'pending' })
   status: string = 'pending'
 
-  // Spec 2026-11-26 line status (D6): the current stop period — paused /
+  // Spec 2026-11-26 line status (D6): the current stop period: paused /
   // suspended / grace from a date (to a date; null = open), its billing
   // charge behaviour and reason. A resume sets status `active` with
   // `statusFromDate` = the first day running again and clears the rest.

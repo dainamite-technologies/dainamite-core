@@ -5,6 +5,7 @@ import { NON_SELLABLE_TOP_LEVEL_CODE, nonSellableTopLevelMessage, violatesSellab
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { SalesOrder, SalesOrderLine } from '@open-mercato/core/modules/sales/data/entities'
+import { CustomerEntity } from '@open-mercato/core/modules/customers/data/entities'
 import type { SalesDocumentNumberGenerator } from '@open-mercato/core/modules/sales/services/salesDocumentNumberGenerator'
 import {
   CpqQuoteConfiguration,
@@ -818,7 +819,19 @@ export class DefaultCpqOrderService {
       undefined,
       scope,
     )
-    return buildActivatedEventCustomerFields(salesOrder)
+    const fields = buildActivatedEventCustomerFields(salesOrder)
+    if (fields.customerName || !orderConfig.customerId) return fields
+    // An order without a customer snapshot (e.g. created through the API)
+    // still names its customer: read the customer record, never send an id.
+    const customer = await findOneWithDecryption(
+      em,
+      CustomerEntity,
+      { id: orderConfig.customerId, organizationId: scope.organizationId, tenantId: scope.tenantId },
+      undefined,
+      scope,
+    )
+    const displayName = (customer as { displayName?: string | null } | null)?.displayName?.trim()
+    return displayName ? { ...fields, customerName: displayName } : fields
   }
 
   // ─── Get / List ─────────────────────────────────────────────
@@ -1264,12 +1277,12 @@ type ActivatedInventory = {
     /** The line's service start (`YYYY-MM-DD`), or null when the quote set none. */
     startDate: string | null
     productName: string
-    /** Line totals — CPQ pricing has already applied line quantity. `mrcTotal` is the monthly equivalent (D5). */
+    /** Line totals: CPQ pricing has already applied line quantity. `mrcTotal` is the monthly equivalent (D5). */
     mrcTotal: number
     nrcTotal: number
     /** The line's per-instance charges (carry each MRC charge's `billingPeriod`). */
     charges?: Array<Record<string, unknown>> | null
-    /** Line quantity — only used to turn per-instance prices per period into line totals. */
+    /** Line quantity: only used to turn per-instance prices per period into line totals. */
     quantity?: number
   }>
 }

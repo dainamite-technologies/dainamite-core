@@ -4,14 +4,14 @@ import type { Scope } from './billingApiClient'
 /**
  * Which Billing Items a CPQ status / terminate event applies to.
  *
- * Billing Items carry the CPQ `subscriptionItemId` — or, for a device's own
+ * Billing Items carry the CPQ `subscriptionItemId`: or, for a device's own
  * charges, the CPQ **asset id** in that column (#126: billing has no asset
  * concept). A device follows its subscription item, so the keys of an
  * affected item are its id plus the ids of the assets attached to it.
  *
  * Best-effort CPQ read through the `cpqInventoryService` port (CPQ is a peer
  * of the connector): when it is unavailable the event's own item ids are
- * used and the gap is logged — the subscription items still bill correctly,
+ * used and the gap is logged: the subscription items still bill correctly,
  * only attached device charges are missed.
  */
 

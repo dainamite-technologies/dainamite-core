@@ -101,6 +101,7 @@ describe('currentPhasePill', () => {
       index: 0,
       name: 'Free trial',
       priceType: 'free',
+      startDate: '2026-11-14',
       value: null,
       endDate: '2026-12-13',
       upcoming: false,

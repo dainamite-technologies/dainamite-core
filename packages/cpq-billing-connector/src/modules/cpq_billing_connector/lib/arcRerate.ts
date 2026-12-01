@@ -17,7 +17,7 @@ import { buildArcEndDateUpdate } from './arcEndDate'
  *
  * The item's current recurring Billing Items end the day before the change
  * takes effect, and new recurring Billing Items at the new price start on
- * that day — one per billing period of the item (contract C2/C3: a changed
+ * that day: one per billing period of the item (contract C2/C3: a changed
  * item is split per period, each with its own period and phases). One-time
  * charges are never re-billed. If billing cannot take one of the new charges
  * (e.g. more than 12 phases), the item is left on its current price and the
@@ -79,7 +79,7 @@ export function ownRerateRefs(item: CpqSubscriptionItem, change: RerateChange): 
 }
 
 /**
- * End-date updates for the item's current recurring Billing Items — every
+ * End-date updates for the item's current recurring Billing Items: every
  * period of the item: the changed item's charges replace all of them.
  */
 export function buildRerateEndUpdates(
@@ -154,6 +154,8 @@ export async function applyRerates(
   changedItems: CpqSubscriptionItem[],
   change: RerateChange,
   event = 'cpq.subscription.amended',
+  /** Reports refused charges (log with names + notification); default: the ids-only log. */
+  onRejected?: (rejected: RejectedCharge[]) => Promise<void>,
 ): Promise<void> {
   for (const item of changedItems) {
     const existing = (await billingApi.findItemsBySubscriptionItem(scope, item.subscriptionItemId)) as RerateExistingItem[]
@@ -161,7 +163,8 @@ export async function applyRerates(
     if (rejected.length > 0) {
       // A refused charge would leave its period unbilled once the old items
       // end: keep the item on its current price and report it instead.
-      reportRejectedCharges(event, rejected)
+      if (onRejected) await onRejected(rejected)
+      else reportRejectedCharges(event, rejected)
       continue
     }
     if (created.length > 0) await billingApi.bulkCreateItems(scope, created)

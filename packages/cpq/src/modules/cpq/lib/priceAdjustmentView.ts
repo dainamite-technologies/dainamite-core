@@ -145,14 +145,17 @@ export function lineAdjustmentBlock(line: LineEligibilityInput, quoteType: strin
 
 export type AdjustmentAccess =
   | { editable: true; reason: null }
-  | { editable: false; reason: 'loading' | 'disabled' | 'no_permission' | 'converted' | 'locked' }
+  | { editable: false; reason: 'loading' | 'load_failed' | 'disabled' | 'no_permission' | 'converted' | 'locked' }
 
 export function adjustmentAccess(input: {
   enabled: boolean | null
   canAdjust: boolean
   cpqStatus: string
   convertedOrderId: string | null
+  /** The adjustment list could not be loaded: nothing is editable until a retry succeeds. */
+  loadFailed?: boolean
 }): AdjustmentAccess {
+  if (input.loadFailed) return { editable: false, reason: 'load_failed' }
   if (input.enabled === null) return { editable: false, reason: 'loading' }
   if (!input.enabled) return { editable: false, reason: 'disabled' }
   if (!input.canAdjust) return { editable: false, reason: 'no_permission' }
@@ -185,17 +188,55 @@ export const ADJUSTMENT_ERROR_FALLBACKS: Record<string, string> = {
   PHASE_RANGE_INVALID: 'The last month must not be before the first month',
   PHASE_RECURRING_ONLY: 'Phases apply to recurring charges only',
   PHASE_PAST_TERM: 'The phase runs past the line’s term',
+  PHASE_TOO_MANY: 'At most 12 phases',
+  PHASE_VALUE_REQUIRED: 'Enter a value for every phase that is not the regular price',
+  PHASE_LENGTH_INVALID: 'Enter a whole number of months or years (1 or more)',
+  CURRENCY_REQUIRED: 'The currency is missing',
+  ADJUSTMENTS_DISABLED: 'Manual price adjustments are turned off for this tenant',
+  FORBIDDEN: 'You do not have permission to change prices on this quote',
+  NOT_FOUND: 'The quote or line was not found. Reload the quote and try again',
+  LINE_NOT_FOUND: 'The line is no longer on the quote. Reload the quote and try again',
+  CHARGE_NOT_FOUND: 'The charge is no longer on this line. Reload the quote and try again',
+  INVALID_INPUT: 'Some values are not valid. Check the form and try again',
+  INVALID_ADJUSTMENT: 'This price is not valid for this target',
+  UNKNOWN: 'The price could not be saved. Try again; if it keeps failing, reload the quote',
 }
 
-/** Server error body → a stable code for messages (`STALE_REVISION`, `INVALID_PERCENT`, …). */
+/** English messages of the server's 404 bodies, as codes (never shown as text). */
+const NOT_FOUND_MESSAGES: Record<string, string> = {
+  'Charge not found': 'CHARGE_NOT_FOUND',
+  'Quote line not found': 'LINE_NOT_FOUND',
+}
+
+/**
+ * Server error body → a stable code for messages (`STALE_REVISION`,
+ * `INVALID_PERCENT`, …). Every status maps to a code that has a translated
+ * message (`adjustmentErrorText`); English server text never passes through.
+ */
 export function adjustmentErrorCode(status: number, body: unknown): string {
   const record = (body ?? {}) as { error?: unknown; details?: Array<{ message?: unknown }> }
   const detail = Array.isArray(record.details) ? record.details.find((issue) => typeof issue?.message === 'string' && /^[A-Z_]+$/.test(issue.message as string)) : undefined
   if (detail) return detail.message as string
   if (typeof record.error === 'string' && /^[A-Z_]+$/.test(record.error)) return record.error
-  if (status === 403) return 'FORBIDDEN'
+  const message = typeof record.error === 'string' ? record.error : ''
+  if (status === 403) return /disabled/i.test(message) ? 'ADJUSTMENTS_DISABLED' : 'FORBIDDEN'
+  if (status === 404) return NOT_FOUND_MESSAGES[message] ?? 'NOT_FOUND'
   if (status === 409) return 'ADJUSTMENT_LOCKED'
-  return typeof record.error === 'string' ? record.error : 'UNKNOWN'
+  if (status === 400) return 'INVALID_INPUT'
+  return 'UNKNOWN'
+}
+
+type ErrorTranslate = (key: string, fallback: string, params?: Record<string, string | number>) => string
+
+/**
+ * The translated message of an adjustment error code. An unknown code reads
+ * as the generic UNKNOWN message: a raw code is never shown.
+ * `extra` adds fallbacks for codes only a caller knows (the dialog's own checks).
+ */
+export function adjustmentErrorText(t: ErrorTranslate, code: string, extra: Record<string, string> = {}): string {
+  const fallback = extra[code] ?? ADJUSTMENT_ERROR_FALLBACKS[code]
+  if (fallback) return t(`cpq.priceAdjustments.errors.${code}`, fallback)
+  return t('cpq.priceAdjustments.errors.UNKNOWN', ADJUSTMENT_ERROR_FALLBACKS.UNKNOWN)
 }
 
 /** Narrow a stored charge jsonb (subscription / order item) to the waterfall shape; null when unusable. */

@@ -1,13 +1,15 @@
 "use client"
 import * as React from 'react'
 import Link from 'next/link'
-import { Pencil, Repeat } from 'lucide-react'
+import { Copy, Pencil, Repeat } from 'lucide-react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { IconButton } from '@open-mercato/ui/primitives/icon-button'
+import { SimpleTooltip } from '@open-mercato/ui/primitives/tooltip'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
@@ -26,12 +28,14 @@ import { DetailCard, DetailField } from '../../../../components/DetailFields'
 import { resolveItemReturnTarget } from '../../../../lib/navigation'
 import { ChangeItemPriceDialog } from '../../../../components/ChangeItemPriceDialog'
 import { ItemPhaseScheduleCard, ItemStatusPeriodsCard } from '../../../../components/ItemScheduleSections'
-import { ItemPhaseTag, ItemStatusTag, ownPeriodText } from '../../../../components/ItemLineLabels'
-import { serverErrorCode } from '../../../../components/ItemStatusDialog'
+import { ItemPhaseTag, ItemStatusTag, ItemUpcomingStatusTag, ownPeriodText } from '../../../../components/ItemLineLabels'
 import { isStatusReadOnly, type PhaseRow, type StatusPeriodRow } from '../../../../lib/itemStatusLabel'
 import { phaseRowsFromApi } from '../../../../lib/phaseEditorRows'
-import { BILLING_PERIOD_CHANGE_BILLED, PHASE_EDIT_BILLED } from '../../../../lib/pricePhases'
 import { localTodayIso } from '../../../../lib/dateOnly'
+import { formatBillingMoney } from '../../../../lib/displayMoney'
+import { itemTypeLabel } from '../../../../lib/itemLabels'
+import { itemWriteErrorMessage } from '../../../../lib/itemErrorMessages'
+import { cpqSubscriptionHref } from '../../../../lib/navigation'
 import type { BillCycle } from '../../../../lib/billCycle'
 
 /**
@@ -85,23 +89,17 @@ type BillingItemRow = {
 
 type ListResponse = { items: BillingItemRow[] }
 
-function formatRate(row: BillingItemRow): string {
+/** The item's rate as money in the account currency, "Tiered" for tiered usage, or null. */
+function formatRate(row: BillingItemRow, locale: string, tieredLabel: string): string | null {
   const rate = (row.rate_json ?? {}) as Record<string, unknown>
-  if (row.type === 'one_time' && typeof rate.amount === 'number') {
-    return String(rate.amount)
-  }
-  if (row.type === 'recurring' && typeof rate.unit_price === 'number') {
-    return String(rate.unit_price)
-  }
+  const money = (value: number) => formatBillingMoney(value, row.bill_account_currency ?? null, locale)
+  if (row.type === 'one_time' && typeof rate.amount === 'number') return money(rate.amount)
+  if (row.type === 'recurring' && typeof rate.unit_price === 'number') return money(rate.unit_price)
   if (row.type === 'usage') {
-    if ('model' in rate && 'tiers' in rate) {
-      return `tiered (${String(rate.model)})`
-    }
-    if (typeof rate.unit_price === 'number') {
-      return String(rate.unit_price)
-    }
+    if ('model' in rate && 'tiers' in rate) return tieredLabel
+    if (typeof rate.unit_price === 'number') return money(rate.unit_price)
   }
-  return '—'
+  return null
 }
 
 function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
@@ -147,6 +145,7 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
 function ItemView({ row }: { row: BillingItemRow }) {
   const t = useT()
   const locale = useLocale()
+  const rate = formatRate(row, locale, t('billing.accounts.items.tiered', 'Tiered'))
   return (
     <DetailCard>
       <DetailField label={t('billing.items.detail.field.account', 'Account')}>
@@ -154,11 +153,11 @@ function ItemView({ row }: { row: BillingItemRow }) {
           href={`/backend/billing/accounts/${row.bill_account_id}`}
           className="text-primary hover:underline"
         >
-          {row.bill_account_name ?? row.bill_account_id}
+          {row.bill_account_name ?? t('billing.items.detail.open_account', 'Open account')}
         </Link>
       </DetailField>
       <DetailField label={t('billing.items.columns.type', 'Type')}>
-        <Tag variant="info">{row.type}</Tag>
+        <Tag variant="info">{itemTypeLabel(t, row.type)}</Tag>
       </DetailField>
       <DetailField label={t('billing.items.columns.start', 'Start')}>
         {formatBillingDay(row.bill_start_date, locale)}
@@ -168,10 +167,7 @@ function ItemView({ row }: { row: BillingItemRow }) {
       </DetailField>
       <DetailField label={t('billing.items.form.rate.title', 'Rate')}>
         <span className="inline-flex items-center gap-2">
-          <span className="tabular-nums">
-            {formatRate(row)}
-            {row.bill_account_currency && formatRate(row) !== '—' ? ` ${row.bill_account_currency}` : ''}
-          </span>
+          <span className="tabular-nums">{rate ?? '-'}</span>
           <Tag variant="neutral">
             {row.price_basis === 'gross'
               ? t('billing.items.price_basis.gross', 'Gross')
@@ -182,15 +178,15 @@ function ItemView({ row }: { row: BillingItemRow }) {
       <DetailField label={t('billing.items.columns.uom', 'UoM')}>
         {row.uom_code || '—'}
       </DetailField>
-      <DetailField label={t('billing.items.form.subscription_id', 'Subscription ID')}>
-        {row.subscription_id || '—'}
-      </DetailField>
-      <DetailField
-        label={t('billing.items.form.subscription_item_id', 'Subscription item ID')}
-      >
-        {row.subscription_item_id || '—'}
-      </DetailField>
-      <DetailField label={t('billing.items.detail.field.source_ref', 'Source ref')}>
+      {row.subscription_id ? (
+        // A CPQ line: a link to its subscription instead of the bare ids.
+        <DetailField label={t('billing.items.detail.field.cpq_subscription', 'CPQ subscription')}>
+          <Link href={cpqSubscriptionHref(row.subscription_id)} className="text-primary hover:underline">
+            {t('billing.items.cpq.open_subscription', 'Open subscription')}
+          </Link>
+        </DetailField>
+      ) : null}
+      <DetailField label={t('billing.items.detail.field.source_reference', 'Source reference')}>
         {row.source_ref ? (
           <span className="font-mono text-xs">{row.source_ref}</span>
         ) : (
@@ -213,7 +209,7 @@ function ItemView({ row }: { row: BillingItemRow }) {
             {row.prorate === false ? t('billing.common.no', 'No') : t('billing.common.yes', 'Yes')}
           </DetailField>
           <DetailField label={t('billing.items.period.title', 'Billing period')}>
-            {ownPeriodText(t, row.billing_period_unit, row.billing_period_interval)}
+            {ownPeriodText(t, row.billing_period_unit, row.billing_period_interval, locale)}
           </DetailField>
         </>
       ) : null}
@@ -234,15 +230,13 @@ function ItemView({ row }: { row: BillingItemRow }) {
           <Tag variant="default">{t('billing.common.inactive', 'Inactive')}</Tag>
         )}
       </DetailField>
-      <DetailField label={t('billing.common.id', 'ID')}>
-        <span className="font-mono text-xs">{row.id}</span>
-      </DetailField>
     </DetailCard>
   )
 }
 
 export default function BillingItemDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
   const [changePriceOpen, setChangePriceOpen] = React.useState(false)
   // OM serves backend pages through a catch-all route — the dynamic
@@ -333,34 +327,24 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
         setEditing(false)
         void load()
       } catch (err) {
-        if (serverErrorCode(err) === PHASE_EDIT_BILLED) {
-          flash(
-            t(
-              'billing.items.phases.error.edit_billed',
-              'This change re-prices days that are already invoiced. Phases can change only unbilled periods — correct invoiced periods with a credit memo.',
-            ),
-            'error',
-          )
-          return
-        }
-        if (serverErrorCode(err) === BILLING_PERIOD_CHANGE_BILLED) {
-          flash(
-            t(
-              'billing.items.period.error.change_billed',
-              'This item is already invoiced, so its billing period is fixed. End it and add a new item with the new period.',
-            ),
-            'error',
-          )
-          return
-        }
-        const { message } = normalizeCrudServerError(err)
-        flash(message || t('billing.items.detail.save.error', 'Save failed'), 'error')
+        // The form stays open with the operator's values; the message says why.
+        flash(itemWriteErrorMessage(t, locale, err, t('billing.items.detail.save.error', 'Save failed')), 'error')
       } finally {
         setSaving(false)
       }
     },
-    [load, row, t],
+    [load, locale, row, t],
   )
+
+  const copyId = React.useCallback(async () => {
+    if (!row) return
+    try {
+      await navigator.clipboard.writeText(row.id)
+      flash(t('billing.items.detail.copy_id.done', 'Record ID copied'), 'success')
+    } catch {
+      flash(t('billing.items.detail.copy_id.failed', 'Could not copy the record ID'), 'error')
+    }
+  }, [row, t])
 
   const handleDelete = React.useCallback(async () => {
     if (!row) return
@@ -426,11 +410,22 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
               <Tag variant="default">{t('billing.common.inactive', 'Inactive')}</Tag>
             )}
             <ItemStatusTag periods={row.statusPeriods} today={today} />
+            <ItemUpcomingStatusTag periods={row.statusPeriods} today={today} />
             <ItemPhaseTag phases={row.phases} phasesEnabled={row.phases_enabled} today={today} />
           </span>
         }
         actionsContent={
           <>
+            <SimpleTooltip content={t('billing.items.detail.copy_id', 'Copy record ID')}>
+              <IconButton
+                type="button"
+                variant="outline"
+                aria-label={t('billing.items.detail.copy_id', 'Copy record ID')}
+                onClick={() => void copyId()}
+              >
+                <Copy />
+              </IconButton>
+            </SimpleTooltip>
             {!editing && row.type === 'recurring' && row.is_active ? (
               <Button type="button" variant="outline" onClick={() => setChangePriceOpen(true)}>
                 <Repeat size={16} />
@@ -485,6 +480,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
               itemId={row.id}
               periods={row.statusPeriods ?? []}
               readOnly={isStatusReadOnly(row)}
+              subscriptionId={row.subscription_id}
               canSetStatus={row.is_active}
               onChanged={() => void load()}
             />

@@ -1,6 +1,7 @@
 "use client"
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { countText } from '../lib/plurals'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Textarea } from '@open-mercato/ui/primitives/textarea'
@@ -23,26 +24,25 @@ import {
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useGuardedMutation } from '@open-mercato/ui/backend/injection/useGuardedMutation'
-import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { localTodayIso } from '../lib/dateOnly'
-import {
-  defaultChargeBehavior,
-  STATUS_PERIOD_OVERLAP,
-  STATUS_PERIOD_READ_ONLY,
-  STATUS_PERIOD_RECURRING_ONLY,
-  STATUS_PERIOD_END_BEFORE_START,
-  type ItemStatus,
-  type StatusChargeBehavior,
-} from '../lib/itemStatusPeriods'
+import { defaultChargeBehavior, type ItemStatus, type StatusChargeBehavior } from '../lib/itemStatusPeriods'
+import { itemWriteErrorMessage } from '../lib/itemErrorMessages'
+import type { StatusPeriodRow } from '../lib/itemStatusLabel'
 import { statusName } from './ItemLineLabels'
+
+export { serverErrorCode } from '../lib/apiErrors'
 
 /**
  * Pause / Suspend / Grace period dialog (line-period-and-status spec §4.3).
  *
  *   target = item     POST /api/billing/items/status-periods
- *   target = account  POST /api/billing/items/status-periods/bulk — every
+ *   target = period   PUT  /api/billing/items/status-periods ("Edit status":
+ *                     prefilled from the period; changes its dates, charging
+ *                     and reason, the status itself stays)
+ *   target = account  POST /api/billing/items/status-periods/bulk, every
  *                     recurring line of the account; lines that cannot take
- *                     the status come back in `skipped` and are reported.
+ *                     the status come back in `skipped` (with their
+ *                     description) and are reported.
  *
  * From (default today), To (optional = open-ended), charge behaviour
  * (paused: no charge default; suspended: keep charging default; grace is a
@@ -51,45 +51,33 @@ import { statusName } from './ItemLineLabels'
 
 type Translate = ReturnType<typeof useT>
 
+export type BulkStatusSkipReason = 'read_only' | 'overlap' | 'ended' | 'not_recurring'
+
 export type BulkStatusResult = {
   created: Array<{ id: string; billingItemId: string }>
-  skipped: Array<{ billingItemId: string; reason: 'read_only' | 'overlap' | 'ended' }>
+  skipped: Array<{ billingItemId: string; description?: string | null; reason: BulkStatusSkipReason }>
 }
 
 export type ItemStatusDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  target: { kind: 'item'; itemId: string } | { kind: 'account'; accountId: string }
+  target:
+    | { kind: 'item'; itemId: string }
+    | { kind: 'period'; period: StatusPeriodRow }
+    | { kind: 'account'; accountId: string }
   /** Preselected status; the account dialog lets the operator switch it. */
   status: ItemStatus
   onSaved: (result?: BulkStatusResult) => void
 }
 
-/** The `code` of a billing API error (`{ code }` body), when present. */
-export function serverErrorCode(err: unknown): string | null {
-  const body = (err as { body?: { code?: unknown } } | null)?.body
-  return typeof body?.code === 'string' ? body.code : null
-}
-
-/** Translated message for a status-period write error. */
-export function statusErrorMessage(t: Translate, err: unknown): string {
-  const code = serverErrorCode(err)
-  switch (code) {
-    case STATUS_PERIOD_OVERLAP:
-      return t('billing.items.status.error.overlap', 'This line already has a status in that period. End or remove it first.')
-    case STATUS_PERIOD_READ_ONLY:
-      return t('billing.items.status.error.read_only', 'Status comes from the CPQ subscription — change it in CPQ.')
-    case STATUS_PERIOD_RECURRING_ONLY:
-      return t('billing.items.status.error.recurring_only', 'Only recurring lines can be paused or suspended.')
-    case STATUS_PERIOD_END_BEFORE_START:
-      return t('billing.items.status.error.end_before_start', 'The end date cannot be before the start date.')
-  }
-  const { message } = normalizeCrudServerError(err)
-  return message || t('billing.items.status.error.save', 'Could not save the status')
+/** Translated message for a status-period write error (codes read from the thrown error, see `lib/apiErrors`). */
+export function statusErrorMessage(t: Translate, locale: string | null | undefined, err: unknown): string {
+  return itemWriteErrorMessage(t, locale, err, t('billing.items.status.error.save', 'Could not save the status'))
 }
 
 export function ItemStatusDialog({ open, onOpenChange, target, status: initialStatus, onSaved }: ItemStatusDialogProps) {
   const t = useT()
+  const locale = useLocale()
   const [status, setStatus] = React.useState<ItemStatus>(initialStatus)
   const [fromDate, setFromDate] = React.useState('')
   const [toDate, setToDate] = React.useState('')
@@ -98,14 +86,23 @@ export function ItemStatusDialog({ open, onOpenChange, target, status: initialSt
   const [saving, setSaving] = React.useState(false)
   const { runMutation } = useGuardedMutation<{ target: string }>({ contextId: 'billing-item-status' })
 
+  const editing = target.kind === 'period' ? target.period : null
   React.useEffect(() => {
     if (!open) return
+    if (editing) {
+      setStatus(editing.status)
+      setFromDate(editing.fromDate.slice(0, 10))
+      setToDate(editing.toDate ? editing.toDate.slice(0, 10) : '')
+      setChargeBehavior(editing.chargeBehavior ?? defaultChargeBehavior(editing.status))
+      setReason(editing.reason ?? '')
+      return
+    }
     setStatus(initialStatus)
     setFromDate(localTodayIso())
     setToDate('')
     setChargeBehavior(defaultChargeBehavior(initialStatus))
     setReason('')
-  }, [initialStatus, open])
+  }, [editing, initialStatus, open])
 
   const changeStatus = (next: ItemStatus) => {
     setStatus(next)
@@ -124,10 +121,31 @@ export function ItemStatusDialog({ open, onOpenChange, target, status: initialSt
       toDate: toDate || null,
       reason: reason.trim() || null,
     }
-    // Grace is a flag only — billed normally; the server ignores the behaviour.
+    // Grace is a flag only: billed normally; the server ignores the behaviour.
     if (status !== 'grace') body.chargeBehavior = chargeBehavior
     try {
-      if (target.kind === 'item') {
+      if (target.kind === 'period') {
+        const update: Record<string, unknown> = {
+          id: target.period.id,
+          fromDate,
+          toDate: toDate || null,
+          reason: reason.trim() || null,
+        }
+        if (status !== 'grace') update.chargeBehavior = chargeBehavior
+        await runMutation({
+          operation: () =>
+            apiCallOrThrow('/api/billing/items/status-periods', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(update),
+            }),
+          context: { target: target.period.id },
+          mutationPayload: update,
+        })
+        flash(t('billing.items.status.updated', '{status} updated', { status: statusName(t, status) }), 'success')
+        onOpenChange(false)
+        onSaved()
+      } else if (target.kind === 'item') {
         body.billingItemId = target.itemId
         await runMutation({
           operation: () =>
@@ -159,25 +177,32 @@ export function ItemStatusDialog({ open, onOpenChange, target, status: initialSt
           skipped: call.result?.skipped ?? [],
         }
         flash(
-          t('billing.accounts.items.bulk_status.saved', '{status} set on {count} lines', {
-            status: statusName(t, status),
-            count: result.created.length,
-          }),
+          countText(
+            t,
+            'billing.accounts.items.bulk_status.saved',
+            { one: '{status} set on {count} line', other: '{status} set on {count} lines' },
+            result.created.length,
+            locale,
+            { status: statusName(t, status) },
+          ),
           result.created.length > 0 ? 'success' : 'warning',
         )
         onOpenChange(false)
         onSaved(result)
       }
     } catch (err) {
-      flash(statusErrorMessage(t, err), 'error')
+      // The dialog stays open with the operator's values; the message says why.
+      flash(statusErrorMessage(t, locale, err), 'error')
     } finally {
       setSaving(false)
     }
-  }, [chargeBehavior, datesValid, fromDate, onOpenChange, onSaved, reason, runMutation, saving, status, t, target, toDate])
+  }, [chargeBehavior, datesValid, fromDate, locale, onOpenChange, onSaved, reason, runMutation, saving, status, t, target, toDate])
 
   const title = isAccount
     ? t('billing.accounts.items.bulk_status.title', 'Pause / suspend all lines')
-    : status === 'paused'
+    : editing
+      ? t('billing.items.status.edit_title', 'Edit status: {status}', { status: statusName(t, status) })
+      : status === 'paused'
       ? t('billing.items.status.pause_title', 'Pause line')
       : status === 'suspended'
         ? t('billing.items.status.suspend_title', 'Suspend line')
@@ -199,7 +224,7 @@ export function ItemStatusDialog({ open, onOpenChange, target, status: initialSt
             {isAccount
               ? t(
                   'billing.accounts.items.bulk_status.description',
-                  'Sets the status on every recurring line of this account. CPQ lines, lines that already have a status in the period and ended lines are skipped.',
+                  'Sets the status on every recurring line of this account. CPQ lines, usage lines, lines that already have a status in the period and ended lines are skipped.',
                 )
               : status === 'grace'
                 ? t('billing.items.status.grace_help', 'Payment is overdue but the service stays on. The line is billed normally.')
@@ -279,7 +304,11 @@ export function ItemStatusDialog({ open, onOpenChange, target, status: initialSt
               {t('billing.common.cancel', 'Cancel')}
             </Button>
             <Button type="button" onClick={() => void handleSubmit()} disabled={!datesValid || saving}>
-              {saving ? t('billing.items.form.saving', 'Saving…') : t('billing.items.status.submit', 'Set status')}
+              {saving
+                ? t('billing.items.form.saving', 'Saving…')
+                : editing
+                  ? t('billing.items.form.save', 'Save changes')
+                  : t('billing.items.status.submit', 'Set status')}
             </Button>
           </div>
         </DialogFooter>

@@ -9,17 +9,19 @@ import { resolveBillingItemKeys } from '../lib/subscriptionItemTargets'
  * terminate from the CPQ inventory left billing running).
  *
  * Same end-date rule and credit reason as cancel (`lib/arcEndDate.ts`):
- * `bill_end_date = effectiveDate − 1` — or `billStartDate − 1` for an item
- * that has not started yet — with the generated reason
+ * `bill_end_date = effectiveDate − 1`: or `billStartDate − 1` for an item
+ * that has not started yet: with the generated reason
  * `subscription_cancelled`; items already ending on or before that date are
  * left alone (idempotent on re-delivery; never pushes an end later). The
  * Bill Run prorates / credits as for a cancel.
  *
  * Scope comes from the event's `wholeSubscription` flag, which CPQ decides at
- * emit time (subscription-wide terminate, or the last live item ending):
- * `true` → every Billing Item of the subscription ends — as for cancel;
- * `false` / absent → only the Billing Items of the listed items and of their
- * devices. The subscriber never reads CPQ's current subscription status: a
+ * emit time from the action's scope (`!itemLevel` in `applyStatusAction`):
+ * `true` only for a subscription-wide terminate → every Billing Item of the
+ * subscription ends, as for cancel; `false` / absent for an item-level
+ * terminate, also when it ends the last live item (CPQ then terminates the
+ * subscription too, but billing ends only the listed items and their
+ * devices, which are all that is still running). The subscriber never reads CPQ's current subscription status: a
  * replayed or late item-level terminate must not end the other items once the
  * subscription was terminated later.
  */

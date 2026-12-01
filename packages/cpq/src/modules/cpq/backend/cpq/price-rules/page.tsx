@@ -169,7 +169,7 @@ export default function PriceRulesPage() {
                 <Tag variant="info" className="px-1.5 text-xs" data-testid="cpq-price-rule-phase-tag">
                   {rule.toMonth == null
                     ? t('cpq.phases.monthsFrom', 'From month {from}', { from: rule.fromMonth ?? 1 })
-                    : t('cpq.phases.months', 'Months {from}–{to}', { from: rule.fromMonth ?? 1, to: rule.toMonth })}
+                    : t('cpq.phases.months', 'Months {from}-{to}', { from: rule.fromMonth ?? 1, to: rule.toMonth })}
                 </Tag>
               )}
             </span>

@@ -16,15 +16,15 @@ import { isNoCharge, type ItemStatus, type StatusChargeBehavior } from './itemSt
  *
  * ONE model, three inputs:
  *
- *   1. The GRID — where one billing period of the item starts and ends.
+ *   1. The GRID: where one billing period of the item starts and ends.
  *      - Item follows the account (`billingPeriod` null, today's behaviour):
  *        the account's cycle grid anchored at the bill date `D` (or the cycle
  *        day before it while aligning): …, D − cycle, D, D + cycle, …
  *      - Item with its own period (L-D3): the item's grid counted from its
- *        `bill_start_date` — start, start + P, start + 2P, … — no stub.
+ *        `bill_start_date`: start, start + P, start + 2P, …: no stub.
  *      The item's price (and a phase's fixed price) is per grid period.
  *
- *   2. The HORIZON — how far the item is billed on `D`:
+ *   2. The HORIZON: how far the item is billed on `D`:
  *      - account grid: in_advance → next bill date − 1; in_arrears → D − 1.
  *      - own grid, in_advance: through the end of the item period that
  *        contains next bill date − 1, i.e. every period that STARTS before
@@ -38,7 +38,7 @@ import { isNoCharge, type ItemStatus, type StatusChargeBehavior } from './itemSt
  *        prorated by days against the full grid period; `prorate=false` →
  *        no split, the phase in force on the period's first day prices it;
  *      - days in a no-charge status period (paused, or suspended with
- *        `no_charge`) are not charged — always prorated by days.
+ *        `no_charge`) are not charged: always prorated by days.
  *
  * Unbilled window = `[cursor, min(horizon, bill_end_date)]` with cursor =
  * `billed_to_date + 1` (else `bill_start_date`), cut along the grid. A
@@ -58,12 +58,12 @@ import { isNoCharge, type ItemStatus, type StatusChargeBehavior } from './itemSt
  *   values in `statusApplied`, persisted with the watermark. Credits and
  *   re-charges are computed on the UNION of all rows (overlapping rows never
  *   credit a day twice) and never touch a day that was not charged (a
- *   partial period skipped by `prorate=false` — `unchargedPartials`).
+ *   partial period skipped by `prorate=false`: `unchargedPartials`).
  *
  * Grouping: consecutive lines of the same phase (or, on an item with its own
- * period, consecutive full periods at the same price) become ONE line —
+ * period, consecutive full periods at the same price) become ONE line:
  * `quantity` periods × `unitAmount` ("Mobile weekly pack × 4"), or a merged
- * phase span ("Free trial · 14 Nov – 13 Dec").
+ * phase span ("Free trial · 14 Nov to 13 Dec").
  *
  * The watermark stays the single source of truth against double billing:
  * every charge starts at `billed_to_date + 1`, so switching timing or period,
@@ -445,14 +445,14 @@ function statusReason(row: StatusRow, kind: 'status' | 'status_reversal'): Recur
 
 /**
  * Days of the billed window `[start, watermark]` that `prorate=false` skipped
- * as a partial grid period and therefore NEVER charged — status credits and
+ * as a partial grid period and therefore NEVER charged: status credits and
  * re-charges must not touch them. Reconstructed from the grid (the engine
  * keeps no per-day ledger; the watermark is the only persisted guard):
  *   - the first period when the item starts inside it (the account grid
- *     only — an own grid is anchored at the start);
+ *     only: an own grid is anchored at the start);
  *   - the last period when the watermark sits on a `bill_end_date` inside it
  *     (the charge path stops there after skipping it). An end recorded after
- *     the period was billed leaves the watermark beyond it — charged in full.
+ *     the period was billed leaves the watermark beyond it: charged in full.
  * Assumes `prorate` and the grid did not change after billing (a billing
  * period change is refused once billed; see `commands/items.ts`).
  */
@@ -563,7 +563,7 @@ export function computeRecurringLines(
   // Computed on day SETS (unions over all rows), never per row: a day is
   // credited only if it was charged (not already left uncharged, not in a
   // partial period prorate=false skipped) and re-charged only if it was left
-  // uncharged — once, however many rows cover it.
+  // uncharged: once, however many rows cover it.
   const billedEnd = billedTo ? (end ? minDate(end, billedTo) : billedTo) : null
   const unchargedBefore = unchargedPartials(item, grid, start, end, billedTo)
   if (billedEnd && billedEnd.getTime() >= start.getTime()) {
@@ -605,7 +605,7 @@ export function computeRecurringLines(
     if (!item.prorate) {
       // No end credit: end+1 … billed_to stays as billed. Status credits above
       // stop at the end, so the applied range is recomputed only up to the
-      // end; after it each row keeps what it had — a late pause there must
+      // end; after it each row keeps what it had: a late pause there must
       // not count as "left uncharged" (it was charged) and be re-charged later.
       skipped.push({ billingItemId: item.id, reason: 'ended-after-billing-no-credit', servicePeriodStart: addDays(end, 1), servicePeriodEnd: billedTo })
       const afterEnd = maxDate(addDays(end, 1), start)
@@ -623,7 +623,7 @@ export function computeRecurringLines(
     }
     const creditFrom = maxDate(addDays(end, 1), start)
     if (creditFrom.getTime() <= billedTo.getTime()) {
-      // Days left uncharged for a status were never billed — nothing to credit.
+      // Days left uncharged for a status were never billed: nothing to credit.
       const credit = slice(item, grid, creditFrom, billedTo, {
         kind: 'credit',
         exclude: applied,

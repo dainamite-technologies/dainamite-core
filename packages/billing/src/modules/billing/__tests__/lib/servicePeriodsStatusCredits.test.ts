@@ -9,7 +9,7 @@ import type { CycleSpec } from '../../lib/billCycle'
 /**
  * Regression tests for the status credit / re-charge review findings
  * (line-period-and-status spec §4.3): a status credit or re-charge may only
- * ever touch days that were actually charged, and each day at most once —
+ * ever touch days that were actually charged, and each day at most once:
  * whatever the number of overlapping status rows, partial periods skipped by
  * `prorate=false`, or end dates set after billing.
  *
@@ -69,7 +69,7 @@ function sumIn(res: RecurringComputation, from: string, to: string): number {
     .reduce((acc, l) => Math.round((acc + l.amount) * 100) / 100, 0)
 }
 
-describe('F2 — overlapping no-charge rows credit / re-charge a day once', () => {
+describe('F2: overlapping no-charge rows credit / re-charge a day once', () => {
   it('two rows over the same billed days (undo restored a deleted pause) → one credit', () => {
     const state = item({ billedToDate: d('2026-12-31'), statusPeriods: [pause('a'), pause('b')] })
     const res = run(state, '2027-01-01')
@@ -111,11 +111,11 @@ describe('F2 — overlapping no-charge rows credit / re-charge a day once', () =
   })
 })
 
-describe('F1 — prorate=false: days of a skipped partial period were never charged', () => {
+describe('F1: prorate=false: days of a skipped partial period were never charged', () => {
   const lateStart = { prorate: false, billStartDate: d('2026-12-15') }
 
   it('a late pause over the skipped partial December credits nothing', () => {
-    // 1 Dec run skipped 15–31 Dec (partial, prorate off) and moved the watermark to 31 Dec.
+    // 1 Dec run skipped 15-31 Dec (partial, prorate off) and moved the watermark to 31 Dec.
     const state = item({ ...lateStart, billedToDate: d('2026-12-31'), statusPeriods: [pause('a', { fromDate: d('2026-12-15') })] })
     const res = run(state, '2027-01-01')
     expect(sumIn(res, '2026-12-01', '2026-12-31')).toBe(0)
@@ -144,7 +144,7 @@ describe('F1 — prorate=false: days of a skipped partial period were never char
   })
 
   it('an end inside a period skipped by prorate=false is not credited by a later pause', () => {
-    // Billed with the end known: January 1–25 was a partial period, skipped; watermark = end.
+    // Billed with the end known: January 1-25 was a partial period, skipped; watermark = end.
     const state = item({
       prorate: false,
       billEndDate: d('2027-01-25'),
@@ -156,9 +156,9 @@ describe('F1 — prorate=false: days of a skipped partial period were never char
   })
 })
 
-describe('F3 — prorate=false end path: applied only over days up to the end', () => {
-  it('end removed + pause deleted after an end-path credit charges 26–31 Jan once', () => {
-    // Billed through 31 Jan, then the end (25 Jan) and a late pause 20–31 Jan were recorded.
+describe('F3: prorate=false end path: applied only over days up to the end', () => {
+  it('end removed + pause deleted after an end-path credit charges 26-31 Jan once', () => {
+    // Billed through 31 Jan, then the end (25 Jan) and a late pause 20-31 Jan were recorded.
     let state = item({
       prorate: false,
       billedToDate: d('2027-01-31'),
@@ -171,13 +171,13 @@ describe('F3 — prorate=false end path: applied only over days up to the end', 
     state = carry(state, ended)
     state = { ...state, billEndDate: null, statusPeriods: state.statusPeriods!.map((s) => ({ ...s, deletedAt: d('2027-02-10') })) }
     const reopened = run(state, '2027-03-01')
-    // Only the 6 credited days come back; 26–31 Jan were charged all along.
+    // Only the 6 credited days come back; 26-31 Jan were charged all along.
     expect(sumIn(reopened, '2027-01-01', '2027-01-31')).toBe(600)
     // Net January = 3 100 charged − 600 + 600.
   })
 
   it('days after the end that were left uncharged keep their applied state (re-charged when reopened)', () => {
-    // Pause 20–31 Jan known before January was billed: 1–19 charged, 20–31 left uncharged.
+    // Pause 20-31 Jan known before January was billed: 1-19 charged, 20-31 left uncharged.
     let state = item({
       prorate: false,
       billedToDate: d('2026-12-31'),

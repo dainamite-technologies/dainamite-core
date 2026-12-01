@@ -2,7 +2,7 @@ import { Migration } from '@mikro-orm/migrations'
 
 /**
  * Own billing period per line, line status and price phases
- * (2026-11-26 line-period-and-status spec Phases 1–2, price-phases spec Phase 1).
+ * (2026-11-26 line-period-and-status spec Phases 1-2, price-phases spec Phase 1).
  *
  * - `billing_items.billing_period_unit` / `billing_period_interval`: the
  *   item's own period (null = follow the account cycle).

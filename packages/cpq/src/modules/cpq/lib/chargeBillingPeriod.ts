@@ -1,5 +1,5 @@
 /**
- * Billing period of a recurring (MRC) charge — spec
+ * Billing period of a recurring (MRC) charge: spec
  * `.ai/specs/2026-11-26-billing-line-period-and-status.md` (D5).
  *
  * A charge's fixed or table price is the price per `interval × unit`
@@ -18,8 +18,27 @@ import { mergeRecurringPhases, type PayloadPhase } from './payloadPhases'
 export const CHARGE_BILLING_PERIOD_UNITS = ['month', 'year'] as const
 export type ChargeBillingPeriodUnit = (typeof CHARGE_BILLING_PERIOD_UNITS)[number]
 
-/** Upper bound for `billingPeriodInterval` (10 years of months). */
-export const CHARGE_BILLING_PERIOD_MAX_INTERVAL = 120
+/**
+ * Product rule (review #1): the longest charge billing period CPQ sells is the
+ * longest one billing can bill. Billing takes an item's own period of up to
+ * every 24 months or every 5 years; a month count that is whole years (36, 48,
+ * 60) goes out as years. A longer period was refused by the connector after
+ * the sale, so CPQ refuses it when the charge is defined. Mirrored here as
+ * constants: CPQ never imports billing.
+ */
+export const CHARGE_BILLING_PERIOD_MAX_MONTHS = 24
+export const CHARGE_BILLING_PERIOD_MAX_YEARS = 5
+
+/** Upper bound for `billingPeriodInterval` (60 months = 5 years); see `isSupportedBillingPeriod` for the full rule. */
+export const CHARGE_BILLING_PERIOD_MAX_INTERVAL = CHARGE_BILLING_PERIOD_MAX_YEARS * 12
+
+/** Every N months up to 24, whole years of months up to 60, or every N years up to 5. */
+export function isSupportedBillingPeriod(period: { unit?: string | null; interval?: number | null }): boolean {
+  const interval = period.interval ?? 1
+  if (!Number.isInteger(interval) || interval < 1) return false
+  if (period.unit === 'year') return interval <= CHARGE_BILLING_PERIOD_MAX_YEARS
+  return interval <= CHARGE_BILLING_PERIOD_MAX_MONTHS || (interval % 12 === 0 && interval / 12 <= CHARGE_BILLING_PERIOD_MAX_YEARS)
+}
 
 export interface ChargeBillingPeriod {
   unit: ChargeBillingPeriodUnit
@@ -115,8 +134,8 @@ export interface RecurringChargeByPeriod {
  * applied) as stored on the line / subscription item. When every MRC charge is
  * monthly the result is exactly `[{ every 1 month, monthlyTotal }]`, i.e.
  * today's payload. Otherwise every period's amount is built directly from
- * its own charges — Σ price per period × quantity, summed unrounded and
- * rounded once — so the monthly entry never absorbs the (quantity-multiplied)
+ * its own charges: Σ price per period × quantity, summed unrounded and
+ * rounded once: so the monthly entry never absorbs the (quantity-multiplied)
  * rounding of a non-monthly charge's monthly equivalent (review F1) and
  * matches its own phases (`lib/payloadPhases.ts`). Entries with no positive
  * amount are dropped. Order: monthly first, then by period length.
@@ -153,6 +172,22 @@ export function recurringChargesByPeriod(
     .filter((group) => group.unitPrice > 0)
     .sort((a, b) => billingPeriodMonths(a.billingPeriod) - billingPeriodMonths(b.billingPeriod))
   return out.concat(others)
+}
+
+/**
+ * The longest merged phase schedule among a line's billing periods (what one
+ * billing item would carry). Compare with `MAX_PRICE_PHASES_PER_CHARGE`.
+ */
+export function maxMergedPhaseCount(charges: ReadonlyArray<Record<string, unknown>> | null | undefined, quantity: number): number {
+  const byPeriod = new Map<string, Array<Record<string, unknown>>>()
+  for (const charge of charges ?? []) {
+    if (charge.chargeType !== 'mrc') continue
+    const key = billingPeriodKey(chargeBillingPeriod(charge))
+    byPeriod.set(key, [...(byPeriod.get(key) ?? []), charge])
+  }
+  let max = 0
+  for (const group of byPeriod.values()) max = Math.max(max, mergeRecurringPhases(group, quantity).length)
+  return max
 }
 
 /**

@@ -107,6 +107,11 @@ const events = [
   // after the status write commits by `cpqInventoryService.applyStatusAction`.
   // `subscriptionItemIds` lists every affected item (subscription-wide lists
   // all). `status: 'active'` is a resume, `fromDate` its first running day.
+  // Effective-dated (review #3): an action dated after today is emitted at
+  // once with its future dates (CPQ applies it on the day; the daily job
+  // re-emits it then, a replay for billing). `cancelledScheduled` lists the
+  // scheduled stops this action cancelled (e.g. a resume dated before a
+  // future pause): billing removes those periods.
   {
     id: 'cpq.subscription_item.status_changed',
     label: 'Subscription Item Status Changed',
@@ -124,6 +129,7 @@ const events = [
         { path: 'toDate', type: 'date', optional: true },
         { path: 'chargeBehavior', type: 'select', label: 'Charge behaviour (charge | no_charge)', optional: true },
         { path: 'reason', type: 'text', optional: true },
+        { path: 'cancelledScheduled', type: 'object', label: 'Cancelled scheduled stops [{ subscriptionItemId, status, fromDate }]', optional: true },
       ],
     },
   },

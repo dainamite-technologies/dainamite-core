@@ -1,3 +1,4 @@
+import { MERGED_PHASES_TOO_MANY, linesOverPhaseLimit } from './phaseLimit'
 import { randomUUID } from 'node:crypto'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { findOneWithDecryption, findWithDecryption } from '@open-mercato/shared/lib/encryption/find'
@@ -25,7 +26,17 @@ export interface TargetWriteResult {
   quote: QuoteResult
 }
 
-export type TargetPreviewError = { adjustmentId: string; code: string; conflictsWith?: string }
+/**
+ * A preview error of a draft row. `fromMonth` / `toMonth` say which phase it
+ * is (absent on a One price); `chargeCode` which charge a pricing error hit.
+ */
+export type TargetPreviewError = { adjustmentId: string; code: string; conflictsWith?: string; chargeCode?: string; fromMonth?: number; toMonth?: number | null }
+
+function draftMonths(input: PriceAdjustmentInput): Pick<TargetPreviewError, 'fromMonth' | 'toMonth'> {
+  const fromMonth = input.fromMonth ?? 1
+  const toMonth = input.toMonth ?? null
+  return fromMonth === 1 && toMonth === null ? {} : { fromMonth, toMonth }
+}
 
 /** A row the body wants on the target, with the id it keeps (or a new one). */
 type PlannedRow = { id: string; input: PriceAdjustmentInput; kind: 'keep' | 'update' | 'create' }
@@ -71,7 +82,12 @@ export class CpqTargetPriceService {
     const errors = [...plan.conflicts]
     for (const error of result.adjustmentErrors ?? []) {
       if (!ids.has(error.adjustmentId) || errors.some((known) => known.adjustmentId === error.adjustmentId && known.code === error.code)) continue
-      errors.push({ adjustmentId: error.adjustmentId, code: error.code })
+      const draftRow = plan.planned.find((row) => row.id === error.adjustmentId)
+      errors.push({ adjustmentId: error.adjustmentId, code: error.code, ...(error.chargeCode ? { chargeCode: error.chargeCode } : {}), ...(draftRow ? draftMonths(draftRow.input) : {}) })
+    }
+    // Review #1: billing takes at most 12 phases per item (merged schedule).
+    if (plan.planned.length > 0 && linesOverPhaseLimit(result, [parsed.target.quoteLineId]).length > 0) {
+      errors.push({ adjustmentId: plan.planned[0].id, code: MERGED_PHASES_TOO_MANY })
     }
     return { quote: result, errors }
   }
@@ -104,6 +120,9 @@ export class CpqTargetPriceService {
       const written = new Set([...plan.rows.update.map((entry) => entry.row.id), ...created.map((row) => row.id)])
       const invalid = priced.adjustmentErrors?.find((error) => written.has(error.adjustmentId))
       if (invalid) throw new QuotingError(422, invalid.code, undefined, { code: invalid.code, adjustmentId: invalid.adjustmentId })
+      if (written.size > 0 && linesOverPhaseLimit(priced, [parsed.target.quoteLineId]).length > 0) {
+        throw new QuotingError(422, MERGED_PHASES_TOO_MANY, undefined, { code: MERGED_PHASES_TOO_MANY, adjustmentId: [...written][0] })
+      }
       const after = [...plan.rows.keep, ...plan.rows.update.map((entry) => entry.row), ...created].sort(byMonth).map(adjustmentSnapshot)
       return { quoteId: quote.id, target: parsed.target, before, after, quote: priced }
     })
@@ -199,7 +218,7 @@ export class CpqTargetPriceService {
     const conflicts: TargetPreviewError[] = []
     for (const row of planned) {
       const other = others.find((candidate) => adjustmentsOverlap({ id: row.id, ...row.input }, candidate))
-      if (other) conflicts.push({ adjustmentId: row.id, code: 'ADJUSTMENT_OVERLAP', conflictsWith: other.id })
+      if (other) conflicts.push({ adjustmentId: row.id, code: 'ADJUSTMENT_OVERLAP', conflictsWith: other.id, ...draftMonths(row.input) })
     }
     return { rows, planned, before, others, conflicts }
   }

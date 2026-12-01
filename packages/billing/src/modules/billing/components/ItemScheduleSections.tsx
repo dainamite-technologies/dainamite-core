@@ -1,6 +1,7 @@
 "use client"
 import * as React from 'react'
-import { Pause, Play, ShieldAlert, Clock, Trash2, Info } from 'lucide-react'
+import Link from 'next/link'
+import { Pause, Pencil, Play, ShieldAlert, Clock, Trash2, Info } from 'lucide-react'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { IconButton } from '@open-mercato/ui/primitives/icon-button'
@@ -21,6 +22,9 @@ import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useGuardedMutation } from '@open-mercato/ui/backend/injection/useGuardedMutation'
 import { formatBillingDay } from '../lib/displayDate'
+import { formatBillingMoney } from '../lib/displayMoney'
+import { dayRangeLabel } from '../lib/itemLabels'
+import { cpqSubscriptionHref } from '../lib/navigation'
 import { localTodayIso } from '../lib/dateOnly'
 import type { ItemStatus } from '../lib/itemStatusPeriods'
 import {
@@ -75,7 +79,7 @@ export function ItemPhaseScheduleCard({
     >
       {!phasesEnabled ? (
         <p className="mb-3 text-xs text-muted-foreground">
-          {t('billing.items.phases.off_help', 'Phases are switched off — the regular price applies. Edit the item to switch them on.')}
+          {t('billing.items.phases.off_help', 'Phases are switched off, so the regular price applies. Edit the item to switch them on.')}
         </p>
       ) : null}
       <Table>
@@ -93,14 +97,14 @@ export function ItemPhaseScheduleCard({
               <TableRow key={phase.id}>
                 <TableCell>
                   <span className="inline-flex items-center gap-2">
-                    {phaseDisplayName(t, phase.name, index, phase.priceType)}
+                    {phaseDisplayName(t, phase.name, index, phase.priceType, phase.value)}
                     {current && phasesEnabled ? <Tag variant="brand">{t('billing.items.phases.current', 'Current')}</Tag> : null}
                   </span>
                 </TableCell>
                 <TableCell className="tabular-nums">
-                  {formatBillingDay(phase.startDate, locale)} – {formatBillingDay(phase.endDate, locale)}
+                  {dayRangeLabel(t, phase.startDate, phase.endDate, locale)}
                 </TableCell>
-                <TableCell className="tabular-nums">{phasePriceLabel(t, phase.priceType, phase.value, currencyCode)}</TableCell>
+                <TableCell className="tabular-nums">{phasePriceLabel(t, phase.priceType, phase.value, currencyCode, locale)}</TableCell>
               </TableRow>
             )
           })}
@@ -111,7 +115,7 @@ export function ItemPhaseScheduleCard({
                 {t('billing.items.phases.from_date', 'from {date}', { date: formatBillingDay(shiftIsoDay(last.endDate, 1), locale) })}
               </TableCell>
               <TableCell className="tabular-nums text-muted-foreground">
-                {regularPrice != null ? `${regularPrice}${currencyCode ? ` ${currencyCode}` : ''}` : '—'}
+                {regularPrice != null ? formatBillingMoney(regularPrice, currencyCode, locale) : '-'}
               </TableCell>
             </TableRow>
           ) : null}
@@ -168,7 +172,7 @@ function ResumeDialog({
       onOpenChange(false)
       onSaved()
     } catch (err) {
-      flash(statusErrorMessage(t, err), 'error')
+      flash(statusErrorMessage(t, locale, err), 'error')
     } finally {
       setSaving(false)
     }
@@ -228,6 +232,7 @@ export function ItemStatusPeriodsCard({
   itemId,
   periods,
   readOnly,
+  subscriptionId = null,
   canSetStatus,
   onChanged,
 }: {
@@ -235,7 +240,9 @@ export function ItemStatusPeriodsCard({
   periods: readonly StatusPeriodRow[]
   /** CPQ line (D6): status comes from the CPQ subscription. */
   readOnly: boolean
-  /** Recurring, active lines only — usage / one-time lines are never affected. */
+  /** CPQ subscription of a read-only line, linked from the read-only note. */
+  subscriptionId?: string | null
+  /** Recurring, active lines only: usage / one-time lines are never affected. */
   canSetStatus: boolean
   onChanged: () => void
 }) {
@@ -244,11 +251,12 @@ export function ItemStatusPeriodsCard({
   const today = React.useMemo(() => localTodayIso(), [])
   const [dialogStatus, setDialogStatus] = React.useState<ItemStatus | null>(null)
   const [resumeOpen, setResumeOpen] = React.useState(false)
+  const [editPeriod, setEditPeriod] = React.useState<StatusPeriodRow | null>(null)
   const { confirm, ConfirmDialogElement } = useConfirmDialog()
   const { runMutation } = useGuardedMutation<{ periodId: string }>({ contextId: 'billing-item-status-delete' })
   const pill = currentStatusPill(periods, today)
   const current = pill ? periods.find((p) => p.id === pill.periodId) ?? null : null
-  // A period that starts today cannot be shortened to end before it — remove it instead.
+  // A period that starts today cannot be shortened to end before it: remove it instead.
   const resumable = current && minResumeDate(current) <= (current.toDate ?? '9999-12-31') ? current : null
   const editable = !readOnly && canSetStatus
 
@@ -278,10 +286,10 @@ export function ItemStatusPeriodsCard({
         flash(t('billing.items.status.deleted', 'Status removed'), 'success')
         onChanged()
       } catch (err) {
-        flash(statusErrorMessage(t, err), 'error')
+        flash(statusErrorMessage(t, locale, err), 'error')
       }
     },
-    [confirm, onChanged, runMutation, t],
+    [confirm, locale, onChanged, runMutation, t],
   )
 
   const sorted = React.useMemo(() => periods.slice().sort((a, b) => b.fromDate.localeCompare(a.fromDate)), [periods])
@@ -326,6 +334,11 @@ export function ItemStatusPeriodsCard({
         <p className="mb-3 inline-flex items-center gap-2 text-xs text-muted-foreground">
           <Info size={14} />
           {t('billing.items.status.read_only', 'Status comes from the CPQ subscription')}
+          {subscriptionId ? (
+            <Link href={cpqSubscriptionHref(subscriptionId)} className="text-primary hover:underline">
+              {t('billing.items.cpq.open_subscription', 'Open subscription')}
+            </Link>
+          ) : null}
         </p>
       ) : !canSetStatus ? (
         <p className="mb-3 text-xs text-muted-foreground">
@@ -333,7 +346,7 @@ export function ItemStatusPeriodsCard({
         </p>
       ) : null}
       {sorted.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t('billing.items.status.empty', 'No status periods — the line is active.')}</p>
+        <p className="text-sm text-muted-foreground">{t('billing.items.status.empty', 'No status periods: the line is active.')}</p>
       ) : (
         <Table>
           <TableHeader>
@@ -352,8 +365,7 @@ export function ItemStatusPeriodsCard({
                   <Tag variant={statusVariant(period.status)}>{statusName(t, period.status)}</Tag>
                 </TableCell>
                 <TableCell className="tabular-nums">
-                  {formatBillingDay(period.fromDate, locale)} –{' '}
-                  {period.toDate ? formatBillingDay(period.toDate, locale) : t('billing.items.status.open_ended', 'open-ended')}
+                  {dayRangeLabel(t, period.fromDate, period.toDate, locale)}
                 </TableCell>
                 <TableCell>
                   {period.status === 'grace'
@@ -362,9 +374,19 @@ export function ItemStatusPeriodsCard({
                       ? t('billing.items.status.charge.no_charge', 'No charge')
                       : t('billing.items.status.charge.charge', 'Keep charging')}
                 </TableCell>
-                <TableCell className="text-muted-foreground">{period.reason || '—'}</TableCell>
+                <TableCell className="text-muted-foreground">{period.reason || '-'}</TableCell>
                 {editable ? (
                   <TableCell className="text-right">
+                    <IconButton
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t('billing.items.status.edit', 'Edit status')}
+                      title={t('billing.items.status.edit', 'Edit status')}
+                      onClick={() => setEditPeriod(period)}
+                    >
+                      <Pencil />
+                    </IconButton>
                     <IconButton
                       type="button"
                       variant="ghost"
@@ -387,6 +409,15 @@ export function ItemStatusPeriodsCard({
           onOpenChange={(open) => (!open ? setDialogStatus(null) : undefined)}
           target={{ kind: 'item', itemId }}
           status={dialogStatus}
+          onSaved={onChanged}
+        />
+      ) : null}
+      {editable && editPeriod ? (
+        <ItemStatusDialog
+          open={editPeriod !== null}
+          onOpenChange={(open) => (!open ? setEditPeriod(null) : undefined)}
+          target={{ kind: 'period', period: editPeriod }}
+          status={editPeriod.status}
           onSaved={onChanged}
         />
       ) : null}

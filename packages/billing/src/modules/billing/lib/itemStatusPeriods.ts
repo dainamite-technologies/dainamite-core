@@ -3,15 +3,15 @@ import { cloneAtMidnight } from './billPeriod'
 /**
  * Dated line status on a billing item (line-period-and-status spec §4.3).
  *
- *   paused     the customer asked to stop — no recurring charge for paused
+ *   paused     the customer asked to stop: no recurring charge for paused
  *              days (default `no_charge`; `charge` keeps billing)
- *   suspended  the provider cut the service — keeps charging by default;
+ *   suspended  the provider cut the service: keeps charging by default;
  *              `no_charge` per suspension
- *   grace      payment overdue, service on — a flag only, billed normally
+ *   grace      payment overdue, service on: a flag only, billed normally
  *
  * A status is a period `[from, to]` (`to` null = open). Periods on one item
  * never overlap; resuming = setting `to` on the open period. Usage lines are
- * never affected. Pure helpers — the engine and commands share them.
+ * never affected. Pure helpers: the engine and commands share them.
  */
 
 export const ITEM_STATUSES = ['paused', 'suspended', 'grace'] as const

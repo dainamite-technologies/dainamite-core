@@ -295,7 +295,7 @@ export function PriceRuleForm({
         <div className="col-span-2 space-y-1" data-testid="cpq-price-rule-phase">
           <span className="text-sm font-medium">{t('cpq.priceRules.form.phase', 'Price phase (months)')}</span>
           <span className="ml-2 text-xs text-muted-foreground">
-            {t('cpq.priceRules.form.phaseHint', '(optional — e.g. 1 to 1 = first month free; empty = every month; recurring charges only)')}
+            {t('cpq.priceRules.form.phaseHint', '(optional: e.g. 1 to 1 = first month free; empty = every month; recurring charges only)')}
           </span>
           <div className="grid grid-cols-2 gap-2">
             <NumberInput integer placeholder={t('cpq.priceRules.form.fromMonth', 'From month (1)')}
@@ -309,7 +309,7 @@ export function PriceRuleForm({
         <div className="col-span-2 space-y-1" data-testid="cpq-price-rule-campaign">
           <span className="text-sm font-medium">{t('cpq.priceRules.form.campaign', 'Campaign dates')}</span>
           <span className="ml-2 text-xs text-muted-foreground">
-            {t('cpq.priceRules.form.campaignHint', '(optional — quotes priced in these dates get the rule; a priced quote keeps it after the end)')}
+            {t('cpq.priceRules.form.campaignHint', '(optional: quotes priced in these dates get the rule; a priced quote keeps it after the end)')}
           </span>
           <div className="grid grid-cols-2 gap-2">
             <label className="space-y-1">

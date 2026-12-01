@@ -19,9 +19,10 @@ yarn generate
 yarn mercato db migrate
 ```
 
-It ships one table (`cpq_billing_connector_order_setups`) and one UI: the
-**Billing** tab on the CPQ order detail page (see below). Everything else is
-event glue. Engines: **Node ≥ 24**.
+It ships one table (`cpq_billing_connector_order_setups`), one UI (the
+**Billing** tab on the CPQ order detail page, see below) and two notification
+types for what billing could not take (refused charge, status not recorded).
+Everything else is event glue. Engines: **Node ≥ 24**.
 
 The connector subscribes to eight CPQ lifecycle events and translates each
 to the billing API contract:
@@ -34,7 +35,7 @@ to the billing API contract:
 | `cpq.subscription.cancelled` | Set `bill_end_date` on all Billing Items for the subscription |
 | `cpq.subscription.merged` | Move Billing Items from source subscriptions to the merged subscription (update `subscription_id`) |
 | `cpq.subscription.superseded` | Set `bill_end_date` on all Billing Items for the superseded subscription |
-| `cpq.subscription_item.status_changed` | Pause / suspend / grace → a billing line status period on every recurring Billing Item of the affected items; resume → the period in force on `fromDate` ends the day before (later periods untouched) |
+| `cpq.subscription_item.status_changed` | Pause / suspend / grace → a billing line status period on every recurring Billing Item of the affected items (also future-dated: CPQ sends it when the action is taken); resume → the period in force on `fromDate` ends the day before; `cancelledScheduled` → those scheduled periods are removed first (other later periods untouched) |
 | `cpq.subscription.terminated` | End the Billing Items like `cancelled`: `wholeSubscription: true` (decided by CPQ at emit time) → every Billing Item of the subscription; `false` / absent → only the listed items and their devices. CPQ's current status is never read, so a replayed item-level terminate cannot end the other items |
 
 ### Line period, price phases and line status (contract C3)
@@ -57,20 +58,29 @@ Mapping in `lib/chargeMapper.ts`; full contract in `.ai/runs/2026-11-26-billing-
   same create write as billing phases: `durationUnit: 'month'`,
   `durationCount: months`, `priceType: 'fixed'`, `value` per the item's period,
   `phasesEnabled: true`. Names longer than 120 characters are shortened.
-- **Refused charges.** A charge billing cannot take — more than 12 merged phases
-  (billing's cap), an invalid phase, an unsupported period, a missing price — is
+- **Refused charges.** A charge billing cannot take: more than 12 merged phases
+  (billing's cap), an invalid phase, an unsupported period, a missing price: is
   **refused, never trimmed**: no Billing Item for that charge, one
   `console.error('[cpq-billing-connector] charge refused, no billing item created', …)`
-  with the event, `sourceRef`, reason and detail; the item's other charges still
+  with the event, customer, subscription, product and charge names, reason and
+  detail, plus an in-app **notification** (`notifications.ts`,
+  `cpq_billing_connector.charge_refused`) to every user with `cpq.inventory.manage`,
+  in plain words and linked to the CPQ subscription (`lib/billingSyncProblems.ts`;
+  a replayed event refreshes the same notification). The item's other charges still
   bill and the event succeeds (a retry could never pass). On an ARC re-rate a
   refused charge leaves the whole item on its current price (its old items are
-  not ended). Fix the CPQ schedule and re-run the change.
+  not ended) and the notification says so. Fix the CPQ schedule and re-run the
+  change. CPQ refuses both cases when the charge or price change is defined
+  (billing period rule V-CHG-3, `MERGED_PHASES_TOO_MANY`), so this is a backstop.
 - **Line status.** Writes go through `billing.items.status_periods.*` with a
   system context (`auth: null`; billing refuses status writes on CPQ lines from
   REST / UI, D6). Replays are no-ops: a period with the same status and start is
   not created twice; a resume with no open period writes nothing; a period of
   another status still running is closed the day before the new one; a clash
-  that cannot be reconciled is logged, not retried. A resume only closes the
+  that cannot be reconciled is logged with names and notified
+  (`cpq_billing_connector.status_not_applied`), not retried. A scheduled stop CPQ
+  cancelled (`cancelledScheduled`, e.g. a resume dated before a future pause) is
+  removed by its status and start, so a replay finds nothing. A resume only closes the
   period in force on its `fromDate` (one starting that very day is removed, it
   never took effect); a period starting after `fromDate` is a later change and is
   never touched, so a late or replayed resume cannot undo a later pause. One-time
@@ -124,7 +134,7 @@ always did — CPQ never references billing.
 ## Status
 
 **Built — publishing soon** (alongside `@dainamite/billing`; not yet on npm).
-All eight subscribers are wired end-to-end — `@dainamite/cpq` emits the
+All eight subscribers are wired end-to-end: `@dainamite/cpq` emits the
 matching events (`cpq.subscription.activated` on new-sale activation,
 the ARC events on amend / renew / cancel / merge, the status and terminate
 events from the CPQ inventory). Proration math lives

@@ -4,7 +4,7 @@ import { apiRequest, getAuthToken } from '@open-mercato/core/helpers/integration
 import { deleteCustomer, seedCustomer, uniq } from './_helpers/cpqArcFixtures'
 
 /**
- * TC-CPQ-014 — Manual pricing flexibility
+ * TC-CPQ-014: Manual pricing flexibility
  * (spec .ai/specs/2026-11-26-cpq-manual-pricing-flexibility.md).
  *
  * 1. A line-level Set price without Recurring / One-time is refused (400).

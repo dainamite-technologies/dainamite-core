@@ -13,6 +13,15 @@
  */
 import { segmentAt, segmentsFor, scheduleRanges, type ChargeScheduleSegment } from './priceSchedule'
 
+/**
+ * Product rule (review #1): billing takes at most 12 price phases per billing
+ * item, and one billing item carries the merged schedule of a line's MRC
+ * charges of one period. CPQ refuses a price change whose merged schedule
+ * would be longer (`maxMergedPhaseCount`), instead of the connector refusing
+ * the charge after the sale. Mirrored as a constant: CPQ never imports billing.
+ */
+export const MAX_PRICE_PHASES_PER_CHARGE = 12
+
 export interface PayloadPhase {
   name: string | null
   months: number

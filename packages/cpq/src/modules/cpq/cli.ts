@@ -3,6 +3,8 @@ import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { seedCpqDemo } from './lib/seeds/demo'
 import { seedPriceAdjustmentDefaults } from './lib/priceAdjustmentDefaults'
+import { registerStatusSchedule } from './setup'
+import type { DefaultCpqInventoryService } from './services/cpqInventoryService'
 
 /**
  * `mercato cpq seed [--reset] [--tenant <id>] [--org <id>]`
@@ -121,6 +123,37 @@ const seedPriceAdjustments: ModuleCli = {
   },
 }
 
+/**
+ * `mercato cpq status-schedule [--run] [--tenant <id>] [--org <id>]`
+ *
+ * Review #3: registers the daily subscription status job for every active
+ * organization (tenants created before it existed have no schedule), and with
+ * `--run` applies the due status changes right away. Idempotent.
+ */
+const statusSchedule: ModuleCli = {
+  command: 'status-schedule',
+  async run(rest) {
+    const args = parseArgs(rest)
+    const container = await createRequestContainer()
+    const em = container.resolve<EntityManager>('em')
+    const scopes = await resolveAllScopes(em, args)
+    if (scopes.length === 0) {
+      console.error('[cpq status-schedule] No matching organization found.')
+      return
+    }
+    const service = container.resolve<DefaultCpqInventoryService>('cpqInventoryService')
+    for (const scope of scopes) {
+      await registerStatusSchedule(container as never, scope.tenantId, scope.organizationId)
+      if (args.run === true) {
+        const result = await service.applyDueStatusChanges(scope)
+        console.log(`[cpq status-schedule] tenant=${scope.tenantId} org=${scope.organizationId} applied`, result)
+      } else {
+        console.log(`[cpq status-schedule] tenant=${scope.tenantId} org=${scope.organizationId} scheduled`)
+      }
+    }
+  },
+}
+
 async function resolveAllScopes(
   em: EntityManager,
   args: Record<string, string | boolean>,
@@ -133,4 +166,4 @@ async function resolveAllScopes(
   return orgs.map((org) => ({ organizationId: org.id, tenantId: org.tenant.id }))
 }
 
-export default [seed, seedPriceAdjustments]
+export default [seed, seedPriceAdjustments, statusSchedule]

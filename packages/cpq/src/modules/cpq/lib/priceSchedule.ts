@@ -1,5 +1,5 @@
 /**
- * Price phases on CPQ recurring charges — spec
+ * Price phases on CPQ recurring charges: spec
  * `.ai/specs/2026-11-26-billing-price-phases-ramp-deals.md` (Phase 2).
  *
  * A month range (`fromMonth` / `toMonth`, 1-based, inclusive, `toMonth` null =
@@ -40,6 +40,13 @@ export interface ChargeScheduleSegment {
   ruleCodes?: string[]
   /** Manual adjustment that priced the segment. */
   adjustmentId?: string
+  /**
+   * Type and value of that manual adjustment, so an unnamed phase still reads
+   * by what it does ("50% off", "Set price $110.00": `phaseLabel`). Absent on
+   * rule and list segments.
+   */
+  adjustmentType?: 'price_override' | 'discount_percent' | 'discount_absolute'
+  adjustmentValue?: number
 }
 
 /** Upper bound for a month (50 years): keeps segment loops bounded. */

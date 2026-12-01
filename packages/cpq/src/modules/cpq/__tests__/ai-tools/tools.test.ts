@@ -68,6 +68,56 @@ const SAMPLE_QUOTE = {
   ],
 }
 
+/** A quote with a ramp on the line's recurring total: month 1 free, months 2-4 at 50%, then 100. */
+const PRICE_QUOTE = {
+  id: QUOTE_ID, quoteNumber: 'QUOTE-1', customerName: 'Acme', cpqStatus: 'ready', version: 1, pricingRevision: 4, currencyCode: 'EUR',
+  pricingSummary: { dealValue: { offer: 1000 } },
+  lines: [{
+    lineId: LINE_ID, offeringId: OFFERING_ID, offeringName: 'Internet 300', quantity: 1, configuration: {}, termMonths: 12, startDate: null, endDate: null,
+    charges: [
+      { chargeCode: 'MRC_FEE', chargeName: 'Monthly fee', chargeType: 'mrc', unitPrice: 100, totalPrice: 100, standardTotalPrice: 100, schedule: [
+        { fromMonth: 1, toMonth: 1, unitPrice: 0, totalPrice: 0, standardUnitPrice: 100, standardTotalPrice: 100, source: 'manual', name: 'Free trial' },
+        { fromMonth: 2, toMonth: 4, unitPrice: 50, totalPrice: 50, standardUnitPrice: 100, standardTotalPrice: 100, source: 'manual', name: null },
+        { fromMonth: 5, toMonth: null, unitPrice: 100, totalPrice: 100, standardUnitPrice: 100, standardTotalPrice: 100, source: 'list', name: null },
+      ] },
+      { chargeCode: 'SETUP', chargeName: 'Setup fee', chargeType: 'nrc', unitPrice: 200, totalPrice: 160, standardTotalPrice: 200 },
+    ],
+  }],
+}
+const PRICE_QUOTE_HEADER = { id: QUOTE_ID, quoteNumber: 'QUOTE-1', customerName: 'Acme', currencyCode: 'EUR', pricingRevision: 4 }
+const PRICE_LIST = {
+  items: [
+    { id: 'adj-1', level: 'line', quoteLineId: LINE_ID, chargeTypeFilter: 'mrc', adjustmentType: 'price_override', value: 0, currencyCode: 'EUR',
+      fromMonth: 1, toMonth: 1, phaseName: 'Free trial', reasonCode: 'promotion', createdByUserId: CUSTOMER_ID,
+      createdByName: 'Ann Rep', createdByEmail: 'ann@example.com', createdAt: '2026-11-27T10:00:00.000Z' },
+    { id: 'adj-2', level: 'charge', quoteLineId: LINE_ID, chargeCode: 'SETUP', adjustmentType: 'discount_percent', value: 20,
+      reasonCode: 'gone', reasonNote: 'old', createdByUserId: CUSTOMER_ID, createdByName: null, createdByEmail: null },
+    { id: 'adj-3', level: 'line', quoteLineId: LINE_ID, chargeTypeFilter: 'mrc', adjustmentType: 'discount_percent', value: 50, currencyCode: null,
+      fromMonth: 2, toMonth: 4, phaseName: null, reasonCode: 'promotion', createdByUserId: CUSTOMER_ID,
+      createdByName: 'Ann Rep', createdByEmail: 'ann@example.com', createdAt: '2026-11-27T10:00:00.000Z' },
+  ],
+  total: 3, page: 1, pageSize: 100, totalPages: 1, pricingRevision: 4, enabled: true,
+  reasons: [{ value: 'promotion', label: 'Promotion' }],
+}
+/** The ramp target as the tools describe it: names, month ranges and resulting prices with currency. */
+const RAMP_TARGET_VIEW = {
+  target: { level: 'line', quoteLineId: LINE_ID, chargeTypeFilter: 'mrc' },
+  lineId: LINE_ID, lineName: 'Internet 300', chargeName: null, appliesTo: 'Whole line · recurring',
+  summary: '2 phases: Free trial (month 1) → 50% off (months 2-4), then regular',
+  phases: [
+    { fromMonth: 1, toMonth: 1, months: 'Month 1', name: 'Free trial', adjustmentType: 'price_override', value: 0,
+      resultingPrice: { amount: 0, currencyCode: 'EUR', text: '€0.00' }, adjustmentId: 'adj-1' },
+    { fromMonth: 2, toMonth: 4, months: 'Months 2-4', name: '50% off', adjustmentType: 'discount_percent', value: 50,
+      resultingPrice: { amount: 50, currencyCode: 'EUR', text: '€50.00' }, adjustmentId: 'adj-3' },
+    { fromMonth: 5, toMonth: null, months: 'From month 5', name: 'Regular price', adjustmentType: 'regular', value: null,
+      resultingPrice: { amount: 100, currencyCode: 'EUR', text: '€100.00' }, adjustmentId: null },
+  ],
+  reason: { code: 'promotion', label: 'Promotion', note: null },
+  author: { name: 'Ann Rep', email: 'ann@example.com', userId: CUSTOMER_ID },
+  updatedAt: '2026-11-27T10:00:00.000Z',
+  adjustmentIds: ['adj-1', 'adj-3'],
+}
+
 type ToolCase = {
   name: string
   routeFile: string
@@ -246,32 +296,56 @@ const cases: ToolCase[] = [
     routeFile: 'quotes/[quoteId]/price-adjustments/route.ts',
     method: 'GET',
     mutation: false,
-    input: { quoteId: QUOTE_ID, page: 1, pageSize: 50 },
+    input: { quoteId: QUOTE_ID },
     invalidInput: { quoteId: 'nope' },
     expectedPath: `/cpq/quotes/${QUOTE_ID}/price-adjustments`,
-    expectedQuery: { page: 1, pageSize: 50 },
-    arrange: (fake) => fake.on('GET', `/cpq/quotes/${QUOTE_ID}/price-adjustments`, {
-      items: [
-        { id: 'adj-1', level: 'line', quoteLineId: LINE_ID, chargeTypeFilter: 'mrc', adjustmentType: 'price_override', value: 0, currencyCode: 'EUR',
-          windowKind: 'relative', fromMonth: 1, toMonth: 1, phaseName: 'Free trial', reasonCode: 'promotion', createdByUserId: CUSTOMER_ID,
-          createdByName: 'Ann Rep', createdByEmail: 'ann@example.com', createdAt: '2026-11-27T10:00:00.000Z' },
-        { id: 'adj-2', level: 'charge', quoteLineId: LINE_ID, chargeCode: 'SETUP', adjustmentType: 'discount_percent', value: 20,
-          reasonCode: 'gone', reasonNote: 'old', createdByUserId: CUSTOMER_ID, createdByName: null, createdByEmail: null },
-      ],
-      total: 2, page: 1, pageSize: 50, totalPages: 1, pricingRevision: 4, enabled: true,
-      reasons: [{ value: 'promotion', label: 'Promotion' }],
-    }),
+    expectedQuery: { page: 1, pageSize: 100 },
+    arrange: (fake) => fake
+      .on('GET', `/cpq/quotes/${QUOTE_ID}/price-adjustments`, PRICE_LIST)
+      .on('GET', `/cpq/quotes/${QUOTE_ID}`, PRICE_QUOTE),
     expectedOutput: {
-      items: [
-        { id: 'adj-1', target: { level: 'line', quoteLineId: LINE_ID, chargeTypeFilter: 'mrc' }, fromMonth: 1, toMonth: 1, phaseName: 'Free trial',
-          adjustmentType: 'price_override', value: 0, currencyCode: 'EUR', reasonCode: 'promotion', reasonLabel: 'Promotion', reasonNote: null,
-          author: { name: 'Ann Rep', email: 'ann@example.com', userId: CUSTOMER_ID }, createdAt: '2026-11-27T10:00:00.000Z' },
-        { id: 'adj-2', target: { level: 'charge', quoteLineId: LINE_ID, chargeCode: 'SETUP' }, fromMonth: 1, toMonth: null, phaseName: null,
-          adjustmentType: 'discount_percent', value: 20, currencyCode: null, reasonCode: 'gone', reasonLabel: null, reasonNote: 'old',
-          author: { name: null, email: null, userId: CUSTOMER_ID }, createdAt: null },
-      ],
-      total: 2, page: 1, pageSize: 50, totalPages: 1, pricingRevision: 4,
+      quote: PRICE_QUOTE_HEADER,
+      targets: [RAMP_TARGET_VIEW, {
+        target: { level: 'charge', quoteLineId: LINE_ID, chargeCode: 'SETUP' },
+        lineId: LINE_ID, lineName: 'Internet 300', chargeName: 'Setup fee', appliesTo: 'Charge · Setup fee', summary: '20% off',
+        phases: [{ fromMonth: 1, toMonth: null, months: 'Every month', name: '20% off', adjustmentType: 'discount_percent', value: 20,
+          resultingPrice: { amount: 160, currencyCode: 'EUR', text: '€160.00' }, adjustmentId: 'adj-2' }],
+        // An unknown reason code and a missing author read as labels, never as the code or the user id.
+        reason: { code: 'gone', label: 'Unknown reason', note: 'old' },
+        author: { name: 'Unknown user', email: null, userId: CUSTOMER_ID },
+        updatedAt: null,
+        adjustmentIds: ['adj-2'],
+      }],
+      total: 2,
+      reasons: [{ code: 'promotion', label: 'Promotion', active: true }],
     },
+  },
+  {
+    name: 'cpq.set_line_price',
+    routeFile: 'quotes/[quoteId]/price-adjustments/target/route.ts',
+    method: 'PUT',
+    mutation: true,
+    // quotes.view: the preview reads the quote and its adjustments.
+    extraFeatures: ['cpq.quotes.view'],
+    input: {
+      quoteId: QUOTE_ID, lineId: LINE_ID, appliesTo: 'recurring',
+      phases: [{ months: 1, adjustmentType: 'free', name: 'Okres próbny' }, { months: 3, adjustmentType: 'discount_percent', value: 50 }],
+      then: { adjustmentType: 'price_override', value: 110 }, reasonCode: 'promotion',
+    },
+    invalidInput: { quoteId: QUOTE_ID, lineId: LINE_ID, appliesTo: 'charge', then: { adjustmentType: 'discount_percent', value: 10 }, reasonCode: 'promotion' },
+    expectedPath: `/cpq/quotes/${QUOTE_ID}/price-adjustments/target`,
+    expectedBody: {
+      target: { level: 'line', quoteLineId: LINE_ID, chargeTypeFilter: 'mrc' },
+      phases: [{ months: 1, adjustmentType: 'price_override', value: 0, name: 'Okres próbny' }, { months: 3, adjustmentType: 'discount_percent', value: 50 }],
+      then: { adjustmentType: 'price_override', value: 110 },
+      currencyCode: 'EUR', reasonCode: 'promotion', reasonNote: null, expectedRevision: 4,
+    },
+    arrange: (fake) => fake
+      .on('GET', `/cpq/quotes/${QUOTE_ID}`, PRICE_QUOTE)
+      .on('GET', `/cpq/quotes/${QUOTE_ID}/price-adjustments`, PRICE_LIST)
+      .on('POST', `/cpq/quotes/${QUOTE_ID}/price-adjustments/target/preview`, { quote: PRICE_QUOTE, errors: [] })
+      .on('PUT', `/cpq/quotes/${QUOTE_ID}/price-adjustments/target`, { adjustments: [], quote: PRICE_QUOTE }),
+    expectedOutput: { quote: { ...PRICE_QUOTE_HEADER, dealValue: '€1,000.00' }, target: RAMP_TARGET_VIEW },
   },
   // ─── quotes (mutations) ──────────────────────────────────────────────────
   {
@@ -475,8 +549,16 @@ const cases: ToolCase[] = [
     invalidInput: { subscriptionId: SUBSCRIPTION_ID, action: 'hibernate' },
     expectedPath: '/cpq/inventory/subscriptions/actions',
     expectedBody: { subscriptionId: SUBSCRIPTION_ID, action: 'suspend', chargeBehavior: 'no_charge', reason: 'Non-payment' },
-    arrange: (fake) => fake.on('POST', '/cpq/inventory/subscriptions/actions', { subscriptionItemIds: [ASSET_ID] }),
-    expectedOutput: { subscriptionItemIds: [ASSET_ID] },
+    arrange: (fake) => fake.on('POST', '/cpq/inventory/subscriptions/actions', { subscriptionItemIds: [ASSET_ID], effect: 'now' }),
+    // Review #4: names and labels, never the raw route response (no subscription read registered here).
+    expectedOutput: {
+      subscription: { id: SUBSCRIPTION_ID, name: 'Subscription', status: 'Other status' },
+      customer: null,
+      action: 'Suspend',
+      effect: 'Changed now',
+      fromDate: expect.any(String),
+      items: [{ id: ASSET_ID, name: 'Item', fromStatus: null, toStatus: null }],
+    },
   },
   // ─── orders ──────────────────────────────────────────────────────────────
   {

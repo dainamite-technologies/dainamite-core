@@ -1,5 +1,5 @@
 /**
- * D6 (spec 2026-11-26 line status) — subscription / item status actions:
+ * D6 (spec 2026-11-26 line status): subscription / item status actions:
  * state machine, dated stop periods, charge behaviour defaults, and the
  * contract C2 events emitted after the flush.
  */
@@ -42,8 +42,12 @@ function setup(subStatus: string, items: Array<Partial<Row> & { id: string; stat
 }
 
 beforeEach(() => emitted.mockReset())
+// The dated examples below (2027-01-10 …) are in the past on this clock, so
+// they take effect now; scheduling is covered in `statusSchedule.test.ts`.
+beforeAll(() => { jest.useFakeTimers({ now: new Date('2027-06-01T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }) })
+afterAll(() => { jest.useRealTimers() })
 
-describe('applyStatusAction — whole subscription', () => {
+describe('applyStatusAction: whole subscription', () => {
   it('suspends every running item with the default charge behaviour and emits status_changed after the flush', async () => {
     const { sub, items, service, flushOrder } = setup('active', [
       { id: 'i1', status: 'active' },
@@ -153,7 +157,7 @@ describe('applyStatusAction — whole subscription', () => {
   })
 })
 
-describe('applyStatusAction — one item', () => {
+describe('applyStatusAction: one item', () => {
   it('suspends only that item; the subscription stays active', async () => {
     const { sub, items, service } = setup('active', [{ id: 'i1', status: 'active' }, { id: 'i2', status: 'active' }])
     const result = await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i2', action: 'suspend' }, SCOPE)
@@ -189,7 +193,7 @@ describe('applyStatusAction — one item', () => {
     const { sub, service } = setup('active', [{ id: 'i1', status: 'active' }, { id: 'i2', status: 'terminated' }])
     await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'terminate' }, SCOPE)
     expect(sub.status).toBe('terminated')
-    // Review F6: the scope is the action's, decided at emit time — an item-level
+    // Review F6: the scope is the action's, decided at emit time: an item-level
     // terminate stays item-level even when it ends the subscription.
     expect(emitted).toHaveBeenCalledWith('cpq.subscription.terminated', expect.objectContaining({ subscriptionItemIds: ['i1'], wholeSubscription: false }))
   })

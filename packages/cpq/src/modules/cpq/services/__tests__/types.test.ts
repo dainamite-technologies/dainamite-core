@@ -212,7 +212,7 @@ describe('Inventory subscription lifecycle', () => {
       }
     })
 
-    it('D6: default charge behaviour — paused no charge, suspended / grace charge', () => {
+    it('D6: default charge behaviour: paused no charge, suspended / grace charge', () => {
       expect(defaultChargeBehavior('paused')).toBe('no_charge')
       expect(defaultChargeBehavior('suspended')).toBe('charge')
       expect(defaultChargeBehavior('grace')).toBe('charge')

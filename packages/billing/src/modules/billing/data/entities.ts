@@ -291,7 +291,7 @@ export class BillingItem {
   @Property({ name: 'price_basis', type: 'text', default: 'net' })
   priceBasis: 'net' | 'gross' = 'net'
 
-  // Line-period spec (L §4.2) — recurring items only. Own billing period
+  // Line-period spec (L §4.2): recurring items only. Own billing period
   // "every N <unit>", counted from `bill_start_date` (no stub, L-D3); the
   // recurring price is per that period. Null = follow the account cycle.
   @Property({ name: 'billing_period_unit', type: 'text', nullable: true })
@@ -300,7 +300,7 @@ export class BillingItem {
   @Property({ name: 'billing_period_interval', type: 'integer', nullable: true })
   billingPeriodInterval?: number | null
 
-  // Price-phases spec (P §4.1) — the "price changes over time" switch. Off =
+  // Price-phases spec (P §4.1): the "price changes over time" switch. Off =
   // the `BillingItemPhase` rows are kept but ignored by the engine.
   @Property({ name: 'phases_enabled', type: 'boolean', default: false })
   phasesEnabled: boolean = false
@@ -331,7 +331,7 @@ export class BillingItem {
 @Index({
   name: 'billing_item_phases_item_idx',
   properties: ['billingItemId', 'sequence'],
-  // Partial, as created by Migration20261126000000 — keeps `db generate` from diffing it.
+  // Partial, as created by Migration20261126000000: keeps `db generate` from diffing it.
   expression:
     'CREATE INDEX "billing_item_phases_item_idx" ON "billing_item_phases" ("billing_item_id", "sequence") WHERE "deleted_at" IS NULL',
 })
@@ -358,11 +358,11 @@ export class BillingItemPhase {
   @Property({ type: 'integer' })
   sequence!: number
 
-  // Printed on the invoice line ("Internet — Promo 50% · …").
+  // Printed on the invoice line ("Internet: Promo 50% · …").
   @Property({ type: 'text', nullable: true })
   name?: string | null
 
-  // 'day' | 'week' | 'month' | 'year' — with `duration_count`, XOR `end_date`.
+  // 'day' | 'week' | 'month' | 'year': with `duration_count`, XOR `end_date`.
   @Property({ name: 'duration_unit', type: 'text', nullable: true })
   durationUnit?: 'day' | 'week' | 'month' | 'year' | null
 
@@ -376,7 +376,7 @@ export class BillingItemPhase {
   @Property({ name: 'price_type', type: 'text' })
   priceType!: 'free' | 'fixed' | 'percent_off' | 'amount_off'
 
-  // fixed: price per item period; percent_off: 0–100; amount_off: per period.
+  // fixed: price per item period; percent_off: 0-100; amount_off: per period.
   @Property({ type: 'numeric', columnType: 'numeric(18, 4)', nullable: true })
   value?: string | null
 

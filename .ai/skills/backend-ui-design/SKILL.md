@@ -49,6 +49,33 @@ Column patterns:
 - Boolean: `BooleanIcon`
 - Status/enum: `EnumBadge` with severity presets
 - Actions: `RowActions` for context menus
+- Reference to another record (FK): its label, never the raw id (see below)
+
+### Show names, not ids (Dainamite rule)
+
+Never show a raw id or UUID to a user when the record has a human label.
+Pick the label in this order:
+
+1. the record's name or title (customer name, offering name, account name);
+2. its autonumber (quote number, order number, invoice number, bill run number);
+3. the id only when nothing else exists, shortened and with a copy action.
+
+Where it applies: DataTable columns (FK columns included), detail page headers
+(`FormHeader` title), breadcrumbs, select / lookup options and selected chips,
+flash messages, notifications, audit and timeline entries, PDFs, emails and AI
+tool answers shown to users.
+
+How:
+- The API returns the label next to the id (`customerId` + `customerName`), via a
+  response enricher, a joined projection or one batch lookup for the page. Never
+  one fetch per row (100k+ records rule in engineering-principles).
+- Lookups (`LookupSelect`, `ComboboxInput` from `@open-mercato/ui/backend/inputs`) display the label and keep the id as
+  the value. A stored value whose label cannot be resolved shows a translated
+  "Unknown record" with the short id, not a bare UUID.
+- A deleted target still shows its last known name if the row stores it
+  (snapshot columns such as `customer_name` on documents).
+- Ids remain fine in technical places only: a "copy id" row action, API docs,
+  debug panels.
 
 ### DataTable Pagination
 
@@ -187,6 +214,7 @@ import { collectCustomFieldValues } from '@open-mercato/ui/backend/utils/customF
 - [ ] Status/enum values use `EnumBadge`
 - [ ] Row actions use `RowActions` with stable `id` values
 - [ ] API calls use `apiCall`/`apiCallOrThrow` (not raw `fetch`)
+- [ ] No raw id/UUID shown where a name, title or autonumber exists; FK labels resolved in bulk
 
 ## Anti-Patterns
 

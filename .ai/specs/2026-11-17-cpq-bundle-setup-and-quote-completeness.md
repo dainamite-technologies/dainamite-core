@@ -245,7 +245,7 @@ Delivered as **one implementation PR** (Q6). Each phase is a group of commits th
 6. Admin quote page and wizard steps (`OfferingSelectStep`, `ProductConfigureStep`): send the flag whenever a bundle offering is added. Render slot errors and the error-variant counter.
 7. (Q2-B) Conversion guard on the stored bundle-slot errors, plus a `cpqOrderService` test and a changeset entry. Run `yarn mercato demo_tenants seed --all` and fix any seeded bundle quote that fails conversion.
 8. Playwright: add a bundle with defaults to a quote → children present, line configured. Remove a required child → V-QBUN-1 shown and conversion returns 422.
-9. Update `manuals/xd-223-bundled-offerings.md` (quoting section) and add a lesson to `.ai/lessons.md` (the partial unique index for soft-deleted rows; `.default()` in the create schema hides "omitted").
+9. Update `manuals/xd-223-bundled-offerings.md` (quoting section) and add a lesson to `.ai/lessons/cpq.md` (the partial unique index for soft-deleted rows; `.default()` in the create schema hides "omitted").
 
 **Archive:** after merge, add the outcome of each Delta to this spec's Changelog. The single implementation PR closes #122–#125; this spec PR only references them.
 

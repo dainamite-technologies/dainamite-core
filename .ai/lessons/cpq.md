@@ -1,0 +1,34 @@
+# Lessons: CPQ (`@dainamite/cpq`)
+
+Format and rules: [README.md](README.md). Newest first.
+
+- **The framework translator has no plurals, and the CPQ i18n guard only sees literal keys.** (2026-12-01, PR #153 review)
+  `t()` only substitutes `{params}`, so "{count} phases" read "1 phases" and Polish needs 1 / 2-4 / 5+ forms. Use `countText` with a `PluralForms` object (`lib/viewText.ts`): its `oneKey` / `fewKey` / `manyKey` / `otherKey` are literal `*Key` properties, which `__tests__/i18n/sourceScan.ts` counts as used; a key built as `` `${base}.${category}` `` reads as an orphan. Every dictionary carries all four forms (en repeats `other`). Components pass `useViewText()` (translate plus locale).
+- **Order activation leaves a new subscription `pending`; nothing moves it to `active` on its own.** (2026-11-27, PR #153 CI, TC-CONN-001)
+  The operator activates it (XD-215): `POST /api/cpq/inventory/subscriptions/status { targetStatus: 'active' }`. Status actions (pause, suspend, …) answer 409 "item status actions need an active subscription" until then. An integration test that sells → activates → pauses must make that move, as `seedActiveSubscription` does.
+- **A new `lineChanges` action needs a renderer on the subscription page, or the page crashed.** (2026-11-27, PR #153 CI, TC-CPQ-ARC-008/009)
+  D6 status actions write `{ action: 'status', fromStatus, toStatus }`; the change log indexed `ACTION_GLYPH[action].color` for add / modify / cancel only, so every subscription with a status action rendered "Something went wrong". It now has a `status` entry and a fallback glyph; add the label and glyph when you add another action.
+- **`replace_target` updates a changed step in place and makes the actor its author, so its undo must restore `createdByUserId` from the snapshot.** (2026-11-27, `services/priceAdjustments/targetPriceService.ts`)
+  `adjustmentService.values()` carries no author, and the per-row undo never needed one. Restoring only `values()` leaves the new author on the old price, and the next undo's snapshot check answers 409. Match overlap errors by membership in tests: `loadQuoteAdjustments` orders by uuid, so "the first overlapping row" is random.
+- **Adding a column to `cpq_quote_price_adjustments` means adding it to the undo `snapshotSchema` too.** (2026-11-27, price phases)
+  `commands/price-adjustments.ts` parses undo snapshots with a non-strict `z.object`, which silently drops unknown keys: undo then restores the row without the new field (a phase came back permanent), and `snapshotKey` no longer matches `adjustmentSnapshot(row)`, so undo answers 409. Keep `adjustmentInput`, `values()`, `loadQuoteAdjustments`, `cloneQuoteAdjustments` and the snapshot schema in step.
+
+- **Never `$ilike` a uuid column: Postgres rejects it (`operator does not exist: uuid ~~* unknown`) and the route answers 500.** (2026-11-23, `api/quotes/route.ts`)
+  `GET /api/cpq/quotes?search=` did this on `quoteId` / `customerId`; the backoffice list filters client-side, so only API and AI callers saw it. Match uuids exactly; match human text (quote number) on the entity that owns it, with `buildIlikeTerm` from `@open-mercato/shared/lib/db/buildIlikeTerm`.
+- **A unique constraint on a soft-deleted table blocks re-creating a removed row.** (2026-11-17, #122)
+  The service check filters `deletedAt: null` and passes, then the full constraint fails the insert (500). Use a partial unique index (`@Index({ expression: '… WHERE "deleted_at" IS NULL' })`) and update the module snapshot to the `expression` form.
+- **A quote line's `isConfigured` is decided only by `recalculateInternal`.** (2026-11-17, #125)
+  Add and update both end in a saved recalculation that overwrites the value, so logic placed in those paths has no effect. Change `lib/lineCompleteness.ts`.
+- **`.default()` on a create schema hides "the caller omitted it".** (2026-11-17, #122)
+  `offeringType: z.enum(...).default('simple')` made every bundle create from the UI fail V-OFF-7. Leave a field without a default when the server should derive it.
+- **During `mercato init`, persistent subscribers (e.g. the CPQ → billing connector) do not run inline.** (2026-11-18, `src/modules/demo_acme/seeds/cpq.ts`)
+  Single-delivery queues them for the worker, so a seed that activates an order gets no billing account yet. Capture the payload with `registerGlobalEventTap` (`@open-mercato/events/bus`) and call the idempotent handler inline.
+- **`demo_tenants` replays every module's `seedExamples` into each demo tenant (GIX, Puffin).** (2026-11-18, `src/modules/demo_acme/setup.ts`)
+  A seed meant only for the primary ACME tenant must skip itself there; `demo_acme` skips organizations whose name matches a registered use case's `tenant.organizationName`.
+
+- **Every CPQ route needs an organization context.** (2026-11-16, #116)
+  `cpqContextError(ctx)` answers 401 / 400. Route test mocks of `../context` must keep the real one: `cpqContextError: jest.requireActual('../context').cpqContextError`.
+- **A terminal CPQ quote (accepted / rejected / cancelled) may already back an order.** (2026-11-16, #115)
+  Never soft-delete its configuration: order activation would treat an amend / cancel as a new sale and create a duplicate subscription.
+- **Read-modify-write AI tools must resend fields the route would clear and drop fields the server derives.** (2026-11-16, #110)
+  `update_quote_line` resends `usageEstimates` and drops a stored `endDate` when the term or start changes.

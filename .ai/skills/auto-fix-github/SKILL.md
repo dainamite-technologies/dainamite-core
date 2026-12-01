@@ -1,11 +1,11 @@
 ---
 name: auto-fix-github
-description: Fix a GitHub issue by number from the current repository. First check whether the issue is already solved or already has an open solution, then use an isolated git worktree to implement the minimal fix, add unit tests, run code review and backward-compatibility checks, run validation including i18n, typecheck, unit tests, and other required checks, then push a branch and open a pull request with a full description linked to the original issue.
+description: Fix a GitHub issue by number and open a PR against main. Use when the user says "/auto-fix-github <issue>", "fix issue 123", "take this GitHub issue", or pastes an issue URL. First checks whether the issue is already solved or has an open PR, then implements the minimal fix in an isolated worktree with mandatory regression tests, runs code review and the backward-compatibility checklist, runs pre-pr-verify, and opens a PR linked to the issue. For free-form tasks without an issue use auto-create-pr.
 ---
 
 # Auto Fix GitHub
 
-> **Standalone-mode override (READ FIRST):** If this copy lives inside a standalone app (scaffolded via `create-mercato-app`), apply the portability overrides in [`STANDALONE.md`](./STANDALONE.md) before anything below — base-branch discovery, opt-in pipeline labels, probe-before-run validation gate, and `src/modules/…` file layout. Where `STANDALONE.md` and this file disagree, `STANDALONE.md` wins **for standalone runs only**.
+> **Repo overrides (READ FIRST):** apply [`../auto-create-pr/STANDALONE.md`](../auto-create-pr/STANDALONE.md) before anything below. It wins where it disagrees with this file: base branch `main`, only labels that exist, a label-free claim lock, the `pre-pr-verify` gate, the `packages/*` + `src/modules/*` layout, migrations, and the backward-compatibility checklist.
 
 Fix a GitHub issue end to end without disturbing the user’s active worktree. Start by proving the issue still needs work. If it does, implement the smallest correct fix, add regression coverage, run the required checks, review the change against project rules, and open a PR that links back to the original issue.
 
@@ -28,9 +28,8 @@ gh issue view {issueId} --repo {owner}/{repo} --json assignees,labels,number,tit
 
 An issue is considered **already in progress** when ANY of the following is true:
 
-- It carries the `in-progress` label
 - It has at least one assignee whose login is not `$CURRENT_USER` (a human contributor or another bot has already taken it)
-- A claim comment newer than 30 minutes exists from another actor (look for the `🤖` start marker)
+- A claim comment (`[auto-...] started by`) newer than 60 minutes exists from another actor with no matching `finished` comment (the repo has no `in-progress` label)
 - An open PR already references it via `Fixes #{issueId}` / `Closes #{issueId}` (handled in step 2 below — but the lock check still applies)
 
 Decision tree:
@@ -39,22 +38,21 @@ Decision tree:
 |-------|---------------|--------|
 | Not in progress | — | Claim and proceed |
 | In progress, current user owns the lock | — | Treat as re-entry; proceed without re-claiming |
-| In progress, someone else owns the lock | no | **STOP**. Ask the user via `AskUserQuestion`: "Issue #{issueId} is in progress (owner: {owner}, signal: {label/assignee/comment}). Override and continue?" Only continue when the user explicitly says yes. |
+| In progress, someone else owns the lock | no | **STOP**. Ask the user via `AskUserQuestion`: "Issue #{issueId} is in progress (owner: {owner}, signal: {assignee/comment}). Override and continue?" Only continue when the user explicitly says yes. |
 | In progress, someone else owns the lock | yes | Post a force-override comment naming the previous owner, then claim and proceed |
 
 Stale lock recovery:
 
-- If the `in-progress` label is older than 60 minutes and the assignee did not push or comment in that window, treat it as expired. Still ask the user before overriding unless `--force` was set.
+- If the last claim comment is older than 60 minutes and the assignee did not push or comment in that window, treat it as expired. Still ask the user before overriding unless `--force` was set.
 
 #### Claim the issue (only after the check above passes)
 
 ```bash
 gh issue edit {issueId} --repo {owner}/{repo} --add-assignee "$CURRENT_USER"
-gh issue edit {issueId} --repo {owner}/{repo} --add-label "in-progress"
-gh issue comment {issueId} --repo {owner}/{repo} --body "🤖 \`auto-fix-github\` started by @${CURRENT_USER} at $(date -u +%Y-%m-%dT%H:%M:%SZ). Other auto-skills will skip this issue until the lock is released."
+gh issue comment {issueId} --repo {owner}/{repo} --body "[auto-fix-github] started by @${CURRENT_USER} at $(date -u +%Y-%m-%dT%H:%M:%SZ). Other auto-skills will skip this issue until the lock is released."
 ```
 
-The release step happens at the end of step 11 — the lock MUST be released even on failure. Use a `trap` or finally-block so a crash still clears the label and posts a completion comment.
+The release step happens at the end of step 11: the lock MUST be released even on failure. Use a `trap` or finally-block so a crash still posts a completion comment.
 
 ### 1. Resolve repository and fetch the issue
 
@@ -71,7 +69,7 @@ Capture at least:
 - issue title, URL, state, author
 - issue body and recent comments
 
-**Base branch**: Always use `develop` as the base branch for issue-work branches and PRs, regardless of the repository's default branch. The `develop` branch is the active integration branch; `main` receives merges from `develop` at release time.
+**Base branch**: Always use `main` as the base branch for issue-work branches and PRs. This repo has no `develop` branch.
 
 ### 2. Check whether the issue is already solved or already has a solution in progress
 
@@ -83,8 +81,8 @@ Recommended checks:
 gh issue view {issueId} --repo {owner}/{repo} --json state
 gh search prs --repo {owner}/{repo} "#{issueId}" --state open --json number,title,url,state
 gh search prs --repo {owner}/{repo} "#{issueId}" --state merged --json number,title,url,state
-git fetch origin develop
-git log origin/develop --grep="#{issueId}" --oneline
+git fetch origin main
+git log origin/main --grep="#{issueId}" --oneline
 ```
 
 Also inspect issue comments for phrases like:
@@ -106,9 +104,10 @@ If you stop, report what you found and include the relevant PR or commit link in
 
 Read enough project context to avoid blind fixes:
 
-- relevant `AGENTS.md` files from the root router
-- related specs in `.ai/specs/` or `.ai/specs/enterprise/`
-- `.ai/lessons.md`
+- relevant rows of the Task → Context Map in `AGENTS.md` and `CLAUDE.md`
+- related specs in `.ai/specs/`, `specs/implementation/` and the manuals in `manuals/`
+- `.ai/lessons/`
+- for a fix that crosses modules or packages, changes an entity or API contract, or touches pricing, billing or tenant isolation: run the `impact-analysis` skill before coding
 
 Then reduce the issue to:
 
@@ -136,8 +135,8 @@ if [ "$GIT_DIR" != "$GIT_COMMON_DIR" ]; then
 else
   WORKTREE_DIR="$WORKTREE_PARENT/issue-{issueId}-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$WORKTREE_PARENT"
-  git fetch origin develop
-  git worktree add --detach "$WORKTREE_DIR" "origin/develop"
+  git fetch origin main
+  git worktree add --detach "$WORKTREE_DIR" "origin/main"
   CREATED_WORKTREE=1
 fi
 
@@ -145,7 +144,7 @@ cd "$WORKTREE_DIR"
 BRANCH_PREFIX="fix"
 # Switch to feat only when the issue is clearly an enhancement or new capability,
 # not a corrective change to existing behavior.
-git checkout -B "${BRANCH_PREFIX}/issue-{issueId}-{slug}" "origin/develop"
+git checkout -B "${BRANCH_PREFIX}/issue-{issueId}-{slug}" "origin/main"
 yarn install --mode=skip-build
 ```
 
@@ -217,27 +216,20 @@ Per iteration:
 
 1. Run unit tests for every changed package or module.
 2. Run typecheck for every changed package or module.
-3. If i18n files or user-facing strings changed, run:
-   - `yarn i18n:check-sync`
-   - `yarn i18n:check-usage`
-4. If module structure, generated files, entities, or routes changed, run the required generators and follow-up checks:
-   - `yarn generate`
+3. If module structure, generated files, entities, or routes changed, run the required generators and follow-up checks:
    - `yarn build:packages`
-   - `yarn db:generate` when entity schema changed
-   - `yarn template:sync` when template-covered files changed
-5. Re-read the diff and remove any accidental scope creep.
-6. Grep changed non-test files for raw `em.findOne(`/`em.find(` — replace with `findOneWithDecryption`/`findWithDecryption`. This is a hard rule from AGENTS.md.
+   - `yarn generate`
+   - entity schema changed: hand-written migration + `.snapshot-open-mercato.json` update for `@dainamite/*` packages, `yarn db:generate` for `src/modules/*` app modules
+   - route changed: ship its MCP / AI tool in the same PR (`mcp-tools` skill)
+4. Re-read the diff and remove any accidental scope creep.
+5. Grep changed non-test files for raw `em.findOne(`/`em.find(` and replace with `findOneWithDecryption`/`findWithDecryption`. This is a hard rule from AGENTS.md.
 
-Before publishing, run the full CI/CD verification gate from the `code-review` skill:
+Before publishing, run the **`pre-pr-verify`** skill. At its core:
 
-- `yarn build:packages`
-- `yarn generate`
-- `yarn build:packages`
-- `yarn i18n:check-sync`
-- `yarn i18n:check-usage`
-- `yarn typecheck`
-- `yarn test`
-- `yarn build:app`
+- `yarn build:packages && yarn generate && yarn typecheck && yarn test`
+- `yarn lint:changed`
+- `yarn test:integration:ephemeral` when UI, flows, or several modules changed
+- If root `yarn typecheck` runs out of memory, run `yarn workspace @dainamite/<pkg> typecheck` for each touched package.
 
 If the full gate is too expensive to run immediately while debugging, do targeted checks first, but the full gate must pass before you open or update the PR unless a real blocker prevents it.
 
@@ -245,7 +237,7 @@ If the full gate is too expensive to run immediately while debugging, do targete
 
 Before publishing, run the change through the same review discipline as an incoming PR.
 
-Use `.ai/skills/code-review/SKILL.md` and `BACKWARD_COMPATIBILITY.md`.
+Use `.ai/skills/code-review/SKILL.md` and the backward-compatibility checklist in `../auto-create-pr/STANDALONE.md` §5.
 
 You must explicitly verify:
 
@@ -294,7 +286,7 @@ git push -u origin "$(git branch --show-current)"
 
 ### 11. Open the PR and release the issue lock
 
-Open a PR against `develop` using the current repository.
+Open a PR against `main` using the current repository, only after `pre-pr-verify` passed (or its blocker is documented in the PR body).
 
 The PR should:
 
@@ -330,20 +322,9 @@ Fixes #{issueId}
 
 If the issue is in another repository or should not auto-close, replace `Fixes #{issueId}` with a plain issue link.
 
-After creating the PR, normalize its labels immediately:
+After creating the PR, apply only labels that exist in the repo (no pipeline labels): `bug` for a defect fix, `enhancement` for a capability change, plus `cpq` and/or `billing` for the area. If the fix needs manual QA, say so in the PR body instead of using a label.
 
-- apply the `review` pipeline label
-- add `skip-qa` only for clearly low-risk changes such as docs-only, dependency-only, CI-only, test-only, or trivial typo/single-file maintenance fixes
-- do not add `needs-qa` automatically unless the fix clearly introduces customer-facing behavior that must be manually exercised
-- never add both `needs-qa` and `skip-qa`
-- after each added label, post a short PR comment explaining why it was applied
-
-If another auto-skill will immediately continue on the new PR, that follow-up skill must run the normal PR claim protocol (`assignee` + `in-progress` + claim comment) before mutating it.
-
-Suggested label comments:
-
-- `review`: `Label set to \`review\` because the fix PR is ready for code review.`
-- `skip-qa`: `Label set to \`skip-qa\` because this change is low-risk and does not need manual QA.`
+If another auto-skill will immediately continue on the new PR, that follow-up skill must run the normal PR claim protocol (assignee + claim comment) before mutating it.
 
 #### Author handoff on the fixed issue
 
@@ -367,20 +348,18 @@ Rules:
 - If the author cannot be assigned (bot/deleted account/permission issue), keep the current assignee and still leave the verification handoff comment.
 - Keep this handoff comment separate from the lock-release comment so the timeline clearly shows both the human handoff and the automation completion.
 
-#### Release the in-progress lock on the issue
+#### Release the claim on the issue
 
 Always run this as a finally-block — even if the PR open failed or the run was aborted earlier:
 
 ```bash
-gh issue edit {issueId} --repo {owner}/{repo} --remove-label "in-progress"
-gh issue comment {issueId} --repo {owner}/{repo} --body "🤖 \`auto-fix-github\` completed: opened ${PR_URL:-(no PR — fix aborted)}. Lock released."
+gh issue comment {issueId} --repo {owner}/{repo} --body "[auto-fix-github] finished: opened ${PR_URL:-(no PR, fix aborted)}. Lock released."
 ```
 
 Rules:
 
 - Once a fix PR is opened, the issue assignee should already be handed back to the original issue author before the lock is released
 - If no fix PR exists or the author cannot be reassigned, keep the current assignee and explain the fallback in the handoff/completion comments
-- Remove the `in-progress` label so other auto-skills can act on the issue (e.g., a follow-up reviewer)
 - Post a completion comment that links the PR (or notes the abort) so the timeline stays auditable
 
 ### 12. Report back
@@ -400,20 +379,18 @@ If you stopped because a fix already exists, report the existing PR or commit in
 ## Rules
 
 - Always run the step 0 in-progress check before any other action; never silently override another actor's claim
-- Always release the `in-progress` lock on the issue at the end of step 11, even if the run fails or is aborted (use a trap/finally)
+- Always release the claim on the issue (finished comment) at the end of step 11, even if the run fails or is aborted (use a trap/finally)
 - Always check whether the issue is already solved before writing code
 - Always use an isolated worktree
 - Reuse the current linked worktree when already inside one; do not create nested worktrees
 - Keep the fix scope minimal
 - Every fix MUST include regression tests — this is non-negotiable; never push without tests, never ask whether to add them
 - Run targeted tests and typecheck while iterating — all tests must pass before pushing
-- Run i18n checks when user-facing strings or locale files changed; auto-fix with `--fix` if issues are found
+- Run `pre-pr-verify` before opening the PR
 - Run the full code-review skill and BC check before publishing; auto-fix any actionable findings from the self-review
 - Do not open a PR with known failing required checks unless a real blocker prevents completion and you explain that blocker explicitly
 - Link the issue in the PR and explain what changed and why
-- New PRs opened by this skill must start in the `review` pipeline state
-- Add `skip-qa` only for clearly low-risk non-customer-facing fixes; otherwise leave QA routing to the author/reviewer
-- When this skill adds PR labels, it must also add a short PR comment explaining why
+- Apply only labels that exist in the repo; never create pipeline labels
 - After opening the fix PR, always hand the issue back to the original author with an explicit reassignment/comment handoff when possible
 - Always clean up any temporary worktree created by the current run
 - Branches opened by this skill must use `fix/` for corrective work or `feat/` for enhancement work; never `codex/`

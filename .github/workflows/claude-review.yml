@@ -140,19 +140,27 @@ jobs:
             --allowedTools "Read,Glob,Grep,Write,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Bash(cat:*),mcp__github_inline_comment__create_inline_comment"
           prompt: |
             You are reviewing a pull request on the dainamite-core repository
-            (a standalone Open Mercato L3 application that hosts the in-tree
-            CPQ module destined for extraction to `@dainamite/cpq`).
+            (a standalone Open Mercato L3 application). It hosts three
+            published product packages in `packages/`: `@dainamite/cpq`
+            (`packages/cpq/src/modules/cpq/`), `@dainamite/billing`
+            (`packages/billing/src/modules/billing/`) and
+            `@dainamite/cpq-billing-connector`
+            (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/`),
+            plus demo tenant modules in `src/modules/demo_*`.
 
             Read these BEFORE forming opinions — they are the team's
             non-negotiable contract:
 
-              1. CLAUDE.md — project routing, CPQ → Task → Context Map
-              2. AGENTS.md — generic project conventions
-              3. .ai/skills/cpq/SKILL.md — engineering bar, hard rules,
-                 Definition of Done
-              4. Any sub-skill under .ai/skills/cpq/<area>/SKILL.md that
-                 matches the touched code (pricing / quoting / products /
-                 inventory / orders / arc / packaging)
+              1. CLAUDE.md: project routing, CPQ and Billing Task → Context Maps
+              2. AGENTS.md: generic project conventions (incl. the
+                 "show names, not ids" display rule)
+              3. The package skill for the touched code, with its
+                 Definition of Done: .ai/skills/cpq/SKILL.md and/or
+                 .ai/skills/billing/SKILL.md
+              4. Any sub-skill under .ai/skills/cpq/<area>/ or
+                 .ai/skills/billing/<area>/ that matches the touched code
+              5. .ai/lessons/: the files for the touched area
+                 (verified pitfalls; a PR that repeats one is a finding)
 
             And — equally important — the **Open Mercato framework
             conventions**. CPQ runs on top of Open Mercato; ~80% of what
@@ -312,16 +320,16 @@ jobs:
                 entity has encrypted columns — never raw `em.find` for
                 those.
 
-            **CPQ-specific (on top of the framework rules)**:
+            **Dainamite packages (cpq, billing, connector), on top of the framework rules**:
               - **API-first**: every new route exports `openApi`. New write
-                routes call `validateCrudMutationGuard` /
-                `runCrudMutationGuardAfterSuccess` (or use
-                `createCrudOpenApiFactory`).
-              - **CPQ routing convention**: `api/<resource>/route.ts`
-                (Next.js style). New sibling modules outside CPQ use
-                framework's `api/<method>/<path>.ts`.
-              - **No cross-module ORM**: no `@ManyToOne` / `@OneToMany` from
-                cpq to non-cpq entities. `customer_id` / `product_id` /
+                routes call `runRouteMutationGuards` (the replacement for
+                the deprecated `validateCrudMutationGuard`) or use
+                `createCrudOpenApiFactory`.
+              - **Package routing convention**: `api/<resource>/route.ts`
+                (Next.js style) in the three packages. New app modules
+                under `src/modules/` use framework's `api/<method>/<path>.ts`.
+              - **No cross-module ORM**: no `@ManyToOne` / `@OneToMany`
+                across module or package boundaries. `customer_id` / `product_id` /
                 `quote_id` are FK strings.
               - **Tenant scoping**: every new entity has `organizationId` +
                 `tenantId` indexed, standard `created_at` / `updated_at` /
@@ -347,13 +355,33 @@ jobs:
                 `totalCount`, `onPageChange`); `pageSize` ≤ 100.
               - **Manual updated**: any operator-facing behaviour change
                 is reflected in `manuals/*.md`.
-              - **MIGRATION.md updated**: any breaking change to a CPQ
-                public contract (route signatures, validator shapes,
-                emitted event payloads, public service methods) has an
-                entry in `packages/cpq/MIGRATION.md`.
-              - **CPQ never imports from `src/modules/<other>/`** —
-                customer-specific code goes to `src/modules/@app/<feature>/`,
-                NOT inside `src/modules/cpq/`.
+              - **MIGRATION.md + changeset**: any breaking change to a
+                package's public contract (route signatures, validator
+                shapes, emitted event payloads, public service methods)
+                has an entry in `packages/<pkg>/MIGRATION.md`; every
+                package source change has a `.changeset/*.md`.
+              - **Package migrations**: an entity change in `packages/*`
+                ships a hand-written migration plus the updated snapshot
+                (`yarn mercato db generate` writes none for packages, see
+                .ai/lessons/). Missing either is High.
+              - **Packages never import from `src/modules/*`**: customer
+                or demo code goes to `src/modules/<module>/`, never into
+                `packages/`. CPQ and billing talk only through events and
+                the connector package.
+              - **Spec-driven development**: a PR that implements a spec
+                (`.ai/specs/`, `specs/implementation/`) updates it in the
+                same PR: status block (`**Status**`, `**Last synced with
+                code**`), Implementation Status table, As-built notes for
+                every deviation. A feature-scale product change with no spec
+                (definition in CLAUDE.md "Spec-driven development": an
+                entity, migration, events.ts or acl.ts change, more than 10
+                product files, or 2+ packages), or a spec that now
+                contradicts the code, is Medium. Smaller fixes need no spec.
+              - **Show names, not ids**: no raw id/UUID shown to users
+                where the record has a name, title or autonumber
+                (quote/order/invoice number): tables incl. FK columns,
+                headers, breadcrumbs, selects, flash messages, PDFs,
+                emails. Labels resolved in bulk, never per row. Medium.
               - **API ships with its MCP / AI tool**
                 (`.ai/skills/mcp-tools/SKILL.md`): a new or changed
                 route has a typed `openApi` (`OpenApiRouteDoc` with
@@ -367,7 +395,8 @@ jobs:
               - **Tests obligatory**: services / validators / state
                 machines / seeds touched have unit tests; UI flows
                 touched have a Playwright integration spec under
-                `__integration__/TC-CPQ-*.spec.ts`. Use
+                `packages/<pkg>/src/modules/<module>/__integration__/`
+                (`TC-CPQ-*`, `TC-BILL-*`, `TC-CONN-*`). Use
                 `jest --config jest.config.cjs` (already wired via
                 `yarn test`) — see `.ai/skills/unit-tests/SKILL.md`.
 

@@ -1,6 +1,6 @@
 ---
 name: implement-spec
-description: Implement a specification (or specific phases of a spec) using coordinated subagents. Handles multi-phase spec implementation with unit tests, integration tests, documentation, and code-review compliance. Use when the user says "implement spec", "implement the spec", "implement phases", "build from spec", or "code the spec". Tracks progress by updating the spec with implementation status.
+description: Implement a spec (or selected phases of it) in the current working tree with coordinated subagents, without the PR automation. Use when the user says "implement spec", "implement the spec", "implement phases c-e", "build from spec", "code the spec", "zaimplementuj spec", or points at a file in .ai/specs/ or specs/implementation/xd-*.md and wants the code, not a PR. Runs impact-analysis first, enforces the code-review checklist per phase, adds unit and integration tests, updates the spec with progress, and finishes with pre-pr-verify. To also open and drive a PR use auto-create-pr-loop.
 ---
 
 # Implement Spec Skill
@@ -9,11 +9,12 @@ Implements a specification (or selected phases) end-to-end using a team of coord
 
 ## Pre-Flight
 
-1. **Identify the spec**: Locate the target spec file in `.ai/specs/`.
-2. **Load context**: Read spec fully. Match affected tasks to the **Task → Context Map** in `AGENTS.md` and read all listed files (guides and skills).
-3. **Load code-review checklist**: Read `.ai/skills/code-review/references/review-checklist.md` — this is the acceptance gate for every phase.
-4. **Load lessons**: Read `.ai/lessons.md` for known pitfalls.
-5. **Scope phases**: If the user specifies phases (e.g. "phases c-e"), filter to only those. Otherwise implement all phases sequentially.
+1. **Identify the spec**: Locate the target spec file: `.ai/specs/` (dated feature specs and `SPEC-NNN` architectural specs) or `specs/implementation/xd-<JIRA>-<slug>.md` (Jira-linked feature specs). See the `spec-writing` skill for which is which.
+2. **Load context**: Read spec fully. Match affected tasks to the **Task → Context Map** in `AGENTS.md` and `CLAUDE.md` and read all listed files (guides and skills).
+3. **Impact analysis**: run the `impact-analysis` skill for the phases in scope before writing code, and fold its findings into the phase plans.
+4. **Load code-review checklist**: Read `.ai/skills/code-review/references/review-checklist.md`: this is the acceptance gate for every phase.
+5. **Load lessons**: Read `.ai/lessons/` for known pitfalls.
+6. **Scope phases**: If the user specifies phases (e.g. "phases c-e"), filter to only those. Otherwise implement all phases sequentially.
 
 ## Implementation Workflow
 
@@ -22,7 +23,7 @@ For **each phase** in the spec, execute these steps:
 ### Step 1 — Plan the Phase
 
 Read the phase from the spec. For each step within the phase:
-- Identify files to create or modify (all paths under `src/modules/`)
+- Identify files to create or modify (`packages/<pkg>/src/modules/<module>/` for `@dainamite/*` package code, `src/modules/<module>/` for app / demo modules)
 - Identify which guides and skills apply (use the Task → Context Map in `AGENTS.md`)
 - List required exports, conventions, and patterns from the relevant guides
 - Note any cross-module impacts (events, extensions, widgets, enrichers)
@@ -124,12 +125,12 @@ After completing each phase, update the spec file:
 
 After all targeted phases are complete:
 
-1. **Generate check**: `yarn generate` — must complete without errors
-2. **Type check**: `yarn typecheck` — must pass (if available)
-3. **Build check**: `yarn build` — must pass
-4. **Unit test check**: `yarn test` — must pass
-5. **Integration test check**: run any new integration tests — must pass
-6. **Migration check**: `yarn mercato db generate` — if any entities changed (verify generated migration is scoped correctly)
+1. **Package build + generate**: `yarn build:packages && yarn generate`: must complete without errors
+2. **Type check**: `yarn typecheck` (or `yarn workspace @dainamite/<pkg> typecheck` per touched package if the root run runs out of memory): must pass
+3. **Unit test check**: `yarn test`: must pass
+4. **Integration test check**: run the new integration specs, then `yarn test:integration:ephemeral` for phases with API or UI flows: must pass
+5. **Migration check**, if any entities changed: app modules (`src/modules/*`) via `yarn db:generate` (verify the generated migration is scoped correctly); `@dainamite/*` package modules via a hand-written migration plus `.snapshot-open-mercato.json` update (the generator does not cover them, see `.ai/lessons/`)
+6. **Final gate**: run the `pre-pr-verify` skill before handing the work over for a PR
 
 Report results to the user. If any check fails, fix and re-verify.
 
@@ -151,7 +152,7 @@ Report results to the user. If any check fails, fix and re-verify.
 - MUST read all guides and skills listed in the Task → Context Map before coding
 - MUST pass every applicable code-review checklist item before marking a phase done
 - MUST update the spec with implementation progress after each phase
-- MUST run `yarn build` after final phase to verify no build breaks
+- MUST run `pre-pr-verify` after the final phase to verify nothing breaks
 - MUST create unit tests for all new behavioral code
 - MUST create or propose integration tests for phases with API endpoints or UI flows
 - MUST NOT skip the self-review step — it is the quality gate
@@ -159,4 +160,4 @@ Report results to the user. If any check fails, fix and re-verify.
 - MUST keep subagents focused — one task per subagent, clear boundaries
 - MUST report blockers to the user immediately rather than working around them silently
 - MUST run `yarn generate` after creating or modifying module convention files
-- MUST run `yarn mercato db generate` after creating or modifying entities (and confirm migration with user before applying)
+- MUST create a migration after creating or modifying entities: `yarn db:generate` for `src/modules/*` app modules, hand-written + snapshot update for `packages/*` modules (and confirm with the user before applying)

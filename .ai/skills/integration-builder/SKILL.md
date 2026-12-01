@@ -676,7 +676,7 @@ yarn generate                 # discover integration.ts, widgets, workers, updat
 After completing the implementation:
 
 1. **Build**: `yarn build:packages` — must pass
-2. **Lint**: `yarn lint` — must pass
+2. **Lint**: `yarn lint:changed` must pass
 3. **Tests**: `yarn test --filter <package-name>` — must pass
 4. **Module prepare**: `yarn generate` — integration discovered
 5. **Dev server**: `yarn dev` — integration visible in `/backend/integrations`

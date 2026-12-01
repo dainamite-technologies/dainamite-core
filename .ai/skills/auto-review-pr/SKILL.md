@@ -1,11 +1,11 @@
 ---
 name: auto-review-pr
-description: Review or re-review a GitHub pull request by number in an isolated git worktree. Fetch the specific PR from GitHub, run the full code-review skill, submit approve or request-changes, manage labels, and if blockers remain offer an optional autofix and fix-forward flow that iterates through conflict resolution, code fixes, unit tests, typecheck, and re-review until the PR is merge-ready or a real blocker remains. Usage - /auto-review-pr <PR-number>
+description: Review or re-review a GitHub pull request by number in an isolated worktree and, when blockers remain, fix them forward. Use when the user says "/auto-review-pr <PR-number>", "review PR 123", "re-review this PR", or when auto-create-pr / auto-continue-pr reach their review step. Fetches the PR, runs diff-level checks and the full code-review skill, submits approve or request-changes, then loops through conflict resolution, fixes, unit tests, typecheck and re-review until the PR is merge-ready or a real blocker remains. For a quick read-only review of local changes use code-review instead.
 ---
 
 # Auto Review PR
 
-> **Standalone-mode override (READ FIRST):** If this copy lives inside a standalone app (scaffolded via `create-mercato-app`), apply the portability overrides in [`STANDALONE.md`](./STANDALONE.md) before anything below — base-branch discovery, opt-in pipeline labels (the approve / request-changes / `merge-queue` label flow degrades gracefully when labels aren't defined in the repo), probe-before-run validation gate, and `src/modules/…` file layout. Where `STANDALONE.md` and this file disagree, `STANDALONE.md` wins **for standalone runs only**.
+> **Repo overrides (READ FIRST):** apply [`../auto-create-pr/STANDALONE.md`](../auto-create-pr/STANDALONE.md) before anything below. It wins where it disagrees with this file: base branch `main`, no pipeline labels (the review verdict itself carries the state), a label-free claim lock, the `pre-pr-verify` gate, the `packages/*` + `src/modules/*` layout, migrations, and the backward-compatibility checklist.
 
 Review a GitHub pull request by number without touching the current worktree. Always fetch the exact PR from GitHub, review it in an isolated worktree, submit the verdict, and if the PR still has blockers offer an explicit autofix flow that keeps resolving conflicts, fixing code, testing, typechecking, and re-reviewing until the PR is actually ready or a non-actionable blocker remains.
 
@@ -27,9 +27,8 @@ gh pr view {prNumber} --json assignees,labels,number,title,comments
 
 A PR is considered **already in progress** when ANY of the following is true:
 
-- It carries the `in-progress` label
 - It has at least one assignee whose login is not `$CURRENT_USER`
-- A claim comment newer than 30 minutes exists from another actor (look for the `🤖` start marker)
+- A claim comment (`[auto-...] started by`) newer than 60 minutes exists from another actor with no matching `finished` comment (the repo has no `in-progress` label)
 
 Decision tree:
 
@@ -37,22 +36,18 @@ Decision tree:
 |-------|---------------|--------|
 | Not in progress | — | Claim and proceed |
 | In progress, current user owns the lock | — | Treat as re-entry; proceed without re-claiming |
-| In progress, someone else owns the lock | no | **STOP**. Ask the user via `AskUserQuestion`: "PR #{prNumber} is in progress (owner: {owner}, signal: {label/assignee/comment}). Override and continue?" Only continue when the user explicitly says yes. |
+| In progress, someone else owns the lock | no | **STOP**. Ask the user via `AskUserQuestion`: "PR #{prNumber} is in progress (owner: {owner}, signal: {assignee/comment}). Override and continue?" Only continue when the user explicitly says yes. |
 | In progress, someone else owns the lock | yes | Post a force-override comment naming the previous owner, then claim and proceed |
 
 Stale lock recovery:
 
-- If the `in-progress` label is older than 60 minutes and the assignee did not push or comment in that window, treat it as expired. Still ask the user before overriding unless `--force` was set.
+- If the last claim comment is older than 60 minutes and the assignee did not push or comment in that window, treat it as expired. Still ask the user before overriding unless `--force` was set.
 
 #### Claim the PR (only after the check above passes)
 
 ```bash
 gh pr edit {prNumber} --add-assignee "$CURRENT_USER"
-
-# Apply the in-progress label via the same GraphQL flow used for pipeline labels
-# (kept atomic with the pipeline label transitions in step 8)
-
-gh pr comment {prNumber} --body "🤖 \`auto-review-pr\` started by @${CURRENT_USER} at $(date -u +%Y-%m-%dT%H:%M:%SZ). Other auto-skills will skip this PR until the lock is released."
+gh pr comment {prNumber} --body "[auto-review-pr] started by @${CURRENT_USER} at $(date -u +%Y-%m-%dT%H:%M:%SZ). Other auto-skills will skip this PR until the lock is released."
 ```
 
 The release step happens in step 11 — the lock MUST be released even on failure.
@@ -89,7 +84,6 @@ When re-reviewing:
 
 - Title the report `Re-review: {PR title}` instead of `Code Review: {PR title}`.
 - Re-check all previous blocker areas before approving.
-- Replace labels idempotently just like a first review.
 - Submit a fresh review rather than assuming the previous review still applies.
 
 ### 3. Early-exit checks
@@ -104,7 +98,7 @@ gh pr view {prNumber} --json mergeable,mergeStateStatus,baseRefName
 
 If `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`, do not continue with checkout or review execution on the first pass.
 
-Submit a changes-requested review with a conflict-focused body, apply the `changes-requested` label, remove `merge-queue`, and stop the first pass.
+Submit a changes-requested review with a conflict-focused body and stop the first pass.
 
 Important:
 
@@ -141,7 +135,7 @@ Ignore these as non-failing:
 - `SKIPPED`
 - `NEUTRAL`
 
-If any required check is failing, do not continue with checkout or review execution. Submit a changes-requested review listing only the failing required checks, apply `changes-requested`, remove `merge-queue`, and stop.
+If any required check is failing, do not continue with checkout or review execution. Submit a changes-requested review listing only the failing required checks and stop.
 
 ### 4. Create an isolated worktree for the PR
 
@@ -236,7 +230,7 @@ Steps:
 If the PR's core changes are already present in the base branch:
 - Submit a changes-requested review explaining that the changes duplicate already-merged work.
 - List the specific commits or PRs in the base branch that already contain the equivalent changes.
-- Apply `changes-requested`, remove `merge-queue`, and stop.
+- Stop.
 
 If partial overlap exists (some changes are new, some are redundant):
 - Note the redundant parts as a finding in the review.
@@ -285,7 +279,10 @@ Record findings from the patterns below. These are mandatory findings, not optio
 | Hand-written migration SQL file without snapshot update or scope rationale | Medium: prefer generated migrations; manual SQL must be scoped and update `.snapshot-open-mercato.json` |
 | Entity schema changed but no migration file or no-op rationale in the diff | Medium: create a scoped migration and update the snapshot |
 | Missing explicit tenant scoping in sub-entity queries | Medium: defense in depth |
-| New or modified i18n locale JSON keys not in alphabetical order | Medium: CI i18n-check-sync requires sorted keys — run `yarn i18n:check-sync --fix` or sort manually |
+| New or modified i18n locale JSON keys missing in one of the locales the module ships | Medium: add the key to every locale file of that module |
+| Entity change in `packages/*` without a hand-written migration + `.snapshot-open-mercato.json` update | Medium: `yarn db:generate` does not cover `@dainamite/*` packages (see `.ai/lessons/`) |
+| New or changed API route without its MCP / AI tool | Medium: see the `mcp-tools` skill |
+| Change under `packages/<pkg>/` without a `.changeset/*.md` entry | Medium: add a changeset with the right bump |
 
 #### Low auto-detections
 
@@ -302,10 +299,9 @@ Execute `.ai/skills/code-review/SKILL.md` in the isolated worktree.
 Mandatory scope and gates:
 
 - Scope changed files with `gh pr diff {prNumber} --name-only`
-- Gather context from all matching `AGENTS.md` files, related specs, and `.ai/lessons.md`
-- Run the full CI/CD verification gate
-- Run `yarn template:sync`
-- Check `BACKWARD_COMPATIBILITY.md`
+- Gather context from all matching `AGENTS.md` files, related specs, and `.ai/lessons/`
+- Run the verification gate from the `pre-pr-verify` skill (core: `yarn build:packages && yarn generate && yarn typecheck && yarn test`, plus `yarn lint:changed`; `yarn test:integration:ephemeral` for UI/flow changes)
+- Apply the backward-compatibility checklist in `../auto-create-pr/STANDALONE.md` §5
 - Apply the full review checklist
 - Verify test coverage and cross-module impact
 
@@ -327,49 +323,13 @@ If approved, submit an approval review. If there are Critical, High, or Medium f
 
 The review body must contain the full structured report from the code-review skill. For re-reviews, explicitly note that it is a re-review in the title or summary.
 
-Use the GraphQL label mutation flow, not `gh pr edit --add-label`.
+This repo has **no pipeline labels** (`review`, `changes-requested`, `qa`, `merge-queue`, ... do not exist). The GitHub review verdict is the state. Do not add, remove or create pipeline labels. You may add a missing area or category label that exists (`cpq`, `billing`, `bug`, `enhancement`, `documentation`) with `gh pr edit {prNumber} --add-label <name>`.
 
-Pipeline labels:
-
-- `review`
-- `changes-requested`
-- `qa`
-- `qa-failed`
-- `merge-queue`
-- `blocked`
-- `do-not-merge`
-
-Keep `in-progress` separate from the pipeline-state helper. It is a lock, not a workflow state.
-
-Define and reuse a shared helper such as `setPipelineLabel(prNumber, newLabel)` that:
-
-- adds `newLabel`
-- removes every other pipeline label from the list above
-- preserves category labels (`bug`, `feature`, `refactor`, `security`, `dependencies`, `enterprise`, `documentation`) and meta labels (`needs-qa`, `skip-qa`, `in-progress`)
-- uses the GraphQL API for atomicity
-
-After every pipeline-label change, post a short PR comment explaining why that label was chosen. Keep it to one short sentence.
-
-Label rules:
-
-- If the PR has no pipeline label when review starts, set `review` before continuing so the state machine is explicit.
-- If the verdict is changes requested, set `changes-requested`.
-- If the verdict is approved and the PR has `needs-qa` but not `skip-qa`, set `qa`.
-- If the verdict is approved and the PR does not require QA, set `merge-queue`.
-- Never leave `review`, `changes-requested`, `qa`, `qa-failed`, and `merge-queue` on the same PR together.
-
-Suggested label comments:
-
-- `review`: `Label set to \`review\` because this PR is ready for code review.`
-- `changes-requested`: `Label set to \`changes-requested\` because review found actionable issues.`
-- `qa`: `Label set to \`qa\` because code review passed and manual QA is still required.`
-- `merge-queue`: `Label set to \`merge-queue\` because the required review gates passed.`
-- `blocked`: `Label set to \`blocked\` because progress depends on an external blocker.`
-- `do-not-merge`: `Label set to \`do-not-merge\` because this PR should not merge yet.`
+If the PR changes customer-facing behaviour that needs manual QA, say so in the review body ("Manual QA needed: ...") instead of using a label.
 
 #### Author handoff on `changes-requested`
 
-When the verdict is `changes-requested`, reassign the PR back to the original PR author after the review and pipeline label are posted, unless the author is the current reviewer, a bot account, or otherwise unavailable.
+When the verdict is `changes-requested`, reassign the PR back to the original PR author after the review is posted, unless the author is the current reviewer, a bot account, or otherwise unavailable.
 
 Suggested flow:
 
@@ -387,7 +347,6 @@ Rules:
 
 - Do this for every `changes-requested` outcome, including early exits for conflicts, failing required checks, or duplicate/already-merged work.
 - If the author cannot be assigned (bot/deleted account/permission issue), keep the current assignee and leave the same handoff comment without the reassignment claim.
-- The handoff comment is separate from the short pipeline-label comment; keep both.
 
 ### 9. Autonomous autofix flow
 
@@ -415,7 +374,7 @@ Do not stop after the first patch. Treat autofix as an iterative loop:
 4. Run validation for the updated code:
    - Run relevant unit tests for every changed package or module.
    - Run relevant typecheck commands for every changed package or module.
-   - If i18n locale files were added or modified, verify keys are alphabetically sorted (CI runs `yarn i18n:check-sync` which enforces this).
+   - If i18n locale files were added or modified, verify every locale of the module has the same keys.
    - If the review findings touched shared contracts or multiple packages, expand validation to the affected workspace scope.
 5. Re-run the code review on the updated diff in the same worktree.
 6. If new or remaining actionable findings exist, repeat from step 1.
@@ -507,21 +466,18 @@ Closing in favor of #{newPrNumber} ({newPrUrl}).
 Credit to @{originalAuthor} for the original implementation. The replacement PR carries the same work forward with the requested fixes so it can merge without waiting on the fork branch.
 ```
 
-### 11. Release the in-progress lock
+### 11. Release the claim
 
 Always release before the skill exits — even on failure. Use a `trap` or equivalent finally-block so a crash or early stop still clears the lock.
 
 ```bash
-# Remove the in-progress label (use the same GraphQL label flow used elsewhere)
-
-gh pr comment {prNumber} --body "🤖 \`auto-review-pr\` completed: ${VERDICT}. Lock released."
+gh pr comment {prNumber} --body "[auto-review-pr] finished: ${VERDICT}. Lock released."
 ```
 
 Rules:
 
 - For `changes-requested` outcomes, the assignee should already be handed back to the original PR author before the lock is released
 - For approved outcomes, keep the current assignee unless a later handoff explicitly changed it
-- Remove the `in-progress` label
 - Post a completion comment with the verdict (`APPROVED` or `CHANGES REQUESTED`) and a short summary
 - If autofix mode ran, mention how many fix iterations completed
 
@@ -533,7 +489,6 @@ Print a concise summary to the user:
 PR #{prNumber}: {title}
 Mode: {review | re-review}
 Decision: {APPROVED | CHANGES REQUESTED}
-Label: {qa | merge-queue | changes-requested}
 Findings: {X critical, Y high, Z medium, W low}
 Worktree: {path}
 Review submitted successfully.
@@ -546,7 +501,7 @@ If a critical blocker remains that requires human judgment, the summary must des
 ## Rules
 
 - Always run the step 0 in-progress check before any other action; never silently override another actor's claim
-- Always release the `in-progress` lock in step 11, even if the run fails or is aborted (use a trap/finally)
+- Always release the claim (finished comment) in step 11, even if the run fails or is aborted (use a trap/finally)
 - Always fetch the specific PR from GitHub before acting
 - After posting a changes-requested review, immediately proceed to auto-fix all actionable findings without asking the user — only stop for critical architectural decisions, missing credentials, or BC-breaking scope changes
 - Always use an isolated worktree for checkout, review, validation, and optional fixes
@@ -558,17 +513,12 @@ If a critical blocker remains that requires human judgment, the summary must des
 - In autofix mode, always rerun code review after each fix batch instead of assuming the previous findings list is complete
 - In autofix mode, always run unit tests and typecheck for the changed scope on every iteration and again on the final branch state
 - In autofix mode, continue iterating until the PR is ready or a real blocker is reported explicitly
-- Must run the full CI/CD verification gate from the `code-review` skill
+- Must run the verification gate from the `pre-pr-verify` skill
 - Must use the `code-review` skill severity model
 - Must run the diff-level automated checks in step 5
 - The review body must contain the full structured report
-- Always add the chosen pipeline label and remove every other pipeline label
-- Always add a short PR comment explaining why the chosen pipeline label was applied
+- Never add, remove or create pipeline labels; the review verdict carries the state
 - Always hand `changes-requested` PRs back to the original author with an explicit reassignment/comment handoff when possible
-- Approved PRs with `needs-qa` and without `skip-qa` must land in `qa`, not `merge-queue`
-- Approved PRs without a QA requirement must land in `merge-queue`
-- When a review starts on an unlabeled PR, apply `review` before continuing
-- Always use the GraphQL API for label operations
 - Never force-push unless the user explicitly approved it
 - For fork PRs, prefer a replacement PR in the main repository over waiting for the original author
 - Never close the original PR until the replacement PR is created successfully

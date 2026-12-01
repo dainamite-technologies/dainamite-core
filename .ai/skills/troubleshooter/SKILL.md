@@ -130,7 +130,8 @@ yarn typecheck
    ```bash
    yarn db:generate     # Creates migration file
    ```
-   Fix: Run `yarn db:generate` to create the migration.
+   Fix: Run `yarn db:generate` to create the migration (app modules in `src/modules/*`).
+   For a module inside a `@dainamite/*` package (`packages/<pkg>/src/modules/*`), `yarn db:generate` writes nothing: hand-write the migration and update `migrations/.snapshot-open-mercato.json` (see the `data-model-design` skill and `.ai/lessons/`).
 
 2. **Did you apply the migration?**
    ```bash
@@ -139,7 +140,7 @@ yarn typecheck
    Fix: Run `yarn db:migrate`.
 
 3. **Is the migration file correct?**
-   Check `src/modules/<module_id>/migrations/` for the latest migration.
+   Check `<module root>/migrations/` (`src/modules/<module_id>/` or `packages/<pkg>/src/modules/<module_id>/`) for the latest migration.
    Verify it has the expected columns and types.
    Fix: If wrong, delete the migration file, fix the entity, and regenerate.
 
@@ -403,11 +404,12 @@ export const metadata = { icon: <Trophy className="size-4" /> }
 When nothing else works, run this full reset sequence:
 
 ```bash
-yarn generate          # 1. Regenerate all discovery files
-yarn typecheck         # 2. Check for type errors
-yarn db:generate       # 3. Check for pending migrations
-yarn db:migrate        # 4. Apply any pending migrations
-yarn dev               # 5. Restart dev server
+yarn build:packages    # 1. Rebuild @dainamite/* dist/ (generate and initialize resolve package entities from dist)
+yarn generate          # 2. Regenerate all discovery files
+yarn typecheck         # 3. Check for type errors
+yarn db:generate       # 4. Check for pending app-module migrations
+yarn db:migrate        # 5. Apply any pending migrations (confirm with the user first)
+yarn dev               # 6. Restart dev server
 ```
 
 ### Common Error → Fix Table

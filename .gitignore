@@ -89,7 +89,10 @@ package-lock.json
 .idea/
 .vscode/settings.json
 .vscode/launch.json
-.claude/
+# .claude/ is shared (agents, hooks, settings.json, skills symlink to .ai/skills);
+# only personal and runtime files stay local.
+.claude/worktrees/
+.claude/*.bak*
 .codex/
 
 # agentic / MCP local secrets
@@ -97,6 +100,10 @@ package-lock.json
 .codex/mcp.json
 .cursor/mcp.json
 .claude/settings.local.json
+# pre-PR verification evidence (pre-pr-verify / impact-analysis skills)
+.ai/.verification/
+# ephemeral test environment state and caches (yarn mercato test:ephemeral)
+.ai/qa/ephemeral-*
 .playwright-mcp
 .agents/
 

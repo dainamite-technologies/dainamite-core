@@ -1,121 +1,106 @@
 ---
 name: cpq-packaging
-description: Extracting CPQ from `src/modules/cpq/` to the `@dainamite/cpq` npm package per SPEC-001. Load when working on packaging, npm publishing, GitHub Packages auth, peer-dependency hygiene, or anything in `packages/cpq/`.
+description: Building, versioning and releasing `@dainamite/cpq` (and its siblings `@dainamite/billing`, `@dainamite/cpq-billing-connector`) - package migrations written by hand with the snapshot update, `yarn build:packages` before `yarn generate`, changesets and the Version Packages PR, `packages/cpq/MIGRATION.md` entries, peer-dependency and lockfile hygiene, package isolation. Load when adding an entity or column to CPQ, changing a public contract (API, event payload, AI tool), touching `packages/cpq/package.json`, or preparing a release.
 ---
 
-# CPQ — Packaging into `@dainamite/cpq`
+# CPQ - Package build, migrations and release
 
-## Authoritative documents
+The extraction is done: CPQ lives in `packages/cpq/` as the workspace
+package `@dainamite/cpq`, registered in `src/modules.ts` as
+`{ id: 'cpq', from: '@dainamite/cpq' }`, and is published to npm by the
+release workflow. The old phase plan is history in
+[`packages/cpq/MIGRATION.md`](../../../../packages/cpq/MIGRATION.md) ("Phased migration").
+`packages/cpq/PUBLISH-CHECKLIST.md` describes the first-publish setup and is
+also history.
 
-1. [`.ai/specs/SPEC-001-2026-04-23-module-distribution-architecture.md`](../../specs/SPEC-001-2026-04-23-module-distribution-architecture.md) — the architecture decision (L1/L2/L3, namespace `@dainamite`, registry GitHub Packages)
-2. [`.ai/skills/dainamite-layering/SKILL.md`](../../dainamite-layering/SKILL.md) — the **decision framework** for "where does this code live?" — load this if the question is "should X be its own package?", "L2 vs L3?", "promote @app → @dainamite?". This skill (packaging) covers the **mechanics** of doing the extraction; the layering skill covers the **principles**
-3. [`packages/cpq/MIGRATION.md`](../../../packages/cpq/MIGRATION.md) — phased migration plan (Phase 0 done; Phase 1+ pending)
-4. [`packages/cpq/README.md`](../../../packages/cpq/README.md) — package surface & rules
+Authoritative documents:
 
-## Where things live today (Phase 0)
+1. [`.ai/specs/SPEC-001-2026-04-23-module-distribution-architecture.md`](../../../specs/SPEC-001-2026-04-23-module-distribution-architecture.md): L1 / L2 / L3 architecture
+2. [`../../dainamite-layering/SKILL.md`](../../dainamite-layering/SKILL.md): where new code lives
+3. [`packages/cpq/MIGRATION.md`](../../../../packages/cpq/MIGRATION.md): "Schema / API changelog"
+4. [`.ai/lessons/packaging.md`](../../../lessons/packaging.md)
 
-- **Code**: `src/modules/cpq/` (registered as `from: '@app'` in `src/modules.ts`)
-- **Package shell**: `packages/cpq/` — only `package.json`, `README.md`,
-  `MIGRATION.md` for now
-- **Distribution**: not yet — installation still happens via the in-tree
-  module loader
+## Local build loop
 
-## Hard rules when working on the eventual package
+- The app and the generator use the built `dist` of every `@dainamite/*`
+  package, not `src`. After a change run **`yarn build:packages`** (builds
+  cpq, billing, then the connector), then **`yarn generate`** when an
+  auto-discovered file changed (routes, `ai-tools.ts`, `events.ts`, `acl.ts`,
+  widgets, interceptors). Rebuild all packages together: one stale `dist`
+  can break the page build of another.
+- While coding: `yarn cpq:watch` (or `billing:watch`,
+  `cpq-billing-connector:watch`).
+- Package-only typecheck: `yarn workspace @dainamite/cpq typecheck`; the
+  root `yarn typecheck` and `yarn test` cover the packages too.
 
-- **`peerDependencies` only** for `@open-mercato/*` and sibling
-  `@dainamite/*`. Putting them in `dependencies` causes duplicate copies
-  in customer `node_modules` — silent runtime corruption.
-- **No imports from non-CPQ `src/modules/`.** If something is needed from
-  another module, expose it via REST or events, not by import.
-- **No ORM relations across the package boundary.** Already a global rule
-  but doubly important here — extraction will fail otherwise.
-- **Migrations stay with the package.** Customer apps run
-  `yarn mercato db migrate` after upgrade and that's enough.
-- **No customer-specific code in `packages/cpq/`.** Customer-specific tweaks
-  live in `dainamite-core/src/modules/@app/<feature>/`, never in CPQ itself.
+## Migrations (entities and columns)
 
-## Phase 1 — Stand up the package build
+`yarn mercato db generate` **writes no migration for `@dainamite/*`
+modules** (it only reports `@app` modules). For any entity change:
 
-When ready to actually move code into `packages/cpq/src/modules/cpq/`:
+1. Change `data/entities.ts`.
+2. Hand-write `packages/cpq/src/modules/cpq/migrations/Migration<YYYYMMDDHHMMSS>_cpq_<slug>.ts`
+   in the generator's style: `class ... extends Migration`, `override name`,
+   `up()` / `down()` with `this.addSql(...)`, idempotent SQL
+   (`add column if not exists`), and a short doc comment with the issue
+   number. Copy the shape of the latest file in that folder.
+3. Update `migrations/.snapshot-open-mercato.json` to match the new schema
+   in the same PR (partial indexes in their `expression` form).
+4. Add a migration test when the SQL is non-trivial
+   (see `data/__tests__/*-migration.test.ts`).
+5. Ask the user before running `yarn mercato db migrate`.
 
-1. Add yarn workspaces to root `package.json`:
-   ```json
-   "workspaces": ["packages/*"]
-   ```
-2. Create `packages/cpq/tsconfig.json` extending the root config but with
-   its own `outDir`.
-3. Create `packages/cpq/build.mjs` mirroring the pattern from
-   `node_modules/@open-mercato/core/build.mjs` — esbuild + the MikroORM
-   entity-manifest dance the framework expects.
-4. `git mv src/modules/cpq packages/cpq/src/modules/cpq` (single commit
-   to preserve history).
-5. Update `src/modules.ts`:
-   `{ id: 'cpq', from: '@dainamite/cpq' }`.
-6. `yarn install && yarn generate && yarn typecheck && yarn build`.
-7. Smoke-test: list/create offering, run a wizard, convert a quote to
-   order, activate order.
+## Changesets and versions
 
-## Phase 2 — Cross-package coupling audit
+- **Every PR that changes `packages/*/src` adds a changeset** (`yarn changeset`,
+  or a file in `.changeset/` with front matter such as
+  `'@dainamite/cpq': patch` and one paragraph for the changelog). CI fails
+  without one.
+- Bump type: patch for fixes, minor for additive API / event / tool
+  changes, **major for breaking changes** (removed or renamed field, changed
+  response shape, stricter validation of existing input).
+- On merge to `main` the release workflow (`.github/workflows/release.yml`)
+  builds all packages and runs changesets: it opens or updates the
+  "Version Packages" PR (`yarn version-packages` = `changeset version` +
+  lockfile refresh); merging that PR publishes to npm. `CHANGELOG.md` is
+  generated; never edit versions or changelogs by hand.
+- `.changeset/config.json` uses `onlyUpdatePeerDependentsWhenOutOfRange`, so
+  a sibling minor does not force a major on its dependents.
 
-Lint pass before publishing:
+## `packages/cpq/MIGRATION.md`
 
-- `grep -rn "@ManyToOne\|@OneToMany\|@ManyToMany"` inside `packages/cpq/` —
-  every result must point to another CPQ entity, never to `catalog`,
-  `sales`, `customers`, etc.
-- `grep -rn "from '@/modules/[^c]"` inside `packages/cpq/` — should
-  return nothing (no imports from sibling app modules).
-- Add an integration test that bootstraps the module registry with **only**
-  `@dainamite/cpq` + its declared `requires` (`catalog`, `sales`,
-  `customers`, `dictionaries`) — proves it can run standalone.
+Add an entry under "Schema / API changelog" (newest first) for every
+schema change, public API or event payload change, new AI tool or agent,
+or behaviour change an installer must know about:
 
-## Phase 3 — Publish to GitHub Packages
+```
+### YYYY-MM-DD - <title> (#PR)
 
-1. `.npmrc` template (committed):
-   ```
-   @dainamite:registry=https://npm.pkg.github.com
-   //npm.pkg.github.com/:_authToken=${NPM_TOKEN}
-   ```
-2. CI write token in GitHub Actions secret `NPM_TOKEN`.
-3. Add changesets:
-   ```bash
-   yarn add -DW @changesets/cli
-   yarn changeset init
-   ```
-4. First release:
-   ```bash
-   yarn changeset            # describe the release
-   yarn changeset version    # bumps package.json + writes CHANGELOG.md
-   yarn changeset publish    # publishes to GitHub Packages
-   ```
-5. Update [`packages/cpq/MIGRATION.md`](../../../packages/cpq/MIGRATION.md)
-   marking Phase 3 done.
+**Migration.** <migration class name, or None>
+**API (additive | breaking).** <routes, payload fields, events, tools>
+**Behaviour changes.** <what operators or integrators will notice>
+**Upgrade.** <commands to run, e.g. yarn mercato db migrate, a seed CLI, auth sync-role-acls>
+```
 
-## Phase 4 — Move to `dainamite-product` monorepo
+## Package hygiene
 
-Out of scope for this repo. When triggered:
+- **`peerDependencies` only** for `@open-mercato/*`, `@mikro-orm/*`, React,
+  Next and sibling `@dainamite/*`. A duplicate copy in `node_modules`
+  corrupts state silently.
+- Any `package.json` dependency change needs a `yarn.lock` refresh
+  (`yarn install`): PR CI does not run `--immutable`, the release workflow
+  does, so a stale lockfile fails only after merge.
+- No imports from `src/modules/*` or from billing; cross-package data is FK
+  strings plus events. `__tests__/package-isolation.test.ts` enforces it.
+- Customer and demo code never goes into `packages/cpq/`; it lives in
+  `src/modules/demo_*` or an app module and uses the seed API, REST and events.
 
-- New `dainamite-product/` git repo with `packages/cpq/` plus
-  `tools/`, `.changeset/`, GH Actions release pipeline.
-- `git mv packages/cpq` from `dainamite-core` into `dainamite-product`.
-- `dainamite-core` keeps `from: '@dainamite/cpq'` and consumes from
-  GitHub Packages exactly like a third-party customer app.
+## Release checklist
 
-## Risks (carry-over from SPEC-001 §Ryzyka)
-
-| Risk | Mitigation when packaging |
-|---|---|
-| Two CPQ instances in `node_modules` | `peerDependencies` only; narrow ranges (`^1.0.0`); coordinated changesets bumps |
-| Sztywne ORM relations cross-package | Lint rule + isolation bootstrap test (Phase 2) |
-| Breaking schema migration on customer DB | Migrations ship in package + upgrade path documented in CHANGELOG |
-| Eject-driven version freeze | Don't eject CPQ from this repo — extend via UMES or fork the package |
-
-## Self-review checklist
-
-- [ ] No imports from non-CPQ `src/modules/<x>/` inside `packages/cpq/`.
-- [ ] `peerDependencies` only — no `dependencies` on `@open-mercato/*` or
-      `@dainamite/*` siblings.
-- [ ] Cross-module references inside CPQ are FK strings, not relations.
-- [ ] `MIGRATION.md` updated with the phase that just completed.
-- [ ] If a public API/contract changed, bumped major and added a
-      `CHANGELOG.md` entry.
-- [ ] Customer-specific code is **not** in `packages/cpq/`.
+- [ ] Entity change: hand-written migration + snapshot updated
+- [ ] `yarn build:packages && yarn generate` run; `yarn typecheck` and `yarn test` green
+- [ ] Changeset added with the right bump for every touched package
+- [ ] `packages/cpq/MIGRATION.md` entry for schema, contract or behaviour changes
+- [ ] Connector updated in the same PR when an event payload changed
+- [ ] No new runtime `dependencies` that belong in `peerDependencies`; lockfile refreshed
+- [ ] Generic CPQ Definition of Done in [`../SKILL.md`](../SKILL.md)

@@ -58,6 +58,7 @@
 - [ ] `page.meta.ts` includes `pageGroup` + `pageGroupKey` for sidebar placement
 - [ ] Settings pages have `pageContext: 'settings' as const` and no `navHidden` (unless they are sub-pages reached from another settings page — `navHidden` hides them from the Settings sidebar too)
 - [ ] Sidebar icon uses `lucide-react` (not inline SVG)
+- [ ] No raw id/UUID shown to users where the record has a name, title or autonumber (tables incl. FK columns, headers, breadcrumbs, selects, flash, notifications, PDFs, emails); labels resolved in bulk, not per row (Medium)
 
 ## 7. Naming Conventions
 

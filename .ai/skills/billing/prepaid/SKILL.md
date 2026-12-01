@@ -1,0 +1,77 @@
+---
+name: billing-prepaid
+description: "Prepaid balance billing in `@dainamite/billing` (SPEC-002, XD-304): `billing_mode = prepaid`, the balance cache and append-only transaction ledger, real-time usage consume, top-ups through payment gateways and their VAT receipts, top-up lifecycle (captured / failed / expired / cancelled), prepaid period close and consumption statements, tax point (topup vs consumption), manual balance adjustments, credit limit and credit status (both modes), low-balance threshold, balance reconciliation. Load when a task touches `billing_account_balances`, `billing_account_transactions`, `billing_topups`, `billing_statements`, or any `prepaid*` / `topup*` / `balance*` / `credit*` file."
+---
+
+# Billing: Prepaid Balance
+
+Read the parent [`billing`](../SKILL.md) skill first (invariants 9 and 10).
+`BL` = `packages/billing/src/modules/billing`.
+
+## Purpose
+
+A prepaid account never gets a payable invoice. Money comes in as top-ups
+(with a receipt). Usage is debited in real time, recurring and one-time
+charges are debited at each bill date, and each period closes with a
+non-fiscal **statement**.
+
+## Canonical files
+
+| Concern | File |
+|---|---|
+| Entities | `BL/data/entities.ts`: `BillingAccountBalance`, `BillingAccountTransaction`, `BillingTopup`, `BillingStatement` |
+| Ledger primitives (atomic `UPDATE ... RETURNING` + paired insert) | `BL/lib/balanceLedger.ts`, events `BL/lib/balanceEvents.ts`, status `BL/lib/balanceStatus.ts` |
+| Real-time usage consume | `BL/lib/prepaidConsume.ts`, called from `BL/commands/usage.ts` |
+| Period close and statements | `BL/lib/prepaidPeriodClose.ts` (called by the Bill Run engine) |
+| Tax point | `BL/lib/prepaidTaxPoint.ts`, per-org config `BL/lib/prepaidConfig.ts` |
+| Top-ups | `BL/lib/topupCapture.ts`, `BL/lib/topupReceipt.ts`, `BL/lib/topupTransition.ts`, `BL/commands/topups.ts` |
+| Credit line (both modes, report only) | `BL/lib/creditStatus.ts` |
+| Manual adjustment | `BL/commands/transactions.ts` (`billing.transactions.adjust`) |
+| Statements on demand | `BL/commands/statements.ts` (`billing.statements.generate`) |
+| Routes | `BL/api/accounts/[id]/balance/route.ts`, `BL/api/accounts/[id]/credit-status/route.ts`, `BL/api/accounts/[id]/topups/route.ts`, `BL/api/topups/route.ts`, `BL/api/transactions/route.ts`, `BL/api/transactions/adjust/route.ts`, `BL/api/statements/route.ts`, `BL/api/statements/generate/route.ts`, `BL/api/usage/route.ts` (returns the balance for prepaid accounts) |
+| Subscribers | `BL/subscribers/prepaid-topup-captured.ts`, `prepaid-topup-failed.ts`, `prepaid-topup-expired.ts`, `prepaid-topup-cancelled.ts` |
+| Worker (never enqueued) | `BL/workers/reconcile-prepaid-balances.ts` |
+| UI | `BL/backend/billing/topups/`, `BL/backend/billing/statements/`, `BL/backend/billing/transactions/` (list + `[id]` each), `BL/components/PrepaidPanel.tsx`, `BL/components/TransactionDescription.tsx` |
+| AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_transactions`, `billing.list_statements`, `billing.get_statement`) |
+
+## Invariants
+
+- **Ledger.** `BillingAccountTransaction` is the source of truth and is append-only. `BillingAccountBalance` is the O(1) cache. `balance == SUM(amount) == latest.balance_after` must always hold. Every ledger function runs inside `em.transactional(...)`. Events are returned and fired after commit.
+- **Concurrency.** The single-statement `UPDATE ... RETURNING` on the balance row serializes debits, so N concurrent uploads give N distinct `balance_after` values with no lost update.
+- **Usage is never rejected.** A missing price or an empty balance still records the usage, and the response reports the status so the client can throttle.
+- **Top-up capture is idempotent:** `source_ref = topup-{paymentId}`. In one transaction it credits the balance, appends the transaction, creates the paid receipt (`document_type = receipt`, series `receipt`) and moves the top-up to `captured`.
+- **Period close** for each due bill date D (same catch-up cap and real / test / dry modes as postpaid): charge recurring items per `charge_timing` / `prorate` using `computeRecurringLines`, charge `one_time` items on the first overlapping bill date, then build the statement for `[D - cycle, D - 1]`. Usage is summarised, never re-rated. The first period is clamped to the earliest `bill_start_date`.
+- **Guards:** item `billed_to_date`, deterministic charge `source_ref`, unique statement `(bill_account_id, period_start, period_end)`.
+- **Attribute by `metadata.bill_date`, never `created_at`** (`sumLedgerBefore`; lessons, "Billing").
+- **Tax point.** `topup` (default): VAT is on the receipt, so debits are taken as entered. `consumption`: each debit is the line gross at the item's rate and basis. Period close and real-time consume share `prepaidTaxPoint.ts`, so they cannot drift.
+- **Credit limit is reported, never enforced.** Consumers decide what to do.
+- **`billing_mode` cannot change after create.**
+- **`payment_gateways` is optional.** Without it, top-ups cannot start a gateway session.
+
+## Traps
+
+- Do not compute a historical balance from the cache row. Sum the ledger by bill date.
+- The reconciliation worker only logs drift and is not scheduled. Unit tests are the real guard.
+- `prepaidConfig.ts`, `topupTransition.ts`, `balanceEvents.ts`, `commands/statements.ts`, `commands/usage.ts` and the four `prepaid-topup-*` subscribers have no unit tests. There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
+
+## Tests to run
+
+```bash
+yarn test packages/billing/src/modules/billing/__tests__/lib/balanceLedger.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidConsume.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidPeriodClose.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidTaxPoint.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/topupCapture.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/topupReceipt.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/creditStatus.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/commands/topups.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/commands/transactions.test.ts
+```
+
+Mock EM helper: `BL/__tests__/helpers/prepaidMockEm.ts`. Integration: `TC-BILL-011`.
+
+## Related docs
+
+- [`.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md`](../../../specs/SPEC-002-2026-06-17-prepaid-billing.md) (header says Draft; it is implemented)
+- [`.ai/specs/2026-11-15-billing-operator-feedback.md`](../../../specs/2026-11-15-billing-operator-feedback.md) (Spec F: F4 / F4b period close, F5 tax point)
+- [`packages/billing/MIGRATION.md`](../../../../packages/billing/MIGRATION.md) "SPEC-002" section (its claim that `payment_gateways` is required is out of date)

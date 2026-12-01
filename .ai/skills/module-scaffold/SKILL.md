@@ -587,14 +587,18 @@ Add to `src/modules.ts`:
 
 ### Step 2: Run Generators
 
+App module in `src/modules/<module_id>/` (registered `from: '@app'`):
+
 ```bash
 yarn generate          # Discover module files, update .mercato/generated/
 yarn db:generate       # Create migration for new entity
 ```
 
+Module inside a `@dainamite/*` package (`packages/<pkg>/src/modules/<module_id>/`, registered `from: '@dainamite/<pkg>'`): `yarn db:generate` does **not** write migrations for package modules. Build the package (`yarn workspace @dainamite/<pkg> build`), run `yarn generate`, then hand-write the migration in the generator's style and create / update `migrations/.snapshot-open-mercato.json` (see the `data-model-design` skill and `.ai/lessons/`). Before adding a module to a package, check the `dainamite-layering` skill: new customer-specific modules belong in `src/modules/`.
+
 ### Step 3: Review Migration
 
-Check the generated migration file in `src/modules/<module_id>/migrations/`. Verify:
+Check the migration file in `<module root>/migrations/`. Verify:
 - Table name is correct (plural, snake_case)
 - All columns present with correct types
 - Indexes on `organization_id`, `tenant_id`
@@ -629,9 +633,9 @@ yarn dev               # Start dev server
 - [ ] All related pages share the same `pageGroupKey`
 - [ ] Settings pages (if any) have `pageContext: 'settings' as const` and no `navHidden` (it hides them from the Settings sidebar)
 - [ ] ACL features declared and wired in `setup.ts`
-- [ ] Module registered in `src/modules.ts` with `from: '@app'`
+- [ ] Module registered in `src/modules.ts` (`from: '@app'` for app modules, `from: '@dainamite/<pkg>'` for package modules)
 - [ ] `yarn generate` run after creating files
-- [ ] `yarn db:generate` run after creating entity
+- [ ] Migration created: `yarn db:generate` for app modules, hand-written + snapshot update for package modules
 - [ ] No `any` types
 - [ ] No hardcoded user-facing strings
 - [ ] No direct ORM relationships to other modules
@@ -649,8 +653,8 @@ yarn dev               # Start dev server
 - **MUST** include `pageGroup` and `pageGroupKey` on list/root backend pages for sidebar grouping
 - **MUST** use `as const` on `pageContext` values (e.g., `pageContext: 'settings' as const`)
 - **MUST** declare ACL features and wire them in `setup.ts` `defaultRoleFeatures`
-- **MUST** register module in `src/modules.ts` with `from: '@app'`
+- **MUST** register module in `src/modules.ts` with `from: '@app'` (app modules) or `from: '@dainamite/<pkg>'` (package modules)
 - **MUST** run `yarn generate` after creating module files
-- **MUST** run `yarn db:generate` after creating/modifying entities
+- **MUST** create a migration after creating/modifying entities: `yarn db:generate` for `src/modules/*` app modules; hand-written migration + `.snapshot-open-mercato.json` update for `packages/*` modules
 - **MUST NOT** create ORM relationships (`@ManyToOne`, `@OneToMany`) to entities in other modules
 - **MUST NOT** edit `.mercato/generated/*` files manually

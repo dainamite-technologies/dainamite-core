@@ -69,6 +69,43 @@ jobs:
             echo "code=${{ steps.filter.outputs.code }}" >> "$GITHUB_OUTPUT"
           fi
 
+  # Agent-harness and package hygiene. Cheap, no install, runs on every non-draft PR.
+  harness-checks:
+    name: Harness checks
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Skills are a symlink to .ai/skills (single source of truth)
+        run: node scripts/link-skills.mjs --check
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Claude Code hook tests
+        run: node --test '.claude/hooks/__tests__/*.test.mjs'
+
+      - name: Package source changes ship a changeset
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base=$(git merge-base "origin/$BASE_REF" HEAD)
+          changed=$(git diff --name-only "$base"...HEAD)
+          pkg_src=$(echo "$changed" | grep -E '^packages/[^/]+/src/' | grep -vE '/__tests__/|/__integration__/|\.test\.tsx?$' || true)
+          changesets=$(git diff --name-only --diff-filter=A "$base"...HEAD -- '.changeset/*.md' || true)
+          if [ -n "$pkg_src" ] && [ -z "$changesets" ]; then
+            echo "::error::packages/*/src changed but no new .changeset/*.md was added. Run: yarn changeset"
+            echo "$pkg_src" | head -20
+            exit 1
+          fi
+          echo "OK"
+
   unit-tests:
     name: Unit tests
     needs: changes
@@ -78,6 +115,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the "Lint changed files" step needs the merge base with main.
+          fetch-depth: 0
 
       - name: Setup Node 24
         uses: actions/setup-node@v4
@@ -114,6 +154,14 @@ jobs:
 
       - name: Generate auto-discovered files
         run: yarn generate
+
+      - name: Lint changed files
+        # The repo still has pre-existing ESLint errors, so only files this PR
+        # touches must be clean (ratchet). Push / schedule runs skip it.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: yarn lint:changed "origin/$BASE_REF"
 
       - name: Typecheck
         # Bump heap — tsc OOMs at default 2GB on this codebase
@@ -245,7 +293,16 @@ jobs:
           restore-keys: playwright-${{ runner.os }}-
 
       - name: Install Playwright Chromium + system deps
-        run: npx playwright install --with-deps chromium
+        # security.ubuntu.com times out now and then (apt exit 100 on font
+        # packages); retry so a mirror hiccup does not fail the PR.
+        run: |
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "::warning::Playwright install failed (attempt $attempt), retrying in 20s"
+            sleep 20
+            sudo apt-get update -qq || true
+          done
+          exit 1
 
       - name: Build workspace packages
         # See unit-tests job for rationale — all @dainamite/* dist/

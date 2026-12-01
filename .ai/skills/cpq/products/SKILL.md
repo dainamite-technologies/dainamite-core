@@ -1,128 +1,115 @@
 ---
 name: cpq-products
-description: Product catalog work in CPQ — specifications (blueprints), offerings (sellable instances), attributes, charges, relationships (requires/excludes/parent_child), bundles (slots + components). Load when modifying anything that defines what is configurable or how pieces fit together, before pricing kicks in.
+description: CPQ product catalog in `packages/cpq` - specifications (blueprints), offerings (sellable instances, simple or bundle), attributes, charges, relationships (requires / excludes / parent_child), bundle slots and offering components, sellability and lifecycle. Load when modifying anything that defines what is configurable or how pieces fit together, before pricing kicks in.
 ---
 
-# CPQ — Products: Specifications, Offerings, Bundles
+# CPQ - Products: Specifications, Offerings, Bundles
+
+Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the repo root.
 
 ## Mental model
 
 ```
-CpqProductSpecification    blueprint — "what kind of thing"
+CpqProductSpecification    blueprint, linked to a catalog product (productId)
         │
-        ├─ CpqProductAttribute    configurable knobs (data_centre, port_size, …)
-        ├─ CpqProductCharge       what gets billed (NRC/MRC/usage)
-        ├─ CpqBundleSlot          for bundles: which slot can hold which sub-spec
-        └─ CpqProductRelationship requires / excludes / parent_child between specs
+        ├─ CpqProductAttribute    configurable knobs (attributeType, options, constraints, dependsOn)
+        ├─ CpqProductCharge       what gets billed (NRC / MRC / usage); unique code per offering
+        ├─ CpqBundleSlot          bundle slot: which target spec, cardinality, component group
+        └─ CpqProductRelationship requires / excludes / parent_child between specs (+ cardinality, condition)
 
-CpqProductOffering         sellable instance of a spec — design-time defaults + price tables
+CpqProductOffering         sellable instance of a spec: offeringType simple | bundle, designTimeValues, isSellable, lifecycle
         │
-        └─ CpqOfferingComponent   for bundle offerings: which child offering fills which slot
+        └─ CpqOfferingComponent   bundle offering: which child offering fills which slot (isDefault)
 ```
 
 ## Canonical files
 
 | Concern | File |
 |---|---|
-| Product service | [`src/modules/cpq/services/cpqProductService.ts`](../../../../src/modules/cpq/services/cpqProductService.ts) |
-| Bundle service | [`src/modules/cpq/services/cpqBundleService.ts`](../../../../src/modules/cpq/services/cpqBundleService.ts) |
-| Validation (used by both) | `services/cpqValidationService.ts` |
-| Entities | `data/entities.ts` — `CpqProductSpecification`, `CpqProductOffering`, `CpqProductAttribute`, `CpqProductCharge`, `CpqProductRelationship`, `CpqBundleSlot`, `CpqOfferingComponent` |
+| Product service | [`services/cpqProductService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqProductService.ts) |
+| Bundle service | [`services/cpqBundleService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqBundleService.ts) (slot / component rules V-SLOT-1..7, V-COMP-1..5) |
+| Validation | `services/cpqValidationService.ts`, `services/storedBundleSlotErrors.ts` |
+| Helpers | `lib/bundleDefaults.ts`, `lib/offeringSellability.ts` |
+| Entities | `data/entities.ts`: `CpqProductSpecification`, `CpqProductOffering`, `CpqProductAttribute`, `CpqProductCharge`, `CpqProductRelationship`, `CpqBundleSlot`, `CpqOfferingComponent` |
 | API routes | `api/product-specifications/`, `api/product-offerings/`, `api/product-attributes/`, `api/product-charges/`, `api/product-relationships/`, `api/bundle-slots/`, `api/bundle-tree/`, `api/offering-components/`, `api/attribute-options/` |
-| Backend pages | `backend/cpq/specifications/`, `backend/cpq/offerings/` |
+| Bundle error mapping | `api/_helpers/bundleErrors.ts` |
+| AI tools | `ai-tools/catalog-pack.ts`, `ai-tools/catalog-write-pack.ts` |
+| Backend pages | `backend/cpq/specifications/` (+ `[id]`), `backend/cpq/offerings/` (+ `[id]`) |
 
 ## Mandatory reading
 
-1. [`specs/implementation/xd-187-product-specification.md`](../../../../specs/implementation/xd-187-product-specification.md) — spec/offering/attribute model
-2. [`manuals/xd-223-bundled-offerings.md`](../../../../manuals/xd-223-bundled-offerings.md) + [`specs/implementation/xd-223-bundled-offerings.md`](../../../../specs/implementation/xd-223-bundled-offerings.md) — bundle slots/components
+1. [`specs/implementation/xd-187-product-specification.md`](../../../../specs/implementation/xd-187-product-specification.md): spec / offering / attribute model
+2. [`manuals/xd-223-bundled-offerings.md`](../../../../manuals/xd-223-bundled-offerings.md) + [`specs/implementation/xd-223-bundled-offerings.md`](../../../../specs/implementation/xd-223-bundled-offerings.md): bundles
+3. `.ai/specs/2026-11-17-cpq-bundle-setup-and-quote-completeness.md`: bundle setup and quote completeness
 
 ## Domain rules
 
-- **Specification ≠ Offering.** A specification is the abstract blueprint;
-  an offering is what a customer can actually buy. Multiple offerings can
-  share a specification (different price tables, regional variants, etc.).
-- **Attributes belong to the specification.** Their *values* live on the
-  quote line (`CpqQuoteLineConfiguration.attributes`).
-- **Charges belong to the offering.** Same migration enforced uniqueness:
-  `Migration20260331000000_cpq_charge_unique_per_offering.ts`.
-- **Relationships are spec-to-spec, not offering-to-offering.** `requires`
-  / `excludes` / `parent_child` constrain which specs can co-exist on a
-  quote.
-- **Bundles** are specifications with `bundle_slots` defined. A bundle
-  *offering* uses `cpq_offering_components` to pick concrete child
-  offerings for each slot. The bundle tree API (`api/bundle-tree/`)
-  exposes the resolved hierarchy for the UI.
-- **No catalog ORM relations.** CPQ stores `catalog_product_id: string`,
-  never `@ManyToOne(() => CatalogProduct)`. Joins happen via the query
-  engine or via a Response Enricher when surfacing data in admin lists.
+- **Specification is not an offering.** Many offerings can share a spec
+  (price tables, regional variants). Offerings carry `designTimeValues`,
+  sellability and lifecycle dates.
+- **Attributes** are defined on the product / spec; their values live on
+  the quote line `configuration`.
+- **Charges** are unique by code per offering
+  (`migrations/Migration20260331000000_cpq_charge_unique_per_offering.ts`).
+- **Relationships are spec to spec.** `requires` / `excludes` /
+  `parent_child` with cardinality and an optional condition.
+- **Bundles**: a spec gets `CpqBundleSlot`s; a bundle offering
+  (`offeringType: 'bundle'`) fills slots with `CpqOfferingComponent`s.
+  `api/bundle-tree/` returns the resolved tree. Do not give `offeringType`
+  a Zod `.default()`: the server derives it (a default broke bundle creates, V-OFF-7).
+- **Soft-deleted rows and unique constraints**: use a partial unique index
+  (`WHERE "deleted_at" IS NULL`) so a removed row can be re-created.
+- **No catalog ORM relations.** CPQ stores catalog ids as strings
+  (`productId`, `catalogOfferId`).
 
 ## Common tasks
 
-### Add a new attribute type (e.g. multi-select)
+### Add a new attribute type
 
-1. Extend the type union on `CpqProductAttribute` (jsonb `config`).
-2. Update validators in `data/validators.ts`.
-3. Implement option-rendering in the configurator widget
-   (`widgets/injection/quote-configurator/`).
-4. If the new type affects pricing, route it through `cpqPricingService`.
-5. Update the spec at `specs/implementation/xd-187-product-specification.md`.
+1. Extend `attributeType` in `data/validators.ts`.
+2. Handle it in `cpqProductService` (constraints / dependencies) and in the
+   configurator UI.
+3. If it affects pricing, route it through `cpqPricingService`.
+4. Update `specs/implementation/xd-187-product-specification.md`.
 
 ### Add a new relationship kind
 
-1. Extend the `kind` enum on `CpqProductRelationship`.
-2. Implement the rule in `cpqValidationService` (the `validate-relationships`
-   API path consumes it).
-3. Surface the new kind in `backend/cpq/specifications/[id]/page.tsx`.
+1. Extend `relationshipType` in `data/validators.ts`.
+2. Implement the rule in `cpqValidationService.validateRelationships`
+   (used by `api/quotes/validate-relationships/`).
+3. Surface it in `backend/cpq/specifications/[id]/page.tsx`.
 
-### Build a bundle offering with a new slot type
+### Add a bundle rule
 
-1. Define the slot on the parent specification (`CpqBundleSlot`).
-2. Create child specifications (or reuse existing) and offerings.
-3. Wire components in `cpq_offering_components` linking parent offering ↔
-   child offering ↔ slot.
-4. Verify `api/bundle-tree/` returns the expected hierarchy.
+Give it a rule code in the existing V-SLOT / V-COMP family in
+`cpqBundleService`, map it in `api/_helpers/bundleErrors.ts`, and add a
+negative test in `services/__tests__/cpqBundleService.test.ts`.
 
 ## Required detail pages
 
 | Entity | List | Detail |
 |---|---|---|
-| `CpqProductSpecification` | [`backend/cpq/specifications/page.tsx`](../../../../src/modules/cpq/backend/cpq/specifications/page.tsx) | [`[id]/page.tsx`](../../../../src/modules/cpq/backend/cpq/specifications/[id]/page.tsx) — must show attributes, relationships, bundle slots in one place |
-| `CpqProductOffering` | [`backend/cpq/offerings/page.tsx`](../../../../src/modules/cpq/backend/cpq/offerings/page.tsx) | [`[id]/page.tsx`](../../../../src/modules/cpq/backend/cpq/offerings/[id]/page.tsx) — must show charges + offering components for bundles |
-| `CpqProductAttribute` | inline on spec detail | inline editor (no separate detail page needed) |
-| `CpqProductRelationship` | inline on spec detail | inline editor |
-| `CpqBundleSlot` | inline on spec detail | inline editor |
-| `CpqOfferingComponent` | inline on offering detail | inline editor |
+| `CpqProductSpecification` | `backend/cpq/specifications/page.tsx` | `backend/cpq/specifications/[id]/page.tsx`: attributes, relationships, bundle slots |
+| `CpqProductOffering` | `backend/cpq/offerings/page.tsx` | `backend/cpq/offerings/[id]/page.tsx`: charges, bundle components |
+| Attribute, relationship, slot, component | inline on the parent detail | inline editor |
 
-If you introduce a new product-domain entity, follow Engineering bar §3:
-list + `[id]` detail. Inline editors on parent detail pages count only when
-the child entity has no meaning standalone (attributes belong to a spec;
-they make no sense outside it).
+## Tests
 
-## Required tests
-
-Place under `src/modules/cpq/services/__tests__/`:
-
-| Test file | Asserts |
+| Test file | Covers |
 |---|---|
-| `cpqProductService.test.ts` | Creating a spec auto-creates expected default attribute set; specs can be cloned; soft-delete preserves history |
-| `cpqValidationService.relationships.test.ts` | `requires` enforces presence; `excludes` rejects co-existence; `parent_child` cycle detection rejects loops |
-| `cpqBundleService.tree.test.ts` | `bundle-tree` resolves N-level bundles; missing component for a slot raises a documented error; capacity bounds enforced |
-| `cpqBundleService.charges.test.ts` | Bundle aggregate charges = sum of child charges; uniqueness constraint per offering holds across rebuilds |
-| `data/validators.products.test.ts` | Zod schemas for spec / offering / attribute round-trip from `manuals/xd-187-product-specification.md` examples |
+| `services/__tests__/cpqProductService.test.ts` | spec / offering details, constrained attributes, dependency rules, design-time values |
+| `services/__tests__/cpqBundleService.test.ts` | every V-SLOT / V-COMP rule, circular references, bundle completeness |
+| `services/__tests__/validateBundleSlots.test.ts` | stored slot validation |
+| `services/__tests__/cpqValidationService.test.ts` | offering configuration, relationships, attribute options |
+| `data/__tests__/validators.test.ts`, `offering-components-unique-migration.test.ts` | schemas, partial unique index |
+| `api/__tests__/createOfferingType.test.ts`, `offeringAndAttributeRouteGuards.test.ts` | route behaviour and guards |
+| `lib/__tests__/bundleDefaults.test.ts`, `offeringSellability.test.ts` | helpers |
 
 ## Self-review checklist
 
-- [ ] OpenAPI updated for any product / spec / offering / bundle route
-- [ ] Specs vs offerings vs attributes vs charges — placed each on the
-      correct entity
-- [ ] Cross-module FKs are strings, never relations
+- [ ] Each fact placed on the right entity (spec vs offering vs attribute vs charge)
 - [ ] Charge uniqueness per offering preserved
-- [ ] Bundle slots/components validated — no orphan components, slot
-      capacity respected
-- [ ] Relationship enum updates flow into `cpqValidationService`
-- [ ] User-facing strings translated
-- [ ] Detail pages: list + `[id]` for every new spec / offering entity
-- [ ] Unit tests cover product service, relationship validation, bundle
-      resolution, and charge aggregation
-- [ ] `yarn mercato db generate` after entity changes; `yarn generate`
-      after structural changes
+- [ ] Bundle slots / components validated, rule codes mapped to HTTP errors
+- [ ] Relationship changes flow into `cpqValidationService`
+- [ ] Catalog AI tools updated when a route changes
+- [ ] Generic CPQ Definition of Done in [`../SKILL.md`](../SKILL.md)

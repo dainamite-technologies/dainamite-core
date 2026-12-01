@@ -1,11 +1,11 @@
 ---
 name: unit-tests
-description: Write and run Jest unit tests for Open Mercato modules — services, validators, state machines, and seeds. Use when the user says "write unit tests", "add unit tests", "test this service / validator", "run unit tests", or "yarn test". Covers conventions, mock-EM patterns, gotchas around `getBaseCurrencyCode` and lookup-with-fallback, error-throw forms, and the cross-check rule against the actual code.
+description: Write and run Jest unit tests for services, validators, state machines and seeds in packages/* (@dainamite/cpq, billing, cpq-billing-connector) and src/modules/*. Use when the user says "write unit tests", "add unit tests", "test this service / validator", "run unit tests", or "yarn test". Covers conventions, mock-EM patterns, gotchas around `getBaseCurrencyCode` and lookup-with-fallback, error-throw forms, and the cross-check rule against the actual code.
 ---
 
 # Unit Tests Skill
 
-This skill produces executable Jest tests under module-local `__tests__/` directories (for example `src/modules/cpq/services/__tests__/cpqPricingService.test.ts`). Unit tests validate services, validators, state machines, and seeds **in isolation with mocked EM**; they do NOT exercise the running app or the database. Full-stack flows are covered by [`integration-tests`](../integration-tests/SKILL.md).
+This skill produces executable Jest tests under module-local `__tests__/` directories (for example `packages/cpq/src/modules/cpq/services/__tests__/adjustmentService.test.ts`). Unit tests validate services, validators, state machines, and seeds **in isolation with mocked EM**; they do NOT exercise the running app or the database. Full-stack flows are covered by [`integration-tests`](../integration-tests/SKILL.md).
 
 ## Quick Reference
 
@@ -13,16 +13,17 @@ This skill produces executable Jest tests under module-local `__tests__/` direct
 |--------|---------|
 | Run all unit tests | `yarn test` (= `jest --config jest.config.cjs`) |
 | Run a single file | `yarn test <path>` |
+| Run one package | `yarn test packages/<pkg>` |
 | Watch mode | `yarn test --watch` |
 | Filter by name | `yarn test --testNamePattern="pattern"` |
-| Test files location | `src/modules/<module>/<area>/__tests__/<unit>.test.ts` |
+| Test files location | `packages/<pkg>/src/modules/<module>/<area>/__tests__/<unit>.test.ts` (L2 packages) or `src/modules/<module>/<area>/__tests__/<unit>.test.ts` (app / demo modules) |
 | Coverage | `yarn test --coverage` |
 
-Jest config lives in `jest.config.cjs` at repo root, `setupFilesAfterEnv: ['<rootDir>/jest.setup.ts']`. `testMatch` is `src/**/__tests__/**/*.test.(ts|tsx)`. `passWithNoTests: true`.
+Jest config lives in `jest.config.cjs` at repo root, `setupFilesAfterEnv: ['<rootDir>/jest.setup.ts']`. `testMatch` covers `src/**/__tests__/**/*.test.(ts|tsx)` and `packages/*/src/**/__tests__/**/*.test.(ts|tsx)`. `passWithNoTests: true`.
 
 ## What to Test (per the Engineering Bar)
 
-Every PR that adds or changes behavior in `src/modules/<id>/` MUST land tests for these layers:
+Every PR that adds or changes behavior in `packages/<pkg>/src/modules/<id>/` or `src/modules/<id>/` MUST land tests for these layers:
 
 | Layer changed | Required test |
 |---|---|

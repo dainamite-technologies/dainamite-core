@@ -1,0 +1,3 @@
+# Gitignored files copied into new git worktrees (claude -w, isolation: worktree).
+.env
+.env.local

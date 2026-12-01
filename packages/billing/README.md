@@ -25,7 +25,10 @@ for the full implementation plan.
 - **Bill Runs** — a background worker (`@open-mercato/queue`) that, on a
   schedule or on demand, rates usage, sums the due items for the period, and
   writes **draft invoices into `@open-mercato/core/sales`**. Runs are
-  idempotent and tenant-locked; stale runs are reaped by a worker.
+  idempotent and tenant-locked; stale runs are reaped by a worker. The daily
+  scheduled run is opt-in per organization (billing settings page); run
+  `yarn mercato billing schedule` once after upgrading to register the
+  scheduler entries for existing tenants.
 - **Draft invoice approval** — invoices land in `draft`; a human reviews and
   **posts** them (a guarded ACL action) before they leave draft.
 - **Usage rating** — metered items are rated at run time from ingested usage.

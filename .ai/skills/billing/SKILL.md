@@ -47,7 +47,7 @@ meet, and it writes to billing only through billing's command bus
 - **Invoice** (`BillingInvoice` + `BillingInvoiceLine`): billing-owned documents. `document_type`: invoice, credit memo, debit memo, receipt. Draft, then posted (immutable).
 - **Payment / Allocation / Payment import**: money in, moved onto receivables.
 - **Balance / Transaction / Top-up / Statement**: the prepaid side (SPEC-002).
-- **Settings** (`BillingSettings`): seller, bank, payment terms, default VAT, number masks. Page: `/backend/config/billing`.
+- **Settings** (`BillingSettings`): seller, bank, payment terms, default VAT, number masks, the opt-in scheduled Bill Run (`scheduledRunEnabled`, `scheduledRunTime` HH:MM UTC). Page: `/backend/config/billing`.
 
 ## Invariants and traps
 
@@ -115,7 +115,7 @@ has none on `main` today; CPQ does). Confirm with the user before
 
 | Task | Sub-skill |
 |---|---|
-| Bill runs, cycles, catch-up, proration, usage rating, test / dry runs, reaper | [`bill-runs`](bill-runs/SKILL.md) |
+| Bill runs, cycles, catch-up, proration, usage rating, test / dry runs, scheduled runs, reaper, scheduler entries | [`bill-runs`](bill-runs/SKILL.md) |
 | Invoices, drafts, posting, numbering, VAT, PDF, email, credit / debit memos, settings | [`documents`](documents/SKILL.md) |
 | Payments, CSV import, matching, allocation, account credit | [`payments`](payments/SKILL.md) |
 | Prepaid balance, usage consume, top-ups, statements, credit limit | [`prepaid`](prepaid/SKILL.md) |
@@ -125,31 +125,25 @@ has none on `main` today; CPQ does). Confirm with the user before
 
 ## Known gaps (do not trust the docs listed here)
 
-**No scheduled Bill Run.** Nothing triggers a run with `triggeredBy:
-'schedule'`. There is no cron or scheduler registration and no
-`billing.cron_schedule` config, although `xd-249-billing-spec.md` (Phase 2 "cron
-schedulable") and comments in `BL/commands/runs.ts`, `BL/data/validators.ts`
-and `BL/ai-tools/runs-pack.ts` describe one. Both workers
-(`BL/workers/reap-stale-bill-runs.ts`, `BL/workers/reconcile-prepaid-balances.ts`)
-are never enqueued. The reaper only checks age (1 hour) and does not check the lock.
-
 **Untested code** (no unit test imports it):
 - lib: `usageRunner.ts` (201 lines), `commandRoute.ts`, `balanceEvents.ts`, `paymentGateway.ts`, `prepaidConfig.ts`, `topupTransition.ts`, `allocationEvents.ts`, `documentParties.ts`, `billRunLabel.ts`.
-- commands: `settings.ts`, `statements.ts`, `usage.ts`.
+- commands: `settings.ts` (only the scheduled-run part is tested, `__tests__/commands/settingsSchedule.test.ts`), `statements.ts`, `usage.ts`.
+- workers: `reconcile-prepaid-balances.ts` (the reaper and the scheduled run have tests under `__tests__/workers/`).
 - subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`, the four `prepaid-topup-*`. Connector: `cpq-subscription-merged`.
-- workers: both. API routes: none has a direct test.
+- API routes: none has a direct test.
 - No Playwright coverage for top-ups, statements, item price change, account export, convert-to-topup, or the connector (`CN` has no `__integration__`).
 
 **Routes without an AI tool:** invoice post / send / memos / draft line edits,
 payment allocate / import / assign / ignore, top-ups, statements generate,
-settings, export, transaction adjust. Billing ships 16 tools.
+settings (deliberately: the scheduled Bill Run switch must not be agent-writable,
+see `manuals/billing-ai-agent.md`), export, transaction adjust.
 
 **Docs that disagree with the code:**
 - Six `.ai/specs/2026-11-14-billing-*.md` specs and `SPEC-002-2026-06-17-prepaid-billing.md` say "Draft" in the header, but their Implementation Status tables (or the code) show them done.
 - `2026-11-14-billing-improvements-requirements.md` says "Specs A/B/C to be written". They are written.
 - `2026-11-16-billing-operator-polish-and-bill-cycle-day.md` says "Part 2 ready to implement". It is implemented (`Migration20261121000000_billing_cycle_day.ts`).
 - `2026-11-15-billing-operator-feedback.md` says integration tests are pending. TC-BILL-011 to 013 exist.
-- `xd-249-billing-spec.md` says invoices reuse core `sales` and runs are cron-scheduled. Billing owns `billing_invoices` (Spec 0), and there is no cron.
+- `xd-249-billing-spec.md` says invoices reuse core `sales` and runs follow a per-tenant cron expression. Billing owns `billing_invoices` (Spec 0), and the schedule is an opt-in daily time per organization (`billing_settings.scheduled_run_enabled` / `scheduled_run_time`), see its As-built notes.
 - `packages/billing/README.md` says draft invoices go to `@open-mercato/core/sales` and that `sales` and a "Bill Run worker" are required. `BL/index.ts` requires `auth`, `directory`, `attachments`. `payment_gateways` is optional (`BL/lib/paymentGateway.ts`), although the SPEC-002 section of `MIGRATION.md` says it is required.
 - `packages/cpq-billing-connector/README.md` says proration math lives in the connector via `cycleContaining`. No such call exists; billing prorates.
 - Both READMEs say "not yet on npm" while the packages are at 1.1.2 / 5.3.0 with changesets. Check before quoting.

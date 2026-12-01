@@ -1,7 +1,7 @@
 # Billing Improvements — Requirements Collection (umbrella)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, feat/billing-scheduled-runs (da127fb)
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -162,7 +162,7 @@ All workstream specs are written and implemented. WS-5 (dunning) stays deferred.
 | Phase | Status | PR / commit | Date | Notes |
 |-------|--------|-------------|------|-------|
 | WS-0: Standalone invoice ledger ([Spec 0](2026-11-14-billing-standalone-invoice-ledger.md)) | Done | PR #97 (`6c138f8`) | 2026-11-14 | `billing_invoices`, `billing_document_sequences`, `billing_settings` |
-| WS-1: Cycle semantics ([Spec A](2026-11-14-billing-cycle-semantics.md)) | Done | PR #97 (`486db4d`) | 2026-11-14 | Scheduled-run part of D11 not built (see As-built notes) |
+| WS-1: Cycle semantics ([Spec A](2026-11-14-billing-cycle-semantics.md)) | Done | PR #97 (`486db4d`); scheduled runs feat/billing-scheduled-runs (`da127fb`) | 2026-11-14, 2026-12-01 | Scheduled-run part of D11 built 2026-12-01 (opt-in, see As-built notes) |
 | WS-2, WS-3: Invoice documents ([Spec B](2026-11-14-billing-invoice-documents.md)) | Done | PR #97 (`c8a1bf7`) | 2026-11-14 | VAT, due date, overdue, PDF, email |
 | WS-4: Payments ([Spec C](2026-11-14-billing-payments.md)) | Done | PR #97 (`418d67c`) | 2026-11-15 | |
 | WS-6: Credit / debit memos ([Spec D](2026-11-14-billing-credit-debit-memos.md)) | Done | PR #97 (`418d67c`) | 2026-11-15 | |
@@ -172,9 +172,9 @@ All workstream specs are written and implemented. WS-5 (dunning) stays deferred.
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01; D11 re-verified on feat/billing-scheduled-runs (da127fb).
 
-- **D11 has no scheduled trigger.** No scheduler, cron registration or `billing.cron_*` setting exists in `packages/billing`; every Bill Run is triggered manually (API, UI, AI tool). `triggeredBy: 'schedule'` is accepted by the types and shown as a filter on the runs page, but nothing sets it. The catch-up rule holds for every run.
+- **D11 scheduled trigger: decided 2026-12-01 by Kamil (delegated), built.** Opt-in per organization (`billing_settings.scheduled_run_enabled`, default false; `scheduled_run_time` `HH:MM` UTC), daily, registered in the optional `scheduler` module. The scheduled run is a real run with `triggeredBy: 'schedule'` through the same engine and tenant lock as a manual run, and catches up like every run (capped). Details: [xd-249 As-built notes](../../specs/implementation/xd-249-billing-spec.md#as-built-notes).
 - **D17:** the document type is the `billing_invoices.document_type` column (Spec 0), not `metadata.document_type`.
 - **R2.4:** `partially_paid` is a value of the billing status enum (`INVOICE_STATUSES` in `data/validators.ts`), not a seeded dictionary entry (Spec 0).
 - **R4.2:** allocations are the source-typed `BillingAllocation` (`source_type` payment or credit memo), not `BillingPaymentAllocation` (Spec C / Spec D).

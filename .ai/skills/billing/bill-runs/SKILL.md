@@ -1,6 +1,6 @@
 ---
 name: billing-bill-runs
-description: Bill Run engine of `@dainamite/billing`. Load when a task touches bill runs (real / test / dry), catch-up, the bill cycle ("every N unit on day", bill cycle day), `next_bill_date` / `last_bill_date`, charge timing (in advance / in arrears), proration and early-end credits, the `billed_to_date` watermark, usage rating (flat, volume, graduated, flat tier), run outcomes and cycles, retry-failed, posting a run's drafts, deleting test / dry runs, or the stale-run reaper.
+description: Bill Run engine of `@dainamite/billing`. Load when a task touches bill runs (real / test / dry), scheduled bill runs and billing scheduler entries, catch-up, the bill cycle ("every N unit on day", bill cycle day), `next_bill_date` / `last_bill_date`, charge timing (in advance / in arrears), proration and early-end credits, the `billed_to_date` watermark, usage rating (flat, volume, graduated, flat tier), run outcomes and cycles, retry-failed, posting a run's drafts, deleting test / dry runs, or the stale-run reaper.
 ---
 
 # Billing: Bill Runs
@@ -27,21 +27,28 @@ date (postpaid) or one ledger charge set per bill date (prepaid, see
 | `one_time` item selection | `BL/lib/itemSelector.ts` |
 | Usage aggregation and rating | `BL/lib/usageRunner.ts`, `BL/lib/usageRater.ts` |
 | Draft writing (shared with documents) | `BL/lib/invoiceWriter.ts`, `BL/lib/lineAmounts.ts` |
-| Tenant advisory lock | `BL/lib/tenantLock.ts` |
+| Tenant advisory lock (`withTenantLock`, `tryWithTenantLock`, `BILL_RUN_LOCK_NAME`) | `BL/lib/tenantLock.ts` |
+| Scheduler entries per organization (queues, cron, stable ids, register / sync) | `BL/lib/billingSchedules.ts` |
+| Scheduled Bill Run (opt-in check, once per day, lock retry) | `BL/lib/scheduledBillRun.ts`, `BL/workers/run-scheduled-bill-run.ts` |
+| CLI `mercato billing schedule [--run] [--tenant] [--org]` | `BL/cli.ts`, `BL/lib/scheduleCli.ts` |
 | Test-run cleanup | `BL/lib/testRunCleanup.ts` |
 | Commands (trigger, retry, delete, post drafts) | `BL/commands/runs.ts` |
 | Routes | `BL/api/runs/route.ts` (GET list, POST trigger), `BL/api/runs/[id]/route.ts` (DELETE test / dry run), `BL/api/runs/[id]/post-drafts/route.ts`, `BL/api/runs/retry-failed/route.ts`, `BL/api/run-outcomes/route.ts`, `BL/api/test-invoices/wipe/route.ts` |
 | UI | `BL/backend/billing/runs/` (list + `[id]`), `BL/components/RunCyclesSection.tsx`, `BL/components/TestRunActions.tsx`, `BL/components/PostRunDraftsButton.tsx` |
 | AI tools | `BL/ai-tools/runs-pack.ts` (`billing.trigger_bill_run`, `list_bill_runs`, `get_bill_run`, `list_run_outcomes`) |
-| Reaper worker (never enqueued, see parent "Known gaps") | `BL/workers/reap-stale-bill-runs.ts` |
+| Stale-run reaper (every 15 min, lock-checked) and prepaid reconciliation (daily) | `BL/workers/reap-stale-bill-runs.ts`, `BL/workers/reconcile-prepaid-balances.ts` |
+| Schedule setting (switch + time) | `BL/commands/settings.ts`, `BL/api/settings/route.ts`, `BL/backend/config/billing/page.tsx` |
 
 ## Invariants
 
 - **Modes.** `real` persists drafts and advances `next_bill_date`, item `billed_to_date` and usage rated flags. `test` persists drafts with `test_run = true` for every cycle and advances nothing. `dry` persists nothing. Test drafts can never be posted (`billing.invoice.test_run`).
 - **Catch-up always on.** One draft per due bill date, never combined, at most `CATCH_UP_HARD_CAP = 60` per account. `catchUp` was removed from the API and is ignored if sent.
 - **Guards** (all modes except `dry`): an open draft for `(account, bill_date, test_run)` skips the cycle, and the item watermark prevents billing a period twice. A partial unique index on bill date backs this up.
-- **Clients cannot send `triggeredBy`.** API triggers are always `manual`. There is no scheduler today.
-- **Lock.** `withTenantLock` uses `pg_try_advisory_xact_lock`. A second run while one is in flight gets `TenantLockBusyError`, which becomes HTTP 409. One account failing rolls back only its SAVEPOINT. The outcome records the error, and `retry-failed` re-runs those accounts.
+- **Clients cannot send `triggeredBy`.** API triggers and retries are always `manual`. Only the scheduled worker sets `schedule`, by calling `runBillRun` directly.
+- **Scheduled runs are opt-in** (xd-249, decided 2026-12-01). `billing_settings.scheduled_run_enabled` defaults to false; `scheduled_run_time` is `HH:MM` in **UTC**, daily only. The worker re-reads the setting at run time (the setting wins over a hand-toggled scheduler row), runs at most once per organization per day (a `schedule` run with today's as-of date skips the job), and runs a `real` run as of today (UTC midnight). The settings command re-registers the scheduler row when the switch or time changes, and refuses to turn it on (422) without the `scheduler` module or when the scheduler refuses the row.
+- **Scheduler entries** (`lib/billingSchedules.ts`): three per organization, stable sha256-based ids, `sourceType: 'module'`, `sourceModule: 'billing'`: scheduled run (`billing-scheduled-bill-run`, enabled = setting), reaper (`billing-reap-stale-runs`, `*/15 * * * *`), reconciliation (`billing-reconcile-prepaid-balances`, `30 3 * * *`). Registered by `setup.ts` (new organizations), `billing.settings.update` (run entry only) and `mercato billing schedule` (existing tenants, run once after upgrading). The workers are not `schedulerSafe`: users cannot point their own schedules at these queues.
+- **Lock.** `withTenantLock` uses `pg_try_advisory_xact_lock` on `BILL_RUN_LOCK_NAME`, per **tenant** (not per organization). Manual, retry and scheduled runs share it, so they never overlap. A second manual run while one is in flight gets `TenantLockBusyError`, which becomes HTTP 409; a scheduled run retries 5 times a minute apart, then skips (the next run catches up). One account failing rolls back only its SAVEPOINT. The outcome records the error, and `retry-failed` re-runs those accounts.
+- **Reaper.** A run is stale only when `running` for over 1 hour AND the tenant lock is free; the reaper checks and reaps inside `tryWithTenantLock`, so a long legitimate run is never reaped.
 - **Charge timing.** `in_advance` (default) bills `[D, next D - 1]` at `D`. `in_arrears` bills the previous period. Usage is always in arrears for `[D - cycle, D - 1]`. When a multi-cycle test / dry run simulates usage, it uses an exclusive lower bound (`after`) so the same usage is not counted twice.
 - **Proration.** Partial periods are prorated by calendar days when `prorate` is true. An in-advance item that ends early gets a credit line on the next invoice. If `prorate` is false, partial periods are skipped.
 - **Bill cycle day.** A day past the end of a short month means the month's last day. `next_bill_date` is the start of the next advance period.
@@ -54,6 +61,8 @@ date (postpaid) or one ledger charge set per bill date (prepaid, see
 - The bill-date backstop is the partial unique index `billing_invoices_bill_date_uq`. It lives only in the hand-written `Migration20261115000000_billing_invoice_ledger.ts`, not in the entity decorators.
 - Deleting a run is only for `test` / `dry` (`billing.run.delete`). Real drafts are deleted per invoice, see [`documents`](../documents/SKILL.md).
 - `dry` results exist only in the response and the outcome `cycles`. Do not look for drafts.
+- The whole run is one transaction: the `running` row is invisible to other sessions and rolls back on a crash. The runs list never shows a run in progress, and the reaper only finds rows committed as `running` some other way (lessons, "Billing").
+- Two organizations of one tenant whose scheduled runs fire at the same time contend for the one tenant lock; the second waits (retries) in its worker. Keep that in mind before shortening the retry window.
 
 ## Tests to run
 
@@ -66,6 +75,11 @@ yarn test packages/billing/src/modules/billing/__tests__/lib/accountCycle.test.t
 yarn test packages/billing/src/modules/billing/__tests__/lib/usageRater.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/runsDelete.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/runsPostDrafts.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/billingSchedules.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/scheduledBillRun.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/scheduleCli.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/workers
+yarn test packages/billing/src/modules/billing/__tests__/commands/settingsSchedule.test.ts
 ```
 
 Integration: `TC-BILL-005` (catch-up), `TC-BILL-012` (delete test / dry
@@ -77,5 +91,5 @@ test: add one when you touch it.
 - [`.ai/specs/2026-11-14-billing-cycle-semantics.md`](../../../specs/2026-11-14-billing-cycle-semantics.md) (Spec A)
 - [`.ai/specs/2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](../../../specs/2026-11-16-billing-operator-polish-and-bill-cycle-day.md)
 - [`.ai/specs/2026-11-15-billing-operator-feedback.md`](../../../specs/2026-11-15-billing-operator-feedback.md) (Spec F: F1 test run deletion, F4 / F4b prepaid catch-up)
-- [`specs/implementation/xd-249-billing-spec.md`](../../../../specs/implementation/xd-249-billing-spec.md) (original engine design; cron parts are not built)
+- [`specs/implementation/xd-249-billing-spec.md`](../../../../specs/implementation/xd-249-billing-spec.md) (original engine design; the scheduled run is built as an opt-in daily time, see its As-built notes)
 - [`packages/billing/MIGRATION.md`](../../../../packages/billing/MIGRATION.md) "Spec A" and "Bill cycle day" sections

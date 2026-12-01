@@ -372,9 +372,11 @@ jobs:
                 (`.ai/specs/`, `specs/implementation/`) updates it in the
                 same PR: status block (`**Status**`, `**Last synced with
                 code**`), Implementation Status table, As-built notes for
-                every deviation. A large product change (entities, events,
-                ACL, API contract, 2+ packages) with no spec, or a spec that
-                now contradicts the code, is Medium.
+                every deviation. A feature-scale product change with no spec
+                (definition in CLAUDE.md "Spec-driven development": an
+                entity, migration, events.ts or acl.ts change, more than 10
+                product files, or 2+ packages), or a spec that now
+                contradicts the code, is Medium. Smaller fixes need no spec.
               - **Show names, not ids**: no raw id/UUID shown to users
                 where the record has a name, title or autonumber
                 (quote/order/invoice number): tables incl. FK columns,

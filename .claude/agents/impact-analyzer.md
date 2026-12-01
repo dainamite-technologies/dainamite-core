@@ -25,8 +25,10 @@ Method:
 3. Read the `.ai/lessons/` files for the touched area; flag any invariant the
    task would break.
 4. Name the governing spec(s) (`.ai/specs/`, `specs/implementation/`) and say
-   whether they are Approved. A large change without an Approved spec is a High
-   risk: spec-driven development requires the spec first.
+   whether they are Approved. Only a feature-scale product change (definition in
+   CLAUDE.md "Spec-driven development": entity, migration, events.ts or acl.ts
+   change, >10 product files, or 2+ packages) without an Approved spec is a High
+   risk. Smaller fixes need no spec; do not flag them.
 5. Verify every claim by opening the file. No guessed paths.
 
 Output: write `.ai/.verification/<branch-slug>/impact.md` (branch slug = branch

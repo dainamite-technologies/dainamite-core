@@ -84,7 +84,7 @@ export function isLargeChange(files) {
 const PRODUCT = /^(packages|src)\//
 const SCHEMA_OR_CONTRACT = /(\/data\/entities\.ts$|\/migrations\/|\/events\.ts$|\/acl\.ts$)/
 const PACKAGES = [/^packages\/cpq\//, /^packages\/billing\//, /^packages\/cpq-billing-connector\//]
-const SPEC_PATH = /^(\.ai\/specs|specs\/implementation)\/(?!briefs\/|capabilities\/|app-spec-notes\/).+\.md$/
+const SPEC_PATH = /^(\.ai\/specs|specs\/implementation)\/(?!briefs\/|capabilities\/|app-spec-notes\/|README\.md$|SPEC-000-template\.md$).+\.md$/
 
 /**
  * Feature-scale product change: must name an Approved spec (spec-driven development).

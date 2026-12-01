@@ -1,5 +1,66 @@
 # @dainamite/cpq
 
+## 1.4.0
+
+### Minor Changes
+
+- 4e267df: Billing period per recurring charge and subscription status actions (spec 2026-11-26 line period & status, D5 + D6).
+
+  - Product charges get `billingPeriodUnit` (`month` | `year`) and `billingPeriodInterval` (default every 1 month; migration `Migration20261126100000_cpq_charge_billing_period`). The price is per that period; the offering charge editor and catalog show it ("480,000 / year"). Only MRC charges can have a non-monthly period (V-CHG-2).
+  - Billing period limit (V-CHG-3): up to every 24 months, 36, 48 or 60 months (whole years), or up to every 5 years, the periods billing can bill. Create and update answer 400 otherwise, also an update that sends only the unit or only the interval (checked on the resulting charge).
+  - Resolved charges carry `billingPeriod` (absent = monthly); quote, order and subscription item charges inherit it. MRC totals and deal value use the monthly equivalent; charge tables show the price per period and the monthly equivalent.
+  - `cpq.subscription.activated` and ARC `addedItems` / `changedItems` emit one recurring charge per distinct period, priced per period, with `billingPeriod` (omitted for every 1 month).
+  - New statuses `paused` and `grace` for subscriptions and items (XD-215 state machine updated). New `POST /api/cpq/inventory/subscriptions/actions` pauses, suspends, puts in grace, resumes or terminates a whole subscription or one item, with dates, charge behaviour and reason (migration `Migration20261126110000_cpq_inventory_status_periods`).
+  - New events `cpq.subscription_item.status_changed` and `cpq.subscription.terminated`, emitted after commit. The legacy status route now runs these moves as actions, so suspend / terminate from the inventory reach billing.
+  - Effective dates: an action dated after today is scheduled (`scheduledStatuses` on the subscription and its items; the status changes on that day) and billing gets the event at once. The response carries `effect` (`now` | `scheduled` | `dates_only`). A resume dated on or before a scheduled stop cancels it; the `cpq.subscription_item.status_changed` event lists it in `cancelledScheduled`. A subscription or item that ends (terminate, ARC cancel, ARC item cancel, merge renew, expiry) drops its scheduled changes. Refusals are 409 with a `code` (`action_not_allowed`, `subscription_not_running`, `nothing_to_resume`).
+  - Daily worker `cpq:apply-scheduled-statuses` (queue `cpq-inventory-status-schedule`, scheduled per organization at 00:15 UTC) applies the changes whose date has come and resumes stops whose end date passed, with a change-log entry and the same events. **Upgrade step:** new tenants get the schedule from `setup.ts`; for existing tenants run `yarn mercato cpq status-schedule` once (add `--run` to apply due changes at once).
+  - New AI tool `cpq.change_subscription_status` (approval card in the operator's language), allowlisted on the quoting assistant. Inventory detail page gets status action dialogs.
+  - `cpq.subscription.activated`: an order without a customer snapshot (e.g. created through the API) now names its customer from the customer record (`customerName`), never by id.
+
+- fa36b6b: Manual pricing flexibility (spec `2026-11-26-cpq-manual-pricing-flexibility`):
+
+  - Line-level **Set price** and **Amount off** for the line's recurring or one-time total (`chargeTypeFilter` required, `CHARGE_TYPE_REQUIRED` otherwise), spread over the line's charges in proportion to their standard totals (cent remainder to the largest charge; all charges at 0 → first charge). On a bundle parent it sets the bundle total.
+  - Charge-level adjustments still win; a line Set price is then spread over the remaining charges so the line total equals the typed price.
+  - **Set charge total** on volume and tiered charges.
+  - Any manual price may exceed standard: `ABOVE_STANDARD` is no longer raised (the code stays in the error enum for stored errors). Uplifts show as a negative discount with an "Above standard" badge.
+  - The line row's % icon is now an **Adjust price** button; the dialog previews standard → new price and depth.
+
+- 336bfed: One Price dialog per quote line, and one atomic write per adjustment target (spec 2026-11-27 CPQ / billing phases UX feedback, items 1 to 8).
+
+  - **API**: `PUT /api/cpq/quotes/{quoteId}/price-adjustments/target` replaces every adjustment on one target (whole line
+    recurring / one-time / all charges, or one charge) in one undoable command (`cpq.quote_price_adjustment.replace_target`):
+    phases back to back from month 1 (with `regular` gaps), then the price after them, or one price. Unchanged rows keep
+    their id, author and date (`then.name` is optional and preserved). An empty PUT also removes the rows of a charge that
+    has left the line. `POST …/target/preview` prices the same body without a write and reports overlaps and
+    `MERGED_PHASES_TOO_MANY` in `errors`.
+  - **Merged phase limit**: billing takes at most 12 price phases per item, so a write that would leave a charge of the
+    line with more than 12 merged phases (all the line's price changes together) answers 422 `MERGED_PHASES_TOO_MANY`
+    (per-row POST / PATCH and the target PUT).
+    The per-row POST / PATCH / DELETE are unchanged.
+  - **Reads** (additive): list items carry `createdByName` / `createdByEmail`; the list's `reasons[]` carry `active`
+    (every dictionary entry is listed so stored rows read by name; only active ones can be picked);
+    `GET /api/cpq/orders/{orderId}` returns `priceAdjustments` (the source quote's, read-only, with `reasonLabel`).
+  - **AI / MCP tools**: new write tool `cpq.set_line_price` sets one price or a ramp deal on one target through the
+    target API. It previews first (proposes nothing on a conflict or pricing error), then shows an approval card by name
+    (quote, customer, line, every phase with its resulting price, deal value change, reason, warnings); a direct MCP
+    call without the card is refused. Allowlisted on `cpq.quoting_assistant`. New read tool
+    `cpq.list_price_adjustments` lists every target by name with its phases (month ranges, names, resulting prices),
+    reason and author. `cpq.get_quote` now labels each `schedule[]` phase (`label`). Cards, results and refusals are in
+    the operator's language. Run `yarn generate` to register the tools.
+  - **UI**: a wide Price dialog (current prices with "Priced by", Applies to, One price / Price phases with Regular price
+    steps and a Then row, suggested phase names, live preview, one save) opened by one icon-only **%** button on the line
+    and on each charge; the separate Phases dialog and buttons are gone. The quote panel shows one row per target with
+    author names; the order's Line items tab shows the same table read-only (spot `data-table:cpq.order_price_adjustments`).
+  - No schema change, no migration.
+
+- c700d47: Price phases: trials, promotions and ramp deals (spec `2026-11-26-billing-price-phases-ramp-deals`, Phase 2):
+
+  - Manual price adjustments on recurring prices accept a month range (`fromMonth` / `toMonth`) and an optional `phaseName`. Phases price MRC only (`PHASE_RECURRING_ONLY`), never overlap on one target (`ADJUSTMENT_OVERLAP`), and never pass the line term (`PHASE_PAST_TERM`).
+  - Price rules get an optional month range (`from_month` / `to_month`) and campaign dates (`valid_from` / `valid_until`); migration `Migration20261127100000_cpq_price_phases`. Rules outside their campaign are skipped at pricing time; a line already priced with a rule keeps it.
+  - The waterfall runs per month segment. A phased charge carries `schedule` (months → standard / offer price, source rule | manual | list); its own price and the MRC totals are the regular price, the deal value sums the schedule over the term, and `hasTimeBasedAdjustments` is set.
+  - Quote UI: **Phases** editor on a line and on a recurring charge (months / years, Free / Set price / % off / Amount off), the schedule in the charge breakdown and on the subscription item, month range fields in the adjustment dialog; rule form month range and campaign dates.
+  - Order lines and subscription items keep the schedule. The activation event and ARC `addedItems` / `changedItems` recurring charges carry `phases` (contract C2): MRC charges of one billing period merged (union of boundaries, prices summed), each `{ name, months, priceType: 'fixed', value }`, `unitPrice` = regular price. ARC mirror lines stay `LINE_NOT_ELIGIBLE` and re-price at the regular price (D8).
+
 ## 1.3.0
 
 ### Minor Changes

@@ -1,7 +1,9 @@
 # CPQ — Multi-language UI (EN, ES, DE, PL)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-15
-**Status**: Implemented (2026-11-15). Playwright run pending
 **Package**: `@dainamite/cpq` (`packages/cpq/src/modules/cpq/`)
 **Related**: [`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md). Same language set, same guardrails.
 
@@ -193,9 +195,16 @@ Each batch:
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|---|---|---|---|
-| Phase 1 — Foundation | Done | 2026-11-15 | `en.json` built from source with a TS-AST extractor (327 keys, including 4 expanded fallback maps). `cpq.common.*` replaces the borrowed `common.*`. Parity, used-key, orphan and hard-coded-string tests added. The AST scanner found **829** hard-coded strings (the grep estimate was ~580) |
-| Phase 2 — Externalization | Done | 2026-11-15 | 4 parallel batches; scanner at **0 offenders** (6 allowlisted widget-metadata strings). `en.json` regenerated from source: **1218 keys**, 0 fallback conflicts, no dynamic keys added (the 4 existing fallback maps were expanded). English text byte-identical except the row-action messages (see notes) |
-| Phase 3 — Translations | Done | 2026-11-15 | `es/de/pl.json`, 1218 keys each, parity and placeholder tests green |
-| Phase 4 — Verification and release | Partly done | 2026-11-15 | `yarn generate` ✓ (4 CPQ dictionaries imported), `yarn typecheck` ✓, unit tests across cpq, connector, billing and app modules 1661/1661 ✓, `@dainamite/cpq` build ✓, app `yarn build` ✓, changeset `.changeset/cpq-multi-language.md` ✓. **Playwright CPQ suite (TC-CPQ-*, TC-CPQ-ARC-*) not run:** port 3000 was serving a different project, so it needs this repo's app running |
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Foundation | Done | PR #99 (d86651d) | 2026-11-15 | `en.json` built from source with a TS-AST extractor (327 keys, including 4 expanded fallback maps). `cpq.common.*` replaces the borrowed `common.*`. Parity, used-key, orphan and hard-coded-string tests added. The AST scanner found **829** hard-coded strings (the grep estimate was ~580) |
+| Phase 2: Externalization | Done | PR #99 (d86651d) | 2026-11-15 | 4 parallel batches; scanner at **0 offenders** (6 allowlisted widget-metadata strings). `en.json` regenerated from source: **1218 keys**, 0 fallback conflicts, no dynamic keys added (the 4 existing fallback maps were expanded). English text byte-identical except the row-action messages (see notes) |
+| Phase 3: Translations | Done | PR #99 (d86651d) | 2026-11-15 | `es/de/pl.json`, 1218 keys each, parity and placeholder tests green |
+| Phase 4: Verification and release | Done, Playwright run not recorded | PR #99, released in PR #101 | 2026-11-15 | `yarn generate` ✓ (4 CPQ dictionaries imported), `yarn typecheck` ✓, unit tests across cpq, connector, billing and app modules 1661/1661 ✓, `@dainamite/cpq` build ✓, app `yarn build` ✓, changeset `.changeset/cpq-multi-language.md` ✓. **Playwright CPQ suite (TC-CPQ-*, TC-CPQ-ARC-*) not run:** port 3000 was serving a different project, so it needs this repo's app running |
+
+## As-built notes
+
+- 2026-12-01 audit: the four dictionaries in `packages/cpq/src/modules/cpq/i18n/` now hold **1231 keys** each (1218 at merge). Later CPQ PRs added keys (cccf4de bundles in quote UI, feea38b `isSellable`, d05e011 organization-required error); parity tests keep the four files aligned.
+- Guardrail tests live in `packages/cpq/src/modules/cpq/__tests__/i18n/` (`dictionaries.test.ts`, `hardcodedStrings.test.ts`, shared `sourceScan.ts`). The hard-coded-string allowlist holds the same 6 widget-metadata strings (framework gap: widget metadata has no `titleKey` / `descriptionKey`).
+- The changeset `.changeset/cpq-multi-language.md` was consumed by the release in PR #101; the entry is in `packages/cpq/CHANGELOG.md`.
+- The Playwright CPQ suite run (Phase 4 step 2) is not recorded in the repo; the specs exist under `packages/cpq/src/modules/cpq/__integration__/` (TC-CPQ-001..013, TC-CPQ-ARC-001..014).

@@ -1,5 +1,8 @@
 # App Spec: CPQ Cost-Plus Pricing (supplier costs, cost tables, indexed costs, margin)
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 > The App Spec is a business architecture document that sits above feature specs.
 > It captures domain knowledge, validates cross-spec consistency, and ensures
 > the capability solves a real business problem using the platform correctly.
@@ -10,7 +13,7 @@
 >
 > Each section has a checklist with an owner. A section is done when all checks pass.
 
-**Status:** COMPLETE — Phases 0–4 written; every challenger gate (Phase 0, 1, 2, 4 + final consistency) and both architect checkpoints run, with all CRITICAL findings fixed. §10 is decided except U2 (open, non-blocking, verified in the feature specs). The user asked for an autonomous run (2026-11-11), so every decision took the recommended option. Phase 5: feature briefs written in `briefs/2026-11-11-cpq-cost-plus-*.md`.
+**App Spec authoring:** complete. Phases 0 to 4 written; every challenger gate (Phase 0, 1, 2, 4 and final consistency) and both architect checkpoints run, with all CRITICAL findings fixed. §10 is decided except U2 (open, non-blocking, verified in the feature specs). The user asked for an autonomous run (2026-11-11), so every decision took the recommended option. Phase 5: feature briefs written in `briefs/2026-11-11-cpq-cost-plus-*.md`. Approved through PRs #87 to #92 (merged 2026-11-13). Implementation state: see Implementation Status at the end.
 **Sibling App Spec (shipped):** [`2026-11-10-app-spec-cpq-quote-price-adjustments.md`](2026-11-10-app-spec-cpq-quote-price-adjustments.md). This spec extends its price waterfall and reuses its aggregate lock, ARC frozen-line scheme and quote events. Where the two specs disagree, the sibling wins for manual adjustments and this spec wins for costs.
 **Capability catalog:** [`app-spec-notes/capability-catalog.md`](app-spec-notes/capability-catalog.md), extended by the cost-plus rows in [`app-spec-notes/cost-plus-capability-catalog.md`](app-spec-notes/cost-plus-capability-catalog.md).
 **Gate notes (`app-spec-notes/`):** `cost-plus-challenger-phase0.md` · `cost-plus-challenger-phase1.md` · `cost-plus-architect-checkpoint-1.md` · `cost-plus-challenger-phase2.md` · `cost-plus-architect-checkpoint-2.md` · `cost-plus-challenger-phase4.md` · commit plans `cost-plus-commits-WF.md`
@@ -1593,7 +1596,28 @@ Phase 4: Index-linked costs + expiry warnings                 4 commits   WF1 / 
 
 ---
 
+## Implementation Status
+
+None of the cost-plus code is on `main` (bafe00d): no `cpq.cost_plus` toggle, no `cpq.costs.view` / `cpq.costs.manage` features in `packages/cpq/src/modules/cpq/acl.ts`, no cost entities or migrations. All six features were built as a stack of PRs, folded into umbrella PR #93 (`feat/cpq-cost-plus-quote-pricing-margin`), which is open and in conflict with `main` (last update 2026-11-18).
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Cost-plus from known costs, margin, carry-through | In PR, not on main | #93 (feature 1), #94 (feature 2, merged into the #93 stack) | 2026-11-18 | Specs: `2026-11-12-cpq-cost-plus-quote-pricing-margin.md`, `2026-11-12-cpq-cost-plus-order-subscription-costs.md` |
+| Phase 2: Supplier cost sourcing + foreign-currency costs | In PR, not on main | #95, #96 (merged into the #93 stack) | 2026-11-18 | Specs: `2026-11-12-cpq-cost-plus-supplier-sourcing.md`, `2026-11-12-cpq-cost-plus-foreign-currency-costs.md` |
+| Phase 3: Costs through Amend / Renew / Cancel | In PR, not on main | #100 (merged into the #93 stack) | 2026-11-18 | Re-price from cost (ARC step 22) not built: needs billing `modifiedItems`; the action is hidden (PR #93 body) |
+| Phase 4: Index-linked costs + cost-expiry warnings | In PR, not on main | #105 (merged into the #93 stack) | 2026-11-18 | Spec: `2026-11-12-cpq-cost-plus-index-costs-expiry.md` |
+
+## As-built notes
+
+- 2026-12-01: this spec describes code that exists only on the open PR #93 branch, not on `main`. PRs #87 to #92 were spec-only (docs). Feature-spec texts that call PR #87 "the code" of the quote pricing and margin feature mean the stack now folded into PR #93.
+- From the PR #93 description (not verifiable on `main`): quote delete follows main's `sales.quotes.delete` command flow, so cancelling open cost requests moved into the shared soft-delete interceptor (on main: `softDeleteCpqQuoteAfterSalesDelete` in `packages/cpq/src/modules/cpq/commands/interceptors.ts`); cost code adapted to main's `YYYY-MM-DD` string date columns.
+
+---
+
 ## Changelog
+
+### 2026-12-01 (spec sync)
+- Status block, Implementation Status and As-built notes added by the spec audit. Code for all four phases is in open PR #93, not on `main`.
 
 ### 2026-11-13 (feature-spec review)
 - Product-owner review of PRs #88–#92: the open feature-spec decisions are confirmed as proposed, except two revisions in the order / subscription costs spec:

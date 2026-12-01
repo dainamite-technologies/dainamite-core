@@ -1,21 +1,24 @@
 ﻿# Price Engine — Simple Price Rules
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Objective
 
 Define **data-driven post-calculation rules** that modify resolved charges after the standard pricing table lookup. A price rule adjusts `unitPrice` (and consequently `totalPrice`) without altering the pricing table itself — allowing promotions, regional discounts, volume incentives, and surcharges to be expressed as configuration data rather than code.
 
-Price rules are **simple**: each rule has one rule type, one numeric value, an optional applicability condition, and optional charge/type filters. There is no expression language, no scripting, and no access to cross-item or customer context (those capabilities are covered by Planned Enhancement 7 in the [Calculate Price API](calculate-price-api.md)).
+Price rules are **simple**: each rule has one rule type, one numeric value, an optional applicability condition, and optional charge/type filters. There is no expression language, no scripting, and no access to cross-item or customer context (those capabilities are covered by Planned Enhancement 7 in the [Calculate Price API](xd-187-calculate-price-api.md)).
 
-> **Domain parent**: [Pricing Engine](pricing-engine.md)
-> **Consumed by**: [Calculate Price API](calculate-price-api.md)
-> **Addresses**: R-PRICE-5 in [Pricing Engine](pricing-engine.md), Planned Enhancement 2 in [Calculate Price API](calculate-price-api.md)
-> **Implementation status**: **Not yet implemented**. This spec describes the intended design. See [Known Gaps and Limitations](#known-gaps-and-limitations) for the current state.
-> **Planned entity**: `src/modules/cpq/data/entities.ts` — `CpqPriceRule`
-> **Planned validators**: `src/modules/cpq/data/validators.ts` — `cpqPriceRuleCreateSchema`, `cpqPriceRuleUpdateSchema`
-> **Planned API**: `src/modules/cpq/api/price-rules/route.ts`
-> **Planned service**: `src/modules/cpq/services/cpqPricingService.ts` — `applyPriceRules()`
-> **Planned registration**: `src/modules/cpq/ce.ts` — add `cpq:cpq_price_rule` entry (required for MikroORM entity discovery)
-> **ACL note**: `src/modules/cpq/acl.ts` — `cpq.pricing.view` and `cpq.pricing.manage` flags are reused. Consider updating their `title` fields from `'View Pricing Tables'` / `'Manage Pricing Tables'` to `'View Pricing'` / `'Manage Pricing'` to reflect that they now govern both pricing tables and price rules.
+> **Domain parent**: [Pricing Engine](../domains/pricing-engine.md)
+> **Consumed by**: [Calculate Price API](xd-187-calculate-price-api.md)
+> **Addresses**: R-PRICE-5 in [Pricing Engine](../domains/pricing-engine.md), Planned Enhancement 2 in [Calculate Price API](xd-187-calculate-price-api.md)
+> **Implementation status**: Implemented (see [Implementation Status](#implementation-status)). See [Known Gaps and Limitations](#known-gaps-and-limitations) for what is still open.
+> **Entity**: `packages/cpq/src/modules/cpq/data/entities.ts`: `CpqPriceRule`
+> **Validators**: `packages/cpq/src/modules/cpq/data/validators.ts`: `cpqPriceRuleCreateSchema`, `cpqPriceRuleUpdateSchema`
+> **API**: `packages/cpq/src/modules/cpq/api/price-rules/route.ts`
+> **Service**: `packages/cpq/src/modules/cpq/services/cpqPricingService.ts`: `applyPriceRules()`
+> **Registration**: `packages/cpq/src/modules/cpq/ce.ts`: add `cpq:cpq_price_rule` entry (required for MikroORM entity discovery)
+> **ACL note**: `packages/cpq/src/modules/cpq/acl.ts`: `cpq.pricing.view` and `cpq.pricing.manage` flags are reused; their titles are `'View Pricing'` / `'Manage Pricing'` because they govern both pricing tables and price rules.
 
 ---
 
@@ -89,7 +92,7 @@ Evaluation:
 - `neq` — `String(configuration[attribute]) !== value`
 - No condition — rule is always applicable
 
-> **Note**: This is the same implementation convention as charges (see [`applicabilityCondition` in the Calculate Price API spec](calculate-price-api.md#step-2--filter-by-applicability)). The Zod schema will type this as `Record<string, unknown>` for consistency with the existing pattern.
+> **Note**: This is the same implementation convention as charges (see [`applicabilityCondition` in the Calculate Price API spec](xd-187-calculate-price-api.md#step-2--filter-by-applicability)). The Zod schema will type this as `Record<string, unknown>` for consistency with the existing pattern.
 
 > **Limitation**: Only a single condition per rule is supported. Complex conditionality must use separate rules or a dedicated configuration attribute encoding the combined case.
 
@@ -486,8 +489,8 @@ The adjusted rate appears in `totals.usageCharges`:
 
 ## Known Gaps and Limitations
 
-### G-RULE-1: Not yet implemented
-`DefaultCpqPricingService` does not currently call any price rule evaluation. The `CpqPriceRule` entity, schema, and API route do not exist in the codebase. This spec is a forward design. See [Planned Enhancements](#planned-enhancements) item 1.
+### G-RULE-1: Not yet implemented (resolved)
+Resolved: the `CpqPriceRule` entity, schemas, CRUD route and `applyPriceRules()` in `DefaultCpqPricingService` exist (Planned Enhancements 1 and 2 are done). See [Implementation Status](#implementation-status).
 
 ### G-RULE-2: No quote or customer context
 Rules are evaluated against the product `configuration` only. They cannot access the customer record, the quote total, the quote type, or any other line items. Cross-item discounts (e.g. "10% off MRC if NRC > 1000") require Enhancement 7 from the Calculate Price API spec.
@@ -505,6 +508,24 @@ The response `totals` section does not include a per-rule discount summary. To d
 The spec requires per-type `value` constraints (`> 0` and `≤ 100` for percent types; `≥ 0` for `price_override`). The initial Zod schema implementation will use a single `z.number().min(0)` constraint on `value` without a cross-field check against `ruleType`. This means a `discount_percent` with `value = 150` is accepted at schema validation time but clamped to $0 at calculation time by R-RULE-4. Administrators must ensure percent discounts do not exceed 100 until Planned Enhancement 5 is applied.
 
 ---
+
+## Implementation Status
+
+Paths relative to `packages/cpq/src/modules/cpq/`.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Planned Enhancements 1-2: entity, migration, schemas, CRUD API, `applyPriceRules()` | Implemented | 52540b6 (migrated from the old repo) | 2026-04-27 | `data/entities.ts` (`CpqPriceRule`), migrations `migrations/Migration20260407100000_cpq_price_rules.ts` and `migrations/Migration20260408000000_cpq_price_rules.ts`, `data/validators.ts`, `api/price-rules/route.ts`, `services/cpqPricingService.ts`, `ce.ts` (`cpq:cpq_price_rule`); unit tests `services/__tests__/cpqPricingService.test.ts` |
+| Admin UI | Implemented | 52540b6 | 2026-04-27 | `backend/cpq/price-rules/page.tsx`, `backend/cpq/price-rules/[id]/`, `backend/cpq/price-rules/PriceRuleForm.tsx`; Playwright covers only list-page reachability (`__integration__/TC-CPQ-005.spec.ts`) |
+| AI / MCP tools | Implemented | PR #110 (9370e52) | 2026-11-16 | `cpq.list_price_rules` in `ai-tools/pricing-pack.ts` |
+| Planned Enhancements 3-8 | Not started | | | Quote context, totals discount summary, percent cap, promo codes, effective dates, per-tier adjustment |
+
+## As-built notes
+
+- `discount_absolute` and `surcharge_absolute` apply to the charge **total**, not per unit: the code computes `totalPrice = max(0, totalPrice - value)` (or `totalPrice + value`) and derives `unitPrice = totalPrice / quantity` (`applyPriceRules` in `services/cpqPricingService.ts`). The Rule Types table's per-unit formulas hold only for quantity 1. Why: XD-217 fixed a bug where a $25 flat surcharge was multiplied by the quantity (`manuals/xd-217-tiered-pricing-and-price-rules.md`, Test 2).
+- Rule adjustments carry `origin: 'rule'` (added with manual price adjustments, `.ai/specs/2026-11-10-cpq-manual-price-adjustments.md`, PR #85) so the price waterfall can tell rule rows from manual rows.
+- G-RULE-5 still holds for the calculate-price API (`api/quotes/price/route.ts` returns `totals: { nrcTotal, mrcTotal, usageCharges }`), but quotes now have a discount summary: `pricingSummary.ruleDiscountTotal` and `manualDiscountTotal` (`services/types.ts`), added by the manual price adjustments spec. This is not Planned Enhancement 4 (no `surchargeTotal`).
+- G-RULE-6 still holds: `cpqPriceRuleCreateSchema.value` is `z.number().min(0)` with no per-type check (`data/validators.ts`).
 
 ## Planned Enhancements
 

@@ -1,7 +1,9 @@
 # Billing — Operator Polish & Bill Cycle Day (incl. every-N cycles)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-16
-**Status**: Part 1 implemented; Part 2 ready to implement
 **Package**: `@dainamite/billing` 0.22 → 0.23 (minor), plus `@dainamite/cpq-billing-connector` (it creates accounts and prorates on the cycle grid)
 **Related**:
 - [`2026-11-15-billing-operator-feedback.md`](2026-11-15-billing-operator-feedback.md)
@@ -303,7 +305,7 @@ All changes are on `/api/billing/accounts` (`GET`, `POST`, `PUT`). The ACL is un
 
 ## Part 2: Credit reasons & item date guards (added 2026-11-16)
 
-**Status:** Ready to implement. Q6–Q9 answered on 2026-11-16.
+**Status:** Implemented (Phases 7 to 10, PR #117). Q6 to Q9 answered on 2026-11-16.
 **Packages:** `@dainamite/billing` (minor), `@dainamite/cpq-billing-connector` (minor), `@dainamite/cpq` (patch: guard wiring only).
 
 ### TLDR
@@ -476,16 +478,26 @@ previewCredit(item: { type, prorate, billedToDate, billStartDate, billEndDate },
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1: Service period on lines | Done | 2026-11-16 | Postpaid usage lines already stored the bill period, so only the UI changed. Shared `lib/linePeriod.ts` is used by the PDF and the admin page. `lib/dateOnly.formatDateOnly` formats in UTC |
-| Phase 2: Payment back navigation | Done | 2026-11-16 | `paymentDetailHref` / `resolvePaymentReturnTarget` (same `?from=account&accountId=` contract as invoices). `PaymentsTable` adds it automatically when scoped to an account |
-| Phase 3: Account billing pill | Done | 2026-11-16 | `lib/accountBillingState.ts` + `AccountBillingPill`, shown on the list (replaces Last bill) and in the workspace header. Kept the existing `Tag` primitive, so no separate pill component was needed |
-| Phase 4: Schema, validators, cycle math | Done | 2026-11-16 | `lib/billCycle.ts` is the single definition of a cycle. `billPeriod.ts` takes `CycleInput` (a bare unit still means unpinned × 1). Migration is hand-written (package precedent: `db generate` only diffs `@app`). No backfill and no alias (reseed) |
-| Phase 5: Engines, commands, API | Done | 2026-11-16 | `lib/accountCycle.ts` (create / realign rules, pure). Both engines pass the account spec and start arrears at `last_bill_date + 1`. Update errors return 400 `billing.account.invalid_bill_cycle` |
-| Phase 6: UI + connector | Done | 2026-11-16 | `BillCycleFields` (Every N unit on day, live next-bill preview, manual override) and `useBillCycleSummary`. Connector and integration specs updated (see the connector changeset) |
-| Phase 7: Item date guard | Done | 2026-11-16 | `lib/itemDates.ts`, checked in the create, bulk and update commands (422 rather than a Zod error, so the code is stable). `itemBillingState` gains `cancelled` |
-| Phase 8: Credit reason (billing) | Done | 2026-11-16 | `lib/creditReason.ts` (schema, text rendering), `lib/creditPreview.ts`, `credit_reason` jsonb + `Migration20261122000000`. Commands require or store the reason. Credit lines carry `metadata.credit_reason`. Shown on the PDF (document language) and the invoice page (`InvoiceLineExtras`). `CreditReasonField` is shared by the price-change dialog and the item form. The prepaid ledger has no invoice lines, so prepaid credits carry no reason (out of scope) |
-| Phase 9: Connector (clamp, reasons, earliest activation, guard) | Done (steps 1–3) | 2026-11-16 | `lib/arcEndDate.ts`, `lib/orderReference.ts`, `lib/earliestActivation.ts`, `data/guards.ts`, `EarliestActivationNotice`. CPQ activate route runs mutation guards and now exports `openApi`. The guard **fails open** when the order or billing cannot be read (the end-date clamp is the safety net). End dates are never moved later. Step 4 (Playwright scenario) **not written** |
-| Phase 10: Changesets + docs | Done | 2026-11-16 | Billing minor, connector minor (peer `@dainamite/cpq ^0.7.1`), cpq patch. `MIGRATION.md` and the `xd-250-arc-flow` manual updated |
-| PR review follow-ups | Done | 2026-11-16 | `/status → active` runs the activation guards (closes the bypass). The migration pins `bill_cycle_day` to `next_bill_date`. A stale credit reason is cleared. The guard message is translated. CPQ changeset → minor. Billing stays **minor** by owner decision, despite the API breaks |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: Service period on lines | Done | PR #117 (`dc9a79d`) | 2026-11-16 | Postpaid usage lines already stored the bill period, so only the UI changed. Shared `lib/linePeriod.ts` is used by the PDF and the admin page. `lib/dateOnly.formatDateOnly` formats in UTC |
+| Phase 2: Payment back navigation | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `paymentDetailHref` / `resolvePaymentReturnTarget` (same `?from=account&accountId=` contract as invoices). `PaymentsTable` adds it automatically when scoped to an account |
+| Phase 3: Account billing pill | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `lib/accountBillingState.ts` + `AccountBillingPill`, shown on the list (replaces Last bill) and in the workspace header. Kept the existing `Tag` primitive, so no separate pill component was needed |
+| Phase 4: Schema, validators, cycle math | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `lib/billCycle.ts` is the single definition of a cycle. `billPeriod.ts` takes `CycleInput` (a bare unit still means unpinned × 1). Migration is hand-written (package precedent: `db generate` only diffs `@app`). No backfill and no alias (reseed) |
+| Phase 5: Engines, commands, API | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `lib/accountCycle.ts` (create / realign rules, pure). Both engines pass the account spec and start arrears at `last_bill_date + 1`. Update errors return 400 `billing.account.invalid_bill_cycle` |
+| Phase 6: UI + connector | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `BillCycleFields` (Every N unit on day, live next-bill preview, manual override) and `useBillCycleSummary`. Connector and integration specs updated (see the connector changeset) |
+| Phase 7: Item date guard | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `lib/itemDates.ts`, checked in the create, bulk and update commands (422 rather than a Zod error, so the code is stable). `itemBillingState` gains `cancelled` |
+| Phase 8: Credit reason (billing) | Done | PR #117 (`dc9a79d`) | 2026-11-16 | `lib/creditReason.ts` (schema, text rendering), `lib/creditPreview.ts`, `credit_reason` jsonb + `Migration20261122000000`. Commands require or store the reason. Credit lines carry `metadata.credit_reason`. Shown on the PDF (document language) and the invoice page (`InvoiceLineExtras`). `CreditReasonField` is shared by the price-change dialog and the item form. The prepaid ledger has no invoice lines, so prepaid credits carry no reason (out of scope) |
+| Phase 9: Connector (clamp, reasons, earliest activation, guard) | Implemented, tests missing: Playwright scenario (step 4) | PR #117 (`dc9a79d`) | 2026-11-16 | `lib/arcEndDate.ts`, `lib/orderReference.ts`, `lib/earliestActivation.ts`, `data/guards.ts`, `EarliestActivationNotice`. CPQ activate route runs mutation guards and now exports `openApi`. The guard **fails open** when the order or billing cannot be read (the end-date clamp is the safety net). End dates are never moved later. Step 4 (Playwright scenario) **not written** |
+| Phase 10: Changesets + docs | Done | PR #117 (`dc9a79d`) | 2026-11-16 | Billing minor, connector minor (peer `@dainamite/cpq ^0.7.1`), cpq patch. `MIGRATION.md` and the `xd-250-arc-flow` manual updated |
+| PR review follow-ups | Done | PR #117 (`35e1985`, `2eaccd1`) | 2026-11-16 | `/status → active` runs the activation guards (closes the bypass). The migration pins `bill_cycle_day` to `next_bill_date`. A stale credit reason is cleared. The guard message is translated. CPQ changeset → minor. Billing stays **minor** by owner decision, despite the API breaks |
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **No API alias, no `quarterly` input in billing.** The Part 1 "API Contracts" section above describes a deprecated `billCycleAnchor` alias, a `bill_cycle_anchor` field in GET responses and `quarterly` as a legacy input. D7 dropped all three, and the code follows D7: `BILL_CYCLES` is `daily, weekly, monthly, annually` (`packages/billing/src/modules/billing/lib/billCycle.ts`), nothing in billing reads `billCycleAnchor`, and errors come back as 400 `billing.account.invalid_bill_cycle` (`commands/accounts.ts`). The connector rejects `quarterly` and `billCycleAnchor` in its overrides and maps a legacy `quarterly` default to monthly x 3 (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/lib/orderSetupResolution.ts`).
+- **Migration does backfill data**, despite D7 "no data backfill". After PR review (`35e1985`), `Migration20261121000000_billing_cycle_day` renames the column, turns `quarterly` rows into monthly x 3 and pins `bill_cycle_day` to the day (or weekday) of `next_bill_date`, so no schedule moves. It was hand-written, not generated, and it does not copy the old anchor into `metadata`.
+- **Earliest activation rule** uses the earliest active item's bill start per subscription and the latest across subscriptions (`2eaccd1`, `lib/earliestActivation.ts`). The guard fails open when the order or billing cannot be read; the end-date clamp (`lib/arcEndDate.ts`) is the safety net. `/status` to `active` runs the same guards (`packages/cpq/src/modules/cpq/api/orders/[orderId]/status/route.ts`).
+- **Phase 9 step 4 not written.** No Playwright test activates an ARC order before the billing start. Unit tests cover the rule and the guard (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/__tests__/data/guards.test.ts`, `__tests__/lib/earliestActivation.test.ts`, `__tests__/services/earliestActivation.test.ts`, `__tests__/lib/arcEndDate.test.ts`).
+- **Later fixes:** the invoice Period column stays on one line and uses `formatBillingDay` (PR #141).

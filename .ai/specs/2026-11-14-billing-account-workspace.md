@@ -1,7 +1,9 @@
 # Billing — Billing Account Workspace, B2C Accounts, Invoice Language, Navigation (Spec E)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Draft. Decisions agreed, ready for implementation planning review.
 **Owner**: Mac
 **Target**: `@dainamite/billing`
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md) (WS-7, decisions D20–D23)
@@ -157,11 +159,11 @@ Invoices tab with Spec 0/B. Payments tab + Record payment with Spec C. Memos in 
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — Quick wins (B2C, language picklist, navigation) | Done | 2026-11-14 | Unit tests + typecheck + build green. TC-BILL-004 written, run pending the migration. |
-| Phase 2 — Workspace shell | Done (via Spec F) | 2026-11-15 | Delivered by [Spec F](2026-11-15-billing-operator-feedback.md) F8: Run billing dialog, tabs, summary cards, list financial columns |
-| Phase 3 — Tabs per spec | Done (via Spec F) | 2026-11-15 | Invoices (incl. memos / receipts), Payments, Balance & top-ups, Statements, Bill runs tabs — Spec F F8 |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: Quick wins (B2C, language picklist, navigation) | Done | PR #97 (`d126be2`) | 2026-11-14 | `Migration20261114000000_billing_customer_kind`, `lib/invoiceLanguages.ts`, `lib/customerLookup.ts`, `lib/navigation.ts`, unit tests in `__tests__/lib/`. `__integration__/TC-BILL-004.spec.ts` exists and runs in the CI `integration-tests` job |
+| Phase 2: Workspace shell | Done (via Spec F) | PR #97 (`3dc3fa5`) | 2026-11-15 | Delivered by [Spec F](2026-11-15-billing-operator-feedback.md) F8: `components/account/AccountRunBillingDialog.tsx`, `AccountSummaryCards.tsx`, list financial columns |
+| Phase 3: Tabs per spec | Done (via Spec F) | PR #97 (`3dc3fa5`) | 2026-11-15 | `lib/navigation.ts` `ACCOUNT_TABS`: overview, items, usage, invoices, payments, balance, statements, runs (Spec F F8) |
 
 ### Phase 1 — Detailed Progress
 - [x] `lib/invoiceLanguages.ts` registry. `invoiceLanguage` validated against it (create defaults to `en`).
@@ -172,6 +174,15 @@ Invoices tab with Spec 0/B. Payments tab + Record payment with Spec C. Memos in 
 - [x] Account list: customer name + kind icon, Customer type filter. Account detail: customer name linked to the customer record, language label.
 - [x] `lib/navigation.ts` resolver. Item detail back/delete and item create save/cancel return to the account. Global Items list tags `?from=items`.
 - [x] i18n en/pl, demo seed (B2C "Jan Kowalski", `pl`), manual `billing-ui-testing.md` §1b/1c/2c, `MIGRATION.md`, changeset.
-- [ ] Run `__integration__/TC-BILL-004.spec.ts` after `yarn mercato db migrate`.
+- [x] `__integration__/TC-BILL-004.spec.ts` (fixed in PR #97 `001405e`, `efd7526` in PR #99; runs in CI).
 
 **Deviations:** the migration is hand-written (the generator only diffs `@app` modules; same as earlier billing migrations). Tax ID is not prefilled (core customers have no tax-ID field). Breadcrumbs stay static.
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- The spec put the Phase 2 and 3 workspace in this spec; it shipped with Spec F (F-D5). The tab set in code is `overview, items, usage, invoices, payments, balance, statements, runs` (`lib/navigation.ts`), each tab a component under `components/account/`.
+- Later work on the account page that this spec does not describe: the billing-state pill and the bill cycle day fields (`components/account/AccountBillingPill.tsx`, `BillCycleFields.tsx`, see [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md)).
+- Invoice languages grew from `en, pl` to `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
+- Not implemented: per-organization narrowing of the language picklist. The spec adds `BillingSettings.enabled_invoice_languages` and `default_invoice_language`; neither column exists on `BillingSettings` (`packages/billing/src/modules/billing/data/entities.ts`). Every language in `SUPPORTED_INVOICE_LANGUAGES` is selectable and account create defaults to `en`. The deferral is recorded in `lib/invoiceLanguages.ts` ("arrives with the standalone-ledger spec") and in the multi-language spec, but Spec 0 did not build it.

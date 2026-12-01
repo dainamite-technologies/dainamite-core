@@ -1,5 +1,8 @@
 # XD-275: Public Pricing Calculator — Implementation Spec
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Summary
 
 Deliver the **public-facing pricing calculator** described in the [Cloud Services Provider requirements](../sample-use-cases/cloud-services-provider-requirements.md) for the **Puffin Cloud** tenant seeded by [XD-276](./xd-276-cpq-data-seed.md). An anonymous visitor lands on `/demo_puffin/cloud-pricing-calculator`, picks either a **Predefined Solution** (use-case bundle) or builds a **Custom Solution** (product-by-product), sees live, accurate prices in under 250 ms per change, and converts into a real `CpqQuoteConfiguration` (status `with_customer`) by submitting a 3-field "Get a Quote" form.
@@ -78,7 +81,7 @@ src/modules/demo_puffin/
 │       ├── leads/route.ts            ← POST, captcha → JWT (signed by demo_puffin)
 │       └── quotes/route.ts           ← POST, JWT-bound; proxies /api/cpq/quotes + items + status
 ├── frontend/
-│   └── cloud-pricing-calculator/                         ← `/demo_puffin/cloud-pricing-calculator`
+│   └── demo_puffin/cloud-pricing-calculator/             ← `/demo_puffin/cloud-pricing-calculator`
 │       ├── page.tsx                  ← SSR shell, reads catalog from /api/demo_puffin/cloud-pricing-calculator/catalog
 │       └── components/               ← chooser, configurator, cart, bundle cards (all client)
 ├── lib/
@@ -97,7 +100,7 @@ src/modules/demo_puffin/
 └── index.ts                          ← unchanged
 ```
 
-**No file under `src/modules/cpq/` is modified.** The only CPQ surface area touched is the public extension API: `registerStepType` (already exported by `cpq/workflows/registry.ts` and intended for exactly this kind of consumer).
+**No file under `packages/cpq/src/modules/cpq/` (formerly `src/modules/cpq/`) is modified.** The only CPQ surface area touched is the public extension API: `registerStepType` (already exported by `cpq/workflows/registry.ts` and intended for exactly this kind of consumer).
 
 ### 3.2 Admin-proxy authentication model
 
@@ -166,7 +169,7 @@ If profiling later shows the loopback is hot, we swap `proxy-client.ts`'s implem
 SPEC-001's promotion rule is **"two customers before extracting"**. Until a second CSP customer ships, the UI lives in `demo_puffin`. Reasoning:
 
 - `/pricing` is **branded Puffin** (hero copy, plan codenames "Puffling/Tufted/Atlantic…"). A reusable framework component would have to abstract the brand layer, which we should not do speculatively.
-- Frontend route auto-discovery already supports `frontend/<path>/page.tsx` per any module — `demo_puffin/frontend/cloud-pricing-calculator/page.tsx` registers `/demo_puffin/cloud-pricing-calculator` with no manifest edit (the route slug mirrors the module id + page directory name, scoping the URL clearly to the demo).
+- Frontend route auto-discovery already supports `frontend/<path>/page.tsx` per any module: `demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/page.tsx` registers `/demo_puffin/cloud-pricing-calculator` with no manifest edit (the route slug mirrors the module id + page directory name, scoping the URL clearly to the demo).
 - When a second CSP customer materialises, the agreed promotion path is to extract the *generic* React hooks (`useCalculatorCart`, `usePublicCatalog`, `usePublicPrice`) plus the admin-proxy library into `@dainamite/csp-calculator`, leaving brand layouts in each L3 module.
 
 ---
@@ -377,12 +380,12 @@ If admin login fails (wrong credentials, admin user missing), the proxy logs the
 
 ### 6.1 Route registration
 
-The standalone-app catch-all (`src/app/(frontend)/[...slug]/page.tsx`) auto-discovers any `frontend/<path>/page.tsx` from registered modules. Adding `src/modules/demo_puffin/frontend/cloud-pricing-calculator/page.tsx` makes `/demo_puffin/cloud-pricing-calculator` available with no manifest edit. The two-segment URL keeps the demo's surface clearly namespaced under its module id, matching the API path.
+The standalone-app catch-all (`src/app/(frontend)/[...slug]/page.tsx`) auto-discovers any `frontend/<path>/page.tsx` from registered modules. Adding `src/modules/demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/page.tsx` makes `/demo_puffin/cloud-pricing-calculator` available with no manifest edit. The two-segment URL keeps the demo's surface clearly namespaced under its module id, matching the API path.
 
 ### 6.2 Shell composition
 
 ```tsx
-// demo_puffin/frontend/cloud-pricing-calculator/page.tsx
+// demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/page.tsx
 export const dynamic = 'force-dynamic'  // env-driven; cannot pre-render at build time
 
 export default async function PuffinCloudPricingCalculatorPage() {
@@ -392,12 +395,12 @@ export default async function PuffinCloudPricingCalculatorPage() {
 }
 ```
 
-`CalculatorShell` is a Client Component tree under `demo_puffin/frontend/cloud-pricing-calculator/components/`. It owns the URL-state cart, the chooser, the configurator, the cart drawer, and the lead form.
+`CalculatorShell` is a Client Component tree under `demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/components/`. It owns the URL-state cart, the chooser, the configurator, the cart drawer, and the lead form.
 
 ### 6.3 Component layout
 
 ```
-demo_puffin/frontend/cloud-pricing-calculator/components/
+demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/components/
 ├── CalculatorShell.tsx              ← top-level state (cart, flow, region, term)
 ├── HeroBar.tsx                      ← region / currency / term switchers
 ├── chooser/
@@ -629,7 +632,7 @@ Phased, gated by tests + manual smoke at the end of each. All phases land in `sr
 
 ### Phase 4 — `/demo_puffin/cloud-pricing-calculator` skeleton + chooser
 
-1. Add `frontend/cloud-pricing-calculator/page.tsx` (SSR shell, reads `/api/demo_puffin/cloud-pricing-calculator/catalog`).
+1. Add `frontend/demo_puffin/cloud-pricing-calculator/page.tsx` (SSR shell, reads `/api/demo_puffin/cloud-pricing-calculator/catalog`).
 2. Add `CalculatorShell.tsx` + `HeroBar.tsx` + `ChooserScreen.tsx`.
 3. Wire URL state (`flow`, `region`, `term`).
 4. Render Puffin brand colours + hero copy.
@@ -685,7 +688,7 @@ Phased, gated by tests + manual smoke at the end of each. All phases land in `sr
 
 ### 14.1 Symptom
 
-`src/modules/demo_puffin/seeds/seeders/wizards.ts:30` declares `type: 'context_select'` for the "Contract Model" step. The CPQ wizard runner (`src/modules/cpq/workflows/WizardRunner.tsx:15`) calls `getStepType('context_select')`, which returns `undefined` because no such type is registered in `src/modules/cpq/workflows/steps/index.ts` (only `customer_select`, `offering_select`, `product_configure`, `item_list`, `review`, `inventory_select`). The runner renders `Unknown step type: context_select. This step type is not registered. Register it via registerStepType().` (see screenshot in the task).
+`src/modules/demo_puffin/seeds/seeders/wizards.ts:30` declares `type: 'context_select'` for the "Contract Model" step. The CPQ wizard runner (`packages/cpq/src/modules/cpq/workflows/WizardRunner.tsx:17`) calls `getStepType('context_select')`, which returns `undefined` because no such type is registered in `packages/cpq/src/modules/cpq/workflows/steps/index.ts` (only `customer_select`, `offering_select`, `product_configure`, `item_list`, `review`, `inventory_select`). The runner renders `Unknown step type: context_select. This step type is not registered. Register it via registerStepType().` (see screenshot in the task).
 
 ### 14.2 Fix — register the step type from `demo_puffin`, not from CPQ
 
@@ -757,7 +760,7 @@ Add a one-paragraph entry to `manuals/puffin-public-pricing-calculator.md` (crea
 The XD-275 deliverable is done when:
 
 - [ ] `yarn db:greenfield && yarn initialize` followed by setting `PUFFIN_PUBLIC_LEAD_JWT_SECRET` produces a running app where `/demo_puffin/cloud-pricing-calculator` renders without login.
-- [ ] **No file under `src/modules/cpq/` is modified by this branch.** Verified by `git diff --stat main -- src/modules/cpq/` showing zero changes.
+- [ ] **No file under `packages/cpq/src/modules/cpq/` (formerly `src/modules/cpq/`) is modified by this branch.** Verified by `git diff --stat main -- src/modules/cpq/` showing zero changes.
 - [ ] **Step 0 chooser** is the default landing screen with no flow query param; choosing a card sets `?flow=solutions` or `?flow=custom`.
 - [ ] **Predefined Solutions flow** lists the 3 use-case bundle cards with 3-state package toggles. Switching the toggle re-prices the card preview within 250 ms without a page reload.
 - [ ] **"Use this bundle"** loads slot lines into the cart, lands the visitor on the configurator, and per-line tweaks (region, plan, seat count) work without losing the rest of the bundle.
@@ -813,14 +816,25 @@ The XD-275 deliverable is done when:
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|---|---|---|---|
-| Phase 1 — `context_select` wizard companion fix | Done | 2026-05-05 | `ContextSelectStep` registered server-side via `setup.ts` and client-side via `widgets/components.ts` (auto-loaded by `ComponentOverridesBootstrap`). 4/4 tests passing. |
-| Phase 2 — Server foundations (admin proxy + catalog/config) | Done | 2026-05-05 | env/admin-session/proxy-client/catalog-filter/lead-token/nonce-store/captcha + `/catalog` and `/config` routes. 23/23 unit tests pass. Login endpoint is `/api/auth/login` (spec mentions `/api/auth/session` — only the refresh route lives at that path). |
-| Phase 3 — Pricing + attribute proxies | Done | 2026-05-05 | `/price` translates flat `items[]` to CPQ `primaryItem`+`childItems[]`, merges `quoteContext` (incl. `public_calculator: true`) into each item's configuration, gated by tenant-cached `listedInCalculator` allowlist; `/attributes` proxies CPQ run-time attribute resolution. 29/29 unit tests pass. |
-| Phase 4 — `/pricing` skeleton + chooser | Done | 2026-05-05 | `/demo_puffin/cloud-pricing-calculator` page (force-dynamic SSR shell), `CalculatorShell`, `HeroBar` (region/term/cadence), `ChooserScreen`, URL-state cart hook (`flow`, `region`, `term`, `cadence`, base64 `cart`), session storage fallback, `OpsBanner` for misconfigured deploys. |
-| Phase 5 — Custom Solution flow | Done | 2026-05-05 | `ProductCatalogue` lays out specs by `uiPattern` (plan grid for VPS/three-tier-compare; flex column otherwise), `OfferingCard` add/configure/remove with `GenericConfigurator` driving runtime attribute resolution via `/attributes`. `usePublicPrice` debounces (250 ms) the cart and re-prices on every change. `CartDrawer` renders live MRC + NRC + usage breakdown. |
-| Phase 6 — Managed DB / Workspace / Premium Support | Done | 2026-05-05 | Covered by `GenericConfigurator` which adapts inputs to attribute type (enum/number/boolean) with dependency-driven re-fetch. The configurator handles Managed DB engine→version, Workspace seat sliders, and Premium Support attribute-driven pricing through the same code path. |
-| Phase 7 — Predefined Solutions + bundle expansion | Done | 2026-05-05 | `BundleGrid` renders bundle specs as 3 sized cards (Starter/Standard/Pro) with live `fromPriceMonthly`. "Use this bundle" calls `/price` with `quoteContext.fromBundle` and seeds the cart from the expanded line items, tagging each with a `bundleSlotKey` pill. |
-| Phase 8 — Lead → Quote conversion | Done | 2026-05-05 | `/leads` (captcha-gated, creates `lead` company + signs JWT), `/quotes` (verifies JWT, reserves nonce, chains create→items→ready→with_customer); LeadFormSlideOver + ConfirmationScreen; replay returns 409, item failure releases the nonce. 6/6 quote-route tests passing. |
-| Phase 9 — Polish, tests, docs | Done | 2026-05-05 | Playwright integration spec at `.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts`, manual at `manuals/puffin-public-pricing-calculator.md`, CLAUDE.md Task→Context Map row added. 64/64 unit tests pass; `npx tsc --noEmit` clean. |
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: `context_select` wizard companion fix | Done | PR #11 (c085f88) | 2026-05-05 | `ContextSelectStep` registered server-side via `setup.ts` and client-side via `widgets/components.ts` (auto-loaded by `ComponentOverridesBootstrap`). 4/4 tests passing. |
+| Phase 2: Server foundations (admin proxy + catalog/config) | Done | PR #11 (c085f88) | 2026-05-05 | env/admin-session/proxy-client/catalog-filter/lead-token/nonce-store/captcha + `/catalog` and `/config` routes. 23/23 unit tests pass. Login endpoint is `/api/auth/login` (spec mentions `/api/auth/session`: only the refresh route lives at that path). |
+| Phase 3: Pricing + attribute proxies | Done | PR #11 (c085f88) | 2026-05-05 | `/price` translates flat `items[]` to CPQ `primaryItem`+`childItems[]`, merges `quoteContext` (incl. `public_calculator: true`) into each item's configuration, gated by tenant-cached `listedInCalculator` allowlist; `/attributes` proxies CPQ run-time attribute resolution. 29/29 unit tests pass. |
+| Phase 4: `/pricing` skeleton + chooser | Done | PR #11 (c085f88) | 2026-05-05 | `/demo_puffin/cloud-pricing-calculator` page (force-dynamic SSR shell), `CalculatorShell`, `HeroBar` (region/term/cadence), `ChooserScreen`, URL-state cart hook (`flow`, `region`, `term`, `cadence`, base64 `cart`), session storage fallback, `OpsBanner` for misconfigured deploys. |
+| Phase 5: Custom Solution flow | Done | PR #11 (c085f88) | 2026-05-05 | `ProductCatalogue` lays out specs by `uiPattern` (plan grid for VPS/three-tier-compare; flex column otherwise), `OfferingCard` add/configure/remove with `GenericConfigurator` driving runtime attribute resolution via `/attributes`. `usePublicPrice` debounces (250 ms) the cart and re-prices on every change. `CartDrawer` renders live MRC + NRC + usage breakdown. |
+| Phase 6: Managed DB / Workspace / Premium Support | Done | PR #11 (c085f88) | 2026-05-05 | Covered by `GenericConfigurator` which adapts inputs to attribute type (enum/number/boolean) with dependency-driven re-fetch. The configurator handles Managed DB engine→version, Workspace seat sliders, and Premium Support attribute-driven pricing through the same code path. |
+| Phase 7: Predefined Solutions + bundle expansion | Done | PR #11 (c085f88) | 2026-05-05 | `BundleGrid` renders bundle specs as 3 sized cards (Starter/Standard/Pro) with live `fromPriceMonthly`. "Use this bundle" calls `/price` with `quoteContext.fromBundle` and seeds the cart from the expanded line items, tagging each with a `bundleSlotKey` pill. |
+| Phase 8: Lead → Quote conversion | Done | PR #11 (c085f88) | 2026-05-05 | `/leads` (captcha-gated, creates `lead` company + signs JWT), `/quotes` (verifies JWT, reserves nonce, chains create→items→ready→with_customer); LeadFormSlideOver + ConfirmationScreen; replay returns 409, item failure releases the nonce. 6/6 quote-route tests passing. |
+| Phase 9: Polish, tests, docs | Done, Playwright spec removed later | PR #11 (c085f88); Playwright removed in 507d69a | 2026-05-05 | Playwright integration spec was added at `.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts` and later deleted (see As-built notes), manual at `manuals/puffin-public-pricing-calculator.md`, CLAUDE.md Task→Context Map row added. 64/64 unit tests pass; `npx tsc --noEmit` clean. |
+
+## As-built notes
+
+- Shipped in PR #11 (merged 2026-05-07; commits c085f88, f002896, 1aaf6b7). Later edits to `demo_puffin` came with the CPQ package extraction (41c8b6d, PR #25) and seed changes; the calculator surface is unchanged.
+- Frontend path: the page lives at `src/modules/demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/page.tsx` (the extra `demo_puffin/` segment produces the `/demo_puffin/cloud-pricing-calculator` URL). The spec text is updated.
+- Extra lib files not in section 3.1: `catalog-cache.ts`, `offering-allowlist.ts`, `rate-limit.ts`, `tenant-context.ts`, `openapi.ts` under `src/modules/demo_puffin/lib/public-calculator/`.
+- Login: the admin session uses `/api/auth/login` (`lib/public-calculator/admin-session.ts`), not `/api/auth/session` (section 3.2); `/api/auth/session` is only the refresh route.
+- `context_select` is registered twice: server side from `setup.ts` and client side from `widgets/components.ts`, both via `registerPuffinStepTypes()` in `src/modules/demo_puffin/workflows/steps/index.ts`.
+- Playwright: `.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts` was deleted in 507d69a (2026-05-07, "not necessary as this is a demo use-case") together with its CI step. Acceptance criterion "Playwright integration spec" is therefore not met; coverage is unit tests only (`src/modules/demo_puffin/__tests__/`: `context-select-step`, `public-calculator-foundations`, `public-calculator-pricing`, `public-calculator-price-route`, `public-calculator-quotes-route`, `calculator-metadata`, `canon-pricing`).
+- `DEFAULT_PUBLIC_CALCULATOR_FEATURE` is still exported from `src/modules/demo_puffin/setup.ts` (section 11 planned its removal after one release). `acl.ts` declares no features; its comment still calls the module "seed-only".
+- UNRESOLVED: spec section 12 says the routes emit `puffin.calculator.*` events (`priced`, `quote_submitted`, `lead_created`, `captcha_failed`, `admin_login_failed`, `config_error`) and that a runbook ships at `manuals/puffin-calculator-runbook.md`; the code emits no events (no `events.ts`, no emit calls in `api/` or `lib/`) and the runbook does not exist.

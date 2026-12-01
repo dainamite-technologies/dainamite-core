@@ -1,5 +1,8 @@
 # XD-215: Customer Inventory — Implementation Spec
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Summary
 
 Implement the **Product Inventory** domain — the post-order layer that records what products and services a customer has purchased. Inventory consists of three entity types: **subscriptions** (commercial wrappers grouping recurring services), **subscription items** (concrete products/services within a subscription), and **assets** (tangible/intangible things the customer owns — hardware, licenses, setup fees). All three have direct relationships to the customer account for unified listing. The module provides a customer-facing tab, a dedicated admin page, and a REST API. It is designed as an extensible foundation that future client-specific specifications can build upon.
@@ -8,10 +11,10 @@ Implement the **Product Inventory** domain — the post-order layer that records
 > **Blueprint ref**: `specs/blueprint.md` — Domain #6
 > **Dependencies**: XD-201 (Quoting), XD-187 (Product Specification & Offering), XD-186 (Pricing Tables)
 > **Existing implementation**: None — greenfield domain within the CPQ module
-> **Entities**: `src/modules/cpq/data/entities.ts` — `CpqInventorySubscription`, `CpqInventorySubscriptionItem`, `CpqInventoryAsset`
-> **Validators**: `src/modules/cpq/data/validators.ts` — `cpqInventorySubscriptionCreateSchema`, `cpqInventoryAssetCreateSchema`, etc.
-> **APIs**: `src/modules/cpq/api/inventory/`
-> **Service**: `src/modules/cpq/services/cpqInventoryService.ts`
+> **Entities**: `packages/cpq/src/modules/cpq/data/entities.ts` - `CpqInventorySubscription`, `CpqInventorySubscriptionItem`, `CpqInventoryAsset`
+> **Validators**: `packages/cpq/src/modules/cpq/data/validators.ts` - `cpqInventorySubscriptionCreateSchema`, `cpqInventoryAssetCreateSchema`, etc.
+> **APIs**: `packages/cpq/src/modules/cpq/api/inventory/`
+> **Service**: `packages/cpq/src/modules/cpq/services/cpqInventoryService.ts`
 > **Out of scope**: Automated provisioning from orders (event subscriber defined but not wired), advanced capacity management, typed asset subtypes (serial numbers as structured fields)
 
 ---
@@ -597,7 +600,7 @@ interface ProvisioningResult {
 
 ## API Design
 
-All APIs are scoped by `organizationId` + `tenantId` from auth context. All follow existing patterns in `src/modules/cpq/api/`.
+All APIs are scoped by `organizationId` + `tenantId` from auth context. All follow existing patterns in `packages/cpq/src/modules/cpq/api/`.
 
 ### Subscriptions — `/api/cpq/inventory/subscriptions`
 
@@ -816,7 +819,7 @@ Response: `InventorySubscriptionItemResult[]` (without recursive `children` — 
 
 The inventory tab is injected into both company and person customer detail views using the injection widget pattern established by the quote configurator.
 
-**Injection table entries** (added to `src/modules/cpq/widgets/injection-table.ts`):
+**Injection table entries** (added to `packages/cpq/src/modules/cpq/widgets/injection-table.ts`):
 
 ```typescript
 'detail:customers.company:tabs': [
@@ -839,7 +842,7 @@ The inventory tab is injected into both company and person customer detail views
 ],
 ```
 
-**Widget module** (`src/modules/cpq/widgets/injection/customer-inventory/widget.ts`):
+**Widget module** (`packages/cpq/src/modules/cpq/widgets/injection/customer-inventory/widget.ts`):
 
 ```typescript
 const widget: InjectionWidgetModule<any, any> = {
@@ -871,7 +874,7 @@ All three sections include a status filter (default: hide terminated/expired/can
 
 Backend page at `/backend/cpq/inventory` placed under the **Customers** navigation group.
 
-**Page metadata** (`src/modules/cpq/backend/cpq/inventory/page.meta.ts`):
+**Page metadata** (`packages/cpq/src/modules/cpq/backend/cpq/inventory/page.meta.ts`):
 
 ```typescript
 export const metadata = {
@@ -980,28 +983,29 @@ The `CpqInventoryAsset` entity uses `assetType` and `metadata` JSONB to classify
 
 | File | Action | Description |
 |------|--------|-------------|
-| `src/modules/cpq/data/entities.ts` | Modify | Add `CpqInventorySubscription`, `CpqInventorySubscriptionItem`, `CpqInventoryAsset` entity classes |
-| `src/modules/cpq/data/validators.ts` | Modify | Add Zod schemas: `cpqInventorySubscriptionCreateSchema`, `cpqInventorySubscriptionUpdateSchema`, `cpqInventoryAssetCreateSchema`, `cpqInventoryAssetUpdateSchema`, `cpqInventoryStatusTransitionSchema`, `cpqInventorySubscriptionItemCreateSchema`, `cpqInventorySubscriptionItemUpdateSchema` |
-| `src/modules/cpq/services/cpqInventoryService.ts` | Create | `DefaultCpqInventoryService` implementing `CpqInventoryService` interface |
-| `src/modules/cpq/services/types.ts` | Modify | Add inventory status constants (`INVENTORY_SUBSCRIPTION_STATUSES`, `INVENTORY_ASSET_STATUSES`, `INVENTORY_ALLOWED_TRANSITIONS`), input/result types |
-| `src/modules/cpq/di.ts` | Modify | Register `cpqInventoryService` as scoped Awilix factory |
-| `src/modules/cpq/ce.ts` | Modify | Add entity specs: `cpq:cpq_inventory_subscription`, `cpq:cpq_inventory_subscription_item`, `cpq:cpq_inventory_asset` |
-| `src/modules/cpq/setup.ts` | Modify | Add `cpq.inventory.view` and `cpq.inventory.manage` to `defaultRoleFeatures` |
-| `src/modules/cpq/api/inventory/subscriptions/route.ts` | Create | CRUD endpoints for subscriptions |
-| `src/modules/cpq/api/inventory/subscriptions/status/route.ts` | Create | Status transition endpoint for subscriptions |
-| `src/modules/cpq/api/inventory/subscription-items/route.ts` | Create | CRUD endpoints for subscription items |
-| `src/modules/cpq/api/inventory/assets/route.ts` | Create | CRUD endpoints for assets |
-| `src/modules/cpq/api/inventory/assets/status/route.ts` | Create | Status transition endpoint for assets |
-| `src/modules/cpq/api/inventory/customer/[customerId]/route.ts` | Create | Combined customer inventory endpoint |
-| `src/modules/cpq/api/inventory/customer/[customerId]/parent-items/route.ts` | Create | Parent items endpoint for quoting |
-| `src/modules/cpq/widgets/injection-table.ts` | Modify | Add `detail:customers.company:tabs` and `detail:customers.person:tabs` entries |
-| `src/modules/cpq/widgets/injection/customer-inventory/widget.ts` | Create | Injection widget module for customer inventory tab |
-| `src/modules/cpq/widgets/injection/customer-inventory/CustomerInventoryWidget.tsx` | Create | React component for the customer inventory tab |
-| `src/modules/cpq/backend/cpq/inventory/page.tsx` | Create | Dedicated inventory list page |
-| `src/modules/cpq/backend/cpq/inventory/page.meta.ts` | Create | Page metadata (Customers nav group, pageOrder 85) |
-| `src/modules/cpq/backend/cpq/inventory/[id]/page.tsx` | Create | Subscription/item detail page |
-| `src/modules/cpq/migrations/Migration_..._cpq_inventory.ts` | Create | Database migration: create `cpq_inventory_subscriptions`, `cpq_inventory_subscription_items`, `cpq_inventory_assets` tables with all indexes |
-| `src/i18n/en.json` | Modify | Add `cpq.inventory.*` translation keys |
+| `packages/cpq/src/modules/cpq/data/entities.ts` | Modify | Add `CpqInventorySubscription`, `CpqInventorySubscriptionItem`, `CpqInventoryAsset` entity classes |
+| `packages/cpq/src/modules/cpq/data/validators.ts` | Modify | Add Zod schemas: `cpqInventorySubscriptionCreateSchema`, `cpqInventorySubscriptionUpdateSchema`, `cpqInventoryAssetCreateSchema`, `cpqInventoryAssetUpdateSchema`, `cpqInventoryStatusTransitionSchema`, `cpqInventorySubscriptionItemCreateSchema`, `cpqInventorySubscriptionItemUpdateSchema` |
+| `packages/cpq/src/modules/cpq/services/cpqInventoryService.ts` | Create | `DefaultCpqInventoryService` implementing `CpqInventoryService` interface |
+| `packages/cpq/src/modules/cpq/services/types.ts` | Modify | Add inventory status constants (`INVENTORY_SUBSCRIPTION_STATUSES`, `INVENTORY_ASSET_STATUSES`, `INVENTORY_ALLOWED_TRANSITIONS`), input/result types |
+| `packages/cpq/src/modules/cpq/di.ts` | Modify | Register `cpqInventoryService` as scoped Awilix factory |
+| `packages/cpq/src/modules/cpq/ce.ts` | Modify | Add entity specs: `cpq:cpq_inventory_subscription`, `cpq:cpq_inventory_subscription_item`, `cpq:cpq_inventory_asset` |
+| `packages/cpq/src/modules/cpq/setup.ts` | Modify | Add `cpq.inventory.view` and `cpq.inventory.manage` to `defaultRoleFeatures` |
+| `packages/cpq/src/modules/cpq/api/inventory/subscriptions/route.ts` | Create | CRUD endpoints for subscriptions |
+| `packages/cpq/src/modules/cpq/api/inventory/subscriptions/status/route.ts` | Create | Status transition endpoint for subscriptions |
+| `packages/cpq/src/modules/cpq/api/inventory/subscription-items/route.ts` | Create | CRUD endpoints for subscription items |
+| `packages/cpq/src/modules/cpq/api/inventory/assets/route.ts` | Create | CRUD endpoints for assets |
+| `packages/cpq/src/modules/cpq/api/inventory/assets/status/route.ts` | Create | Status transition endpoint for assets |
+| `packages/cpq/src/modules/cpq/api/inventory/customer/[customerId]/route.ts` | Create | Combined customer inventory endpoint |
+| `packages/cpq/src/modules/cpq/api/inventory/customer/[customerId]/parent-items/route.ts` | Create | Parent items endpoint for quoting |
+| `packages/cpq/src/modules/cpq/widgets/injection-table.ts` | Modify | Add `detail:customers.company:tabs` and `detail:customers.person:tabs` entries |
+| `packages/cpq/src/modules/cpq/widgets/injection/customer-inventory/widget.ts` | Create | Injection widget module for customer inventory tab |
+| `packages/cpq/src/modules/cpq/widgets/injection/customer-inventory/widget.client.tsx` | Create | React component for the customer inventory tab |
+| `packages/cpq/src/modules/cpq/backend/cpq/inventory/page.tsx` | Create | Dedicated inventory list page |
+| `packages/cpq/src/modules/cpq/backend/cpq/inventory/page.meta.ts` | Create | Page metadata (Customers nav group, pageOrder 85) |
+| `packages/cpq/src/modules/cpq/backend/cpq/inventory/subscriptions/[id]/page.tsx` | Create | Subscription detail page (with items) |
+| `packages/cpq/src/modules/cpq/backend/cpq/inventory/assets/[id]/page.tsx` | Create | Asset detail page |
+| `packages/cpq/src/modules/cpq/migrations/Migration20260410100000_cpq_inventory.ts` | Create | Database migration: create `cpq_inventory_subscriptions`, `cpq_inventory_subscription_items`, `cpq_inventory_assets` tables with all indexes |
+| `packages/cpq/src/modules/cpq/i18n/en.json` | Modify | Add `cpq.inventory.*` translation keys |
 
 ---
 
@@ -1031,6 +1035,26 @@ The `CpqInventoryAsset` entity uses `assetType` and `metadata` JSONB to classify
 2. Implement capacity auto-calculation on subscription items
 3. Integrate with quoting domain: `action: 'modify'` / `action: 'cancel'` referencing inventory items
 4. Auto-create assets when provisioning subscriptions (e.g. setup fee → asset linked to subscription)
+
+---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Schema + Service | Implemented | 52540b6 (imported from the old repo), 41c8b6d (moved to `packages/cpq`, XD-270 #25) | 2026-04-27 | Entities in `data/entities.ts`, migration `Migration20260410100000_cpq_inventory.ts`, `services/cpqInventoryService.ts`, all routes under `api/inventory/`. Unit tests: `services/__tests__/cpqInventoryService.test.ts` |
+| 2. UI | Implemented | 52540b6, aab828a (#39, list and detail UX refresh) | 2026-05-15 | Customer tab widget on `detail:customers.company:tabs` and `detail:customers.person:tabs`; list page `backend/cpq/inventory/page.tsx`; detail pages per subscription and per asset |
+| 3. Integration (future) | Partly done by other specs | ebab2ec (XD-273 / XD-250 ARC) | 2026-05-06 | Order activation creates subscriptions and assets (`cpqOrderService.activateOrder`); MACD and renewal handled by XD-250 ARC; capacity auto-calculation not implemented |
+
+## As-built notes
+
+- `provisionFromOrder(orderId)` and a `sales.order.created` subscriber do not exist. Inventory is created when a CPQ order is activated: `cpqOrderService.activateOrder` calls `cpqInventoryService.createSubscription` / `createAsset` (see `manuals/cpq-quote-to-order-conversion.md`). G-INV-2 and Planned Enhancement 2 are therefore resolved differently than planned.
+- G-INV-4 and G-INV-6 (renewal, MACD) are covered by the XD-250 ARC spec (`specs/implementation/xd-250-arc-spec.md`): `applyAmendment`, `applyRenewal`, `applyMergeRenewal`, `applyCancel`, `findExpiringSubscriptions`, `listChangeLog` on `cpqInventoryService`, plus `GET /api/cpq/inventory/subscriptions/expiring` and `GET /api/cpq/inventory/subscriptions/[subscriptionId]/change-log`. G-INV-5 (audit trail) is covered by `CpqSubscriptionChangeLog` from the same spec, not a `CpqInventoryEvent` entity.
+- G-INV-3 (billing) is covered by `packages/cpq-billing-connector`, which subscribes to the `cpq.subscription.*` events.
+- XD-250 extended the data model: `CpqInventorySubscription` has `current_term_start`, `merged_into_subscription_id`, `last_change_log_id` and an optimistic-lock `version`; subscription and item statuses add the terminal `superseded` (`services/types.ts`, `INVENTORY_SUBSCRIPTION_TRANSITIONS`).
+- Index names in code use the full table name (`cpq_inventory_subscriptions_scope_idx`, `cpq_inventory_subscription_items_parent_idx`, `cpq_inventory_assets_item_idx`, ...) instead of the `cpq_inv_sub_*` / `cpq_inv_asset_*` names in the Data Model tables; the columns indexed match. Two extra subscription indexes exist: `cpq_inventory_subscriptions_term_end_idx` and `cpq_inventory_subscriptions_merged_into_idx`. `aab828a` (#39) added search indexes (`Migration20260515000000_cpq_inventory_subscriptions_search_indexes.ts`).
+- DD-INV-5 is reversed: the inventory page sits in the CPQ navigation group (`pageGroup: 'CPQ'`, `pageGroupKey: 'customers~sales~cpq.nav.group'`) since XD-270 (41c8b6d), and `pageOrder` is 3 since c0b1e71 ("CPQ group after Sales; quotes / orders / subscriptions first"). The page meta sample in "Dedicated Inventory Page" is the original design.
+- The detail UI is split into `backend/cpq/inventory/subscriptions/[id]/page.tsx` and `backend/cpq/inventory/assets/[id]/page.tsx` (not one `inventory/[id]` page). The customer tab widget component is `widgets/injection/customer-inventory/widget.client.tsx`.
 
 ---
 

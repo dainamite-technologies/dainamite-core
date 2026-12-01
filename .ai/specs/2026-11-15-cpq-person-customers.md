@@ -1,7 +1,9 @@
 # CPQ — Quotes, Orders and Subscriptions for Persons (B2C)
 
+**Status**: Draft
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-15
-**Status**: Draft (ready for implementation)
 **Package**: `@dainamite/cpq` (+ `@dainamite/cpq-billing-connector`, test only)
 **Related**: [`2026-11-14-billing-account-workspace.md`](2026-11-14-billing-account-workspace.md) §1 (billing B2C accounts, `customer_kind`), [`2026-11-15-cpq-billing-connector-order-billing-setup.md`](2026-11-15-cpq-billing-connector-order-billing-setup.md)
 
@@ -238,6 +240,20 @@ Validation: unknown values are dropped, and an empty or invalid list falls back 
 - **API:** additive fields, `openApi` updated, `requireFeatures` guards unchanged.
 - **UI:** shared primitives, `apiCall` (removes raw `fetch`), i18n in 4 locales, `pageSize ≤ 100`, Enter/Escape in the dialog.
 - **Data model:** N/A, no schema change.
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Server: snapshot propagation and customer summaries | Not started | - | - | `cpqOrderService.convertFromConfig` still creates the `SalesOrder` without `customerSnapshot`; `getOrderCustomerFields` has no live-entity fallback; `lib/customerSummaries.ts` does not exist |
+| 2. UI: picker, detail pages, list columns | Not started | - | - | No `CpqCustomerPicker`, no `lib/customerKinds.ts`; `quotes/page.tsx`, `CustomerSelectStep.tsx` and the order / subscription / asset detail pages still call `/api/customers/companies` with raw `fetch` |
+| 3. Integration test and docs | Not started | - | - | - |
+
+## As-built notes
+
+- 2026-12-01: The header said "Draft (ready for implementation)". The Changelog records Q1 to Q4 as accepted, but no explicit approval is recorded, so the status stays Draft until the user approves it.
+- 2026-12-01: The integration test id `TC-CPQ-013` planned in Phase 3 is already used by the bundle setup test (`packages/cpq/src/modules/cpq/__integration__/TC-CPQ-013.spec.ts`, commit a09cdee). Pick the next free id when Phase 3 starts.
+- 2026-12-01: The line references in "Current state" (e.g. `getOrderCustomerFields` at `:756`) are from 2026-11-15; the method is now at `cpqOrderService.ts:795`. The behaviour described there is unchanged.
 
 ## Changelog
 

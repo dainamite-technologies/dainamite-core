@@ -1,7 +1,9 @@
 # Billing — Invoice Documents: VAT, Numbering, Due Date, Overdue, Account Invoices, PDF and Email (Spec B)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Draft. Decisions agreed, ready for implementation planning review.
 **Owner**: Mac
 **Target**: `@dainamite/billing` (minor bump, after Spec A), `@dainamite/cpq-billing-connector` (tax rate passthrough)
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md) (WS-2, WS-3, decisions D4, D7, D10, D13)
@@ -205,12 +207,12 @@ Every route exports `openApi`. New ACL features are added in `acl.ts` and grante
 
 Plan: [`.ai/runs/2026-11-14-billing-invoice-documents/PLAN.md`](../runs/2026-11-14-billing-invoice-documents/PLAN.md)
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — VAT | Done | 2026-11-14 | Item `tax_rate` (default filled at create), per-line VAT in the writer / dry & test runs, manual lines, demo seeds |
-| Phase 2 — Settings, due date, overdue | Done | 2026-11-14 | Seller / bank / terms / VAT default on `/backend/config/billing`, post guard, due date, overdue filters, account summary + Invoices section |
-| Phase 3 — PDF | Done | 2026-11-14 | Pure document model + pdf-lib A4 template (Noto Sans subset, en / pl), frozen attachment at post, watermarked drafts |
-| Phase 4 — Email | Done | 2026-11-14 | Send command / route, auto-send subscriber, delivery log, events, invoice detail actions |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: VAT | Done | PR #97 (`c8a1bf7`) | 2026-11-14 | Item `tax_rate` (default filled at create from `billing_settings.default_tax_rate`), per-line VAT in the writer / dry & test runs, manual lines, demo seeds. `lib/vat.ts` + `__tests__/lib/vat.test.ts` |
+| Phase 2: Settings, due date, overdue | Done | PR #97 (`c8a1bf7`) | 2026-11-14 | Seller / bank / terms / VAT default on `/backend/config/billing`, post guard, `lib/dueDate.ts`, `lib/overdue.ts`, `GET /api/billing/accounts/{id}/summary` + Invoices section |
+| Phase 3: PDF | Done | PR #97 (`c8a1bf7`) | 2026-11-14 | `lib/pdf/invoiceModel.ts`, `invoiceTemplate.ts`, `invoicePdf.ts` (pdf-lib, Noto Sans subset), frozen attachment at post, watermarked drafts. Tests in `__tests__/lib/pdf/` |
+| Phase 4: Email | Done | PR #97 (`c8a1bf7`) | 2026-11-14 | `POST /api/billing/invoices/{id}/send`, `subscribers/invoice-auto-send.ts`, `lib/invoiceDelivery.ts`, events `billing.invoice.sent` / `send_failed` |
 
 Deviations from the text above (all agreed in the plan, P-D1..P-D5):
 - Billing-owned tables (Spec 0): `sales_invoices` → `billing_invoices`, `metadata.pdf_attachment_id` → column, attachment entity `billing:billing_invoice`; no dictionary seed (`partially_paid` is a status of the billing enum).
@@ -218,4 +220,12 @@ Deviations from the text above (all agreed in the plan, P-D1..P-D5):
 - AR summary ships as Spec E's `GET /api/billing/accounts/{id}/summary`.
 - Email bodies are plain text + HTML built from billing i18n (no React email component).
 - Tests assert the pure document model plus a pdf-lib load / page-count smoke test instead of `pdfjs-dist` text extraction (not loadable in Jest).
-- Integration tests TC-BILL-007 / TC-BILL-008 are written but not run — the migration is not applied yet.
+- Integration tests `__integration__/TC-BILL-007.spec.ts` and `TC-BILL-008.spec.ts` exist and run in the CI `integration-tests` job (status as of 2026-12-01).
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **Connector tax rate passthrough is a no-op.** The spec says the connector passes the CPQ charge's tax rate. CPQ subscription items carry no tax rate, so the connector sends none and billing applies `billing_settings.default_tax_rate`. Only an optional `taxRate` field exists on the connector's item payload (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/lib/billingApiClient.ts`); `lib/chargeMapper.ts` never sets it. Recorded in `.ai/runs/2026-11-14-billing-invoice-documents/PLAN.md` step 1.4.
+- **PDF and email languages** grew from `en, pl` to `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
+- **Invoice lines show the service period** on every recurring and usage line, from the stored columns (`lib/linePeriod.ts`; [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) Phase 1, later fixes in PR #141). Credit lines can print a reason (same spec, Part 2).

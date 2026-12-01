@@ -1,7 +1,9 @@
 # Billing — Spanish and German UI and Invoice Documents
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-15
-**Status**: Implemented (2026-11-15)
 **Package**: `@dainamite/billing` (`packages/billing/src/modules/billing/`)
 
 ## TLDR
@@ -230,12 +232,12 @@ Until Phase 2 lands the registry still contains only en/pl. This phase is a beha
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|---|---|---|---|
-| Phase 1 — Registry and plumbing | Done | 2026-11-15 | Registry carries `intlLocale` + `satisfies Locale` guard; `resolveInvoiceLanguage` used by PDF + email; `openApi` descriptions derived from the registry |
-| Phase 2 — Spanish | Done | 2026-11-15 | `es.json` (878 keys), registry entry, model + render tests |
-| Phase 3 — German | Done | 2026-11-15 | `de.json` (878 keys), registry entry, model + render tests; real-font header test caught 2 overflowing labels (see glossary) |
-| Phase 4 — Release | Done | 2026-11-15 | Changeset `.changeset/billing-multi-language.md` (minor). Gate: `yarn generate` ✓, `yarn typecheck` ✓, billing unit tests 698/698 ✓, package build ✓, app `yarn build` ✓. Manual UI click-through (Phase 2.5 / 3.4) not run |
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Registry and plumbing | Done | PR #99 (`34d3ac4`) | 2026-11-15 | `lib/invoiceLanguages.ts` registry carries `intlLocale` + `satisfies Locale` guard; `resolveInvoiceLanguage` used by PDF + email; `openApi` descriptions derived from the registry |
+| Phase 2: Spanish | Done | PR #99 (`34d3ac4`) | 2026-11-15 | `i18n/es.json` (878 keys at the time), registry entry, model + render tests |
+| Phase 3: German | Done | PR #99 (`34d3ac4`) | 2026-11-15 | `i18n/de.json` (878 keys at the time), registry entry, model + render tests; real-font header test caught 2 overflowing labels (see glossary) |
+| Phase 4: Release | Done | PR #99 (`34d3ac4`) | 2026-11-15 | Changeset `billing-multi-language` (minor, consumed by the release). Gate at the time: `yarn generate`, `yarn typecheck`, billing unit tests 698/698, package build, app `yarn build`. Manual UI click-through (Phase 2.5 / 3.4) not run |
 
 ### Implementation notes
 
@@ -244,3 +246,11 @@ Until Phase 2 lands the registry still contains only en/pl. This phase is a beha
 - `billing.accounts.form.cycle_anchor.weekly_hint` is the placeholder of a free-text input that accepts only `mon`–`sun`, so it stays literal in every language. This also fixes the pre-existing PL value `pon | wt | … | nd`.
 - `invoiceTemplate.ts` now exports `wrap` and `TABLE_COLUMNS` (test-only use).
 - The app consumes billing from `dist/`, so code changes need `node build.mjs` in `packages/billing`. Dictionaries are served from `src/` (§ Current State).
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **The connector now has dictionaries.** The implementation note above ("`cpq-billing-connector` has no i18n dictionaries") was true on 2026-11-15. The order billing setup work added `packages/cpq-billing-connector/src/modules/cpq_billing_connector/i18n/{en,es,de,pl}.json` (PR #102, `a4fb34b`).
+- **Key counts grew** with later specs (bill cycle day, credit reasons, operator polish). Parity across `en`, `es`, `de`, `pl` is enforced by `packages/billing/src/modules/billing/__tests__/i18n/dictionaries.test.ts`, not by the counts in this spec.
+- **Out of scope item still open:** per-organization narrowing (`BillingSettings.enabled_invoice_languages`) was deferred to Spec 0 and was not built (see the As-built notes of [Spec E](2026-11-14-billing-account-workspace.md)).

@@ -125,6 +125,22 @@ test('pr-gate: evidence rules', () => {
   writeFileSync(join(quotedOut, 'impact.md'), '# Impact\n')
   assert.equal(gate(quoted.dir, 'gh pr create'), 0, 'backticks and ./ are accepted')
 
+  const comments = tempRepo({
+    'packages/billing/src/modules/billing/lib/a.ts': '// old comment\nexport const a = 1\n',
+    'src/modules/demo_x/acl.ts': '// old\nexport const features: string[] = []\n',
+  })
+  execFileSync('git', ['-C', comments.dir, 'switch', '-q', '-c', 'feat/c'])
+  writeFileSync(join(comments.dir, 'packages/billing/src/modules/billing/lib/a.ts'), '// new comment\nexport const a = 1\n')
+  writeFileSync(join(comments.dir, 'src/modules/demo_x/acl.ts'), '// new\nexport const features: string[] = []\n')
+  execFileSync('git', ['-C', comments.dir, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'comments'])
+  // Base for this case is the previous branch tip, so diff only the comment commit.
+  execFileSync('git', ['-C', comments.dir, 'branch', '-f', 'main', 'feat/x'])
+  const cHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: comments.dir, encoding: 'utf8' }).trim()
+  const cOut = join(comments.dir, '.ai', '.verification', 'feat-c')
+  mkdirSync(cOut, { recursive: true })
+  writeFileSync(join(cOut, 'report.md'), `head: ${cHead}\nverdict: PASS\nspec: none - comments\n`)
+  assert.equal(gate(comments.dir, 'gh pr create'), 0, 'comment-only edit of acl.ts is not an ACL change')
+
   const tooling = tempRepo(Object.fromEntries([...Array(12).keys()].map((n) => [`scripts/s${n}.mjs`, 'x\n'])))
   const toolingOut = writeReport(tooling.dir, `head: ${tooling.head}\nverdict: PASS\nspec: none - tooling\n`)
   writeFileSync(join(toolingOut, 'impact.md'), '# Impact\n')

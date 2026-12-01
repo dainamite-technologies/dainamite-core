@@ -101,11 +101,11 @@ export function needsSpec(files) {
 }
 
 /** Problems with the `spec:` line of the report, given the changed files. */
-export function specProblems(report, files, root) {
+export function specProblems(report, files, root, codeChanged = files) {
   const line = report.match(/^spec:\s*(.*)$/m)?.[1]?.trim() ?? ''
   const declaresNone = !line || /^(none|missing|n\/a)\b/i.test(line)
   if (declaresNone) {
-    return needsSpec(files)
+    return needsSpec(codeChanged)
       ? ['Feature-scale product change (entity, migration, events, ACL, >10 product files or 2+ packages) without a spec: report.md needs `spec: <path>` (spec-driven development). Write and approve a spec first, or name the one this implements.']
       : []
   }
@@ -119,12 +119,32 @@ export function specProblems(report, files, root) {
   return problems
 }
 
+/**
+ * True when a unified diff of one file changes only comments or blank lines.
+ * Conservative: a line inside a block comment that does not start with `*` counts as code.
+ */
+export function isCommentOnlyDiff(diff) {
+  const changed = diff
+    .split('\n')
+    .filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l))
+    .map((l) => l.slice(1).trim())
+  return changed.length > 0 && changed.every((l) => l === '' || /^(\/\/|\/\*|\*)/.test(l))
+}
+
 function changedFiles(root) {
   for (const base of ['origin/main', 'main']) {
     const mergeBase = git(root, ['merge-base', base, 'HEAD'])
     if (!mergeBase) continue
     const out = git(root, ['diff', '--name-only', `${mergeBase}...HEAD`])
-    if (out !== null) return out.split('\n').filter(Boolean)
+    if (out === null) continue
+    const files = out.split('\n').filter(Boolean)
+    // Comment-only edits of code files do not make a change large or feature-scale.
+    const codeChanged = files.filter((f) => {
+      if (!/\.(ts|tsx|js|mjs|cjs)$/.test(f)) return true
+      const diff = git(root, ['diff', '--no-ext-diff', '-U0', `${mergeBase}...HEAD`, '--', f])
+      return diff === null || !isCommentOnlyDiff(diff)
+    })
+    return { files, codeChanged }
   }
   return null
 }
@@ -138,7 +158,9 @@ const branch = git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
 const head = git(root, ['rev-parse', 'HEAD'])
 if (!branch || !head) process.exit(0)
 
-const files = changedFiles(root)
+const changed = changedFiles(root)
+const files = changed?.files ?? null
+const codeChanged = changed?.codeChanged ?? null
 if (files && files.length && files.every((f) => DOCS_ONLY.test(f))) process.exit(0)
 
 const dir = join(root, '.ai', '.verification', branchSlug(branch))
@@ -154,10 +176,10 @@ if (!existsSync(reportPath)) {
     problems.push(`Verification report is for ${reportedHead ?? 'an unknown commit'}, but HEAD is ${head.slice(0, 12)}. New commits need a new verification.`)
   }
   if (!/^verdict:\s*PASS\b/m.test(report)) problems.push('Verification verdict is not PASS.')
-  if (files) problems.push(...specProblems(report, files, root))
+  if (files) problems.push(...specProblems(report, files, root, codeChanged))
 }
 
-if (files && isLargeChange(files) && !existsSync(join(dir, 'impact.md'))) {
+if (codeChanged && isLargeChange(codeChanged) && !existsSync(join(dir, 'impact.md'))) {
   problems.push(`Large change (contracts, 2+ packages or >10 files) without an impact analysis at ${join(dir, 'impact.md')}.`)
 }
 

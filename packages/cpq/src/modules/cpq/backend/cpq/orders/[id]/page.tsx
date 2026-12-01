@@ -131,7 +131,8 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
       ? json.errors.map((entry: { message?: unknown }) => entry?.message).filter((m: unknown): m is string => typeof m === 'string')
       : []
     const base = json?.error ?? t('cpq.common.requestFailed', 'Request failed ({status})', { status: res.status })
-    throw new Error(reasons.length > 0 ? `${base}: ${reasons.join('; ')}` : base)
+    const nextStep = typeof json?.message === 'string' ? ` ${json.message}` : ''
+    throw new Error((reasons.length > 0 ? `${base}: ${reasons.join('; ')}.` : base) + nextStep)
   }
   return json as T
 }

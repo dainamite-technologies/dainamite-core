@@ -782,7 +782,7 @@ describe('unpriceable charges block conversion and activation (PRICING_UNAVAILAB
     await expect(service.convertQuoteToOrder('quote', SCOPE)).rejects.toMatchObject({
       status: 422,
       message: 'PRICING_UNAVAILABLE',
-      details: { errors: [expectedError] },
+      details: { message: expect.stringMatching(/move the quote back to ready, recalculate it, and send it to the customer again/), errors: [expectedError] },
     })
     expect(em.create).not.toHaveBeenCalled()
   })

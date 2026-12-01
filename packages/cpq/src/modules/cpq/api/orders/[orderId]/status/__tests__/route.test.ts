@@ -69,3 +69,17 @@ describe('POST /api/cpq/orders/{orderId}/status — mutation guards', () => {
     })
   })
 })
+
+describe('POST /api/cpq/orders/{orderId}/status - activation refusal body', () => {
+  it('passes the PRICING_UNAVAILABLE details through (same body as /activate)', async () => {
+    const { OrderError } = jest.requireActual('../../../../../services/cpqOrderService')
+    runAfterSuccess.mockReset()
+    runCpqMutationGuards.mockResolvedValue({ ok: true, runAfterSuccess })
+    const errors = [{ lineId: 'L1', chargeCode: 'port-mrc', chargeName: 'Port MRC', message: 'V-LINE-2: ...' }]
+    transitionOrderStatus.mockRejectedValue(new OrderError(422, 'PRICING_UNAVAILABLE', { message: 'Cancel this order, ...', errors }))
+    const res = await POST(postStatus('active'), params)
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({ error: 'PRICING_UNAVAILABLE', message: 'Cancel this order, ...', errors })
+    expect(runAfterSuccess).not.toHaveBeenCalled()
+  })
+})

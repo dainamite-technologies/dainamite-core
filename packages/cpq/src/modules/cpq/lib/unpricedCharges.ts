@@ -11,6 +11,20 @@ import { pricingUnavailableMessage } from './lineCompleteness'
  */
 export const PRICING_UNAVAILABLE_ERROR = 'PRICING_UNAVAILABLE'
 
+/**
+ * What the operator does next, returned as `message` next to the error.
+ * Conversion never re-prices (that would change terms the customer accepted)
+ * and an accepted quote cannot be recalculated, so the quote goes back to
+ * `ready` first.
+ */
+export const PRICING_UNAVAILABLE_HINTS = {
+  convert:
+    'Restore or re-activate the pricing table, move the quote back to ready, recalculate it, and send it to the customer again.',
+  transition: 'Restore or re-activate the pricing table (or point the charge at a live table), then recalculate the quote.',
+  activate:
+    'Cancel this order, restore or re-activate the pricing table, then recalculate the quote, send it to the customer again and convert it.',
+} as const
+
 export type UnpricedChargeError = {
   lineId: string
   chargeCode: string

@@ -176,10 +176,13 @@ pricing and a deleted one priced from its entries. Deactivating or deleting a
 table now makes every quote that uses it **incomplete** on its next
 recalculation (`V-LINE-2: Charge "<name>" (<code>) cannot be priced: its
 pricing table is missing, inactive or deleted`), and such a quote **cannot be
-converted** (`POST /orders`) **or its order activated**
-(`POST /orders/{id}/activate`): both answer 422 `PRICING_UNAVAILABLE` with
+moved to `with_customer` or `accepted`** (`POST /quotes/{id}/status`),
+**converted** (`POST /orders`) **or its order activated**
+(`POST /orders/{id}/activate`, `POST /orders/{id}/status` to `active`): all
+answer 422 `PRICING_UNAVAILABLE` with `message` (the next step) and
 `errors: [{ lineId, chargeCode, chargeName, message }]`. Re-activate the table
-(or point the charge at a live table) and recalculate. Check which tables are
+(or point the charge at a live table) and recalculate; an already accepted
+quote goes back to `ready` first, since conversion never re-prices. Check which tables are
 inactive before upgrading if live quotes depend on them.
 
 **API (additive).** `ResolvedCharge.pricingUnavailable?:

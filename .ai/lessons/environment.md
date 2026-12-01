@@ -5,7 +5,7 @@ Format and rules: [README.md](README.md). Newest first.
 - **An unquoted skill or agent `description` containing `: ` or ` #` is invalid YAML.** (2026-12-01, chore/agent-harness)
   The frontmatter fails to parse and the skill or agent may not load. Quote the value (`description: "..."`) or rephrase; check with a YAML parser before committing.
 - **Next 16 removed `next lint`.** (2026-12-01, chore/agent-harness)
-  `yarn lint` runs ESLint directly with `eslint.config.mjs`. The repo still has pre-existing ESLint errors, so CI and `pre-pr-verify` lint only the changed files (`yarn lint:changed`).
+  `yarn lint` runs ESLint directly with `eslint.config.mjs`. The repo still has pre-existing ESLint errors, so CI and `pre-pr-verify` report only errors on changed lines (`yarn lint:changed`, `scripts/lint-changed.mjs`). It cannot see a new error that lands on an untouched line (e.g. an import made unused); the full `yarn lint` still shows those.
 
 - **The backend header's organization switcher is a `combobox` that can render after the page content.** (2026-11-23, TC-CPQ-ARC-005)
   A page-wide `[role="combobox"]` `.first()` re-resolves on each use and can hit the switcher instead of the page's picker. Scope it: `page.getByRole('main').locator(...)`. Also clean up in `afterEach`: a `finally` in a timed-out test never completes, so fixtures pile up.

@@ -4,6 +4,7 @@
 // ESLint errors, so whole-file linting would fail any PR that touches such a file.
 // Usage: node scripts/lint-changed.mjs [baseRef]   (default origin/main)
 import { execFileSync, spawnSync } from 'node:child_process'
+import { relative } from 'node:path'
 
 const base = process.argv[2] ?? 'origin/main'
 const git = (args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
@@ -17,7 +18,9 @@ try {
 }
 
 const PATTERNS = ['*.ts', '*.tsx', '*.mjs']
-const files = git(['diff', '--name-only', '--diff-filter=d', `${mergeBase}...HEAD`, '--', ...PATTERNS])
+// Explicit prefixes: a user's `diff.noprefix` / `diff.mnemonicPrefix` must not change the headers we parse.
+const DIFF = ['diff', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/']
+const files = git([...DIFF, '--name-only', '--diff-filter=d', `${mergeBase}...HEAD`, '--', ...PATTERNS])
   .split('\n')
   .filter(Boolean)
 if (!files.length) {
@@ -46,7 +49,7 @@ export function changedLines(unifiedDiff) {
   return result
 }
 
-const lines = changedLines(git(['diff', '-U0', '--diff-filter=d', `${mergeBase}...HEAD`, '--', ...PATTERNS]))
+const lines = changedLines(git([...DIFF, '-U0', '--diff-filter=d', `${mergeBase}...HEAD`, '--', ...PATTERNS]))
 
 const eslint = spawnSync('npx', ['eslint', '--no-warn-ignored', '-f', 'json', ...files], {
   encoding: 'utf8',
@@ -66,12 +69,14 @@ const root = git(['rev-parse', '--show-toplevel']).trim()
 let errors = 0
 let skipped = 0
 for (const entry of report) {
-  const rel = entry.filePath.startsWith(root) ? entry.filePath.slice(root.length + 1).split('\\').join('/') : entry.filePath
-  const touched = lines.get(rel) ?? new Set()
+  const rel = relative(root, entry.filePath).split('\\').join('/')
+  // A linted file missing from the diff map means the path mapping failed: fail safe and
+  // report every error in it rather than silently treating them as pre-existing.
+  const touched = lines.get(rel)
   for (const m of entry.messages) {
     if (m.severity !== 2) continue
     // A fatal parse error has no reliable line: always report it.
-    if (m.fatal || touched.has(m.line)) {
+    if (m.fatal || !touched || touched.has(m.line)) {
       errors++
       console.log(`${rel}:${m.line}:${m.column}  error  ${m.message}  ${m.ruleId ?? ''}`)
     } else {

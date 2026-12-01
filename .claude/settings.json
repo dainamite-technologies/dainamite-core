@@ -33,7 +33,11 @@
       "Bash(git credential *)",
       "Read(**/.env)",
       "Read(**/.env.local)",
-      "Read(**/.env.*.local)"
+      "Read(**/.env.*.local)",
+      "Read(**/.env.preview*)",
+      "Read(**/.env.production*)",
+      "Read(**/.env.development*)",
+      "Read(**/.env.staging*)"
     ]
   },
   "hooks": {

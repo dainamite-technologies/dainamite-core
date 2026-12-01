@@ -1,5 +1,8 @@
 # XD-201: Quoting Domain — Implementation Spec
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Summary
 
 Evolve the quoting domain from the current v1 implementation to work with the **Product Specification & Offering** model (XD-187), the **Calculate Price API** (XD-187), **Pricing Tables** (XD-186), and **Price Rules** (XD-188). The quoting domain orchestrates the full CPQ flow: select an offering, configure run-time attributes, validate, price, and persist a structurally correct quote using standard Open Mercato `SalesQuote` / `SalesQuoteLine` entities.
@@ -7,7 +10,7 @@ Evolve the quoting domain from the current v1 implementation to work with the **
 > **Domain parent**: [Quoting](../domains/quoting.md)
 > **Blueprint ref**: `specs/blueprint.md` — Domain #3
 > **Dependencies**: XD-187 (Product Specification & Offering, Calculate Price API), XD-186 (Pricing Tables), XD-188 (Price Rules)
-> **Existing implementation**: `src/modules/cpq/api/quotes/`, `src/modules/cpq/services/cpqPricingService.ts`, `src/modules/cpq/services/cpqValidationService.ts`
+> **Existing implementation**: `packages/cpq/src/modules/cpq/api/quotes/`, `packages/cpq/src/modules/cpq/services/cpqPricingService.ts`, `packages/cpq/src/modules/cpq/services/cpqValidationService.ts`
 > **Out of scope**: Quote-to-order conversion (separate domain), wizard UI (Workflow domain), subscription/inventory management (future domain)
 
 ---
@@ -508,7 +511,7 @@ Validation errors are returned per-line on `CpqQuoteLineConfiguration.validation
 
 ## API Design
 
-All APIs are scoped by `organizationId` + `tenantId` from auth context. All follow existing patterns in `src/modules/cpq/api/`.
+All APIs are scoped by `organizationId` + `tenantId` from auth context. All follow existing patterns in `packages/cpq/src/modules/cpq/api/`.
 
 ### Create Quote — `POST /api/cpq/quotes`
 
@@ -826,23 +829,23 @@ Existing flags are retained:
 
 | File | Action | Description |
 |------|--------|-------------|
-| `src/modules/cpq/data/entities.ts` | Modify | Add new columns to `CpqQuoteConfiguration` (`cpqStatus`, `version`, `parentQuoteId`, `currencyCode`, `quoteContext`). Remove `quoteType`, `selectedParentInventoryItemId`, `primaryItemConfiguration`, `childItemConfigurations`. Add new entity `CpqQuoteLineConfiguration`. |
-| `src/modules/cpq/data/validators.ts` | Modify | New schemas: `cpqCreateQuoteSchema`, `cpqAddQuoteItemSchema`, `cpqUpdateQuoteItemSchema`, `cpqRecalculateSchema`, `cpqTransitionStatusSchema`. Remove old `cpqQuoteConfigureSchema`. |
-| `src/modules/cpq/services/cpqQuotingService.ts` | Create | New orchestration service implementing `CpqQuotingService` interface |
-| `src/modules/cpq/services/cpqPricingService.ts` | Modify | Add `offeringId` charge lookup path. Accept `currencyCode` parameter. Integrate price rule application from XD-188. Remove `parentDataCentreCode` logic. |
-| `src/modules/cpq/services/cpqValidationService.ts` | Modify | Replace product-specific validation with generic spec-based validation. Add relationship validation. Use `getConstrainedAttributes` from offering service. |
-| `src/modules/cpq/api/quotes/route.ts` | Create | New route for `POST /api/cpq/quotes` (create quote) |
-| `src/modules/cpq/api/quotes/[quoteId]/items/route.ts` | Create | Routes for add/update/remove items |
-| `src/modules/cpq/api/quotes/[quoteId]/recalculate/route.ts` | Create | Recalculate endpoint |
-| `src/modules/cpq/api/quotes/[quoteId]/clone/route.ts` | Create | Clone endpoint |
-| `src/modules/cpq/api/quotes/[quoteId]/status/route.ts` | Create | Status transition endpoint |
-| `src/modules/cpq/api/quotes/attributes/route.ts` | Create | Constrained attributes endpoint |
-| `src/modules/cpq/api/quotes/validate-relationships/route.ts` | Create | Relationship validation endpoint |
-| `src/modules/cpq/api/quotes/configure/route.ts` | Remove | Replaced by new create + add item + recalculate flow |
-| `src/modules/cpq/api/quotes/price/route.ts` | Remove | Replaced by recalculate endpoint |
-| `src/modules/cpq/di.ts` | Modify | Register `cpqQuotingService` |
-| `src/modules/cpq/ce.ts` | Modify | Add `cpq:cpq_quote_line_configuration` entry for entity discovery |
-| `src/modules/cpq/migrations/Migration_...quoting_v2.ts` | Create | Schema changes: new columns, new table, column removals |
+| `packages/cpq/src/modules/cpq/data/entities.ts` | Modify | Add new columns to `CpqQuoteConfiguration` (`cpqStatus`, `version`, `parentQuoteId`, `currencyCode`, `quoteContext`). Remove `quoteType`, `selectedParentInventoryItemId`, `primaryItemConfiguration`, `childItemConfigurations`. Add new entity `CpqQuoteLineConfiguration`. |
+| `packages/cpq/src/modules/cpq/data/validators.ts` | Modify | New schemas: `cpqCreateQuoteSchema`, `cpqAddQuoteItemSchema`, `cpqUpdateQuoteItemSchema`, `cpqRecalculateSchema`, `cpqTransitionStatusSchema`. Remove old `cpqQuoteConfigureSchema`. |
+| `packages/cpq/src/modules/cpq/services/cpqQuotingService.ts` | Create | New orchestration service implementing `CpqQuotingService` interface |
+| `packages/cpq/src/modules/cpq/services/cpqPricingService.ts` | Modify | Add `offeringId` charge lookup path. Accept `currencyCode` parameter. Integrate price rule application from XD-188. Remove `parentDataCentreCode` logic. |
+| `packages/cpq/src/modules/cpq/services/cpqValidationService.ts` | Modify | Replace product-specific validation with generic spec-based validation. Add relationship validation. Use `getConstrainedAttributes` from offering service. |
+| `packages/cpq/src/modules/cpq/api/quotes/route.ts` | Create | New route for `POST /api/cpq/quotes` (create quote) |
+| `packages/cpq/src/modules/cpq/api/quotes/[quoteId]/items/route.ts` | Create | Routes for add/update/remove items |
+| `packages/cpq/src/modules/cpq/api/quotes/[quoteId]/recalculate/route.ts` | Create | Recalculate endpoint |
+| `packages/cpq/src/modules/cpq/api/quotes/[quoteId]/clone/route.ts` | Create | Clone endpoint |
+| `packages/cpq/src/modules/cpq/api/quotes/[quoteId]/status/route.ts` | Create | Status transition endpoint |
+| `packages/cpq/src/modules/cpq/api/quotes/attributes/route.ts` | Create | Constrained attributes endpoint |
+| `packages/cpq/src/modules/cpq/api/quotes/validate-relationships/route.ts` | Create | Relationship validation endpoint |
+| `packages/cpq/src/modules/cpq/api/quotes/configure/route.ts` | Remove | Replaced by new create + add item + recalculate flow |
+| `packages/cpq/src/modules/cpq/api/quotes/price/route.ts` | Remove | Replaced by recalculate endpoint |
+| `packages/cpq/src/modules/cpq/di.ts` | Modify | Register `cpqQuotingService` |
+| `packages/cpq/src/modules/cpq/ce.ts` | Modify | Add `cpq:cpq_quote_line_configuration` entry for entity discovery |
+| `packages/cpq/src/modules/cpq/migrations/Migration20260401000000_cpq_quoting_v2.ts` | Create | Schema changes: new columns, new table, column removals |
 
 ---
 
@@ -956,3 +959,22 @@ Cross-quote constraints (e.g. "customer can only have one active instance of thi
 | 6 | **Customer context in pricing** — extend quote context resolution with customer segment-based pricing tier lookup | R-PRICE-5 |
 | 7 | **Quote expiry** — auto-transition expired quotes to a `expired` status; block transitions on expired quotes | G-QUOTE-3 |
 | 8 | **PDF generation** — generate a formatted quote document with offering-level summaries and detailed charge breakdowns | _(usability)_ |
+
+---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Schema | Done | 52540b6 (migrated from old repo); 41c8b6d (PR #25, moved to `packages/cpq`) | 2026-04-27 | `packages/cpq/src/modules/cpq/migrations/Migration20260401000000_cpq_quoting_v2.ts` creates `cpq_quote_line_configurations` and adds `cpq_status`, `version`, `parent_quote_id`, `currency_code`, `quote_context` |
+| Phase 2: Service layer and routes | Done | 52540b6; 41c8b6d (PR #25) | 2026-04-27 | `packages/cpq/src/modules/cpq/services/cpqQuotingService.ts` (DI `cpqQuotingService`), all routes in API Design exist under `packages/cpq/src/modules/cpq/api/quotes/`. Tests: `services/__tests__/cpqQuotingService.test.ts`, `services/__tests__/types.test.ts`, `services/__tests__/cpqValidationService.test.ts`, Playwright `__integration__/TC-CPQ-002.spec.ts`, `TC-CPQ-003.spec.ts` |
+| Phase 3: Data migration | Done | 52540b6 | 2026-04-27 | The v2 migration drops `quote_type`, `selected_parent_inventory_item_id`, `primary_item_configuration`, `child_item_configurations`; the `configure` route is gone |
+
+## As-built notes
+
+- Free status transitions (aab828a, PR #39, 2026-05-15): `ALLOWED_TRANSITIONS` in `packages/cpq/src/modules/cpq/services/types.ts` allows any status to any other status except itself ("per product decision: the CPQ status path is operator-driven"). The transition graph in Quote Lifecycle and the 422 "must be in 'ready'" rule are no longer enforced; only self-transitions return 409. ARC quotes run `validateArcQuote` on the `in_approval`, `pre_approved` and `with_customer` transitions (422 on failure).
+- `quote_type` is back on `CpqQuoteConfiguration` (default `'new'`) with ARC columns (`arc_reason_*`, `arc_etf_*`, `arc_merge_new_*`), added by XD-250 ARC. DD-5 ("No Quote Type") is superseded for ARC quotes; see `specs/implementation/xd-250-arc-spec.md`.
+- `modify` and `cancel` line actions are implemented by XD-250 ARC, with new line columns `target_subscription_id` and `source_subscription_item_id`. G-QUOTE-5 and Planned Enhancement 2 (MACD) are covered there.
+- `CpqQuoteConfiguration.pricing_revision` (integer, default 0) was added by the manual price adjustments spec (`.ai/specs/2026-11-10-cpq-manual-price-adjustments.md`, commit 4bb5bc0).
+- `POST /api/cpq/quotes/price` was not removed: it is the stateless Calculate Price API of XD-187 (`packages/cpq/src/modules/cpq/api/quotes/price/route.ts`), used by the wizards and the Puffin calculator. Only the v1 `configure` route was removed.
+- Routes added after this spec (owned by other specs): `items/[lineId]/restore`, `price-adjustments/*` (manual price adjustments), `target-subscriptions/*`, `cancel-meta`, `merge-meta`, `from-subscription` (XD-250 ARC), and `GET /api/cpq/quotes` / `GET /api/cpq/quotes/[quoteId]` (list and detail).

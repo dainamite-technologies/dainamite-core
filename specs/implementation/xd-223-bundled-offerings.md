@@ -1,5 +1,8 @@
 # XD-223: Bundled Offerings — Implementation Spec
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Summary
 
 Extend the **Product Specification & Offering** model (XD-187) to support **bundled products** — offerings that group multiple component offerings into a single sellable package. This builds on the existing spec/offering separation: a **bundle specification** defines the structural blueprint (what slots exist, what component specs can fill them), while a **bundle offering** defines the commercial package (which specific component offerings are available in each slot, with bundle-level pricing).
@@ -11,7 +14,7 @@ Additionally, this spec introduces the **`is_assetizable`** flag on `CpqProductS
 > **Domain parent**: Product (see `specs/domains/product.md`)
 > **Blueprint ref**: `specs/blueprint.md` — Domain #1
 > **Dependencies**: XD-187 (Product Specification & Offering), XD-201 (Quoting), XD-215 (Customer Inventory)
-> **Existing implementation**: `src/modules/cpq/data/entities.ts`, `src/modules/cpq/services/cpqProductSpecificationService.ts`, `src/modules/cpq/services/cpqProductOfferingService.ts`
+> **Existing implementation**: `packages/cpq/src/modules/cpq/data/entities.ts`, `packages/cpq/src/modules/cpq/services/cpqProductService.ts`, `packages/cpq/src/modules/cpq/services/cpqBundleService.ts`
 > **Out of scope**: Bundle-level wizard UI (Workflow domain concern), bundle pricing optimization (e.g. automatic best-price selection across slot alternatives), bundle-to-order conversion logic
 
 ---
@@ -698,17 +701,17 @@ No data backfill is needed — all existing data is `simple` type by default.
 
 | File | Action | Description |
 |------|--------|-------------|
-| `src/modules/cpq/data/entities.ts` | Modify | Add `CpqBundleSlot`, `CpqOfferingComponent`. Extend `CpqProductSpecification` (specType, isAssetizable) and `CpqProductOffering` (offeringType). Add `slotId` to `CpqQuoteLineConfiguration`. |
-| `src/modules/cpq/data/validators.ts` | Modify | Add Zod schemas for new entities. Extend existing spec/offering schemas. |
-| `src/modules/cpq/services/cpqBundleService.ts` | Create | Bundle slot CRUD, offering component CRUD, bundle tree resolution, circular reference detection. |
-| `src/modules/cpq/api/bundle-slots.ts` | Create | Bundle slot CRUD APIs. |
-| `src/modules/cpq/api/offering-components.ts` | Create | Offering component CRUD APIs. |
-| `src/modules/cpq/api/product-specifications.ts` | Modify | Extend responses with `specType`, `isAssetizable`, `slots`. |
-| `src/modules/cpq/api/product-offerings.ts` | Modify | Extend responses with `offeringType`, `components`. |
-| `src/modules/cpq/services/cpqQuotingService.ts` | Modify | Add bundle-to-quote expansion, component swap/add/remove, bundle validation, total roll-up. |
-| `src/modules/cpq/services/cpqInventoryService.ts` | Modify | Extend provisioning with `is_assetizable` decomposition. |
-| `src/modules/cpq/di.ts` | Modify | Register `cpqBundleService`. |
-| `src/modules/cpq/migrations/Migration_...bundled_offerings.ts` | Create | Schema changes (new tables + new columns). |
+| `packages/cpq/src/modules/cpq/data/entities.ts` | Modify | Add `CpqBundleSlot`, `CpqOfferingComponent`. Extend `CpqProductSpecification` (specType, isAssetizable) and `CpqProductOffering` (offeringType). (`slotId` on `CpqQuoteLineConfiguration` was dropped, see As-built notes.) |
+| `packages/cpq/src/modules/cpq/data/validators.ts` | Modify | Add Zod schemas for new entities. Extend existing spec/offering schemas. |
+| `packages/cpq/src/modules/cpq/services/cpqBundleService.ts` | Create | Bundle slot CRUD, offering component CRUD, bundle tree resolution, circular reference detection. |
+| `packages/cpq/src/modules/cpq/api/bundle-slots/route.ts` | Create | Bundle slot CRUD APIs. |
+| `packages/cpq/src/modules/cpq/api/offering-components/route.ts` | Create | Offering component CRUD APIs. |
+| `packages/cpq/src/modules/cpq/api/product-specifications/route.ts` | Modify | Extend responses with `specType`, `isAssetizable`, `slots`. |
+| `packages/cpq/src/modules/cpq/api/product-offerings/route.ts` | Modify | Extend responses with `offeringType`, `components`. |
+| `packages/cpq/src/modules/cpq/services/cpqQuotingService.ts` | Modify | Add bundle-to-quote expansion, component swap/add/remove, bundle validation, total roll-up. |
+| `packages/cpq/src/modules/cpq/services/cpqInventoryService.ts` | Modify | Extend provisioning with `is_assetizable` decomposition. |
+| `packages/cpq/src/modules/cpq/di.ts` | Modify | Register `cpqBundleService`. |
+| `packages/cpq/src/modules/cpq/migrations/Migration20260412000000_cpq_bundled_offerings.ts` | Create | Schema changes (new tables + new columns). |
 
 ---
 
@@ -838,3 +841,23 @@ Note: Router and Mesh System are separate optional slots in the same `device` gr
 2. **Component quantity override**: Should the quoting domain allow overriding the `quantity` of individual component lines within a bundle (e.g. 3× phone numbers within a Triple Play)? The current model supports this since each component is its own quote line with its own `quantity`. The question is whether the bundle spec should constrain component quantities separately from cardinality. → Leaning towards: defer, use cardinality for now.
 
 3. **Bundle pricing strategies**: Beyond simple bundle-level charges (fixed discounts/fees), should we support percentage-based bundle discounts that automatically apply to component totals? This could be a price rule concern rather than a bundle concern. → Leaning towards: use `CpqPriceRule` with an `offeringId` scope for bundle-level pricing rules.
+
+---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Schema | Implemented | 52540b6 (migrated from old repo), 41c8b6d (#25) | 2026-04-27 / 2026-05-09 | `packages/cpq/src/modules/cpq/migrations/Migration20260412000000_cpq_bundled_offerings.ts`; `slot_id` on quote lines dropped. `cpq_off_comp_unique` made partial (`WHERE deleted_at IS NULL`) in #131 (e7aa870, `Migration20261117120000_cpq_offering_components_partial_unique.ts`) |
+| 2a. Bundle service + slot / component APIs | Implemented | 52540b6, 41c8b6d | 2026-04-27 | `services/cpqBundleService.ts`, `api/bundle-slots/route.ts`, `api/offering-components/route.ts`, `api/bundle-tree/route.ts`; tests `services/__tests__/cpqBundleService.test.ts`, `__integration__/TC-CPQ-004.spec.ts` |
+| 2b. Quote integration: default expansion, V-QBUN-1..5 | Implemented | #131 (8d3429b, cfc020f, cccf4de) | 2026-11-17 | Built under [cpq bundle setup and quote completeness](../../.ai/specs/2026-11-17-cpq-bundle-setup-and-quote-completeness.md); tests `services/__tests__/quoteBundleExpansion.test.ts`, `validateBundleSlots.test.ts`, `__integration__/TC-CPQ-013.spec.ts` |
+| 3. Inventory decomposition by `is_assetizable` | Implemented, tests missing: order activation path | 41c8b6d; ARC path ebab2ec (XD-273) | 2026-05-09 | Split in `services/cpqOrderService.ts` (order activation) and `services/cpqInventoryService.ts` (ARC add lines). Only the ARC path has a test (`services/__tests__/cpqInventoryService.arc.test.ts`); no unit test asserts asset creation on order activation |
+
+## As-built notes
+
+- **No `slot_id` on quote lines**: the child-to-slot mapping uses the bundle's active `CpqOfferingComponent` row (V-COMP-5 makes the child offering unique per bundle). Decided in the [2026-11-17 bundle spec](../../.ai/specs/2026-11-17-cpq-bundle-setup-and-quote-completeness.md) to avoid a second source of truth.
+- **Add-to-Quote flow** (2026-11-17, #131): expansion is opt-in through `expandBundleDefaults` on `POST /api/cpq/quotes/:quoteId/items` (default `false`), not automatic. There are no `addBundleToQuote`, `swapComponent`, `addOptionalComponent` or `removeComponent` quoting methods: expansion runs inside `addQuoteItem`, a swap is remove plus add with `parentLineId`, and `removeQuoteItem` removes the line subtree (V-QBUN-5).
+- **Quote-time rules**: V-QBUN-1..4 run in `validateBundleSlots` (`packages/cpq/src/modules/cpq/services/cpqValidationService.ts`) on every recalculation. Errors carry `type: 'bundle_slot'`; ARC-mirrored bundles are grandfathered; `parent_child` add-ons are exempt from V-QBUN-3. Quote to order conversion returns 422 `BUNDLE_INCOMPLETE` while stored slot errors exist.
+- **Route shape**: CPQ `route.ts` style with `?id=` on `GET` and `id` in the request for `PUT` / `DELETE`, not `/:id` segments. `GET /api/cpq/bundle-slots` takes `id` or the required `specId`; the `componentGroup` filter is not implemented. An extra `GET /api/cpq/bundle-tree?offeringId=` returns the resolved tree and completeness (`cpq.offerings.view`).
+- **Component-only offerings** (#133, feea38b): `CpqProductOffering.isSellable = false` lets an offering be quoted only as a bundle component; conversion refuses a top-level line for it (`V-QLINE-1`).
+- UNRESOLVED: spec says V-SPEC-5 (`spec_type` cannot change once offerings or slots exist) and V-OFF-8 (a bundle offering needs components for all required slot groups before it can become `active`); code enforces neither in `packages/cpq/src/modules/cpq/api/product-specifications/route.ts` or `api/product-offerings/route.ts`.

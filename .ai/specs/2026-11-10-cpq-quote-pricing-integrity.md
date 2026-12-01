@@ -1,5 +1,8 @@
 # Harden CPQ quote pricing: recalculate permission, frozen Amend lines, mutation guards on quote routes
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: specs/implementation/xd-201-quoting.md
 Extends: specs/implementation/xd-250-arc-spec.md
 
@@ -119,3 +122,20 @@ Single phase (part of App Spec Phase 1), shipped before `manual-adjustments`.
 5. **Guards + `openApi`** — verify the guard API in the installed framework; wire guards into status, items, recalculate and convert routes; export `openApi` on each; tests asserting guard invocation and rejection propagation.
 6. **Docs** — `packages/cpq/MIGRATION.md`, `manuals/xd-250-arc-flow.md` (frozen lines), release note.
 7. **Archive the Delta** into `.ai/specs/capabilities/cpq-quote-lifecycle.md` and `.ai/specs/capabilities/cpq-arc.md`.
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Single phase (steps 1-2: recalculation hardening) | Implemented | PR #85 (stacked on #84): fc822a4, 48ed810 | 2026-11-10 | `requireFeatures: ['cpq.quotes.manage']` and terminal 409 in `packages/cpq/src/modules/cpq/api/quotes/[quoteId]/recalculate/route.ts` and `cpqQuotingService.recalculate`; tests `packages/cpq/src/modules/cpq/api/quotes/[quoteId]/recalculate/__tests__/route.test.ts` |
+| Single phase (steps 3-4: frozen Amend lines) | Implemented | PR #85: 7cb034e | 2026-11-10 | `packages/cpq/src/modules/cpq/services/arcPriceFreeze.ts`; tests `services/__tests__/arcPriceFreeze.test.ts`, `services/__tests__/cpqQuotingService.arc.test.ts` |
+| Single phase (step 5: guards + `openApi`) | Implemented | PR #85: 7fef579, 416e1cb | 2026-11-10 | `packages/cpq/src/modules/cpq/api/_helpers/quoteMutationGuard.ts`; tests `api/_helpers/__tests__/quoteMutationGuard.test.ts`, `api/quotes/[quoteId]/status/__tests__/route.test.ts` |
+| Single phase (steps 6-7: docs, archive) | Implemented | PR #85; PR #84 (432f293, merge leftovers) | 2026-11-11 | `packages/cpq/MIGRATION.md`, `manuals/xd-250-arc-flow.md` ("price kept"), `.ai/specs/capabilities/cpq-quote-lifecycle.md`, `.ai/specs/capabilities/cpq-arc.md` |
+
+## As-built notes
+
+- Guard API (Q2, U1): resolved. Routes call the framework helper `runRouteMutationGuards` through the CPQ wrapper `runCpqMutationGuards` (`packages/cpq/src/modules/cpq/api/_helpers/quoteMutationGuard.ts`), which returns `{ ok, response, runAfterSuccess }`, instead of calling `validateCrudMutationGuard` / `runCrudMutationGuardAfterSuccess` directly. The recalculate route runs guards only for `save: true` (a dry run writes nothing).
+- Guard coverage is wider than the spec: besides status, items, recalculate and `POST /api/cpq/orders`, guards also run on line restore (`api/quotes/[quoteId]/items/[lineId]/restore/route.ts`), order status (`api/orders/[orderId]/status/route.ts`), order activation (`api/orders/[orderId]/activate/route.ts`) and the price-adjustment routes (`api/_helpers/adjustmentCommandRoute.ts`). All paths relative to `packages/cpq/src/modules/cpq/`.
+- UI: the badge reads "price kept" (`cpq.quotes.arc.priceKept`), not "Frozen". The re-pricing banner is driven by a second quote-only marker `_arcRepriced` (`ARC_REPRICED_KEY` in `services/arcPriceFreeze.ts`), set when the server unfreezes a line, so Amend quotes created before freezing existed do not show it. Both markers are stripped before the configuration leaves the quote.
+- Delivery: PR #85 (`feat/cpq-manual-price-adjustments`) was stacked on the integrity branch and merged first; PR #84 (`fix/cpq-quote-pricing-integrity`) merged after it with the merge-leftover fix 432f293.
+

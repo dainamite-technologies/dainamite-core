@@ -1,7 +1,9 @@
 # Billing — Operator Feedback Round 1 (Spec F)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-15
-**Status**: Implemented (2026-11-15). Integration tests pending the migration (Phase 6.1)
 **Owner**: Mac
 **Target package**: `@dainamite/billing` (`packages/billing/`)
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md)
@@ -247,14 +249,14 @@ All routes export `openApi`. Writes go through commands, with mutation guards on
 
 Plan: [`.ai/runs/2026-11-15-billing-operator-feedback/PLAN.md`](../runs/2026-11-15-billing-operator-feedback/PLAN.md)
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — Quick fixes | Done | 2026-11-15 | Settings in the sidebar (+ header links, post-guard notice), `:N` help, currency suffix |
-| Phase 2 — Runs | Done | 2026-11-15 | `billing.runs.delete`, `DELETE /api/billing/runs/{id}`, `mode` filter, shared cleanup + hook |
-| Phase 3 — Price basis | Done | 2026-11-15 | `lib/lineAmounts.ts`, descriptor `lineAmount` / `unitPrice` / `priceBasis`, ItemForm switch |
-| Phase 4 — Prepaid engine | Done | 2026-11-15 | Prepaid close on `computeRecurringLines`, multi-cycle test / dry, tax point (`lib/prepaidTaxPoint.ts`) |
-| Phase 5 — Account workspace | Done | 2026-11-15 | Tabs, summary cards, Run billing dialog, list financials |
-| Phase 6 — QA + docs | In Progress | 2026-11-15 | Docs + TC-BILL-011/012/013 written; running the integration suite waits on `yarn mercato db migrate` |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: Quick fixes | Done | PR #97 (`3dc3fa5`) | 2026-11-15 | Settings in the sidebar (+ header links, post-guard notice, `components/BillingSettingsLink.tsx`), `:N` help, currency suffix |
+| Phase 2: Runs | Done | PR #97 (`3dc3fa5`) | 2026-11-15 | `billing.run.delete` (`acl.ts`), `DELETE /api/billing/runs/{id}`, `mode` filter, shared cleanup `lib/testRunCleanup.ts` + hook |
+| Phase 3: Price basis | Done | PR #97 (`3dc3fa5`) | 2026-11-15 | `lib/lineAmounts.ts`, `BillingItem.price_basis`, descriptor `lineAmount` / `unitPrice` / `priceBasis`, ItemForm switch (`components/ItemPriceField.tsx`) |
+| Phase 4: Prepaid engine | Done | PR #97 (`3dc3fa5`) | 2026-11-15 | Prepaid close on `computeRecurringLines`, multi-cycle test / dry, tax point (`lib/prepaidTaxPoint.ts`, `BillingSettings.prepaid_tax_point`). Hand-written `Migration20261119000000_billing_operator_feedback` |
+| Phase 5: Account workspace | Done | PR #97 (`3dc3fa5`) | 2026-11-15 | Tabs, summary cards, Run billing dialog, list financials (`components/account/`) |
+| Phase 6: QA + docs | Done | PR #97 (`3dc3fa5`, `001405e`) | 2026-11-15 | Docs + `__integration__/TC-BILL-011.spec.ts`, `TC-BILL-012.spec.ts`, `TC-BILL-013.spec.ts`. They run in the CI `integration-tests` job, which migrates the DB first |
 
 ### Deviations from the text above
 - **F4 root cause not reproduced in unit tests.** The pre-Spec F close, run against the operator's scenario with DB-shaped string dates in a mock, closes both bill dates, so the defect is environment / data specific. The rewrite removes both suspects: date-only query parameters are ISO strings (`lib/dateOnly.ts`), and an existing statement no longer stops the account (the old code returned without advancing — the only path that matches the report: one cycle advanced, nothing charged). TC-BILL-011 asserts the scenario against the real DB.
@@ -263,3 +265,12 @@ Plan: [`.ai/runs/2026-11-15-billing-operator-feedback/PLAN.md`](../runs/2026-11-
 - **No `warnings` on the item API** for gross / VAT in prepaid `topup` mode (P-D13): the form disables the fields; the API stores them for a later mode switch.
 - **Prepaid usage `ratedAmount`** (API response + `billing.usage.rated`) is the amount debited — equal to the rating in `topup` mode, gross in `consumption` mode — matching what the dedup path already read back from the transaction.
 - Fixed on the way: item edit never sent `taxRate` (VAT edits were lost); ItemForm `Esc` did not cancel; wipe left orphan `billing_draft_invoice_edits`.
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **Phase 6 closed.** The spec said the integration suite waited on `yarn mercato db migrate`. The CI `integration-tests` job (`.github/workflows/ci.yml`) migrates and runs `yarn test:integration`, which picks up TC-BILL-011 to 013.
+- **`run_mode` and `run_as_of_date`** are computed fields of `GET /api/billing/run-outcomes` (from the parent run), not columns on `billing_run_outcomes` (`api/run-outcomes/route.ts`).
+- **Prepaid statements changed after this spec** (issue #138, PR #139): a statement period never starts before the billing start, the first opening counts earlier charges by `bill_date`, and the anti-duplicate keys on `period_end`. Recorded in the SPEC-002 changelog.
+- **Later fixes touching this spec's UI:** billing dates formatted like DataTable in the app locale (PR #136), service period shown on balance transactions (PR #137).

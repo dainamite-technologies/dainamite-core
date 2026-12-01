@@ -1,5 +1,8 @@
 # CPQ cost-plus: foreign-currency supplier costs with dated exchange-rate snapshots
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: .ai/specs/2026-11-12-cpq-cost-plus-quote-pricing-margin.md
 Extends: specs/implementation/xd-186-pricing-tables.md
 Extends: specs/implementation/xd-187-calculate-price-api.md
@@ -462,3 +465,16 @@ Tests run with `yarn test` (`jest.config.cjs`), using the mock-EM pattern of `.a
 | Domain | I-8 golden test unchanged; null-stable `margin_hash` | 1, 6 |
 | Domain | I-7 carry-through of the FX snapshot (only once order / subscription spec PR 1 is in) | 9 |
 | Business | "A USD cost on a EUR quote converts at the stored dated rate" (US-2.4 happy path, 300 USD × 0.92 = 276 EUR) | 6, 11 (smoke) |
+
+## Implementation Status
+
+None of this spec's code is on `main` (bafe00d). It is in the stack folded into umbrella PR #93 (`feat/cpq-cost-plus-quote-pricing-margin`), open and in conflict with `main` (last update 2026-11-18). PR #93 lists unit tests and `TC-CPQ-COST-*` integration tests for it; they are not on `main` either.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Steps 1 to 12 (single PR) | In PR, not on main | #96 (merged into the #93 stack) | 2026-11-18 | Spec PR #89 (merged 2026-11-13) was docs only. Step 9 dependency (order / subscription costs PR 1) is #94, in the same stack |
+
+## As-built notes
+
+- 2026-12-01: shipped as PR #96 into the cost-plus stack, folded into open PR #93. Not on `main`: no `fx_rate` / `fx_rate_date` columns and no use of `exchangeRateService` in `packages/cpq`.
+- Upstream UP-FX-1 (`currencies` date normalization) is still a dependency; not re-checked in this sync.

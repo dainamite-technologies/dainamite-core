@@ -1,5 +1,8 @@
 # XD-187: Product Specification & Offering Implementation
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 ## Summary
 
 Introduce the **CpqProductSpecification** and **CpqProductOffering** entities — together they model the full product lifecycle from blueprint to sellable item.
@@ -441,7 +444,7 @@ The `getConstrainedAttributes` service method resolves reference attributes by:
 
 ## API Design
 
-All APIs are scoped by `organizationId` + `tenantId` (from auth context). All APIs follow the existing pattern in `src/modules/cpq/api/`.
+All APIs are scoped by `organizationId` + `tenantId` (from auth context). All APIs follow the existing pattern in `packages/cpq/src/modules/cpq/api/`.
 
 ### Product Specification APIs
 
@@ -766,7 +769,7 @@ interface CpqProductOfferingService {
 
 ## ACL / Feature Flags
 
-Extend existing ACL in `src/modules/cpq/acl.ts`:
+Extend existing ACL in `packages/cpq/src/modules/cpq/acl.ts`:
 
 | Feature | Description |
 |---------|-------------|
@@ -783,20 +786,19 @@ Existing `cpq.products.view` and `cpq.products.manage` remain for backward-compa
 
 | File | Action | Description |
 |------|--------|-------------|
-| `src/modules/cpq/data/entities.ts` | Modify | Add `CpqProductSpecification`, `CpqProductOffering`, `CpqProductRelationship`. Extend `CpqProductAttribute` and `CpqProductCharge`. |
-| `src/modules/cpq/data/validators.ts` | Modify | Add Zod schemas for new entities and extended fields |
-| `src/modules/cpq/services/cpqProductSpecificationService.ts` | Create | Specification + relationship service |
-| `src/modules/cpq/services/cpqProductOfferingService.ts` | Create | Offering service with design-time validation and runtime attribute resolution |
-| `src/modules/cpq/api/product-specifications.ts` | Create | Specification CRUD APIs |
-| `src/modules/cpq/api/product-offerings.ts` | Create | Offering CRUD APIs |
-| `src/modules/cpq/api/product-relationships.ts` | Create | Relationship CRUD APIs |
-| `src/modules/cpq/services/cpqPricingService.ts` | Modify | Add `offering_id` lookup path |
-| `src/modules/cpq/services/cpqValidationService.ts` | Modify | Use constrained attributes for validation |
-| `src/modules/cpq/di.ts` | Modify | Register new services |
-| `src/modules/cpq/acl.ts` | Modify | Add offering and specification features |
-| `src/modules/cpq/migrations/Migration_...product_specification.ts` | Create | Schema changes + data backfill |
-| `src/modules/cpq/backend/cpq/specifications/` | Create | Admin UI for managing specifications |
-| `src/modules/cpq/backend/cpq/offerings/` | Create | Admin UI for managing offerings |
+| `packages/cpq/src/modules/cpq/data/entities.ts` | Modify | Add `CpqProductSpecification`, `CpqProductOffering`, `CpqProductRelationship`. Extend `CpqProductAttribute` and `CpqProductCharge`. |
+| `packages/cpq/src/modules/cpq/data/validators.ts` | Modify | Add Zod schemas for new entities and extended fields |
+| `packages/cpq/src/modules/cpq/services/cpqProductService.ts` | Create | One `DefaultCpqProductService` (DI `cpqProductService`): spec / offering detail, design-time validation, runtime attribute resolution (see As-built notes) |
+| `packages/cpq/src/modules/cpq/api/product-specifications/route.ts` | Create | Specification CRUD APIs |
+| `packages/cpq/src/modules/cpq/api/product-offerings/route.ts` | Create | Offering CRUD APIs |
+| `packages/cpq/src/modules/cpq/api/product-relationships/route.ts` | Create | Relationship CRUD APIs |
+| `packages/cpq/src/modules/cpq/services/cpqPricingService.ts` | Modify | Add `offering_id` lookup path |
+| `packages/cpq/src/modules/cpq/services/cpqValidationService.ts` | Modify | Use constrained attributes for validation |
+| `packages/cpq/src/modules/cpq/di.ts` | Modify | Register new services |
+| `packages/cpq/src/modules/cpq/acl.ts` | Modify | Add offering and specification features |
+| `packages/cpq/src/modules/cpq/migrations/Migration20260330000000_cpq_product_domain.ts` | Create | Schema changes (no data backfill, see As-built notes) |
+| `packages/cpq/src/modules/cpq/backend/cpq/specifications/` | Create | Admin UI for managing specifications |
+| `packages/cpq/src/modules/cpq/backend/cpq/offerings/` | Create | Admin UI for managing offerings |
 
 ---
 
@@ -845,3 +847,27 @@ A `run_time` attribute may depend on a `design_time` attribute (cross-resolution
 2. **Versioning strategy**: The spec has `version` and `effective_from/to` fields. Should we support multiple active versions of the same spec (e.g. grandfathered pricing for existing customers), or is one active version per product sufficient?  -> Future enhancement
 
 3. **Reference attribute resolution performance**: For entities with many records (e.g. Countries), should we add server-side search/pagination to the reference option resolution, or is client-side filtering sufficient? -> We can keep it client-side for now.
+
+---
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Schema | Implemented | 52540b6 (migrated from old repo), 41c8b6d (#25, moved to `packages/cpq`) | 2026-04-27 / 2026-05-09 | `packages/cpq/src/modules/cpq/migrations/Migration20260330000000_cpq_product_domain.ts` |
+| 2. Data backfill | Dropped | - | - | No backfill migration exists; this repo started from the migrated v2 model |
+| 3. API additions | Implemented | 52540b6, 41c8b6d | 2026-04-27 | Routes under `packages/cpq/src/modules/cpq/api/product-specifications/`, `product-offerings/`, `product-relationships/`. Tests: `__integration__/TC-CPQ-001.spec.ts`, `api/__tests__/offeringAndAttributeRouteGuards.test.ts`, `api/__tests__/createOfferingType.test.ts` |
+| 4. Service integration | Implemented | 52540b6 | 2026-04-27 | Pricing by `offeringId`, relationship checks in `cpqValidationService.ts`, constrained attributes via `GET /api/cpq/quotes/attributes`. Tests: `services/__tests__/cpqProductService.test.ts`, `cpqValidationService.test.ts` |
+| Admin UI (list + detail) | Implemented | 41c8b6d (#25), refreshed in aab828a (#39) | 2026-05-09 / 2026-05-15 | `backend/cpq/specifications/page.tsx`, `[id]/page.tsx`, same for `offerings`; `__integration__/TC-CPQ-006.spec.ts`, `TC-CPQ-007.spec.ts` |
+| Lifecycle merge `retired` into `deprecated` | Implemented | aab828a (#39) | 2026-05-15 | `Migration20260514000000_cpq_spec_merge_retired_deprecated.ts`, `Migration20260514100000_cpq_offering_merge_retired_deprecated.ts` |
+| Component-only offerings (`isSellable`) | Implemented | feea38b (#133) | 2026-11-23 | `Migration20261123100000_cpq_offering_is_sellable.ts` |
+
+## As-built notes
+
+- **One product service, not two**: the spec designs `CpqProductSpecificationService` and `CpqProductOfferingService`. The code has one `DefaultCpqProductService` registered as `cpqProductService` (`packages/cpq/src/modules/cpq/services/cpqProductService.ts`) with `getSpecificationWithDetails`, `getOfferingWithDetails`, `getConstrainedAttributes`, `validateDesignTimeValues`. List / create / update / delete live in the route handlers.
+- **Route shape**: routes use `?id=<uuid>` on `GET` and `id` in the body or query for `PUT` / `DELETE` (CPQ `route.ts` style), not `/:id` path segments. Default `pageSize` is 50 (max 100), not 25. `lifecycleStatus` has no default filter. `hasRelationshipType` is not implemented; the list also filters by `productId`, `code`, `specType`, `isActive`, `isAssetizable`.
+- **Spec create without `productId`**: `productId` is optional; when omitted, `POST /api/cpq/product-specifications` reuses or creates a `CatalogProduct` from the spec `code` / `name`.
+- **Lifecycle**: specs and offerings have three states (`draft`, `active`, `deprecated`); `retired` was merged into `deprecated` (aab828a, #39), so the four-state enum in the Data Model is stale.
+- **Extra columns** added by later specs: `specType`, `isAssetizable` on the specification and `offeringType` on the offering ([XD-223](xd-223-bundled-offerings.md)); `defaultOfferingSellable` on the specification and `isSellable` on the offering (#133, feea38b). Attribute type enum also accepts `enum`.
+- UNRESOLVED: spec says V-REL-1..5 (source != target, no circular `parent_child`, no `requires` + `excludes` on the same target, cardinality bounds, auto-bidirectional `excludes`); code does none of these in `packages/cpq/src/modules/cpq/api/product-relationships/route.ts` (the create schema only checks types; a duplicate hits the unique index and returns 500).
+- UNRESOLVED: spec says V-OFF-3..5 validate `designTimeValues` on offering create / update; code has `validateDesignTimeValues` in `cpqProductService.ts` but `packages/cpq/src/modules/cpq/api/product-offerings/route.ts` does not call it. V-OFF-2 (spec must be active) and V-OFF-6 (`catalogOfferId` check) are not enforced either.

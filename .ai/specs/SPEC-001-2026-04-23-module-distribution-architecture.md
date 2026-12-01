@@ -1,8 +1,12 @@
 # SPEC-001 — Module Distribution Architecture
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-04-23
-**Status**: Draft — do rozmowy ze wspólnikiem
 **Owner**: Kamil
+
+> Original header status: "Draft, for discussion with the partner". The 3-layer model was adopted in practice (see Implementation Status and As-built notes); the product monorepo lives inside `dainamite-core` instead of a separate repo.
 
 ## TLDR
 
@@ -465,8 +469,32 @@ Przed otwarciem nowego repo musimy się zgodzić na:
 
 ---
 
+## Implementation Status
+
+Phases = the steps of "Migration Plan" above.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Krok 1: product monorepo setup | Implemented (deviation) | 41c8b6d (PR #25) | 2026-05-09 | No new repo: Yarn 4 workspaces (`"workspaces": ["packages/*"]` in root `package.json`) inside `dainamite-core`. Changesets in `.changeset/config.json`, CI in `.github/workflows/ci.yml`, release in `.github/workflows/release.yml`. No Nx / Turborepo. |
+| Krok 2: extract CPQ | Implemented | 41c8b6d (PR #25), 7b09790 (PR #31), 73650dc (PR #42), f111f9d (PR #67) | 2026-05-09 to 2026-06-09 | `packages/cpq` publishes `@dainamite/cpq` (1.3.0 at bafe00d). Own migrations in `packages/cpq/src/modules/cpq/migrations/`. Extraction log: `packages/cpq/MIGRATION.md`. |
+| Krok 3: extract address-inventory | Not started | - | - | Customer inventory (subscriptions, assets) stays inside `@dainamite/cpq`; no `cpq-address-inventory` package exists. |
+| Krok 4: customer repo from v0 | Partly done | 41c8b6d (PR #25) | 2026-05-09 | `dainamite-core` itself is the first L3 demo app: `src/modules.ts` registers `from: '@dainamite/cpq'`, `'@dainamite/billing'`, `'@dainamite/cpq-billing-connector'` plus `@app` demo modules (`demo_gix`, `demo_puffin`, `demo_acme`, `demo_tenants`). No separate customer repo and no `customer-template` repo yet. |
+| Krok 5: further modules | Partly done | 498dee7 (PR #47), f111f9d (PR #67) | 2026-05-26 to 2026-06-09 | `@dainamite/billing` (`packages/billing`) and the bridge package `@dainamite/cpq-billing-connector` (`packages/cpq-billing-connector`) shipped. Catalog, Order Mgmt and Subscriptions packages were not built: the app uses core `catalog` / `sales`, and subscriptions live in CPQ inventory. |
+
+## As-built notes
+
+- **Repo layout (2026-05-09, PR #25)**: spec said a new product monorepo (`yourco-product`) separate from customer repos. Code: L2 packages live in `packages/*` of `dainamite-core`, and the same repo root is the L3 demo app (answer to Q4: "pierwszy customer demo, dainamite-core").
+- **Namespace (Q1)**: `@dainamite/*` (packages `@dainamite/cpq`, `@dainamite/billing`, `@dainamite/cpq-billing-connector`). The `@yourco/*` names in the examples above are placeholders.
+- **Registry (Q2 and Tooling decisions)**: spec chose GitHub Packages. Code publishes to public npm.js (`.npmrc` uses `NPM_TOKEN`, `publishConfig.access: "public"` in each package). Why (7b09790, PR #31): the `@dainamite` scope on GitHub belongs to an unrelated organization, so GitHub Packages publishes failed with 403.
+- **Licensing (Q5, decision 7)**: packages are public under MIT (`packages/cpq/LICENSE`, `"license": "MIT"` in the three `package.json` files), not per-package or per-tenant SKUs.
+- **Monorepo tooling (Q3)**: Yarn 4 workspaces alone, as the default in "Tooling decisions"; no `turbo.json` or `nx.json`. Node `>=24.0.0` in root `package.json` `engines`.
+- **Bridge package**: not in the spec. `@dainamite/cpq-billing-connector` connects CPQ subscription events to billing; it declares `@dainamite/cpq` and `@dainamite/billing` as `peerDependencies` and `requires: ['cpq', 'billing', 'auth', 'directory']` in `packages/cpq-billing-connector/src/modules/cpq_billing_connector/index.ts`. This follows the "peerDependencies, never dependencies" and FK-only rules; no `@ManyToOne` / `@OneToMany` exists under `packages/*/src/modules/*/data/`, and `@dainamite/cpq` does not import billing.
+- **Meta-bundle packages** (`cpq-telco-bundle`) and a shared `@dainamite/shared` package: not built.
+- Open items still without a recorded decision: Q6 (commit access to customer repos), decision 8 (timeline).
+
 ## Changelog
 
 | Date | Change |
 |------|--------|
 | 2026-04-23 | Initial spec draft based on architecture discussion |
+| 2026-12-01 | spec-keeper audit: status block, Implementation Status and As-built notes synced with main (bafe00d) |

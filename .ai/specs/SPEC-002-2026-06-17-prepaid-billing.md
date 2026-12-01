@@ -1,7 +1,10 @@
 # SPEC-002 — Prepaid Balance Billing (real-time usage drawdown)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-06-17
-**Status**: Draft — design agreed, ready for implementation planning
+**Jira**: XD-302 (spec, PR #69), XD-304 (implementation)
 **Owner**: Mac
 **Target package**: `@dainamite/billing` (`packages/billing/`) — extends the
 existing postpaid engine; does **not** fork it.
@@ -789,25 +792,16 @@ keeps the full validation gate green, and updates `packages/billing/MIGRATION.md
 
 ---
 
+## Decisions (open questions answered by the implementation)
+
+1. **Statement document format.** In-app record only. There is no statement PDF and no statement email; `BillingStatement.status` is never set to `sent` (`packages/billing/src/modules/billing/lib/prepaidPeriodClose.ts`, `commands/statements.ts`). Statements are shown on `backend/billing/statements/page.tsx` and `statements/[id]/page.tsx`.
+2. **`billing.usage.rated` event.** Shipped per debit with `excludeFromTriggers: true` (`events.ts`).
+3. **Manual adjustments and VAT.** Non-fiscal: an adjustment issues no receipt (`commands/transactions.ts`).
+4. **Recurring drawdown tax treatment.** Resolved by an org setting, `billing_settings.prepaid_tax_point`: `topup` (default, VAT receipt at top-up) or `consumption` (VAT at consumption). See [Spec F](2026-11-15-billing-operator-feedback.md) F-D3, `lib/prepaidTaxPoint.ts`.
+
 ## Open Questions
 
-1. **Statement document format** — is the period statement purely an in-app
-   record + email body, or do we also render a PDF (reuse a `core/sales`
-   template path)? Leaning in-app + email for v1.
-2. **`billing.usage.rated` event** — keep per-debit (useful for live UI) or
-   drop to avoid high-volume noise? Default: ship it but mark
-   `excludeFromTriggers` and document sampling.
-3. **Manual adjustments & VAT** — admin credits/debits to the balance are
-   non-fiscal by default; confirm no receipt is expected for an adjustment.
-4. **Recurring drawdown tax treatment** — confirmed in scope: prepaid accounts
-   may hold `recurring`/`one_time` items charged to the balance at period
-   close. Open nuance: is the non-fiscal statement treatment acceptable in all
-   target jurisdictions, or do some require a VAT document when a recurring fee
-   is *consumed* (→ VAT-at-consumption)?
-5. **Postpaid accrued exposure** — v1 counts only posted-unpaid invoices toward
-   `credit_used`. Do we later add a real-time accrued-usage estimate (rate the
-   current period on demand) for tighter exposure, and should `near_limit_buffer`
-   be an absolute amount or a % of the limit?
+1. **Postpaid accrued exposure.** Still open. v1 counts only posted and partially paid invoice `outstanding` toward `credit_used` (`lib/accountStatus.ts`); there is no accrued-usage estimate. `near_limit_buffer` is an absolute amount (`billing_settings.near_limit_buffer_default`).
 
 ---
 
@@ -819,3 +813,31 @@ keeps the full validation gate green, and updates `packages/billing/MIGRATION.md
 | 2026-06-17 | Recurring/one-time charges brought **in scope** for prepaid: the periodic Bill Run still runs for prepaid accounts and debits those charges from the balance, rolling them into the statement (`total_recurring`); non-fiscal drawdown, reusing the postpaid item selector + `billed_to_date` guard + deterministic `source_ref`. Renamed the balance-movement entity `BillingLedgerEntry` → **`BillingAccountTransaction`** (consistent with `BillingAccount*`; `entry_type` → `type`; `/api/billing/ledger` → `/api/billing/transactions`). |
 | 2026-06-17 | Added **credit limit** (both modes, `credit_limit` on `BillingAccount`, default 0): report-only `creditStatus` (`within_limit`/`near_limit`/`over_limit`) + `billing.credit.over_limit` event + `GET …/credit-status`. Prepaid `credit_used = max(0,−balance)` (overdraft allowance, separate from `balanceStatus`); postpaid `credit_used = Σ posted-unpaid invoice outstanding`. Billing never blocks — enforcement is the consumer's (e.g. a CPQ order guard). |
 | 2026-11-18 | #138: first-cycle rule — a statement period never starts before the billing start (clamped, or no statement when the period lies entirely before it); first-statement opening counts earlier charges by `bill_date`; statement anti-duplicate keys on `period_end`. Lists show the Adjustments term; charges labelled "taken on bill date". |
+
+## Implementation Status
+
+All phases were built on one branch and squash-merged as PR #70 (`3b0479f`); PR #71 (`f8210ac`) released billing 0.18.0. The phase commits are listed in the `3b0479f` message.
+
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| P0: Schema, ACL, configs, ledger libs | Done | PR #70 (`3b0479f`) | 2026-06-23 | `Migration20260619000000_billing_prepaid`; `BillingAccountBalance`, `BillingAccountTransaction`, `BillingTopup`, `BillingStatement`, `BillingRunOutcome.statement_id`; 7 ACL features; `lib/money.ts`, `lib/balanceLedger.ts`, `lib/balanceStatus.ts`, `lib/creditStatus.ts` |
+| P1: Real-time consume | Done | PR #70 (`3b0479f`) | 2026-06-23 | Prepaid branch of `POST /api/billing/usage` (`lib/prepaidConsume.ts`), `GET /api/billing/accounts/{id}/balance`, `GET /api/billing/transactions`. Tests: `__tests__/lib/prepaidConsume.test.ts`, `balanceLedger.test.ts` (reconciliation invariant) |
+| P2: Top-ups | Done | PR #70 (`3b0479f`) | 2026-06-23 | `POST /api/billing/topups`, `POST /api/billing/accounts/{id}/topups`, `subscribers/prepaid-topup-{captured,failed,expired,cancelled}.ts`, `lib/topupCapture.ts`, `lib/topupReceipt.ts`. Tests: `topupCapture.test.ts`, `topupReceipt.test.ts`, `__tests__/commands/topups.test.ts` |
+| P3: Period close | Done | PR #70 (`3b0479f`) | 2026-06-23 | `lib/prepaidPeriodClose.ts` (reworked by Spec F and issue #138), `GET /api/billing/statements`, `POST /api/billing/statements/generate`. Test: `prepaidPeriodClose.test.ts`; `__integration__/TC-BILL-011.spec.ts` (added by Spec F) |
+| P4: Admin UI | Done | PR #70 (`3b0479f`) | 2026-06-23 | `components/PrepaidPanel.tsx`; list + detail pages for top-ups, statements, transactions under `backend/billing/`; en/pl |
+| P5: Adjustments, GDPR, worker, docs | Done (worker not scheduled) | PR #70 (`3b0479f`) | 2026-06-23 | `POST /api/billing/transactions/adjust` (`__tests__/commands/transactions.test.ts`), GDPR export extension, `workers/reconcile-prepaid-balances.ts` (never enqueued, see As-built notes) |
+| P6: Credit limit | Done | PR #70 (`3b0479f`) | 2026-06-23 | `GET /api/billing/accounts/{id}/credit-status`, `billing.credit.over_limit` / `near_limit` events. Test: `creditStatus.test.ts` |
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **Top-up VAT receipt is a billing document**, not a core `sales` invoice: `billing_invoices` with `document_type = 'receipt'`, status `paid`, numbered from the `receipt` series (`lib/topupReceipt.ts`; Spec 0, E-D3). `BillingTopup.receipt_invoice_id` points to it. The receipt is created inside the capture transaction, and `subscribers/prepaid-topup-captured.ts` then emits `billing.invoice.posted` with `kind: 'prepaid_topup'`, as the spec says.
+- **Configs are `billing_settings` columns** per organization, not core `configs` keys in the `billing` namespace: `low_balance_threshold_default`, `topup_provider`, `statement_enabled`, `near_limit_buffer_default` (`data/entities.ts`, `lib/prepaidConfig.ts`; Spec 0, E-D2).
+- **Postpaid `credit_used`** sums `outstanding` of `billing_invoices` in status `posted` or `partially_paid` (`lib/accountStatus.ts`), not core `sales` invoices. Code comments in `lib/creditStatus.ts` and `api/accounts/[id]/credit-status/route.ts` still say "core/sales".
+- **`payment_gateways` is optional** (`lib/paymentGateway.ts`, resolved at runtime); billing `requires` only `auth`, `directory`, `attachments`.
+- **Detail routes.** There is no `GET /api/billing/topups/{id}` or `/statements/{id}`; detail pages call the list route with `?id=` (`backend/billing/topups/[id]/page.tsx`).
+- **Period close changed after this spec.** Recurring charges use `computeRecurringLines` with charge timing and proration, test / dry runs simulate every cycle, and the tax point is an org setting ([Spec F](2026-11-15-billing-operator-feedback.md), F-D3, F-D4). Statement periods follow the first-cycle rule of issue #138 (see Changelog), and next bill dates follow `bill_cycle_day` ([`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md)).
+- **Not implemented: a schedule for the reconciliation worker.** `workers/reconcile-prepaid-balances.ts` declares queue `billing-reconcile-prepaid-balances`, but nothing in `packages/billing` enqueues a job, so the invariant check never runs on its own. Same for `workers/reap-stale-bill-runs.ts`.
+- **Test gaps.** No Playwright coverage for top-ups or statements (only `TC-BILL-011` for the prepaid close). The four `prepaid-topup-*` subscribers and `commands/statements.ts` have no unit test. Top-ups have no AI tool; transactions and statements are readable through `billing.list_transactions`, `billing.list_statements`, `billing.get_statement`.
+- **Acceptance criteria** above are left unticked as written in the design; the evidence per criterion is in the Implementation Status table.

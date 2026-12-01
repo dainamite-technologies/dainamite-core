@@ -1,8 +1,11 @@
 # XD-276: CPQ Data Seed — Multi-Tenant Use-Case Seeding
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, docs/spec-sync
+
 ## Summary
 
-Replace the single, hard-wired GIX seed currently embedded in `src/modules/cpq/setup.ts` with a **multi-tenant, use-case-driven seeding architecture**. Each demo use case (GIX, Puffin Cloud, future verticals) is a self-contained bundle that lives **outside** the `cpq` module (so CPQ remains extractable as `@dainamite/cpq` per SPEC-001), and the bundles are orchestrated by a thin app-level module that knows how to:
+Replace the single, hard-wired GIX seed currently embedded in `packages/cpq/src/modules/cpq/setup.ts` with a **multi-tenant, use-case-driven seeding architecture**. Each demo use case (GIX, Puffin Cloud, future verticals) is a self-contained bundle that lives **outside** the `cpq` module (so CPQ remains extractable as `@dainamite/cpq` per SPEC-001), and the bundles are orchestrated by a thin app-level module that knows how to:
 
 1. **Provision additional tenants** beyond the default ACME tenant created by `mercato init` — each with its own organization, admin user (`admin@<tenant>.com` / password `secret`), roles, and ACL grants.
 2. **Run CPQ seed bundles per tenant** — each bundle seeds `CpqProductSpecification`, `CpqProductOffering`, `CpqProductAttribute`, `CpqPricingTable`, `CpqProductCharge`, `CpqPriceRule`, bundle slots, wizard definitions, and any companion sample customers/quotes scoped to that tenant only.
@@ -21,9 +24,9 @@ This is the seeding companion of the Cloud Services Provider requirements (XD-27
 >   - XD-201 (Quoting)
 >   - XD-210 (legacy GIX seed — superseded; this spec ports it to the new shape)
 > **Existing implementation being refactored**:
->   - `src/modules/cpq/setup.ts` (~1,138 lines of GIX-specific seed)
->   - `src/modules/cpq/lib/seeds.ts` (wizard definitions)
->   - `src/modules/cpq/lib/example-seeds.ts` (Acme/Globex demo customers/quotes)
+>   - `packages/cpq/src/modules/cpq/setup.ts` (~1,138 lines of GIX-specific seed)
+>   - `packages/cpq/src/modules/cpq/lib/seeds.ts` (wizard definitions)
+>   - `packages/cpq/src/modules/cpq/lib/example-seeds.ts` (Acme/Globex demo customers/quotes; deleted in Phase 2)
 > **Out of scope**:
 >   - The Public Pricing Calculator UI at `/pricing` — covered by XD-275 itself.
 >   - Onboarding wizard for end users to create tenants from the UI.
@@ -53,7 +56,7 @@ When `yarn initialize` runs, **all** of that GIX data is seeded into the single 
 
 | Aspect | Today | After XD-276 |
 |--------|-------|--------------|
-| Where GIX data lives | `src/modules/cpq/setup.ts` | `src/modules/@app/demo_gix/seeds/*.ts` |
+| Where GIX data lives | `packages/cpq/src/modules/cpq/setup.ts` | `src/modules/@app/demo_gix/seeds/*.ts` |
 | Where Puffin data lives | n/a | `src/modules/@app/demo_puffin/seeds/*.ts` |
 | Number of tenants `yarn initialize` produces | 1 (Acme) | 3 by default (Acme, GIX, Puffin), extensible |
 | Admin user per tenant | `admin@acme.com` only | `admin@acme.com`, `admin@gix.com`, `admin@puffin.com` (password `secret` for all in dev) |
@@ -116,7 +119,7 @@ src/modules/
 A use case is a self-contained, idempotent unit that knows how to seed one tenant's worth of CPQ data.
 
 ```typescript
-// src/modules/cpq/lib/seeds/api.ts (new — exported from @dainamite/cpq)
+// packages/cpq/src/modules/cpq/lib/seeds/api.ts (new - exported from @dainamite/cpq)
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
 
@@ -174,7 +177,7 @@ Why a separate `@app` module rather than making CPQ seed itself? Because **`@app
 ### Tenant provisioning helper
 
 ```typescript
-// src/modules/cpq/lib/seeds/tenant-provisioning.ts
+// packages/cpq/src/modules/cpq/lib/seeds/tenant-provisioning.ts
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
 import type { CpqUseCaseTenantSpec } from './api'
@@ -240,16 +243,16 @@ The non-`--reset` form is **strictly additive** (insert-if-missing, update-prici
 
 ### CPQ module — what stays, what moves
 
-`src/modules/cpq/setup.ts` — the post-refactor file is **~80 lines** (down from 1,138). What remains:
+`packages/cpq/src/modules/cpq/setup.ts` - the post-refactor file is **~80 lines** (down from 1,138). What remains:
 
 - `defaultRoleFeatures` for `admin` and `employee` (unchanged).
 - `seedDefaults` calls **only** `seedCpqDefaults(em, scope)` — i.e. the wizard definitions in `lib/seeds.ts`. **No GIX data**. No products, no pricing tables, no charges, no rules, no bundles.
 - `seedExamples` is removed (the use-case seed runner takes over for any examples; CPQ ships with none of its own).
 - The `setupInitialTenant`-driven bootstrap of structural data (currencies, dictionaries, etc.) continues to be each framework module's responsibility — CPQ never seeded those.
 
-`src/modules/cpq/lib/example-seeds.ts` (Acme/Globex sample quotes) **moves** to `@app/demo_gix/seeds/examples.ts` because every line of it depends on GIX offering codes.
+`packages/cpq/src/modules/cpq/lib/example-seeds.ts` (Acme/Globex sample quotes) **moves** to `@app/demo_gix/seeds/examples.ts` because every line of it depends on GIX offering codes.
 
-`src/modules/cpq/lib/seeds.ts` — keep as-is (generic wizard defs).
+`packages/cpq/src/modules/cpq/lib/seeds.ts` - keep as-is (generic wizard defs).
 
 ---
 
@@ -278,7 +281,7 @@ Shipped as the default registration set in `@app/demo_tenants/manifest.ts`. Oper
 
 | Use case | Tenant Name | Org Name | Admin Email | Admin Password | Roles | Notes |
 |----------|-------------|----------|-------------|----------------|-------|-------|
-| (n/a — created by `mercato init`) | `Acme Tenant` | `Acme Corp` | `superadmin@acme.com` | `secret` | superadmin, admin, employee | Empty CPQ data after refactor (no GIX seed bleeds in). |
+| (n/a, created by `mercato init`) | `Acme Tenant` | `Acme Corp` | `superadmin@acme.com` | `secret` | superadmin, admin, employee | No GIX / Puffin data bleeds in. As built: gets the ACME demo catalog from `demo_acme` (e81e4d2) unless `--no-examples`; originally planned as empty CPQ data. |
 | `gix` | `GIX Network Services Tenant` | `GIX` | `admin@gix.com` | `secret` | admin, employee | Receives the migrated GIX catalog. |
 | `puffin` | `Puffin Cloud Tenant` | `Puffin Cloud` | `admin@puffin.com` | `secret` | admin, employee | Implements the XD-275 Cloud Services Provider catalog. |
 
@@ -312,7 +315,7 @@ The `gix` wizard from `lib/seeds.ts` (`gix-access-port-bundle`) **moves** to `@a
 The use case is registered in `@app/demo_gix/setup.ts`:
 
 ```typescript
-import { registerCpqUseCase } from '@dainamite/cpq/lib/seeds/api'
+import { registerCpqUseCase } from '@dainamite/cpq/modules/cpq/lib/seeds/api'
 import { seedGixDefaults, seedGixExamples } from './seeds'
 
 export const setup = {
@@ -490,7 +493,7 @@ Phased so each phase can land independently, gates open after each.
 
 ### Phase 1 — Carve out the use-case API in `cpq` (no behaviour change)
 
-1. Add `src/modules/cpq/lib/seeds/api.ts` (registry + types) and `tenant-provisioning.ts` (`ensureDemoTenant`).
+1. Add `packages/cpq/src/modules/cpq/lib/seeds/api.ts` (registry + types) and `tenant-provisioning.ts` (`ensureDemoTenant`).
 2. Add unit tests covering: registration is idempotent (second call with same id is a no-op + warn), `getCpqUseCase` returns `undefined` for unknown ids, `ensureDemoTenant` reuses existing tenants by admin email.
 3. CPQ `setup.ts` is **untouched** in this phase. GIX seeds still run inline. Just laying foundations.
 
@@ -567,7 +570,7 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 ## Acceptance Criteria
 
 - [ ] `yarn db:greenfield && yarn initialize` runs to completion and prints three tenants with admin credentials in the banner: `superadmin@acme.com`, `admin@gix.com`, `admin@puffin.com` (passwords default to `secret`).
-- [ ] Logging in as `superadmin@acme.com` shows **zero** CPQ products/specs/offerings under `/backend/cpq/*`.
+- [ ] Logging in as `superadmin@acme.com` shows only the ACME demo catalog seeded by `src/modules/demo_acme/` (specifications `internet`, `ont`, `internet-bundle`; offerings `internet-100`, `internet-300`, `internet-600`, `ont-device`, `internet-family-bundle`; plus its Brightside Solar quote, order and subscription) and **no** GIX or Puffin products/specs/offerings under `/backend/cpq/*`. With `--no-examples` ACME has zero CPQ products. (Updated 2026-12-01; the original criterion was "zero CPQ products", see As-built notes.)
 - [ ] Logging in as `admin@gix.com` shows the full GIX catalog (5 products, GIX wizard, all GIX pricing tables) — bit-for-bit equivalent to what the legacy single-tenant init produced.
 - [ ] Logging in as `admin@puffin.com` shows the Puffin catalog: ≥ 12 product specifications, the 7 VPS offerings as discrete cards, the 3 bundles each with 3 packages, and all pricing tables described in XD-275.
 - [ ] No CPQ rows leak across tenants — for every `cpq_*` table, every row's `tenant_id` belongs to exactly one of the three tenants.
@@ -575,35 +578,35 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 - [ ] `yarn mercato demo-tenants list` lists `gix` and `puffin`.
 - [ ] `yarn mercato demo-tenants seed --use-case puffin --reset` clears Puffin's CPQ rows and re-seeds them; ACME and GIX are untouched.
 - [ ] Re-running `yarn initialize` against the already-initialized DB is a no-op (no duplicate users, products, prices, rules).
-- [ ] `src/modules/cpq/setup.ts` contains zero hard-coded product/pricing data; ≤ 100 lines total.
-- [ ] `src/modules/cpq/` does not import from `src/modules/@app/*` (CPQ stays packageable per SPEC-001).
+- [ ] `packages/cpq/src/modules/cpq/setup.ts` contains zero hard-coded product/pricing data; ≤ 100 lines total.
+- [ ] `packages/cpq/src/modules/cpq/` does not import from `src/modules/@app/*` (CPQ stays packageable per SPEC-001).
 - [ ] Adding a hypothetical fourth use case is purely additive: create `@app/demo_<x>/`, register, add to `manifest.ts` — no changes to `cpq/` or `demo_tenants/`.
 - [ ] Pricing canon checks pass:
   - Puffin Workspace Business 150 seats with annual prepay = `150 × $12 × 0.90 × 0.85 = $1,377.00 / mo` (exact).
   - Puffin Premium Support on a $5,200 MRC cart = `$812 / mo` (composite breakdown).
   - GIX Access Port `equinix-fr5` × `10G` = NRC $490, MRC $410.
-- [ ] Unit tests covering registry semantics, idempotency, and the canon prices live under `src/modules/cpq/__tests__/seeds/`, `src/modules/@app/demo_gix/__tests__/`, and `src/modules/@app/demo_puffin/__tests__/`.
+- [ ] Unit tests covering registry semantics, idempotency, and the canon prices live under `packages/cpq/src/modules/cpq/lib/seeds/__tests__/`, `src/modules/demo_gix/seeds/__tests__/`, and `src/modules/demo_puffin/__tests__/`.
 - [ ] Integration test under `.ai/qa/tests/` boots a fresh app, performs `yarn initialize`, and logs in as each of the three admin users via the public auth API.
 
 ---
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — Use-case API in cpq | Done | 2026-05-04 | api.ts (registry) + tenant-provisioning.ts (ensureDemoTenant) + 17 unit tests passing. CPQ setup.ts unchanged. Typecheck clean. |
-| Phase 2 — Migrate GIX to @app/demo_gix | Done | 2026-05-04 | New module at `src/modules/demo_gix/` registers `gix` use case via `registerCpqUseCase`. cpq/setup.ts trimmed from 1,138 → 56 lines. cpq/lib/example-seeds.ts deleted. cpq/lib/seeds.ts reduced to no-op. 380 tests pass. Typecheck clean. ACME no longer receives GIX data (transitional state until Phase 3 orchestrator routes it to its own tenant). |
-| Phase 3 — @app/demo_tenants orchestrator | Done | 2026-05-04 | New module at `src/modules/demo_tenants/`. `seedExamples` hook walks `getEnabledUseCases()` (env-driven manifest), provisions a tenant per use case via `ensureDemoTenant`, replays every module's `seedDefaults`/`seedExamples` for the new scope, then runs use-case seeders. CLI: `mercato demo-tenants list|seed --use-case <id>|seed --all|seed --reset|env --use-case <id>`. Recursion guard skips own module. 18 new unit tests (398/398 total green). Typecheck clean. |
-| Phase 4 — @app/demo_puffin (XD-275 catalog) | Done | 2026-05-04 | New module at `src/modules/demo_puffin/`. 15 specs (12 simple + 3 bundles), 30+ offerings, 4 pricing tables (~80 rows), 14 price rules, 21 bundle slots, sales-led wizard, 3 demo customers + quotes. 21 canonical pricing tests (419 total green). |
-| Phase 5 — Public calculator metadata | Done | 2026-05-04 | `metadata.listedInCalculator: true` set on every Puffin offering by `seedPuffinProducts`. `DEFAULT_PUBLIC_CALCULATOR_FEATURE` exported from `demo_puffin/setup.ts` for XD-275 to consume. 4 new unit tests (423 total green). |
-| Phase 6 — Tests, docs, CI | Done | 2026-05-04 | Imports converted from `@/` alias to relative paths (esbuild-friendly). CLAUDE.md updated with new Task→Context Map row. packages/cpq/MIGRATION.md updated with the customer-demo-data exclusion. `yarn generate` clean. `yarn build` clean. `yarn test` — 423/423 green. |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1 - Use-case API in cpq | Implemented | 6dacd8f | 2026-05-04 | api.ts (registry) + tenant-provisioning.ts (ensureDemoTenant) + 17 unit tests passing. CPQ setup.ts unchanged. Typecheck clean. |
+| Phase 2 - Migrate GIX to @app/demo_gix | Implemented | 6dacd8f | 2026-05-04 | New module at `src/modules/demo_gix/` registers `gix` use case via `registerCpqUseCase`. cpq/setup.ts trimmed from 1,138 → 56 lines. cpq/lib/example-seeds.ts deleted. cpq/lib/seeds.ts reduced to no-op. 380 tests pass. Typecheck clean. ACME no longer receives GIX data (transitional state until Phase 3 orchestrator routes it to its own tenant). |
+| Phase 3 - @app/demo_tenants orchestrator | Implemented | 6dacd8f, d02cc98 | 2026-05-04 | New module at `src/modules/demo_tenants/`. `seedExamples` hook walks `getEnabledUseCases()` (env-driven manifest), provisions a tenant per use case via `ensureDemoTenant`, replays every module's `seedDefaults`/`seedExamples` for the new scope, then runs use-case seeders. CLI: `mercato demo-tenants list|seed --use-case <id>|seed --all|seed --reset|env --use-case <id>`. Recursion guard skips own module. 18 new unit tests (398/398 total green). Typecheck clean. |
+| Phase 4 - @app/demo_puffin (XD-275 catalog) | Implemented | 6dacd8f | 2026-05-04 | New module at `src/modules/demo_puffin/`. 15 specs (12 simple + 3 bundles), 30+ offerings, 4 pricing tables (~80 rows), 14 price rules, 21 bundle slots, sales-led wizard, 3 demo customers + quotes. 21 canonical pricing tests (419 total green). |
+| Phase 5 - Public calculator metadata | Implemented | 6dacd8f | 2026-05-04 | `metadata.listedInCalculator: true` set on every Puffin offering by `seedPuffinProducts`. `DEFAULT_PUBLIC_CALCULATOR_FEATURE` exported from `demo_puffin/setup.ts` for XD-275 to consume. 4 new unit tests (423 total green). |
+| Phase 6 - Tests, docs, CI | Implemented, tests missing: three-tenant integration test (see below) | 6dacd8f | 2026-05-04 | Imports converted from `@/` alias to relative paths (esbuild-friendly). CLAUDE.md updated with new Task→Context Map row. packages/cpq/MIGRATION.md updated with the customer-demo-data exclusion. `yarn generate` clean. `yarn build` clean. `yarn test` - 423/423 green. |
 
 ### Phase 1 — Detailed Progress
-- [x] `src/modules/cpq/lib/seeds/api.ts` — registry types + `registerCpqUseCase` / `listCpqUseCases` / `getCpqUseCase` / `clearCpqUseCases`
-- [x] `src/modules/cpq/lib/seeds/tenant-provisioning.ts` — `ensureDemoTenant` (wraps `setupInitialTenant` with `includeSuperadminRole: false`) + `findDemoTenant` lookup helper
-- [x] `src/modules/cpq/lib/seeds/__tests__/api.test.ts` — 8 registry semantics tests
-- [x] `src/modules/cpq/lib/seeds/__tests__/tenant-provisioning.test.ts` — 9 idempotency / fallback tests
-- [x] `yarn test src/modules/cpq/lib/seeds/__tests__/` — 17/17 green
+- [x] `packages/cpq/src/modules/cpq/lib/seeds/api.ts` - registry types + `registerCpqUseCase` / `listCpqUseCases` / `getCpqUseCase` / `clearCpqUseCases`
+- [x] `packages/cpq/src/modules/cpq/lib/seeds/tenant-provisioning.ts` - `ensureDemoTenant` (wraps `setupInitialTenant` with `includeSuperadminRole: false`) + `findDemoTenant` lookup helper
+- [x] `packages/cpq/src/modules/cpq/lib/seeds/__tests__/api.test.ts` - 8 registry semantics tests
+- [x] `packages/cpq/src/modules/cpq/lib/seeds/__tests__/tenant-provisioning.test.ts` - 9 idempotency / fallback tests
+- [x] `yarn test packages/cpq/src/modules/cpq/lib/seeds/__tests__/` - 17/17 green
 - [x] `npx tsc --noEmit -p tsconfig.json` — clean
 
 ### Phase 2 — Detailed Progress
@@ -614,9 +617,9 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 - [x] `src/modules/demo_gix/seeds/wizards.ts` — GIX wizard definition
 - [x] `src/modules/demo_gix/seeds/examples.ts` — Acme/Globex demo customers + 4 quotes + order activation
 - [x] `src/modules/demo_gix/seeds/index.ts` — composes `seedGixDefaults` and `seedGixExamples` against the `CpqUseCaseSeedContext` shape
-- [x] `src/modules/cpq/setup.ts` trimmed from 1,138 → 56 lines (zero customer demo data)
-- [x] `src/modules/cpq/lib/example-seeds.ts` deleted
-- [x] `src/modules/cpq/lib/seeds.ts` reduced to no-op `seedCpqDefaults` (back-compat shim)
+- [x] `packages/cpq/src/modules/cpq/setup.ts` trimmed from 1,138 → 56 lines (zero customer demo data)
+- [x] `packages/cpq/src/modules/cpq/lib/example-seeds.ts` deleted
+- [x] `packages/cpq/src/modules/cpq/lib/seeds.ts` reduced to no-op `seedCpqDefaults` (back-compat shim)
 - [x] `src/modules.ts` — `{ id: 'demo_gix', from: '@app' }` registered after `cpq`
 - [x] Spec note: `@app/<id>` directory layout in the original spec was conceptual; the actual module path is `src/modules/demo_gix/` (matches existing `cpq`, `example` modules). Same applies to phases 3 & 4.
 - [x] `yarn test` — 380/380 green
@@ -673,6 +676,16 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 - [x] `yarn build` — clean Next.js production build
 - [x] `npx tsc --noEmit -p tsconfig.json` — clean
 
+## As-built notes
+
+- 2026-05-05 (d02cc98): not in the original spec. `CpqUseCaseTenantSpec` gained `additionalUsers` (`packages/cpq/src/modules/cpq/lib/seeds/api.ts`), so each demo tenant also gets an `employee@<tenant>.com` user (password `secret`, env-overridable), and `ensureDemoTenant` receives the module list to grant tenant-specific role features.
+- 2026-05-09 (41c8b6d, XD-270): the CPQ module moved to `packages/cpq/src/modules/cpq/`. Paths in this spec are updated; the registry is imported as `@dainamite/cpq/modules/cpq/lib/seeds/api` (no `@dainamite/cpq/lib/*` export exists).
+- 2026-06-09 (64ab27f, #65): `packages/cpq/src/modules/cpq/lib/seeds/demo.ts` adds a generic `DEMO-CPQ-*` test-data seed (`mercato cpq seed`). It ships with the package and is not customer data, so it does not contradict the "no GIX data in CPQ" rule.
+- `packages/cpq/src/modules/cpq/setup.ts` is 69 lines (spec target: about 80, acceptance: 100 or fewer). `packages/cpq/src/modules/cpq/lib/seeds.ts` is an 18-line no-op shim.
+- **ACME demo catalog** (2026-12-01, aligned to shipped code). Spec said: after the refactor ACME has zero CPQ products (acceptance criterion and the tenant manifest row "Empty CPQ data after refactor"). Code does: `src/modules/demo_acme/` (e81e4d2, 2026-11-18, registered in `src/modules.ts`) seeds, from its `seedExamples` hook, an ACME CPQ catalog (Internet Service 100 / 300 / 600 Mbps, ONT device, Internet Family Bundle; `seeds/cpq-data.ts`), a Brightside Solar quote, order and activated subscription, and ACME billing data. Why: the commit adds a hand-made ACME demo session on purpose, replayed through the real CPQ / billing commands. It is not a registered use case and returns early for organizations of a registered use case (GIX, Puffin), so the intent of the original criterion (no GIX / Puffin data bleeding into ACME) still holds. It is all-or-nothing per organization (marker SKU `INTERNET-BUNDLE`) and, like all example data, does not run with `--no-examples`. The acceptance criterion and the manifest row are updated to this behaviour.
+- The GIX use case grew beyond the original port: `src/modules/demo_gix/seeds/` also has `arc-examples.ts`, `billing.ts` and `price-adjustment-examples.ts` (added by later CPQ / billing specs).
+- The three-tenant Playwright integration test (acceptance criterion under `.ai/qa/tests/`) still does not exist; only `TC-APP-001-metadata.spec.ts` is there.
+
 ### Out-of-scope notes carried forward
 - **Live three-tenant integration test** (boots app, seeds 3 tenants, logs in as each admin) is documented in the acceptance criteria but not implemented as a Playwright test in this branch — it requires a real Postgres + framework-bootstrapped runtime that is impractical to spin up inside this implementation pass. The orchestrator and seeders are exhaustively unit-tested; the integration smoke is left as a follow-up Playwright spec.
 
@@ -683,4 +696,4 @@ This phase only ensures the Puffin offerings carry `metadata.listedInCalculator:
 1. **Superadmin cross-tenant visibility — keep.** `superadmin@acme.com` retains the framework-default ability to switch into the GIX and Puffin tenants. A single dev login is enough to demo all three. No code change required; this is the existing behavior.
 2. **Demo passwords bypass the password policy.** All `ensureDemoTenant` calls pass `--skip-password-policy` (the same flag `mercato auth setup` already uses for the primary tenant), so `secret` is accepted in dev. Production-style deployments override `CPQ_DEMO_<USECASE>_ADMIN_PASSWORD` with a strong value.
 3. **Puffin public-calculator env wiring — explicit, no magic file writes.** `@app/demo_puffin` exposes `yarn mercato demo-tenants env --use-case puffin` which prints the resolved `CPQ_PUBLIC_CALCULATOR_TENANT_ID` / `..._ORG_ID` for the operator to paste into `.env.local`. The seed itself never writes env files.
-4. **Registry API in `@dainamite/cpq` public surface.** The `registerCpqUseCase` / `listCpqUseCases` / `getCpqUseCase` / `ensureDemoTenant` exports under `@dainamite/cpq/lib/seeds/*` are part of the package's stable public API once extraction lands. Surface is intentionally tiny and additive.
+4. **Registry API in `@dainamite/cpq` public surface.** The `registerCpqUseCase` / `listCpqUseCases` / `getCpqUseCase` / `ensureDemoTenant` exports under `@dainamite/cpq/modules/cpq/lib/seeds/*` are part of the package's stable public API once extraction lands. Surface is intentionally tiny and additive.

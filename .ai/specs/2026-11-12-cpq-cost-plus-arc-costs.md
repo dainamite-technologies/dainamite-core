@@ -1,5 +1,8 @@
 # CPQ supplier costs through Amend / Renew / Cancel, with renegotiation and price lock
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: .ai/specs/2026-11-12-cpq-cost-plus-quote-pricing-margin.md
 Extends: .ai/specs/2026-11-12-cpq-cost-plus-order-subscription-costs.md
 Extends: .ai/specs/2026-11-10-cpq-manual-price-adjustments.md
@@ -770,3 +773,22 @@ Tests run with `yarn test` (`jest.config.cjs`), using the mock-EM pattern from `
 | Business | Renew flags an expiring supplier term and blocks conversion until confirmed or kept | 14, 15 |
 | Business | Cancel lists supplier contracts outliving the cancel date | 17, 20 |
 | Business | Concurrent ARC activation refused with `COST_SOURCE_CHANGED` | 4 |
+
+## Implementation Status
+
+None of this code is on `main` (bafe00d). It was built in PR #100 (merged 2026-11-18 into the stacked branch `feat/cpq-cost-plus-foreign-currency-costs`, folded into `feat/cpq-cost-plus-quote-pricing-margin`), and that branch is the open umbrella PR #93 (cost-plus features 1 to 6) against `main`.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| A: Characterize | Done on branch, not on main | PR #100: 25504d3 | 2026-11-15 | Step 1. |
+| B: Hash helper and guarded activation (#29) | Done on branch, not on main | PR #100: 6ac785c (state hash), 88e658d (activation locks), 93ead2b (`COST_SOURCE_CHANGED`) | 2026-11-15 | Steps 2 to 4. |
+| C: Carry and write-back (#30 Amend part, #33) | Done on branch, not on main | PR #100: d50980d, 495e68e, cef5ad1, 29232a7, 496467f, 747aa57, 75ccc8f | 2026-11-15 | Steps 5 to 11. |
+| D: Usage and re-confirmation (#27) | Done on branch, not on main | PR #100: 5f88123 (usage), 10e26bc (re-confirmation) | 2026-11-15 | Steps 12 and 13. |
+| E: Renew, Cancel, refresh (#30 Renew part, #32) | Done on branch, not on main | PR #100: 9462841, 6ef0c40, d3cb344, 2e1f2dc, aa74204 | 2026-11-15 | Steps 14 to 18. |
+| F: UI (#34) | Done on branch, not on main | PR #100: 82f535e, 6c06a55, ceb0aa5 (manuals, GIX demo, `TC-CPQ-COST-ARC-001`) | 2026-11-16 | Steps 19 to 21. Delta archived in d48dab3 (step 23). |
+| G: Re-price from cost (#31) | Not started | none | | Deferred: needs billing `modifiedItems` (Resolved assumption Q3), which does not exist. PR #93 states the action is hidden. |
+
+## As-built notes
+
+- 2026-12-01: On `main` there is no ARC cost code (no `services/costs/`, no carried-cost columns, no `COST_SOURCE_CHANGED`, no exposure or re-confirmation routes). Everything this spec describes, except Phase G, lives on `feat/cpq-cost-plus-quote-pricing-margin` (open PR #93). Status stays In progress until PR #93 merges and Phase G is built or dropped; then re-sync this spec against `main`.
+- 2026-12-01: Phase G (Re-price from cost, step 22) was not shipped: billing `modifiedItems` is still missing (PR #93 body, "deferred" item).

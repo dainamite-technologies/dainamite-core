@@ -1,7 +1,9 @@
 # Billing Improvements — Requirements Collection (umbrella)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Requirements agreed. Specs A/B/C to be written
 **Owner**: Mac
 **Target package**: `@dainamite/billing` (`packages/billing/`, v0.20.0)
 **Related**: [`xd-249-billing-spec.md`](../../specs/implementation/xd-249-billing-spec.md) (postpaid engine),
@@ -152,3 +154,31 @@ Placeholder. Builds on R2.1 (`due_date`) and R4.2 (`outstanding_amount`).
 - 2026-11-14 — D20–D23: account workspace, B2C, language picklist, navigation → Spec E drafted.
 - 2026-11-14 — Spec E decisions E2-D1..E2-D3. All six specs drafted, no open questions.
 - 2026-11-15 — Operator feedback round 1 → Spec F drafted (F-D1..F-D5). Spec E Phases 2–3 move into Spec F.
+
+## Implementation Status
+
+All workstream specs are written and implemented. WS-5 (dunning) stays deferred.
+
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| WS-0: Standalone invoice ledger ([Spec 0](2026-11-14-billing-standalone-invoice-ledger.md)) | Done | PR #97 (`6c138f8`) | 2026-11-14 | `billing_invoices`, `billing_document_sequences`, `billing_settings` |
+| WS-1: Cycle semantics ([Spec A](2026-11-14-billing-cycle-semantics.md)) | Done | PR #97 (`486db4d`) | 2026-11-14 | Scheduled-run part of D11 not built (see As-built notes) |
+| WS-2, WS-3: Invoice documents ([Spec B](2026-11-14-billing-invoice-documents.md)) | Done | PR #97 (`c8a1bf7`) | 2026-11-14 | VAT, due date, overdue, PDF, email |
+| WS-4: Payments ([Spec C](2026-11-14-billing-payments.md)) | Done | PR #97 (`418d67c`) | 2026-11-15 | |
+| WS-6: Credit / debit memos ([Spec D](2026-11-14-billing-credit-debit-memos.md)) | Done | PR #97 (`418d67c`) | 2026-11-15 | |
+| WS-7: Account workspace ([Spec E](2026-11-14-billing-account-workspace.md)) | Done | PR #97 (`d126be2`, `3dc3fa5`) | 2026-11-15 | Phases 2 and 3 delivered by Spec F. Per-organization language narrowing not built |
+| WS-8: Operator feedback ([Spec F](2026-11-15-billing-operator-feedback.md)) | Done | PR #97 (`3dc3fa5`, `001405e`) | 2026-11-15 | |
+| WS-5: Dunning | Not started (deferred) | - | - | No dunning code in `packages/billing` |
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **D11 has no scheduled trigger.** No scheduler, cron registration or `billing.cron_*` setting exists in `packages/billing`; every Bill Run is triggered manually (API, UI, AI tool). `triggeredBy: 'schedule'` is accepted by the types and shown as a filter on the runs page, but nothing sets it. The catch-up rule holds for every run.
+- **D17:** the document type is the `billing_invoices.document_type` column (Spec 0), not `metadata.document_type`.
+- **R2.4:** `partially_paid` is a value of the billing status enum (`INVOICE_STATUSES` in `data/validators.ts`), not a seeded dictionary entry (Spec 0).
+- **R4.2:** allocations are the source-typed `BillingAllocation` (`source_type` payment or credit memo), not `BillingPaymentAllocation` (Spec C / Spec D).
+- **R4.8:** the sample CSV is produced by the `mercato billing payments-sample` CLI from posted invoices, not by the demo seed (Spec C).
+- **R3.2:** documents support `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
+- **R3.5:** the logo is `billing_settings.logo_attachment_id`.
+- **Follow-up specs** built on this umbrella: [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) (bill cycle day, credit reasons) and [`2026-11-15-cpq-billing-connector-order-billing-setup.md`](2026-11-15-cpq-billing-connector-order-billing-setup.md).

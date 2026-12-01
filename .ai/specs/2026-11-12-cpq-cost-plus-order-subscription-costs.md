@@ -1,5 +1,8 @@
 # CPQ cost-plus: carry quote costs to orders and subscriptions (no billing impact) with ARC safety
 
+**Status**: In progress
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 Extends: .ai/specs/2026-11-12-cpq-cost-plus-quote-pricing-margin.md
 Extends: .ai/specs/2026-11-10-cpq-manual-price-adjustments.md
 Extends: .ai/specs/2026-11-10-cpq-quote-pricing-integrity.md
@@ -542,3 +545,19 @@ Tests run with `yarn test` (`jest.config.cjs`), mock-EM pattern from `.ai/skills
 | Business | "Conversion copies costs to the order; activation creates item costs, visible in the Change History; the billing payload is byte-identical to the same quote without costs." | 4–7, 19, 20 |
 | Business | "A Renew of a cost-plus item keeps the contracted price; a Cancel closes the item costs." | 10–13, 20 |
 | WF5 ROI | 100% of activated costed items have their contracted cost recorded; 0 billing changes | 5, 1/7 golden |
+
+## Implementation Status
+
+None of this code is on `main` (bafe00d). It was built in PR #94 (merged 2026-11-18 into the stacked branch `feat/cpq-cost-plus-quote-pricing-margin`, not into `main`), and that branch is the open umbrella PR #93 (cost-plus features 1 to 6) against `main`.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| A: Characterize | Done on branch, not on main | PR #94 (via open PR #93) | 2026-11-14 | Characterization tests (step 1). |
+| B: Carry-through backend (#17b, #18) | Done on branch, not on main | PR #94: d14f36a (entities + migration), a6e8f50 (conversion copy), f02d114 (item cost sync), e7ed015 (snapshots), 0091fd9 (`cpq.subscription.cost_changed`), 7ff047f (read APIs), cdcb3e2 (confidentiality sweep) | 2026-11-14 | Steps 2 to 9. |
+| C: ARC safety (#20, #20a) | Done on branch, not on main | PR #94: cc67ea5 (Renew freeze), 7831f1d (reconfigured mirrors), b1e3da8 (Renew banner), 0f3a170 (write-back), a382317 (merge re-point), a1dc794 (scrub CLI), 5fbeb65 (MIGRATION.md + changeset) | 2026-11-14 | Steps 10 to 16. |
+| D: UI, docs, archive (#19) | Done on branch, not on main | PR #94: 4c4db77, 92e8a95, 95e362b (UI), 0faa501 (manual + `TC-CPQ-COST-ORDER-001`), e898338 (Delta archived) | 2026-11-14 | Steps 17 to 21. |
+
+## As-built notes
+
+- 2026-12-01: On `main` there is no `CpqOrderLineCost`, `CpqInventoryCost`, `services/costs/` folder, cost read API or `cpq.subscription.cost_changed` event; `packages/cpq/src/modules/cpq/services/` has no cost code at all. The prerequisite (`cpq_quote_line_costs`, `costService`, toggle `cpq.cost_plus`, from the quote pricing and margin spec) is also not on `main`. Everything this spec describes lives on `feat/cpq-cost-plus-quote-pricing-margin` (open PR #93). Status stays In progress until PR #93 merges; then re-sync this spec against `main`.
+- 2026-12-01: The Delta was archived (step 21) into `.ai/specs/capabilities/cpq-cost-carry-through.md` and `.ai/specs/capabilities/cpq-subscription-history.md` on the branch only; those files do not exist on `main` yet.

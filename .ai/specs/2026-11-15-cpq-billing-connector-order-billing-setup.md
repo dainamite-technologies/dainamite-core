@@ -1,7 +1,9 @@
 # CPQ → Billing Connector — Order Billing Setup (account choice, account defaults, per-item bill start)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-15
-**Status**: Phases 1 and 2 implemented (2026-11-15). Playwright scenario pending.
 **Packages**:
 - `@dainamite/cpq-billing-connector` owns the feature.
 - `@dainamite/cpq` adds one generic injection spot and a richer, additive event payload.
@@ -9,7 +11,7 @@
 
 **Related**:
 - [`2026-11-14-billing-account-workspace.md`](2026-11-14-billing-account-workspace.md) E2-D2: prefill from customer in the admin form. This spec mirrors it for the CPQ path.
-- [`2026-11-15-billing-default-invoice-language.md`](2026-11-15-billing-default-invoice-language.md): the connector stops forcing `en`. Independent, but it touches the same `buildAccountSeed`.
+- `2026-11-15-billing-default-invoice-language.md` (planned, never written as a file): the connector stops forcing `en`. Independent, but it touches the same `buildAccountSeed`. See As-built notes.
 - `specs/implementation/xd-249-billing-spec.md` § CPQ Integration.
 
 ## TLDR
@@ -298,10 +300,10 @@ markApplied(setup, account.id)                              // also creates a ro
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — New-sale order billing setup | Done | 2026-11-15 | Steps 1–8 done; step 9 (Playwright) proposed, not written |
-| Phase 2 — ARC orders | Done | 2026-11-15 | Amend + renew; merge renewals out of scope (see below) |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: New-sale order billing setup | Implemented, tests missing: Playwright scenario (step 9) | PR #102 (`a4fb34b`) | 2026-11-15 | Steps 1 to 8 done. Unit tests: `__tests__/services/orderSetupService.test.ts`, `__tests__/lib/orderSetupResolution.test.ts`, `orderSetupForm.test.ts`, `__tests__/subscribers/activated.test.ts`, `accountSeed.test.ts`, `__tests__/data/validators.test.ts`. No `__integration__` folder in the connector |
+| Phase 2: ARC orders | Done | PR #102 (`a4fb34b`) | 2026-11-15 | Amend + renew (`__tests__/subscribers/amended.test.ts`, `arcBillStart.test.ts`); merge renewals out of scope (see below) |
 
 ### Phase 1 — Detailed Progress
 
@@ -333,3 +335,13 @@ markApplied(setup, account.id)                              // also creates a ro
 - `cpq.subscription.amended` now resolves the account from the subscription's existing billing items (as `renewed` already did), not "the customer's first account" — required once a customer can have several accounts.
 - `BillingApiClient.getOrCreateAccount` removed (replaced by `findCandidateAccounts` / `findAccountById`).
 
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **Step 9 still open.** No Playwright scenario covers the Billing tab or `GET` / `PUT /api/cpq_billing_connector/order-setups/[orderId]`: `packages/cpq-billing-connector` has no `__integration__` folder, and no CPQ `TC-CPQ-*` spec calls the route.
+- **Invoice language.** The linked default-invoice-language spec was never written as a file. The behaviour exists: the account seed takes the language from the order defaults and falls back to `en` only when the value is not supported (`resolveInvoiceLanguage` in `lib/orderSetupResolution.ts`, from `@dainamite/billing` `lib/invoiceLanguages.ts`).
+- **The order-setup GET returns more than this spec lists.** `earliestActivationDate` and `earliestActivationReason` were added by [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) Part 2 (PR #117), with the activation mutation guard in `data/guards.ts`.
+- **Account cycle fields changed.** `billCycleAnchor` and `quarterly` are rejected by the connector's `accountOverridesSchema`; the account defaults use `billCycle` x `billCycleInterval` on `billCycleDay` (same spec, Part 1). A legacy `quarterly` default is read as monthly x 3 (`lib/orderSetupResolution.ts`).
+- **Later subscriber changes outside this spec:** items whose recurring price changed at renewal or amendment are re-rated (`lib/arcRerate.ts`, PR #126), and items dropped at renewal end the day before the new term (PR #147, covered by `packages/cpq/src/modules/cpq/__integration__/TC-CPQ-ARC-014.spec.ts`).
+- **Merge renewal gap unchanged.** `subscribers/cpq-subscription-merged.ts` only relinks items to the merged subscription; its payload has no added items, so lines added by a merge renewal still get no Billing Items.

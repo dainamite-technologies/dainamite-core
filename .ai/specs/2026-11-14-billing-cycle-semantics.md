@@ -1,7 +1,9 @@
 # Billing — Cycle Semantics: In-Advance Charging, Proration, Always-Catch-Up (Spec A)
 
+**Status**: Implemented
+**Last synced with code**: 2026-12-01, main (bafe00d)
+
 **Date**: 2026-11-14
-**Status**: Draft. Decisions agreed, ready for implementation planning review.
 **Owner**: Mac
 **Target**: `@dainamite/billing` (minor bump → 0.21.0), `@dainamite/cpq-billing-connector`
 **Umbrella**: [`2026-11-14-billing-improvements-requirements.md`](2026-11-14-billing-improvements-requirements.md) (WS-1, decisions D1–D3, D8, D11, D14)
@@ -205,13 +207,13 @@ Breaking changes are noted in `packages/billing/CHANGELOG.md` (0.21.0).
 
 ## Implementation Status
 
-| Phase | Status | Date | Notes |
-|-------|--------|------|-------|
-| Phase 1 — Pure period math | Done | 2026-11-14 | `lib/servicePeriods.ts`, 19 unit tests (all worked examples) |
-| Phase 2 — Entity + validators | Done | 2026-11-14 | Hand-written migration. `catchUp` removed (stripped if sent). |
-| Phase 3 — Engine | Done | 2026-11-14 | In-memory cycle loop for real/test/dry, `bill_date` dedupe, outcome `cycles`, prepaid gate removed |
-| Phase 4 — Connector + seeds | Done | 2026-11-14 | Proration posting removed, first bill date = activation, seeds show advance/arrears/proration |
-| Phase 5 — UI + docs | Done | 2026-11-14 | ItemForm/detail/list, run Cycles + Skipped tables, i18n, manuals, changeset. TC-BILL-005 written, run pending the migration. |
+| Phase | Status | PR / commit | Date | Notes |
+|-------|--------|-------------|------|-------|
+| Phase 1: Pure period math | Done | PR #97 (`486db4d`) | 2026-11-14 | `lib/servicePeriods.ts`, `__tests__/lib/servicePeriods.test.ts` |
+| Phase 2: Entity + validators | Done | PR #97 (`486db4d`) | 2026-11-14 | Hand-written `Migration20261114100000_billing_cycle_semantics`. `catchUp` removed (`data/validators.ts`) |
+| Phase 3: Engine | Done | PR #97 (`486db4d`) | 2026-11-14 | Cycle loop in `lib/billRunEngine.ts` capped by `CATCH_UP_HARD_CAP`, `bill_date` dedupe, outcome `cycles` (`BillingRunOutcome.cycles`), prepaid gate removed |
+| Phase 4: Connector + seeds | Done | PR #97 (`486db4d`) | 2026-11-14 | Connector no longer posts proration lines (`cpq-subscription-amended.ts`), seeds show advance / arrears / proration |
+| Phase 5: UI + docs | Done | PR #97 (`486db4d`) | 2026-11-14 | ItemForm / detail / list, `components/RunCyclesSection.tsx`, i18n, manuals, changeset. `__integration__/TC-BILL-005.spec.ts` exists and runs in the CI `integration-tests` job |
 
 ### Deviations from the plan
 - `itemSelector`'s recurring branch is **kept**: prepaid period close still uses it (A-D1). Postpaid no longer does.
@@ -219,3 +221,12 @@ Breaking changes are noted in `packages/billing/CHANGELOG.md` (0.21.0).
 - Run detail shows cycles as a separate flattened table: DataTable's expansion only nests rows of the same type.
 - Item edit form doesn't show the prepaid timing hint (the items API doesn't return the account mode). Create form does.
 - Bug fixed on the way: an amend with only removals no longer calls bulk-create with an empty list (schema `min(1)` would reject it).
+
+## As-built notes
+
+Verified against main (bafe00d) on 2026-12-01.
+
+- **A-D1 superseded.** Prepaid period close uses `computeRecurringLines` and test / dry runs simulate every cycle (Spec F, F-D4; `lib/prepaidPeriodClose.ts`). `itemSelector` is still imported by both engines for the non-recurring paths.
+- **Cycle advance changed by the bill cycle day spec.** Each advance is re-pinned to `bill_cycle_day`, the cycle is unit x `bill_cycle_interval`, and arrears periods start at `last_bill_date + 1` (`lib/billCycle.ts`, `lib/accountCycle.ts`; [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md)). Read the period examples above with that change in mind.
+- **Credit lines can carry a reason.** An ended item's `credit_reason` is copied into the credit line's `metadata.credit_reason` (same spec, Part 2; `lib/creditReason.ts`).
+- **Not implemented: scheduled runs (umbrella D11).** Every run is triggered manually (API, UI or AI tool). No scheduler or cron registration exists in `packages/billing`, so "scheduled runs catch up too" has no code path today. The rule is still true for any run, whatever the trigger.

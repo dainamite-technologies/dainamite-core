@@ -94,27 +94,30 @@ export function ReviewStep({ config, onComplete, onBack, completedSteps, quoteId
   const handleSubmit = useCallback(async () => {
     setSubmitting(true)
     setSubmitError(null)
+    let outcome: Awaited<ReturnType<typeof submitReviewStatus>>
     try {
       // A refused status change (e.g. 422 PRICING_UNAVAILABLE on send_to_customer)
       // keeps the wizard on this step with the reason; only success completes it.
-      const outcome = await submitReviewStatus(apiCall, t, quoteId, submitAction)
-      if (!outcome.ok) {
-        setSubmitError(outcome.message)
-        return
-      }
-
-      onComplete({
-        quoteId,
-        action: submitAction,
-        nrcTotal: quote?.pricingSummary.nrcTotal ?? 0,
-        mrcTotal: quote?.pricingSummary.mrcTotal ?? 0,
-      })
+      outcome = await submitReviewStatus(apiCall, t, quoteId, submitAction)
     } catch {
       // Network failure: no server text to show.
       setSubmitError(t('cpq.wizard.steps.review.submitFailed', 'The quote could not be submitted. Try again.'))
+      return
     } finally {
       setSubmitting(false)
     }
+    if (!outcome.ok) {
+      setSubmitError(outcome.message)
+      return
+    }
+    // Outside the try: an error thrown by the wizard's own completion handler is
+    // not a failed submission and must not show the "could not be submitted" text.
+    onComplete({
+      quoteId,
+      action: submitAction,
+      nrcTotal: quote?.pricingSummary.nrcTotal ?? 0,
+      mrcTotal: quote?.pricingSummary.mrcTotal ?? 0,
+    })
   }, [quoteId, submitAction, quote, onComplete, t])
 
   if (loading) {

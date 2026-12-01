@@ -2,6 +2,7 @@ import {
   activeDesignTimeAttributes,
   dynamicOptionsKey,
   dynamicOptionsSource,
+  effectiveBoolean,
   formatDesignTimeValue,
   isChoiceAttribute,
   toValueList,
@@ -94,5 +95,25 @@ describe('formatDesignTimeValue', () => {
 describe('isChoiceAttribute', () => {
   it.each([['select', true], ['enum', true], ['multi-select', true], ['text', false], ['reference', false]])('%s -> %s', (type, expected) => {
     expect(isChoiceAttribute({ attributeType: type })).toBe(expected)
+  })
+})
+
+describe('effectiveBoolean', () => {
+  const yesNo = { yes: 'Yes', no: 'No' }
+  it('uses the boolean default for a missing value, like the server', () => {
+    const flag = attr({ attributeType: 'boolean', defaultValue: true })
+    expect(effectiveBoolean(flag, undefined)).toBe(true)
+    expect(effectiveBoolean(flag, null)).toBe(true)
+    expect(formatDesignTimeValue(flag, undefined, [], yesNo)).toBe('Yes')
+  })
+  it('falls back to false without a boolean default', () => {
+    const flag = attr({ attributeType: 'boolean' })
+    expect(effectiveBoolean(flag, undefined)).toBe(false)
+    expect(formatDesignTimeValue(flag, undefined, [], yesNo)).toBe('No')
+  })
+  it('keeps an explicit value', () => {
+    const flag = attr({ attributeType: 'boolean', defaultValue: true })
+    expect(effectiveBoolean(flag, false)).toBe(false)
+    expect(effectiveBoolean(flag, true)).toBe(true)
   })
 })

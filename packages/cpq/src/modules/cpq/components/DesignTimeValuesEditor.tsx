@@ -9,6 +9,7 @@ import { NumberInput } from './NumberInput'
 import {
   activeDesignTimeAttributes,
   dynamicOptionsKey,
+  effectiveBoolean,
   formatDesignTimeValue,
   isChoiceAttribute,
   toValueList,
@@ -63,8 +64,8 @@ export function DesignTimeValuesEditor({ attributes, values, onChange, specId, r
             {readOnly ? (
               <p className="text-sm py-2">
                 {attr.attributeType === 'boolean' ? (
-                  <Tag variant={value ? 'success' : 'neutral'} dot>
-                    {value ? yesNo.yes : yesNo.no}
+                  <Tag variant={effectiveBoolean(attr, value) ? 'success' : 'neutral'} dot>
+                    {effectiveBoolean(attr, value) ? yesNo.yes : yesNo.no}
                   </Tag>
                 ) : formatDesignTimeValue(attr, value, options, yesNo) || (
                   <span className="text-muted-foreground">-</span>
@@ -99,7 +100,7 @@ export function DesignTimeValuesEditor({ attributes, values, onChange, specId, r
                 <label className="flex items-center gap-1.5 text-sm">
                   <input
                     type="checkbox"
-                    checked={!!value}
+                    checked={effectiveBoolean(attr, value)}
                     onChange={(e) => setValue(attr.code, e.target.checked)}
                     className="rounded border"
                   />

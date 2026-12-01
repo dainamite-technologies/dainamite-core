@@ -19,6 +19,7 @@ export type DesignTimeAttribute = {
   sortOrder?: number
   isRequired: boolean
   isActive?: boolean
+  defaultValue?: unknown
 }
 
 type DynamicOptionsSource = {
@@ -77,6 +78,16 @@ export function toValueList(value: unknown): string[] {
   return []
 }
 
+/**
+ * The boolean a design-time value stands for. A missing value means the
+ * attribute's boolean default, else false: the same rule the server applies
+ * (`withBooleanDefaults` in cpqProductService), so the UI shows what is validated.
+ */
+export function effectiveBoolean(attr: Pick<DesignTimeAttribute, 'defaultValue'>, value: unknown): boolean {
+  if (value === undefined || value === null) return typeof attr.defaultValue === 'boolean' ? attr.defaultValue : false
+  return value === true
+}
+
 /** The label of an option value, falling back to the value itself. */
 export function optionLabel(options: DesignTimeAttributeOption[], value: string): string {
   return options.find((o) => o.value === value)?.label ?? value
@@ -87,12 +98,12 @@ export function optionLabel(options: DesignTimeAttributeOption[], value: string)
  * label exists), Yes / No for booleans, empty string for no value.
  */
 export function formatDesignTimeValue(
-  attr: Pick<DesignTimeAttribute, 'attributeType'>,
+  attr: Pick<DesignTimeAttribute, 'attributeType' | 'defaultValue'>,
   value: unknown,
   options: DesignTimeAttributeOption[],
   labels: { yes: string; no: string },
 ): string {
-  if (attr.attributeType === 'boolean') return value ? labels.yes : labels.no
+  if (attr.attributeType === 'boolean') return effectiveBoolean(attr, value) ? labels.yes : labels.no
   if (attr.attributeType === 'multi-select') {
     return toValueList(value).map((v) => optionLabel(options, v)).join(', ')
   }

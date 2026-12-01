@@ -34,6 +34,11 @@ export async function GET(req: Request) {
       )
     }
 
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    if (specId && !UUID.test(specId)) {
+      return NextResponse.json({ error: 'specId must be a UUID' }, { status: 400 })
+    }
+
     let configuration: Record<string, unknown> = {}
     if (configParam) {
       try {

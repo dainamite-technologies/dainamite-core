@@ -7,7 +7,7 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { NumberInput } from '../../../../components/NumberInput'
 import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
-import { activeDesignTimeAttributes } from '../../../../lib/designTimeAttributes'
+import { activeDesignTimeAttributes, formatDesignTimeValue, toValueList } from '../../../../lib/designTimeAttributes'
 import {
   formatStatusLabel,
   lifecycleStatusMap,
@@ -748,6 +748,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const designTimeAttrs = activeDesignTimeAttributes(attributes)
+  const yesNoLabels = { yes: t('cpq.common.yes', 'Yes'), no: t('cpq.common.no', 'No') }
 
   return (
     <div className="space-y-6">
@@ -1440,7 +1441,14 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                       </td>
                       <td className="px-3 py-3 text-muted-foreground text-xs">
                         {Object.keys(o.designTimeValues).length > 0
-                          ? Object.entries(o.designTimeValues).map(([k, v]) => `${k}=${v}`).join(', ')
+                          ? Object.entries(o.designTimeValues)
+                              .map(([code, v]) => {
+                                // Display rule: attribute names and option labels, not codes.
+                                const attr = attributes.find((a) => a.code === code)
+                                if (!attr) return `${code}: ${toValueList(v).join(', ') || String(v)}`
+                                return `${attr.name}: ${formatDesignTimeValue(attr, v, attr.options ?? [], yesNoLabels)}`
+                              })
+                              .join('; ')
                           : '—'}
                       </td>
                       <td className="px-3 py-3 text-right">

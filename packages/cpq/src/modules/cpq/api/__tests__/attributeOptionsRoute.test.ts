@@ -40,3 +40,11 @@ describe('GET /api/cpq/attribute-options', () => {
     expect(getAttributeOptions).not.toHaveBeenCalled()
   })
 })
+
+describe('GET /api/cpq/attribute-options id validation', () => {
+  it('answers 400, not 500, for a specId that is not a UUID', async () => {
+    const res = await get('specId=not-a-uuid&attributeCode=tier')
+    expect(res.status).toBe(400)
+    expect(getAttributeOptions).not.toHaveBeenCalled()
+  })
+})

@@ -35,4 +35,6 @@ inventory/subscriptions, inventory/subscription-items, inventory/assets.
 
 - The openApi docs keep the JSON-body form as the documented contract; `?id=`
   is accepted for clients and tools that cannot send a DELETE body.
-- No AI tool deletes CPQ records, so no MCP tool changes.
+- One AI tool deletes through these routes: `cpq.remove_bundle_component`
+  (`ai-tools/catalog-write-pack.ts`) sends DELETE `/cpq/offering-components`
+  with body `{ id }`. The body form is unchanged, so the tool needs no change.

@@ -2,6 +2,7 @@ import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { sumMonthlyRecurring } from '../lib/chargeBillingPeriod'
 import { dateColumnToIso, toDateColumn } from '../lib/dateColumns'
 import { evaluateLineCompleteness, type LineCompletenessInput } from '../lib/lineCompleteness'
+import { findUnpricedCharges, PRICING_UNAVAILABLE_ERROR, PRICING_UNAVAILABLE_HINTS } from '../lib/unpricedCharges'
 import { selectDefaultComponents } from '../lib/bundleDefaults'
 import { NON_SELLABLE_TOP_LEVEL_CODE, nonSellableTopLevelMessage, violatesSellability } from '../lib/offeringSellability'
 import { DefaultCpqBundleService, type BundleTreeNode } from './cpqBundleService'
@@ -56,6 +57,7 @@ import {
   ARC_QUOTE_TYPES,
   LIVE_ASSET_STATUSES,
   getBaseCurrencyCode,
+  isPricedCharge,
   type InventoryAssetStatus,
 } from './types'
 import {
@@ -1061,6 +1063,20 @@ export class DefaultCpqQuotingService {
       }
     }
 
+    // xd-186 G-PT-7: a quote with a charge that could not be priced (V-LINE-2)
+    // must not reach the customer or be accepted at 0. Once accepted it can
+    // no longer be recalculated, and conversion refuses it: a dead end.
+    if (targetStatus === 'with_customer' || targetStatus === 'accepted') {
+      const lines = await this.loadLineConfigs(em, cpqConfig.id, scope)
+      const unpriced = findUnpricedCharges(lines.map((line) => ({ lineId: line.quoteLineId, charges: line.charges })))
+      if (unpriced.length > 0) {
+        throw new QuotingError(422, PRICING_UNAVAILABLE_ERROR, undefined, {
+          message: PRICING_UNAVAILABLE_HINTS.transition,
+          errors: unpriced,
+        })
+      }
+    }
+
     // The previous service-level guard required `with_customer` to come
     // from `approved` / `pre_approved` / `ready`. That conflicted with the
     // product decision to let operators jump between any pair of statuses,
@@ -1205,6 +1221,9 @@ export class DefaultCpqQuotingService {
         lineId: lineConfig.quoteLineId,
         attributeErrors: validationErrors,
         chargeCount: charges.length,
+        unavailableCharges: charges
+          .filter((charge) => !isPricedCharge(charge))
+          .map(({ chargeCode, chargeName }) => ({ chargeCode, chargeName })),
         hasChargeDefinitions: true, // resolved below, in one batch, only where it matters
         isBundleOffering: offering?.offeringType === 'bundle',
         isArcMirrored,
@@ -1308,8 +1327,9 @@ export class DefaultCpqQuotingService {
               tenantId: scope.tenantId,
             })
             if (salesLine) {
-              const perInstanceNrc = charges.filter((charge) => charge.chargeType === 'nrc').reduce((sum, charge) => sum + (charge.totalPrice ?? 0), 0)
-              const perInstanceMrc = sumMonthlyRecurring(charges)
+              const pricedCharges = charges.filter(isPricedCharge)
+              const perInstanceNrc = pricedCharges.filter((charge) => charge.chargeType === 'nrc').reduce((sum, charge) => sum + (charge.totalPrice ?? 0), 0)
+              const perInstanceMrc = sumMonthlyRecurring(pricedCharges)
               const unitPriceNet = perInstanceNrc + perInstanceMrc
               em.assign(salesLine, {
                 quantity: String(lineConfig.quantity),
@@ -1718,6 +1738,8 @@ function computeLineTotals(
   quantity: number,
   usageEstimateInputs?: Array<{ chargeCode: string; estimatedQuantity: number }>,
 ) {
+  // An unpriceable charge (V-LINE-2) is not a valid 0: it adds nothing.
+  charges = charges.filter(isPricedCharge)
   const nrcPerInstance = charges.filter((c) => c.chargeType === 'nrc').reduce((s, c) => s + (c.totalPrice ?? 0), 0)
   const mrcPerInstance = sumMonthlyRecurring(charges)
 
@@ -1788,7 +1810,7 @@ function computePricingSummary(lineConfigs: CpqQuoteLineConfiguration[], currenc
     const charges = (lc.charges ?? []) as unknown as ResolvedCharge[]
     allCharges.push(...charges)
     for (const charge of charges) {
-      if (charge.chargeType === 'usage') {
+      if (charge.chargeType === 'usage' && isPricedCharge(charge)) {
         usageCharges.push({
           chargeCode: charge.chargeCode,
           chargeName: charge.chargeName,
@@ -1838,7 +1860,7 @@ function computePricingSummaryFromComputed(
 
     allCharges.push(...charges)
     for (const charge of charges) {
-      if (charge.chargeType === 'usage') {
+      if (charge.chargeType === 'usage' && isPricedCharge(charge)) {
         usageCharges.push({
           chargeCode: charge.chargeCode,
           chargeName: charge.chargeName,

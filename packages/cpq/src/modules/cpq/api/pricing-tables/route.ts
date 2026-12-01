@@ -207,6 +207,10 @@ export async function DELETE(req: Request) {
   }
 }
 
+/** xd-186 G-PT-7: what deactivating or deleting a table does to pricing. */
+const TABLE_AVAILABILITY_EFFECT =
+  'Pricing tables that are inactive (`isActive: false`) or soft-deleted are ignored by the price engine: every charge on them is returned flagged `pricingUnavailable` (price 0, left out of totals), quote lines using them turn incomplete with V-LINE-2 on their next recalculation, and such quotes cannot be converted or activated (422 `PRICING_UNAVAILABLE`) until a live table is used again.'
+
 export const openApi: OpenApiRouteDoc = {
   tag: 'CPQ Pricing',
   summary: 'CPQ pricing tables',
@@ -234,12 +238,14 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a CPQ pricing table definition',
+      description: `Setting \`isActive: false\` takes the table out of pricing. ${TABLE_AVAILABILITY_EFFECT}`,
       requestBody: { schema: cpqPricingTableUpdateSchema },
       responses: [{ status: 200, description: 'Updated pricing table' }],
       errors: CPQ_CRUD_BY_ID_ERRORS,
     },
     DELETE: {
       summary: 'Soft-delete a CPQ pricing table',
+      description: `${TABLE_AVAILABILITY_EFFECT} The entries are not deleted; they are never read without their table.`,
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: CPQ_CRUD_BY_ID_ERRORS,

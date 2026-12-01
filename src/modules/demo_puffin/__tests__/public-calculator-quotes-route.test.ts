@@ -62,6 +62,7 @@ function installFetchMock(opts: {
   onCall: (call: ChainCall) => void
   itemFails?: boolean
   transitionFailsAt?: 'ready' | 'with_customer'
+  pricingErrors?: Array<{ code: string; chargeCode: string; chargeName: string; message: string }>
 }) {
   global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input)
@@ -86,6 +87,12 @@ function installFetchMock(opts: {
     // /api/cpq/product-offerings and /api/cpq/product-specifications are now
     // served from the catalog cache via direct DB; tests inject their fixture
     // through `installCatalogLoader()`.
+    if (url.endsWith('/api/cpq/quotes/price')) {
+      return new Response(JSON.stringify({ primaryCharges: [], childItems: [], pricingErrors: opts.pricingErrors ?? [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
     if (url.includes('/api/cpq/quotes/') && url.endsWith('/status')) {
       const targetStatus = (body as { targetStatus?: string } | null)?.targetStatus
       if (opts.transitionFailsAt && opts.transitionFailsAt === targetStatus) {
@@ -228,6 +235,31 @@ describe('POST /api/demo_puffin/cloud-pricing-calculator/quotes', () => {
     expect(res.status).toBe(400)
     const json = (await res.json()) as { error: string }
     expect(json.error).toBe('offering_not_listed')
+  })
+
+  it('refuses a cart with an unpriceable charge (422 price_unavailable) and creates no quote', async () => {
+    const calls: ChainCall[] = []
+    installFetchMock({
+      onCall: (c) => calls.push(c),
+      pricingErrors: [{ code: 'V-LINE-2', chargeCode: 'vps-mrc', chargeName: 'VPS monthly', message: 'V-LINE-2: ...' }],
+    })
+    const { POST } = await import('../api/cloud-pricing-calculator/quotes/route')
+    const { token } = signLeadToken({ customerId: CUSTOMER_ID, ttlSeconds: 600, secret: SECRET })
+
+    const res = await POST(postBody(token, { items: [{ lineKey: 'l-1', offeringId: VPS_ATLANTIC_ID, configuration: { region: 'fra1' } }] }))
+    expect(res.status).toBe(422)
+    const json = (await res.json()) as { error: string; message: string }
+    expect(json.error).toBe('price_unavailable')
+    expect(json.message).toContain('VPS monthly')
+    expect(calls.some((c) => c.url.endsWith('/api/cpq/quotes') && c.method === 'POST')).toBe(false)
+    const check = calls.find((c) => c.url.endsWith('/api/cpq/quotes/price'))
+    expect((check!.body as { primaryItem: { configuration: Record<string, unknown> } }).primaryItem.configuration)
+      .toMatchObject({ region: 'fra1', public_calculator: true })
+
+    // The nonce was released: the same token works once the cart can be priced.
+    installFetchMock({ onCall: () => undefined })
+    const retry = await POST(postBody(token, { items: [{ lineKey: 'l-1', offeringId: VPS_ATLANTIC_ID }] }))
+    expect(retry.status).toBe(200)
   })
 
   it('releases the nonce on item failure so the visitor can retry', async () => {

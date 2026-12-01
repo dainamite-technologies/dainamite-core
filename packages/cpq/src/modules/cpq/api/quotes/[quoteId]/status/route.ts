@@ -56,7 +56,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(400, 'Validation error'),
         cpqErrorDoc(404, 'Quote not found'),
         cpqErrorDoc(409, 'Transition not allowed'),
-        cpqErrorDoc(422, 'ARC validation failed or blocked by a mutation guard'),
+        cpqErrorDoc(422, 'ARC validation failed, a line carries a charge that could not be priced (`PRICING_UNAVAILABLE` on `with_customer` / `accepted`, with `message` and V-LINE-2 `errors` `{ lineId, chargeCode, chargeName, message }`), or blocked by a mutation guard'),
       ],
     },
   },

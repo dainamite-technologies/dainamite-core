@@ -34,9 +34,9 @@ Under the hood:
 | `GET /api/demo_puffin/cloud-pricing-calculator/catalog` | `GET /api/cpq/product-offerings`, `GET /api/cpq/product-specifications` (paged + per-id hydration) | Filtered to `metadata.listedInCalculator === true` and `lifecycleStatus === 'active'`. Edge-cached 60s. |
 | `GET /api/demo_puffin/cloud-pricing-calculator/config` | — | Frontend-safe config (currency, default region, captcha provider/site key, debounce). |
 | `POST /api/demo_puffin/cloud-pricing-calculator/attributes` | `GET /api/cpq/quotes/attributes` | Resolves run-time attribute options. Visitor's `offeringId` must be in the cached allowlist. |
-| `POST /api/demo_puffin/cloud-pricing-calculator/price` | `POST /api/cpq/quotes/price` | Translates the public flat `items[]` into CPQ's `primaryItem` + `childItems[]`. Merges `quoteContext` + `public_calculator: true` into each item's configuration. |
+| `POST /api/demo_puffin/cloud-pricing-calculator/price` | `POST /api/cpq/quotes/price` | Translates the public flat `items[]` into CPQ's `primaryItem` + `childItems[]`. Merges `quoteContext` + `public_calculator: true` into each item's configuration. A charge CPQ cannot price (pricing table missing, inactive or deleted) is left out of the totals, its line gets `priceUnavailable: true` (the storefront shows "Price unavailable", never $0), and it is listed in `pricingErrors`. |
 | `POST /api/demo_puffin/cloud-pricing-calculator/leads` | `POST /api/customers/companies` | Captcha-gated. Creates a `lead` company, returns a 10-minute `quoteSessionToken` JWT. |
-| `POST /api/demo_puffin/cloud-pricing-calculator/quotes` | `POST /api/cpq/quotes` → `/items` → `/status` (`new → ready → with_customer`) | Single-use. JWT is bound by `jti`; a replay returns 409. |
+| `POST /api/demo_puffin/cloud-pricing-calculator/quotes` | `POST /api/cpq/quotes` → `/items` → `/status` (`new → ready → with_customer`) | Single-use. JWT is bound by `jti`; a replay returns 409. Checks the cart with `POST /api/cpq/quotes/price` first: an unpriceable charge returns 422 `price_unavailable` (with a readable `message`) and no quote is created; the token stays usable. |
 
 ## Environment setup
 

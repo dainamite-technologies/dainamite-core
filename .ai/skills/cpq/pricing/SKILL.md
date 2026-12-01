@@ -36,6 +36,18 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 - **Pricing tables** declare `dimensions` and named `priceColumns`; entries
   are matched by `dimensionValues` (e.g. `port_size`, `data_centre`), tiered
   entries by `tierNumber` / range. The matcher is in `cpqPricingService`.
+- **The engine only uses a live table.** `calculateCharge` looks the table up
+  with `isActive: true` and `deletedAt: null`; a missing, soft-deleted or
+  inactive table returns price 0 flagged `pricingUnavailable` (entries never
+  loaded). Flagged charges are skipped by price rules and totals, make the
+  quote line incomplete with `V-LINE-2` (`lib/lineCompleteness.ts`), and show
+  in `pricingErrors` of `POST /api/cpq/quotes/price`; the quote transitions
+  to `with_customer` / `accepted`, conversion and order activation refuse
+  them with 422 `PRICING_UNAVAILABLE` (`lib/unpricedCharges.ts`). Never sum or bill a
+  flagged charge as a real 0. Entries are not cascade-deleted with the table, and need not be.
+  `product-charges` POST (and PUT when the id changes) refuse a soft-deleted
+  or unknown `pricingTableId` with `400 V-CHG-4` (inactive is allowed). See G-PT-7 in
+  `specs/implementation/xd-186-pricing-tables.md`.
 - **Price rules** apply after the table lookup, **in `sortOrder` ascending**
   (`applyPriceRules`). A rule is global or scoped to one offering, can filter
   by `chargeCodeFilter` / `chargeTypeFilter`, and runs only when its

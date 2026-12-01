@@ -196,10 +196,18 @@ export async function seedGixPricingTables(em: EntityManager, scope: SeedScope):
     priceColumns: Array<{ key: string; label: string }>
     currencyCodeList: string[]
   }): Promise<string> => {
+    // The code is unique across all rows (deleted ones too), so look it up
+    // unfiltered. A seeded table a demo user deleted or deactivated is revived:
+    // the engine ignores such a table (xd-186 G-PT-7), so reusing it as-is would
+    // leave every seeded charge on it unpriceable (V-LINE-2).
     let table = await em.findOne(CpqPricingTable, { ...scope, code: data.code })
     if (!table) {
       table = em.create(CpqPricingTable, { ...scope, ...data })
       em.persist(table)
+      await em.flush()
+    } else if (table.deletedAt || !table.isActive) {
+      table.deletedAt = null
+      table.isActive = true
       await em.flush()
     }
     return table.id
@@ -210,7 +218,7 @@ export async function seedGixPricingTables(em: EntityManager, scope: SeedScope):
     lookup: Record<string, unknown>,
     data: Record<string, unknown>,
   ) => {
-    const exists = await em.findOne(CpqPricingTableEntry, { ...scope, pricingTableId: tableId, ...lookup })
+    const exists = await em.findOne(CpqPricingTableEntry, { ...scope, pricingTableId: tableId, ...lookup, deletedAt: null })
     if (!exists) {
       em.persist(em.create(CpqPricingTableEntry, { ...scope, pricingTableId: tableId, currencyCode: 'USD', ...data }))
     }
@@ -315,7 +323,8 @@ export async function seedGixProductCharges(em: EntityManager, scope: SeedScope)
   const { CatalogProduct } = await import('@open-mercato/core/modules/catalog/data/entities')
 
   const tableId = async (code: string) => {
-    const t = await em.findOne(CpqPricingTable, { ...scope, code })
+    // Only a live table: the engine ignores deleted and inactive ones (xd-186 G-PT-7).
+    const t = await em.findOne(CpqPricingTable, { ...scope, code, deletedAt: null, isActive: true })
     return t?.id ?? null
   }
 

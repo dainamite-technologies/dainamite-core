@@ -666,6 +666,31 @@ describe('DefaultCpqValidationService.getAttributeOptions', () => {
     ])
   })
 
+  it('looks up a dynamic-options table only among active, non-deleted tables', async () => {
+    em.findOne
+      .mockResolvedValueOnce({
+        code: 'port_speed',
+        options: null,
+        constraints: { dynamicOptionsSource: { tableCode: 'GIX-PORTS', dimensionKey: 'speed' } },
+      })
+      .mockResolvedValueOnce(null) // the table is deleted or inactive, so the filtered lookup misses
+
+    const result = await service.getAttributeOptions({
+      specId: 'spec-1',
+      attributeCode: 'port_speed',
+      currentConfiguration: {},
+      tenantId: SCOPE.tenantId,
+      organizationId: SCOPE.organizationId,
+    })
+
+    expect(em.findOne).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ code: 'GIX-PORTS', isActive: true, deletedAt: null }),
+    )
+    expect(em.find).not.toHaveBeenCalled()
+    expect(result).toEqual([])
+  })
+
   it('returns [] for static options when attribute has neither options nor dynamic source', async () => {
     em.findOne.mockResolvedValueOnce({ code: 'x', options: null, constraints: null })
 

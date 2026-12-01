@@ -102,6 +102,8 @@ package-lock.json
 .claude/settings.local.json
 # pre-PR verification evidence (pre-pr-verify / impact-analysis skills)
 .ai/.verification/
+# ephemeral test environment state and caches (yarn mercato test:ephemeral)
+.ai/qa/ephemeral-*
 .playwright-mcp
 .agents/
 

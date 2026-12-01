@@ -78,7 +78,8 @@ export class FakeApi {
 
   /** The operations that are not the preview / pre-flight GET of a quote. */
   writes(): AiApiOperationRequest[] {
-    return this.calls.filter((call) => call.method !== 'GET')
+    // A `…/preview` POST saves nothing (cpq.set_line_price previews before its write).
+    return this.calls.filter((call) => call.method !== 'GET' && !call.path.endsWith('/preview'))
   }
 }
 

@@ -1,0 +1,293 @@
+/**
+ * Shared text helpers for CPQ pricing views (quote Price dialog, adjustment
+ * panels, charge breakdown) and the AI tools that relay the same data.
+ * Client-safe and pure: no ORM, no DI. Every label goes through an injected
+ * `translate`, so the server (AI tools, default phase names) can use the
+ * English fallbacks through `englishText` and the UI its own dictionary.
+ *
+ * Rule (product owner, PR #153 review): what a user sees shows names and
+ * translated labels, never ids or raw codes. Every helper here falls back to
+ * a translated label, never to the code it was given.
+ */
+import { formatMoney } from './formatMoney'
+
+export type TranslateParams = Record<string, string | number>
+/** A translate function; `locale` (when set) picks plural forms (`countText`). */
+export type Translate = ((key: string, fallback: string, params?: TranslateParams) => string) & { locale?: string }
+
+/** English fallbacks only: for server-side text (AI tools, default phase names). */
+export const englishText: Translate = (_key, fallback, params) =>
+  fallback.replace(/\{(\w+)\}/g, (match, name: string) => (params && params[name] !== undefined ? String(params[name]) : match))
+
+// ─── Plurals ─────────────────────────────────────────────────────────
+
+export type PluralCategory = 'one' | 'few' | 'many' | 'other'
+
+/** CLDR plural category of `count` (Polish: 1 / 2-4 / 5+). zero / two fold into `other`. */
+export function pluralCategory(locale: string | undefined, count: number): PluralCategory {
+  let rules: Intl.PluralRules
+  try { rules = new Intl.PluralRules(locale || 'en') } catch { rules = new Intl.PluralRules('en') }
+  const category = rules.select(count)
+  return category === 'one' || category === 'few' || category === 'many' ? category : 'other'
+}
+
+/**
+ * The keys of one counted text. Literal `*Key` properties so the CPQ i18n
+ * guard sees every form; every dictionary carries all four (en repeats
+ * `other` for few / many).
+ */
+export type PluralForms = { oneKey: string; fewKey: string; manyKey: string; otherKey: string; one: string; other: string }
+
+/** "1 phase" / "2 phases" / Polish "2 fazy" / "5 faz", in the translator's locale. */
+export function countText(t: Translate, forms: PluralForms, count: number, params: TranslateParams = {}): string {
+  const category = pluralCategory(t.locale, count)
+  const key = category === 'one' ? forms.oneKey : category === 'few' ? forms.fewKey : category === 'many' ? forms.manyKey : forms.otherKey
+  return t(key, category === 'one' ? forms.one : forms.other, { ...params, count })
+}
+
+/** A translate function that knows its locale (plural forms). */
+export function withLocale(t: (key: string, fallback: string, params?: TranslateParams) => string, locale: string): Translate {
+  const bound = ((key: string, fallback: string, params?: TranslateParams) => t(key, fallback, params)) as Translate
+  bound.locale = locale
+  return bound
+}
+
+export const PHASE_COUNT: PluralForms = {
+  oneKey: 'cpq.phases.count.one', fewKey: 'cpq.phases.count.few', manyKey: 'cpq.phases.count.many', otherKey: 'cpq.phases.count.other',
+  one: '{count} phase', other: '{count} phases',
+}
+export const MONTH_UNIT: PluralForms = {
+  oneKey: 'cpq.phases.units.month.one', fewKey: 'cpq.phases.units.month.few', manyKey: 'cpq.phases.units.month.many', otherKey: 'cpq.phases.units.month.other',
+  one: 'month', other: 'months',
+}
+export const YEAR_UNIT: PluralForms = {
+  oneKey: 'cpq.phases.units.year.one', fewKey: 'cpq.phases.units.year.few', manyKey: 'cpq.phases.units.year.many', otherKey: 'cpq.phases.units.year.other',
+  one: 'year', other: 'years',
+}
+export const TERM_MONTHS: PluralForms = {
+  oneKey: 'cpq.phases.term.one', fewKey: 'cpq.phases.term.few', manyKey: 'cpq.phases.term.many', otherKey: 'cpq.phases.term.other',
+  one: 'term {count} month', other: 'term {count} months',
+}
+
+// ─── Phases ──────────────────────────────────────────────────────────
+
+/**
+ * Priced phases of a schedule or of a target's rows: bounded entries that
+ * set a price. Regular-price gaps (a list or permanent-rule segment between
+ * phases) and the open-ended tail (the regular price, or Then) do not count.
+ * Rows carry no `source`: every bounded row is a priced phase.
+ */
+export function pricedPhaseCount(entries: ReadonlyArray<{ toMonth?: number | null; source?: string | null; name?: string | null }>): number {
+  return entries.filter((entry) => entry.toMonth != null && (entry.source == null || entry.source === 'manual' || (entry.source === 'rule' && !!entry.name))).length
+}
+
+export function formatAmount(value: number): string {
+  return (Math.round(value * 100) / 100).toFixed(2)
+}
+
+/** Money as the table cells show it ($80.00); a plain 80.00 when no currency is known. */
+export function moneyText(value: number, currencyCode?: string | null): string {
+  if (currencyCode && /^[A-Za-z]{3}$/.test(currencyCode)) {
+    try { return formatMoney(value, currencyCode.toUpperCase()) } catch { /* unknown ISO code: plain number */ }
+  }
+  return formatAmount(value)
+}
+
+export type PricedAdjustment = { adjustmentType: string; value: number; currencyCode?: string | null }
+
+/** "Set price $80.00", "10% off", "$5.00 off". */
+export function priceText(t: Translate, price: PricedAdjustment): string {
+  if (price.adjustmentType === 'discount_percent') return t('cpq.priceDialog.state.percentOff', '{value}% off', { value: price.value })
+  if (price.adjustmentType === 'discount_absolute') return t('cpq.priceDialog.state.amountOff', '{value} off', { value: moneyText(price.value, price.currencyCode) })
+  return t('cpq.priceDialog.state.setPrice', 'Set price {value}', { value: moneyText(price.value, price.currencyCode) })
+}
+
+/**
+ * The one name of a phase, everywhere (breakdown, panels, dialog
+ * suggestions, the name sent to billing): its own name, else a descriptive
+ * label: "Free trial" (free from month 1), "Free", "50% off", "$20.00 off",
+ * "Set price $110.00". Null when nothing is known about it (a regular gap).
+ */
+export function phaseLabel(t: Translate, phase: { name?: string | null; adjustmentType?: string | null; value?: number | null; currencyCode?: string | null; fromMonth?: number | null }): string | null {
+  const own = phase.name?.trim()
+  if (own) return own
+  if (!phase.adjustmentType || phase.value == null || !Number.isFinite(phase.value)) return null
+  if (phase.adjustmentType === 'price_override' && phase.value === 0) {
+    return (phase.fromMonth ?? 1) === 1 ? t('cpq.priceDialog.names.freeTrial', 'Free trial') : t('cpq.priceDialog.names.free', 'Free')
+  }
+  if (phase.adjustmentType === 'discount_percent') return t('cpq.priceDialog.names.percentOff', '{value}% off', { value: phase.value })
+  if (phase.adjustmentType === 'discount_absolute') return t('cpq.priceDialog.names.amountOff', '{value} off', { value: moneyText(phase.value, phase.currencyCode) })
+  if (phase.adjustmentType === 'price_override') return t('cpq.priceDialog.names.setPrice', 'Set price {value}', { value: moneyText(phase.value, phase.currencyCode) })
+  return null
+}
+
+/** Name of a schedule segment: its phase name, else what priced it, else "Regular price" / "Price rule". */
+export function segmentLabel(t: Translate, segment: { fromMonth: number; toMonth: number | null; source: string; name?: string | null; adjustmentType?: string | null; adjustmentValue?: number | null }, currencyCode?: string | null): string {
+  const named = phaseLabel(t, { name: segment.name, adjustmentType: segment.source === 'manual' ? segment.adjustmentType : null,
+    value: segment.adjustmentValue, currencyCode, fromMonth: segment.fromMonth })
+  if (named) return named
+  if (segment.source === 'manual') return t('cpq.phases.negotiatedPrice', 'Negotiated price')
+  if (segment.source === 'rule' && segment.toMonth !== null) return t('cpq.phases.rulePrice', 'Price rule')
+  return t('cpq.phases.regularPrice', 'Regular price')
+}
+
+// ─── Labels of codes ─────────────────────────────────────────────────
+
+/** Quote status as a translated label (locked-adjustment tooltip, AI card). */
+export function quoteStatusLabel(t: Translate, status: string | null | undefined): string {
+  switch (status) {
+    case 'new': return t('cpq.quotes.status.new', 'New')
+    case 'incomplete': return t('cpq.quotes.status.incomplete', 'Incomplete')
+    case 'ready': return t('cpq.quotes.status.ready', 'Ready')
+    case 'in_approval': return t('cpq.quotes.status.in_approval', 'In Approval')
+    case 'pre_approved': return t('cpq.quotes.status.pre_approved', 'Pre-approved')
+    case 'approved': return t('cpq.quotes.status.approved', 'Approved')
+    case 'with_customer': return t('cpq.quotes.status.with_customer', 'With Customer')
+    case 'accepted': return t('cpq.quotes.status.accepted', 'Accepted')
+    case 'rejected': return t('cpq.quotes.status.rejected', 'Rejected')
+    case 'cancelled': return t('cpq.quotes.status.cancelled', 'Cancelled')
+    default: return t('cpq.quotes.status.unknown', 'Unknown status')
+  }
+}
+
+/** The order status path: happy path in order, then the off-path terminal. */
+export const ORDER_PATH_STATUSES = ['draft', 'pending_activation', 'active', 'fulfilled'] as const
+export const ORDER_TERMINAL_STATUSES = ['cancelled'] as const
+
+/** CPQ order status as a translated label (status path, header tag). */
+export function orderStatusLabel(t: Translate, status: string | null | undefined): string {
+  switch (status) {
+    case 'draft': return t('cpq.orders.status.draft', 'Draft')
+    case 'pending_activation': return t('cpq.orders.status.pending_activation', 'Pending Activation')
+    case 'active': return t('cpq.orders.status.active', 'Active')
+    case 'fulfilled': return t('cpq.orders.status.fulfilled', 'Fulfilled')
+    case 'cancelled': return t('cpq.orders.status.cancelled', 'Cancelled')
+    default: return t('cpq.orders.status.unknown', 'Unknown status')
+  }
+}
+
+/** The customer's display name, else "Unknown customer" (never the customer id). */
+export function customerText(t: Translate, name: string | null | undefined): string {
+  return name?.trim() || t('cpq.common.unknownCustomer', 'Unknown customer')
+}
+
+/** A scheduled stop a status action cancelled (`lineChanges[].cancelledScheduled`). */
+export type CancelledScheduledView = { status?: string | null; fromDate?: string | null }
+
+/**
+ * "Cancelled scheduled pause from 20 Dec 2026" for each stop a resume
+ * cancelled, joined with "; ". Null when there is nothing to show.
+ * `formatDay` renders a `YYYY-MM-DD` day in the UI locale.
+ */
+export function cancelledScheduledText(
+  t: Translate,
+  entries: ReadonlyArray<CancelledScheduledView> | null | undefined,
+  formatDay: (day: string) => string,
+): string | null {
+  const parts = (entries ?? [])
+    .filter((entry) => typeof entry?.fromDate === 'string' && entry.fromDate.length > 0)
+    .map((entry) => {
+      const date = formatDay(entry.fromDate as string)
+      switch (entry.status) {
+        case 'paused': return t('cpq.inventory.changeLog.cancelledScheduled.paused', 'Cancelled scheduled pause from {date}', { date })
+        case 'suspended': return t('cpq.inventory.changeLog.cancelledScheduled.suspended', 'Cancelled scheduled suspension from {date}', { date })
+        case 'grace': return t('cpq.inventory.changeLog.cancelledScheduled.grace', 'Cancelled scheduled grace period from {date}', { date })
+        case 'terminated': return t('cpq.inventory.changeLog.cancelledScheduled.terminated', 'Cancelled scheduled termination from {date}', { date })
+        default: return t('cpq.inventory.changeLog.cancelledScheduled.other', 'Cancelled scheduled status change from {date}', { date })
+      }
+    })
+  return parts.length > 0 ? parts.join('; ') : null
+}
+
+/** A `status` entry of the subscription change log. */
+export type StatusChangeView = {
+  fromStatus?: string | null
+  toStatus?: string | null
+  effectiveDate?: string | null
+  scheduled?: boolean
+  applied?: boolean
+  cancelledScheduled?: ReadonlyArray<CancelledScheduledView> | null
+}
+
+/**
+ * The text of a status change-log entry. A real move reads "Active → Paused
+ * from 20 Dec 2026 (scheduled)". A resume that only cancelled a scheduled
+ * stop (the status stays the same) reads "Cancelled scheduled pause from
+ * 20 Dec 2026" instead of "Active → Active".
+ */
+export function statusChangeText(
+  t: Translate,
+  change: StatusChangeView,
+  formatDay: (day: string) => string,
+  statusLabel: (status: string) => string,
+): string {
+  const unchanged = !change.fromStatus || change.fromStatus === change.toStatus
+  const cancelled = unchanged ? cancelledScheduledText(t, change.cancelledScheduled, formatDay) : null
+  if (cancelled) return cancelled
+  let text = change.fromStatus ? `${statusLabel(change.fromStatus)} → ` : ''
+  text += change.toStatus ? statusLabel(change.toStatus) : ''
+  if (change.effectiveDate) text += ` ${t('cpq.inventory.statusActions.period.from', 'from {from}', { from: formatDay(change.effectiveDate) })}`
+  if (change.scheduled) text += ` (${t('cpq.inventory.statusActions.scheduledShort', 'scheduled')})`
+  if (change.applied) text += ` (${t('cpq.inventory.statusActions.appliedShort', 'applied on its date')})`
+  return text
+}
+
+/** Line action badge: add / modify / cancel. */
+export function lineActionLabel(t: Translate, action: string | null | undefined): string {
+  switch (action) {
+    case 'add': return t('cpq.lines.action.add', 'new')
+    case 'modify': return t('cpq.lines.action.modify', 'change')
+    case 'cancel': return t('cpq.lines.action.cancel', 'cancel')
+    default: return t('cpq.lines.action.other', 'other')
+  }
+}
+
+/** A charge's pricing method (charge model or price source) as a label; absent = flat fee. */
+export function pricingMethodLabel(t: Translate, method: string | null | undefined): string {
+  switch (method ?? 'flat') {
+    case 'flat': return t('cpq.offerings.chargeModel.flat', 'Flat Fee')
+    case 'per_unit': return t('cpq.offerings.chargeModel.perUnit', 'Per Unit')
+    case 'volume': return t('cpq.offerings.chargeModel.volume', 'Volume-based')
+    case 'tiered': return t('cpq.offerings.chargeModel.tiered', 'Tiered')
+    case 'fixed': return t('cpq.offerings.pricingMethod.fixed', 'Fixed Price')
+    case 'table': return t('cpq.offerings.pricingMethod.table', 'Table Lookup')
+    default: return t('cpq.charges.pricingMethodOther', 'Other pricing')
+  }
+}
+
+/** English labels of the seeded reasons (`DEFAULT_ADJUSTMENT_REASONS`). */
+const SEEDED_REASON_LABELS: Record<string, string> = {
+  competitive_match: 'Competitive match', volume_commitment: 'Volume commitment', loyalty: 'Loyalty', promotion: 'Promotion',
+  strategic_deal: 'Strategic deal', price_correction: 'Price correction', other: 'Other',
+}
+
+function seededReasonText(t: Translate, code: string): string | null {
+  switch (code) {
+    case 'competitive_match': return t('cpq.priceAdjustments.reasons.competitive_match', 'Competitive match')
+    case 'volume_commitment': return t('cpq.priceAdjustments.reasons.volume_commitment', 'Volume commitment')
+    case 'loyalty': return t('cpq.priceAdjustments.reasons.loyalty', 'Loyalty')
+    case 'promotion': return t('cpq.priceAdjustments.reasons.promotion', 'Promotion')
+    case 'strategic_deal': return t('cpq.priceAdjustments.reasons.strategic_deal', 'Strategic deal')
+    case 'price_correction': return t('cpq.priceAdjustments.reasons.price_correction', 'Price correction')
+    case 'other': return t('cpq.priceAdjustments.reasons.other', 'Other')
+    default: return null
+  }
+}
+
+/**
+ * A reason's label. A seeded reason whose dictionary label is still the
+ * seeded English one shows in the UI language; a label the tenant renamed
+ * is shown as typed. Never the raw code: an unknown code without a label
+ * reads "Unknown reason".
+ */
+export function reasonText(t: Translate, code: string | null | undefined, dictionaryLabel?: string | null): string {
+  const label = dictionaryLabel?.trim()
+  const seeded = code ? seededReasonText(t, code) : null
+  if (seeded && (!label || label === SEEDED_REASON_LABELS[code ?? ''])) return seeded
+  return label || t('cpq.priceAdjustments.reasons.unknown', 'Unknown reason')
+}
+
+/** Author of an adjustment: name, else email, else "Unknown user" (never the user id). */
+export function authorText(t: Translate, row: { createdByName?: string | null; createdByEmail?: string | null }): string {
+  return row.createdByName?.trim() || row.createdByEmail?.trim() || t('cpq.priceAdjustments.panel.unknownAuthor', 'Unknown user')
+}

@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { CpqProductCharge, CpqProductOffering, CpqProductSpecification } from '../../data/entities'
-import { cpqProductChargeCreateSchema, cpqProductChargeUpdateSchema } from '../../data/validators'
+import { CHARGE_BILLING_PERIOD_LIMIT_MESSAGE, cpqProductChargeCreateSchema, cpqProductChargeUpdateSchema } from '../../data/validators'
+import { isSupportedBillingPeriod } from '../../lib/chargeBillingPeriod'
 import { normalizeChargePricing } from '../../data/charge-pricing'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
@@ -54,6 +55,8 @@ export async function GET(req: Request) {
         fixedPrice: item.fixedPrice,
         currencyCode: item.currencyCode,
         quantityAttributeCode: item.quantityAttributeCode,
+        billingPeriodUnit: item.billingPeriodUnit,
+        billingPeriodInterval: item.billingPeriodInterval,
         applicabilityCondition: item.applicabilityCondition,
         sortOrder: item.sortOrder,
         isActive: item.isActive,
@@ -111,6 +114,8 @@ export async function POST(req: Request) {
         pricingTableId: entity.pricingTableId,
         priceColumnKey: entity.priceColumnKey,
         quantityAttributeCode: entity.quantityAttributeCode,
+        billingPeriodUnit: entity.billingPeriodUnit,
+        billingPeriodInterval: entity.billingPeriodInterval,
         applicabilityCondition: entity.applicabilityCondition,
         sortOrder: entity.sortOrder,
         isActive: entity.isActive,
@@ -155,7 +160,24 @@ export async function PUT(req: Request) {
             return { ...updates, chargeModel: model, pricingMethod: source, ...sideCleared }
           })()
         : updates
-    ctx.em.assign(entity, normalizedUpdates)
+    // V-CHG-2: a charge that stops being recurring falls back to every 1 month
+    // (a one-time or usage price has no billing period).
+    const nextChargeType = updates.chargeType ?? entity.chargeType
+    const periodUpdates = nextChargeType !== 'mrc'
+      ? { billingPeriodUnit: 'month', billingPeriodInterval: 1 }
+      : {}
+    // V-CHG-3 on the result: a partial update (only the interval, or only the
+    // unit) is checked against the stored charge it lands on. An update that
+    // leaves the period alone keeps an older charge editable.
+    const touchesPeriod = updates.billingPeriodUnit !== undefined || updates.billingPeriodInterval !== undefined
+    const nextPeriod = { ...entity, ...normalizedUpdates, ...periodUpdates }
+    if (touchesPeriod && !isSupportedBillingPeriod({ unit: nextPeriod.billingPeriodUnit, interval: nextPeriod.billingPeriodInterval })) {
+      return NextResponse.json({
+        error: 'Validation error',
+        details: [{ code: 'custom', path: ['billingPeriodInterval'], message: CHARGE_BILLING_PERIOD_LIMIT_MESSAGE }],
+      }, { status: 400 })
+    }
+    ctx.em.assign(entity, { ...normalizedUpdates, ...periodUpdates })
     await ctx.em.flush()
 
     return NextResponse.json({
@@ -169,6 +191,8 @@ export async function PUT(req: Request) {
       pricingTableId: entity.pricingTableId,
       priceColumnKey: entity.priceColumnKey,
       quantityAttributeCode: entity.quantityAttributeCode,
+      billingPeriodUnit: entity.billingPeriodUnit,
+      billingPeriodInterval: entity.billingPeriodInterval,
       applicabilityCondition: entity.applicabilityCondition,
       sortOrder: entity.sortOrder,
       isActive: entity.isActive,
@@ -213,7 +237,7 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       summary: 'List the charges (price components) of a product or offering',
-      description: 'Ordered by sortOrder. A charge is priced either from a fixed price or from a pricing table column.',
+      description: 'Ordered by sortOrder. A charge is priced either from a fixed price or from a pricing table column. `billingPeriodUnit` (month | year) × `billingPeriodInterval` is the period an MRC price is for (default every 1 month); MRC totals use the monthly equivalent.',
       query: cpqPaginationQuery.extend({
         productId: z.string().uuid().optional(),
         offeringId: z.string().uuid().optional(),
@@ -224,7 +248,7 @@ export const openApi: OpenApiRouteDoc = {
     POST: {
       summary: 'Create a product charge',
       description:
-        "`productId` is derived from `offeringId` (via the offering's specification) when omitted. A legacy combined `pricingMethod` is normalized into `chargeModel` plus `pricingMethod` (fixed or table).",
+        "`productId` is derived from `offeringId` (via the offering's specification) when omitted. A legacy combined `pricingMethod` is normalized into `chargeModel` plus `pricingMethod` (fixed or table). `billingPeriodUnit` / `billingPeriodInterval` (default every 1 month) say which period the price is for; only an MRC charge can have a period other than every 1 month (V-CHG-2).",
       requestBody: { schema: cpqProductChargeCreateSchema },
       responses: [{ status: 201, description: 'Created charge' }],
       errors: [
@@ -234,7 +258,8 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a product charge',
-      description: 'Changing `pricingMethod` or `chargeModel` re-normalizes the charge and clears the fields of the other pricing source (fixedPrice vs pricingTableId and priceColumnKey).',
+      description: 'Changing `pricingMethod` or `chargeModel` re-normalizes the charge and clears the fields of the other pricing source (fixedPrice vs pricingTableId and priceColumnKey). ' +
+        'A billing period change is checked on the charge it results in (V-CHG-3, 400): up to every 24 months, 36, 48 or 60 months, or up to every 5 years, also when only the unit or only the interval is sent.',
       requestBody: { schema: cpqProductChargeUpdateSchema },
       responses: [{ status: 200, description: 'Updated charge' }],
       errors: CPQ_CRUD_BY_ID_ERRORS,

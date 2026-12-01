@@ -33,6 +33,7 @@ import { accountHref, isAccountTab, type AccountTab } from '../../../../lib/navi
 import { AccountBillingPill } from '../../../../components/account/AccountBillingPill'
 import { localTodayIso } from '../../../../lib/dateOnly'
 import { billCyclePayload } from '../../../../lib/billCyclePayload'
+import { accountCycleSpec, rowCycle } from '../../../../lib/accountCycle'
 
 /**
  * `/backend/billing/accounts/[id]` — the Billing Account workspace
@@ -348,7 +349,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
       />
       <PageBody>
         <div className="space-y-6">
-          <AccountSummaryCards accountId={row.id} refreshKey={refreshKey} />
+          <AccountSummaryCards accountId={row.id} refreshKey={refreshKey} cycle={accountCycleSpec(rowCycle(row))} />
           <Tabs value={currentTab} onValueChange={selectTab} variant="underline">
             <TabsList aria-label={t('billing.accounts.tabs.label', 'Account sections')}>
               {visibleTabs.map((tab) => (

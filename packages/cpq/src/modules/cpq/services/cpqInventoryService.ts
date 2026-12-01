@@ -1,5 +1,23 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
+import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
+import { CustomerEntity } from '@open-mercato/core/modules/customers/data/entities'
+import {
+  NEXT_SCHEDULED_STATUS_DATE_KEY,
+  SCHEDULED_STATUS_METADATA_KEY,
+  STOP_STATUSES,
+  applyScheduledNow,
+  expiredStopResumed,
+  isoDay,
+  planStatusAction,
+  readScheduledStatuses,
+  withScheduledStatuses,
+  type StatusActionRequest,
+  type StatusPlanEffect,
+  type StatusRowPlan,
+  type ScheduledStatusChange,
+  type StatusRowState,
+} from '../lib/statusSchedule'
 import {
   CpqInventorySubscription,
   CpqInventorySubscriptionItem,
@@ -7,8 +25,15 @@ import {
   CpqProductSpecification,
   CpqSubscriptionChangeLog,
 } from '../data/entities'
+import { emitCpqEvent } from '../events'
 import {
   INVENTORY_SUBSCRIPTION_TRANSITIONS,
+  INVENTORY_TERMINAL_STATUSES,
+  SUBSCRIPTION_STATUS_ACTION_FROM,
+  SUBSCRIPTION_STATUS_ACTION_TARGET,
+  defaultChargeBehavior,
+  type StatusChargeBehavior,
+  type SubscriptionStatusAction,
   INVENTORY_ASSET_TRANSITIONS,
   retiredAssetStatus,
   getBaseCurrencyCode,
@@ -59,6 +84,52 @@ interface CustomerInventoryFilters {
   status?: string | string[]
   productId?: string
   includeTerminated?: boolean
+}
+
+// ─── Status actions (spec 2026-11-26 line status, D6) ───────────
+
+export interface ApplyStatusActionInput {
+  subscriptionId: string
+  /** One item; omitted / null = the whole subscription (every live item). */
+  subscriptionItemId?: string | null
+  action: SubscriptionStatusAction
+  /** `YYYY-MM-DD`, default today. Resume: the first day running again. Terminate: the effective end date. */
+  fromDate?: string | null
+  /** `YYYY-MM-DD` inclusive end of a pause / suspension / grace; null = open-ended. */
+  toDate?: string | null
+  /** Pause / suspend / grace only; defaults: paused → no_charge, suspended / grace → charge. */
+  chargeBehavior?: StatusChargeBehavior | null
+  reason?: string | null
+  performedByUserId?: string | null
+}
+
+export interface StatusActionEvent {
+  id: 'cpq.subscription_item.status_changed' | 'cpq.subscription.terminated'
+  payload: Record<string, unknown>
+}
+
+export interface ApplyStatusActionResult {
+  subscription: CpqInventorySubscription
+  subscriptionItemIds: string[]
+  event: StatusActionEvent
+  /** `now`: the status changed; `scheduled`: it changes on `fromDate` (daily job); `dates_only`: a stop got an end or was cancelled. */
+  effect: StatusPlanEffect
+}
+
+type OkStatusPlan = Extract<StatusRowPlan, { ok: true }>
+type RefusedStatusPlan = Extract<StatusRowPlan, { ok: false }>
+
+/** Rows per query and rounds per run of the daily status job. */
+const DUE_STATUS_BATCH = 200
+const DUE_STATUS_MAX_ROUNDS = 50
+
+/** Change-log `reasonCode` of the daily job's entries (scheduled change applied / stop ended). */
+export const STATUS_CHANGE_APPLIED_REASON = 'scheduled_change_applied'
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10)
 }
 
 // ─── ARC (Amend / Renew / Cancel) — XD-250 input shapes ─────────
@@ -269,6 +340,13 @@ interface SubscriptionItemResultNode {
   capacityUnit: string | null
   metadata: Record<string, unknown> | null
   sortOrder: number
+  /** D6: the current stop period (present once a status action ran on the item). */
+  statusFromDate?: string | null
+  statusToDate?: string | null
+  statusChargeBehavior?: string | null
+  statusReason?: string | null
+  /** Review #3: status changes waiting for their date, in date order (`lib/statusSchedule.ts`). */
+  scheduledStatuses?: ScheduledStatusChange[]
   children: SubscriptionItemResultNode[]
 }
 
@@ -382,8 +460,7 @@ export class DefaultCpqInventoryService {
     }, { orderBy: { sortOrder: 'asc' } })
 
     const itemTree = this.buildItemTree(allItems)
-
-    return { ...sub, items: itemTree }
+    return { ...sub, items: itemTree, ...scheduledStatusField(sub.metadata) }
   }
 
   async createSubscription(input: CreateSubscriptionInput, scope: TenantScope) {
@@ -550,7 +627,7 @@ export class DefaultCpqInventoryService {
       status: { $nin: ['terminated', 'expired', 'superseded'] },
     })
     for (const item of items) {
-      item.status = targetStatus
+      setRowStatus(item, targetStatus)
     }
 
     if (targetStatus === 'active' || targetStatus === 'terminated' || targetStatus === 'superseded') {
@@ -574,9 +651,373 @@ export class DefaultCpqInventoryService {
       }
     }
 
-    sub.status = targetStatus
+    setRowStatus(sub, targetStatus)
     await this.em.flush()
     return sub
+  }
+
+  /**
+   * D6: pause, suspend, grace, resume or terminate a whole subscription or
+   * one of its items, with effective dates, the billing charge behaviour and a
+   * reason. Validates against the XD-215 state machine on the action date,
+   * records a `status` change-log entry, flushes, and only then emits the
+   * contract C2 event:
+   *   - pause / suspend / grace / resume → `cpq.subscription_item.status_changed`
+   *     (`status: 'active'` for a resume);
+   *   - terminate → `cpq.subscription.terminated` (billing ends the items like
+   *     an ARC cancel).
+   *
+   * Effective-dated (`lib/statusSchedule.ts`): dated today or earlier the
+   * status changes now; dated later the change is scheduled on the row and the
+   * daily job (`applyDueStatusChanges`) applies it on its date. Billing gets the
+   * event at once with the dates either way. A resume dated on or before a
+   * scheduled stop cancels it (`cancelledScheduled` in the event). Refusals are
+   * 409 with a `code` the UI translates (`StatusActionErrorCode`).
+   *
+   * A subscription-wide action lists every affected item. Item-level actions
+   * need the subscription itself running (active or grace).
+   */
+  async applyStatusAction(input: ApplyStatusActionInput, scope: TenantScope): Promise<ApplyStatusActionResult> {
+    const { action } = input
+    const target = SUBSCRIPTION_STATUS_ACTION_TARGET[action]
+    if (!target) throw { status: 400, error: `Unknown status action '${String(action)}'` }
+    const today = todayIso()
+    const fromDate = input.fromDate ?? today
+    if (!ISO_DATE.test(fromDate)) throw { status: 400, error: 'fromDate must be YYYY-MM-DD', details: { code: 'invalid_date' } }
+    const isStop = action === 'pause' || action === 'suspend' || action === 'grace'
+    const toDate = isStop ? input.toDate ?? null : null
+    if (!isStop && input.toDate) throw { status: 400, error: `toDate is only allowed for pause, suspend and grace` }
+    if (toDate && (!ISO_DATE.test(toDate) || toDate < fromDate)) {
+      throw { status: 400, error: 'toDate must be YYYY-MM-DD and not before fromDate', details: { code: 'to_before_from' } }
+    }
+    if (!isStop && input.chargeBehavior) throw { status: 400, error: 'chargeBehavior is only allowed for pause, suspend and grace' }
+    const chargeBehavior: StatusChargeBehavior | null = isStop
+      ? input.chargeBehavior ?? defaultChargeBehavior(target as 'paused' | 'suspended' | 'grace')
+      : null
+    const reason = input.reason?.trim() ? input.reason.trim() : null
+    const request: StatusActionRequest = { action, fromDate, toDate, chargeBehavior, reason }
+
+    const sub = await this.em.findOne(CpqInventorySubscription, {
+      id: input.subscriptionId,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    if (!sub) throw { status: 404, error: 'Subscription not found' }
+    const beforeSnapshot = await this.snapshotSubscription(sub, scope)
+
+    const planned: Array<{ item: CpqInventorySubscriptionItem; plan: OkStatusPlan }> = []
+    let subPlan: OkStatusPlan | null = null
+    const itemLevel = typeof input.subscriptionItemId === 'string' && input.subscriptionItemId.length > 0
+    if (itemLevel) {
+      const item = await this.em.findOne(CpqInventorySubscriptionItem, {
+        id: input.subscriptionItemId!,
+        subscriptionId: sub.id,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+        deletedAt: null,
+      })
+      if (!item) throw { status: 404, error: 'Subscription item not found on this subscription' }
+      if (sub.status !== 'active' && sub.status !== 'grace') {
+        throw {
+          status: 409,
+          error: `Subscription is '${sub.status}': item status actions need an active subscription`,
+          details: { code: 'subscription_not_running', action, currentStatus: sub.status },
+        }
+      }
+      const plan = planStatusAction(statusRowState(item), request, today)
+      if (!plan.ok) throw statusActionRefusal(plan, action, 'item')
+      planned.push({ item, plan })
+    } else {
+      const plan = planStatusAction(statusRowState(sub), request, today)
+      if (!plan.ok) throw statusActionRefusal(plan, action, 'subscription')
+      subPlan = plan
+      const items = await this.em.find(CpqInventorySubscriptionItem, {
+        subscriptionId: sub.id,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+        deletedAt: null,
+        status: { $nin: [...INVENTORY_TERMINAL_STATUSES] },
+      })
+      // Only items the action applies to move (a subscription-wide suspend
+      // leaves an item already paused on its own as it is; a resume runs every
+      // stopped item again and cancels their scheduled stops). A change already
+      // scheduled on or after the action date is replaced, never refused.
+      for (const item of items ?? []) {
+        const itemPlan = planStatusAction(statusRowState(item), request, today)
+        if (itemPlan.ok) planned.push({ item, plan: itemPlan })
+      }
+    }
+
+    const now = new Date()
+    const lineChanges: Array<Record<string, unknown>> = []
+    const cancelledScheduled: Array<{ subscriptionItemId: string; status: string; fromDate: string }> = []
+    for (const { item, plan } of planned) {
+      lineChanges.push({
+        action: 'status',
+        itemId: item.id,
+        fromStatus: plan.fromStatus,
+        toStatus: plan.toStatus,
+        effectiveDate: fromDate,
+        ...(plan.effect === 'scheduled' ? { scheduled: true } : {}),
+        ...(plan.cancelled.length > 0 ? { cancelledScheduled: plan.cancelled } : {}),
+      })
+      writeStatusRowState(item, plan.next)
+      for (const cancelled of plan.cancelled) cancelledScheduled.push({ subscriptionItemId: item.id, ...cancelled })
+    }
+
+    const effect: StatusPlanEffect = subPlan ? subPlan.effect : planned[0]?.plan.effect ?? 'now'
+    const terminatedNow = planned.filter(({ plan }) => plan.effect === 'now' && plan.toStatus === 'terminated').map(({ item }) => item)
+    if (subPlan) {
+      writeStatusRowState(sub, subPlan.next)
+      if (subPlan.effect === 'now') {
+        if (target === 'suspended') sub.suspendedAt = now
+        if (target === 'active') sub.suspendedAt = null
+        if (target === 'terminated') sub.terminatedAt = now
+      }
+    }
+    if (terminatedNow.length > 0 || (subPlan?.effect === 'now' && target === 'terminated')) {
+      await this.finishTermination(sub, terminatedNow, !itemLevel, fromDate, reason, scope, now)
+    }
+
+    await this.em.flush()
+    const afterSnapshot = await this.snapshotSubscription(sub, scope)
+    const log = this.createChangeLog({
+      subscription: sub,
+      changeType: 'status',
+      performedByUserId: input.performedByUserId ?? null,
+      beforeSnapshot,
+      afterSnapshot,
+      lineChanges,
+      reasonCode: action,
+      reasonText: reason,
+    })
+    sub.lastChangeLogId = log.id
+    await this.em.flush()
+
+    const subscriptionItemIds = planned.map(({ item }) => item.id)
+    const event = statusActionEvent(scope, sub.id, subscriptionItemIds, request, itemLevel, cancelledScheduled)
+    // After commit (the flushes above), like every CPQ subscription event.
+    if (subscriptionItemIds.length > 0) {
+      await emitCpqEvent(event.id as never, event.payload as never)
+    }
+    return { subscription: sub, subscriptionItemIds, event, effect }
+  }
+
+  /**
+   * Terminate side effects: the ended items' devices come back (or are
+   * cancelled when never delivered), the subscription ends with its last live
+   * item (item-level) or as a whole, and the aggregates are recomputed.
+   */
+  private async finishTermination(
+    sub: CpqInventorySubscription,
+    endedItems: CpqInventorySubscriptionItem[],
+    wholeSubscription: boolean,
+    fromDate: string,
+    reason: string | null,
+    scope: TenantScope,
+    now: Date,
+  ): Promise<void> {
+    const itemIds = endedItems.map((item) => item.id)
+    const assets = itemIds.length > 0 || wholeSubscription
+      ? await this.em.find(CpqInventoryAsset, {
+          subscriptionId: sub.id,
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+          status: { $nin: ['returned', 'cancelled'] },
+          ...(wholeSubscription ? {} : { subscriptionItemId: { $in: itemIds } }),
+        })
+      : []
+    for (const asset of assets ?? []) asset.status = retiredAssetStatus(asset.status)
+
+    if (!wholeSubscription && sub.status !== 'terminated') {
+      // The last live item ending ends the subscription too.
+      const remaining = await this.em.find(CpqInventorySubscriptionItem, {
+        subscriptionId: sub.id,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+        deletedAt: null,
+        status: { $nin: [...INVENTORY_TERMINAL_STATUSES] },
+      })
+      const live = (remaining ?? []).filter((item) => !itemIds.includes(item.id))
+      if (live.length === 0) {
+        writeStatusRowState(sub, { ...statusRowState(sub), status: 'terminated', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason, scheduled: [] })
+        sub.terminatedAt = now
+      }
+    }
+    await this.em.flush()
+    await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
+  }
+
+  /**
+   * Daily job (review #3): makes the status dates come true for one
+   * organization. Stops whose end date has passed run again from the next day,
+   * and scheduled changes whose date has come are applied, with the same writes,
+   * change-log entry and events as an action taken that day. Billing already
+   * holds these dates, so the events are replays there (no-ops).
+   *
+   * Idempotent: a row that was processed no longer matches the queries.
+   */
+  async applyDueStatusChanges(scope: TenantScope, today: string = todayIso()): Promise<{ subscriptions: number; items: number }> {
+    const base = { organizationId: scope.organizationId, tenantId: scope.tenantId, deletedAt: null }
+    const expired = { status: { $in: [...STOP_STATUSES] }, statusToDate: { $lt: today } }
+    // JSON property query on the first scheduled date (`metadata.nextScheduledStatusDate`).
+    // Ended rows never come back (review #1): their schedules are cleared when
+    // they end, and the filter keeps rows written before that out of the batch.
+    const due = { status: { $nin: [...INVENTORY_TERMINAL_STATUSES] }, metadata: { [NEXT_SCHEDULED_STATUS_DATE_KEY]: { $lte: today } } }
+    let subscriptions = 0
+    let items = 0
+    for (let round = 0; round < DUE_STATUS_MAX_ROUNDS; round++) {
+      const options = { limit: DUE_STATUS_BATCH, orderBy: { id: 'asc' } } as never
+      // Sequential: one EntityManager, one connection.
+      const expiredSubs = await this.em.find(CpqInventorySubscription, { ...base, ...expired } as never, options)
+      const dueSubs = await this.em.find(CpqInventorySubscription, { ...base, ...due } as never, options)
+      const expiredItems = await this.em.find(CpqInventorySubscriptionItem, { ...base, ...expired } as never, options)
+      const dueItems = await this.em.find(CpqInventorySubscriptionItem, { ...base, ...due } as never, options)
+      const subscriptionIds = new Set<string>()
+      for (const row of [...(expiredSubs ?? []), ...(dueSubs ?? [])]) subscriptionIds.add(row.id)
+      for (const row of [...(expiredItems ?? []), ...(dueItems ?? [])]) subscriptionIds.add(row.subscriptionId)
+      if (subscriptionIds.size === 0) break
+      for (const subscriptionId of subscriptionIds) {
+        const result = await this.applyDueForSubscription(subscriptionId, scope, today)
+        if (result > 0) subscriptions += 1
+        items += result
+      }
+    }
+    return { subscriptions, items }
+  }
+
+  private async applyDueForSubscription(subscriptionId: string, scope: TenantScope, today: string): Promise<number> {
+    const sub = await this.em.findOne(CpqInventorySubscription, {
+      id: subscriptionId,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    if (!sub) return 0
+    if (isTerminalStatus(sub.status)) {
+      // An ended subscription is never paused or resumed again. Items left
+      // live under it drop their schedules so they stop matching the job.
+      const stale = (await this.em.find(CpqInventorySubscriptionItem, {
+        subscriptionId: sub.id,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+        deletedAt: null,
+      })) ?? []
+      clearScheduledStatuses(sub)
+      for (const item of stale) clearScheduledStatuses(item)
+      await this.em.flush()
+      return 0
+    }
+    const beforeSnapshot = await this.snapshotSubscription(sub, scope)
+    const liveItems = (await this.em.find(CpqInventorySubscriptionItem, {
+      subscriptionId: sub.id,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+      status: { $nin: [...INVENTORY_TERMINAL_STATUSES] },
+    })) ?? []
+
+    const now = new Date()
+    const subDue = dueStatusSteps(statusRowState(sub), today)
+    const lineChanges: Array<Record<string, unknown>> = []
+    // One event per distinct change (resume day / scheduled change), like the
+    // action that would have been taken that day.
+    const groups = new Map<string, { request: StatusActionRequest; itemIds: string[] }>()
+    const ended: CpqInventorySubscriptionItem[] = []
+    for (const item of liveItems) {
+      const steps = dueStatusSteps(statusRowState(item), today)
+      if (steps.length === 0) continue
+      for (const step of steps) {
+        lineChanges.push({ action: 'status', itemId: item.id, fromStatus: step.fromStatus, toStatus: step.next.status, effectiveDate: step.request.fromDate, applied: true })
+        const key = JSON.stringify(step.request)
+        const group = groups.get(key) ?? { request: step.request, itemIds: [] }
+        group.itemIds.push(item.id)
+        groups.set(key, group)
+      }
+      const last = steps[steps.length - 1]
+      writeStatusRowState(item, last.next)
+      if (last.next.status === 'terminated') ended.push(item)
+    }
+    if (subDue.length > 0) {
+      const last = subDue[subDue.length - 1]
+      writeStatusRowState(sub, last.next)
+      if (last.next.status === 'suspended') sub.suspendedAt = now
+      if (last.next.status === 'active') sub.suspendedAt = null
+      if (last.next.status === 'terminated') sub.terminatedAt = now
+    }
+    if (lineChanges.length === 0 && subDue.length === 0) return 0
+    const wholeTerminated = subDue.some((step) => step.next.status === 'terminated')
+    if (ended.length > 0 || wholeTerminated) {
+      const endDate = wholeTerminated ? subDue[subDue.length - 1].request.fromDate : isoDay(ended[0]?.statusFromDate) ?? today
+      await this.finishTermination(sub, ended, wholeTerminated, endDate, sub.statusReason ?? null, scope, now)
+    }
+
+    await this.em.flush()
+    const afterSnapshot = await this.snapshotSubscription(sub, scope)
+    const log = this.createChangeLog({
+      subscription: sub,
+      changeType: 'status',
+      performedByUserId: null,
+      beforeSnapshot,
+      afterSnapshot,
+      lineChanges,
+      reasonCode: STATUS_CHANGE_APPLIED_REASON,
+      reasonText: null,
+    })
+    sub.lastChangeLogId = log.id
+    await this.em.flush()
+
+    for (const group of groups.values()) {
+      const event = statusActionEvent(scope, sub.id, group.itemIds, group.request, !wholeTerminated, [])
+      await emitCpqEvent(event.id as never, event.payload as never)
+    }
+    return lineChanges.length
+  }
+
+  /**
+   * Legacy status endpoint (`POST /inventory/subscriptions/status`): a target
+   * status that is a D6 action goes through `applyStatusAction`, so it now
+   * emits its event too (closes the "suspend/terminate from inventory emits
+   * nothing" gap). Other moves (pending → active, expired, superseded) keep the
+   * plain state-machine transition.
+   */
+  async changeSubscriptionStatus(
+    id: string,
+    targetStatus: string,
+    scope: TenantScope,
+    options: Omit<ApplyStatusActionInput, 'subscriptionId' | 'action' | 'subscriptionItemId'> = {},
+  ) {
+    const sub = await this.em.findOne(CpqInventorySubscription, {
+      id,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    if (!sub) throw { status: 404, error: 'Subscription not found' }
+    const action = statusActionFor(sub.status, targetStatus)
+    if (!action) return this.transitionSubscriptionStatus(id, targetStatus, scope)
+    const result = await this.applyStatusAction({ ...options, subscriptionId: id, action }, scope)
+    return result.subscription
+  }
+
+  /** The customer's display name, for read models (null when not found). */
+  async resolveCustomerName(customerId: string | null | undefined, scope: TenantScope): Promise<string | null> {
+    if (!customerId) return null
+    try {
+      const customer = await findOneWithDecryption(
+        this.em,
+        CustomerEntity,
+        { id: customerId, organizationId: scope.organizationId, tenantId: scope.tenantId },
+        undefined,
+        scope,
+      )
+      const name = (customer as { displayName?: string | null } | null)?.displayName
+      return typeof name === 'string' && name.trim().length > 0 ? name.trim() : null
+    } catch {
+      return null
+    }
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -1364,9 +1805,9 @@ export class DefaultCpqInventoryService {
         status: { $nin: ['terminated', 'expired', 'superseded'] },
       })
       for (const item of items) {
-        item.status = 'superseded'
+        setRowStatus(item, 'superseded')
       }
-      source.status = 'superseded'
+      setRowStatus(source, 'superseded')
       source.mergedIntoSubscriptionId = m.id
       source.terminatedAt = now
       // Recompute aggregates: source has no active items left.
@@ -1569,6 +2010,9 @@ export class DefaultCpqInventoryService {
         currencyCode: i.currencyCode,
         quantity: i.quantity,
         sourceQuoteLineId: i.sourceQuoteLineId,
+        // D5: per-charge billing periods, so ARC payloads can split the
+        // recurring amount per period (`buildArcAddedItems`).
+        ...(Array.isArray(i.charges) && i.charges.length > 0 ? { charges: i.charges } : {}),
       })),
       assets: assets.map((a) => ({
         id: a.id,
@@ -1770,7 +2214,7 @@ export class DefaultCpqInventoryService {
             error: `Subscription item ${lc.sourceSubscriptionItemId} not found on subscription ${sub.id}`,
           }
         }
-        item.status = 'terminated'
+        setRowStatus(item, 'terminated')
 
         // Retire the devices attached to this item (#126: delivered ones come
         // back as `returned`, undelivered ones are `cancelled`).
@@ -1927,6 +2371,15 @@ export class DefaultCpqInventoryService {
         capacityUnit: item.capacityUnit ?? null,
         metadata: item.metadata ?? null,
         sortOrder: item.sortOrder,
+        ...(item.statusFromDate
+          ? {
+              statusFromDate: toIsoOrNull(item.statusFromDate),
+              statusToDate: toIsoOrNull(item.statusToDate),
+              statusChargeBehavior: item.statusChargeBehavior ?? null,
+              statusReason: item.statusReason ?? null,
+            }
+          : {}),
+        ...scheduledStatusField(item.metadata),
         children: [],
       })
     }
@@ -1994,4 +2447,143 @@ function toIsoOrNull(value: Date | string | null | undefined): string | null {
   if (value == null) return null
   if (value instanceof Date) return value.toISOString()
   return String(value)
+}
+
+function scheduledStatusField(metadata: unknown): { scheduledStatuses?: ScheduledStatusChange[] } {
+  const scheduledStatuses = readScheduledStatuses(metadata)
+  return scheduledStatuses.length > 0 ? { scheduledStatuses } : {}
+}
+
+function statusRowState(row: CpqInventorySubscription | CpqInventorySubscriptionItem): StatusRowState {
+  const charge = row.statusChargeBehavior
+  return {
+    status: row.status,
+    statusFromDate: isoDay(row.statusFromDate),
+    statusToDate: isoDay(row.statusToDate),
+    statusChargeBehavior: charge === 'charge' || charge === 'no_charge' ? charge : null,
+    statusReason: row.statusReason ?? null,
+    scheduled: readScheduledStatuses(row.metadata),
+  }
+}
+
+function writeStatusRowState(row: CpqInventorySubscription | CpqInventorySubscriptionItem, next: StatusRowState): void {
+  row.statusFromDate = next.statusFromDate ? toDateColumn(next.statusFromDate) : null
+  row.statusToDate = next.statusToDate ? toDateColumn(next.statusToDate) : null
+  row.statusChargeBehavior = next.statusChargeBehavior
+  row.statusReason = next.statusReason
+  const before = readScheduledStatuses(row.metadata)
+  if (JSON.stringify(before) !== JSON.stringify(next.scheduled)) {
+    row.metadata = withScheduledStatuses(row.metadata ?? null, next.scheduled)
+  }
+  setRowStatus(row, next.status)
+}
+
+function isTerminalStatus(status: string): boolean {
+  return (INVENTORY_TERMINAL_STATUSES as readonly string[]).includes(status)
+}
+
+/**
+ * The one place a subscription or item changes status outside the planner.
+ * A row that ends (terminated, expired, superseded) drops its scheduled status
+ * changes, so the daily job never pauses or resumes it again (review #1).
+ */
+function setRowStatus(row: CpqInventorySubscription | CpqInventorySubscriptionItem, status: string): void {
+  row.status = status
+  if (isTerminalStatus(status)) clearScheduledStatuses(row)
+}
+
+function clearScheduledStatuses(row: CpqInventorySubscription | CpqInventorySubscriptionItem): void {
+  const metadata = row.metadata
+  if (!metadata || typeof metadata !== 'object') return
+  if (!(SCHEDULED_STATUS_METADATA_KEY in metadata) && !(NEXT_SCHEDULED_STATUS_DATE_KEY in metadata)) return
+  row.metadata = withScheduledStatuses(metadata, [])
+}
+
+/** A 409 refusal with a `code` (and the facts) the UI translates. */
+function statusActionRefusal(plan: RefusedStatusPlan, action: SubscriptionStatusAction, target: 'item' | 'subscription') {
+  const where = target === 'item' ? 'an item' : 'a subscription'
+  const error = plan.code === 'nothing_to_resume'
+    ? `Nothing to resume on that date for ${where} in status '${plan.status}'`
+    : `Cannot ${action} ${where} in status '${plan.status}'`
+  return {
+    status: 409,
+    error,
+    details: { code: plan.code, action, currentStatus: plan.status },
+  }
+}
+
+/** The contract C2 event of a status action (or of the daily job applying one). */
+function statusActionEvent(
+  scope: TenantScope,
+  subscriptionId: string,
+  subscriptionItemIds: string[],
+  request: StatusActionRequest,
+  itemLevel: boolean,
+  cancelledScheduled: Array<{ subscriptionItemId: string; status: string; fromDate: string }>,
+): StatusActionEvent {
+  const envelope = { tenantId: scope.tenantId, organizationId: scope.organizationId, subscriptionId, subscriptionItemIds }
+  const target = SUBSCRIPTION_STATUS_ACTION_TARGET[request.action]
+  if (target === 'terminated') {
+    // `wholeSubscription` is the action's scope, decided here (review F6): a
+    // replayed item-level terminate must not end the other items just because
+    // the subscription has since been terminated.
+    return { id: 'cpq.subscription.terminated', payload: { ...envelope, effectiveDate: request.fromDate, reason: request.reason, wholeSubscription: !itemLevel } }
+  }
+  return {
+    id: 'cpq.subscription_item.status_changed',
+    payload: {
+      ...envelope,
+      status: target,
+      fromDate: request.fromDate,
+      toDate: request.toDate,
+      ...(request.chargeBehavior ? { chargeBehavior: request.chargeBehavior } : {}),
+      reason: request.reason,
+      // Scheduled stops this action cancelled: billing removes their periods.
+      ...(cancelledScheduled.length > 0 ? { cancelledScheduled } : {}),
+    },
+  }
+}
+
+type DueStatusStep = { fromStatus: string; next: StatusRowState; request: StatusActionRequest }
+
+/** What the daily job does to one row on `today`: end an expired stop, apply a due scheduled change (in date order). */
+export function dueStatusSteps(row: StatusRowState, today: string): DueStatusStep[] {
+  const steps: DueStatusStep[] = []
+  let state = row
+  for (let guard = 0; guard < 4; guard++) {
+    const resumed = expiredStopResumed(state, today)
+    const scheduled = state.scheduled[0]
+    const scheduledFirst = scheduled && scheduled.fromDate <= today && (!resumed || scheduled.fromDate <= (resumed.statusFromDate ?? today))
+    if (scheduled && scheduledFirst) {
+      const applied = applyScheduledNow(state)!
+      steps.push({
+        fromStatus: state.status,
+        next: applied,
+        request: { action: scheduled.action, fromDate: scheduled.fromDate, toDate: scheduled.toDate, chargeBehavior: scheduled.chargeBehavior, reason: scheduled.reason },
+      })
+      state = applied
+      continue
+    }
+    if (resumed) {
+      steps.push({
+        fromStatus: state.status,
+        next: resumed,
+        request: { action: 'resume', fromDate: resumed.statusFromDate ?? today, toDate: null, chargeBehavior: null, reason: null },
+      })
+      state = resumed
+      continue
+    }
+    break
+  }
+  return steps
+}
+
+/** The D6 action that moves `current` to `target`, or null for a plain transition. */
+export function statusActionFor(current: string, target: string): SubscriptionStatusAction | null {
+  if (target === 'paused') return 'pause'
+  if (target === 'suspended') return 'suspend'
+  if (target === 'grace') return 'grace'
+  if (target === 'terminated') return current === 'pending' ? null : 'terminate'
+  if (target === 'active' && (current === 'paused' || current === 'suspended' || current === 'grace')) return 'resume'
+  return null
 }

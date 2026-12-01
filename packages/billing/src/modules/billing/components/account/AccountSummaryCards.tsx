@@ -1,11 +1,15 @@
 "use client"
 import * as React from 'react'
 import Link from 'next/link'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { Stat, StatCard } from '../DetailFields'
 import { formatMoney } from '../InvoicesTable'
+import { formatBillingDay } from '../../lib/displayDate'
+import { dayRangeLabel } from '../../lib/itemLabels'
+import type { CycleSpec } from '../../lib/billCycle'
+import { useBillCycleSummary } from './useBillCycleSummary'
 
 /**
  * Billing Account workspace header (Spec E §4 / Spec F, F8): what the
@@ -38,8 +42,19 @@ function balanceVariant(status: 'ok' | 'low' | 'exhausted'): 'success' | 'warnin
   return 'success'
 }
 
-export function AccountSummaryCards({ accountId, refreshKey = 0 }: { accountId: string; refreshKey?: number }) {
+export function AccountSummaryCards({
+  accountId,
+  refreshKey = 0,
+  cycle = null,
+}: {
+  accountId: string
+  refreshKey?: number
+  /** The account's bill cycle (unit, interval, day), shown in words next to the next bill date. */
+  cycle?: CycleSpec | null
+}) {
   const t = useT()
+  const locale = useLocale()
+  const summarizeCycle = useBillCycleSummary()
   const [summary, setSummary] = React.useState<AccountWorkspaceSummary | null>(null)
 
   React.useEffect(() => {
@@ -110,11 +125,13 @@ export function AccountSummaryCards({ accountId, refreshKey = 0 }: { accountId: 
         value={
           summary.next_bill_date ? (
             <span>
-              {summary.next_bill_date}
-              <span className="ml-1 text-xs font-normal text-muted-foreground">· {summary.bill_cycle}</span>
+              {formatBillingDay(summary.next_bill_date, locale)}
+              <span className="ml-1 text-xs font-normal text-muted-foreground">
+                · {cycle ? summarizeCycle(cycle) : t(`billing.cycle.${summary.bill_cycle}`, summary.bill_cycle)}
+              </span>
             </span>
           ) : (
-            '—'
+            '-'
           )
         }
       />
@@ -127,10 +144,10 @@ export function AccountSummaryCards({ accountId, refreshKey = 0 }: { accountId: 
                 href={`/backend/billing/statements/${summary.prepaid.last_statement.id}`}
                 className="text-primary hover:underline"
               >
-                {summary.prepaid.last_statement.period_start} – {summary.prepaid.last_statement.period_end}
+                {dayRangeLabel(t, summary.prepaid.last_statement.period_start, summary.prepaid.last_statement.period_end, locale)}
               </Link>
             ) : (
-              '—'
+              '-'
             )
           }
         />
@@ -143,7 +160,7 @@ export function AccountSummaryCards({ accountId, refreshKey = 0 }: { accountId: 
                 {summary.last_invoice.number} · {formatMoney(summary.last_invoice.total_gross, currency)}
               </Link>
             ) : (
-              '—'
+              '-'
             )
           }
         />

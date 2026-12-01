@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Tag } from '@open-mercato/ui/primitives/tag'
+import { reasonText } from '../lib/viewText'
 import {
   discountDepth,
   formatDepth,
@@ -75,7 +76,7 @@ export function PriceWaterfall({ charge, currency, reasonLabels, renderManualAct
           const source = row.kind === 'rule'
             ? t('cpq.priceAdjustments.waterfall.ruleSource', 'Price rule: {name}', { name: row.label })
             : t('cpq.priceAdjustments.waterfall.manualSource', 'Negotiated: {reason}', {
-                reason: reasonLabels?.[row.reasonCode ?? ''] ?? row.reasonCode ?? row.label,
+                reason: row.reasonCode ? (reasonLabels?.[row.reasonCode] ?? reasonText(t, row.reasonCode)) : row.label,
               })
           return (
             <tr key={`${row.kind}-${index}`} className="border-t border-border/30">

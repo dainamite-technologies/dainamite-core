@@ -7,18 +7,20 @@ import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
 import {
-  formatStatusLabel,
   orderCpqStatusMap,
   type OrderCpqStatus,
 } from '../../../../components/statusMaps'
 import { StatusPath } from '../../../../components/StatusPath'
 import { ChargeBreakdownTable, type ChargeRowView } from '../../../../components/ChargeBreakdownTable'
+import { OrderPriceAdjustmentsPanel, type OrderPriceAdjustment } from './_components/OrderPriceAdjustmentsPanel'
 import { PricingSummaryCard, type PricingSummaryView } from '../../../../components/PricingSummaryCard'
 import { ArcLineDiff, LineActionBadge } from '../../../../components/ArcLineDiff'
 import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
 import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
+import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, orderStatusLabel } from '../../../../lib/viewText'
+import { inventoryStatusLabel } from '../../inventory/shared'
 
 import { CPQ_ORDER_DETAIL_TABS_SPOT, type CpqOrderDetailInjectionContext } from '../../../../lib/orderDetailInjection'
 
@@ -90,6 +92,8 @@ type OrderResult = {
   activatedAt: string | null
   createdAt: string
   lines: OrderLineResult[]
+  /** The source quote's negotiated prices, read-only (D8). */
+  priceAdjustments?: OrderPriceAdjustment[]
 }
 
 const ARC_BADGE_VARIANTS: Record<string, 'brand' | 'success' | 'error'> = {
@@ -130,6 +134,10 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
 export default function CpqOrderDetailPage(props: { params?: { id?: string } }) {
   const router = useRouter()
   const t = useT()
+  const orderStatusLabels = React.useMemo(
+    () => Object.fromEntries([...ORDER_PATH_STATUSES, ...ORDER_TERMINAL_STATUSES].map((status) => [status, orderStatusLabel(t, status)])),
+    [t],
+  )
   const urlParams = useParams()
   const cpqOrderId = (props.params?.id ?? urlParams?.id) as string
 
@@ -309,7 +317,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
         statusBadge={
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <Tag variant={orderCpqStatusMap[order.cpqStatus as OrderCpqStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(order.cpqStatus)}
+              {orderStatusLabel(t, order.cpqStatus)}
             </Tag>
             {order.quoteType && order.quoteType !== 'new' && (
               <Tag variant={ARC_BADGE_VARIANTS[order.quoteType] ?? 'neutral'} className="uppercase">
@@ -362,9 +370,10 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
           // (subscription / asset creation) so transitions go through the
           // dedicated Activate / Cancel buttons.
           current={order.cpqStatus}
-          path={['draft', 'pending_activation', 'active', 'fulfilled']}
-          terminals={['cancelled']}
+          path={[...ORDER_PATH_STATUSES]}
+          terminals={[...ORDER_TERMINAL_STATUSES]}
           statusMap={orderCpqStatusMap}
+          labels={orderStatusLabels}
           ariaLabel={t('cpq.orders.detail.statusPath', 'Order status path')}
         />
       </div>
@@ -392,7 +401,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                     dot
                     className="text-[10px] px-1.5"
                   >
-                    {sub.status}
+                    {inventoryStatusLabel(t, sub.status)}
                   </Tag>
                 </div>
                 <div className="text-sm font-medium">
@@ -465,15 +474,18 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
             id: 'lines',
             label: t('cpq.orders.detail.tabs.lines', 'Line items'),
             render: () => (
-              <OrderLineTree
-                lines={order.lines}
-                quoteType={order.quoteType}
-                currency={currency}
-                expandedLines={expandedLines}
-                pricingDetail={pricingDetail}
-                onToggleLine={toggleLine}
-                onTogglePricingDetail={togglePricingDetail}
-              />
+              <>
+                <OrderLineTree
+                  lines={order.lines}
+                  quoteType={order.quoteType}
+                  currency={currency}
+                  expandedLines={expandedLines}
+                  pricingDetail={pricingDetail}
+                  onToggleLine={toggleLine}
+                  onTogglePricingDetail={togglePricingDetail}
+                />
+                <OrderPriceAdjustmentsPanel orderId={order.id} adjustments={order.priceAdjustments ?? []} lines={order.lines} />
+              </>
             ),
           },
         ]}
@@ -709,6 +721,7 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
                   <ChargeBreakdownTable
                     charges={line.charges.map(toChargeRow)}
                     currency={currency}
+                    termMonths={line.termMonths}
                     openDetailIndex={pricingDetail?.lineIdx === lineIdx ? pricingDetail.chargeIdx : null}
                     onToggleDetail={(chargeIdx) => onTogglePricingDetail(lineIdx, chargeIdx)}
                   />

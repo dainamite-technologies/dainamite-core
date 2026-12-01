@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../lib/displayDate'
+import { formatBillingMoney } from '../lib/displayMoney'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
@@ -66,14 +67,8 @@ export type InvoicesTableProps = {
   actions?: React.ReactNode
 }
 
-export function formatMoney(value: string, currency: string): string {
-  const n = Number.parseFloat(value)
-  if (!Number.isFinite(n)) return value
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(n)
-  } catch {
-    return `${value} ${currency}`
-  }
+export function formatMoney(value: string, currency: string, locale?: string | null): string {
+  return formatBillingMoney(value, currency, locale)
 }
 
 export function invoiceStatusVariant(status: BillingInvoiceRow['status']): 'default' | 'success' | 'warning' | 'error' {

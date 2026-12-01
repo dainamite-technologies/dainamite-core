@@ -1,12 +1,15 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import {
+  billingItemCreateFields,
   mapSubscriptionItemsToBillingItems,
   type CpqSubscriptionItem,
+  type RejectedCharge,
 } from '../lib/chargeMapper'
 import { arcItemBillStart, loadArcBillStartSetup, markArcSetupApplied } from '../lib/arcBillStart'
 import type { BillStartSetup } from '../lib/orderSetupResolution'
 import { applyRerates } from '../lib/arcRerate'
+import { reportRefusedCharges } from '../lib/billingSyncProblems'
 import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveOrderReference } from '../lib/orderReference'
 import { toIsoDate } from '../lib/orderSetupResolution'
@@ -69,21 +72,18 @@ export function buildRenewedItemPayloads(
   billAccountId: string,
   payload: RenewedPayload,
   setup: BillStartSetup | null = null,
+  rejectedOut?: RejectedCharge[],
 ) {
   return mapSubscriptionItemsToBillingItems({
     subscriptionId: payload.subscriptionId,
     items: payload.addedItems ?? [],
     billStartDate: payload.newTermStart,
     billStartDateFor: (item) => arcItemBillStart(item, setup, payload.newTermStart),
+    event: 'cpq.subscription.renewed',
+    rejectedOut,
   }).map((item) => ({
     billAccountId,
-    type: item.type,
-    billStartDate: item.billStartDate,
-    description: item.description,
-    rateJson: item.rateJson,
-    subscriptionId: item.subscriptionId,
-    subscriptionItemId: item.subscriptionItemId,
-    sourceRef: item.sourceRef,
+    ...billingItemCreateFields(item),
   }))
 }
 
@@ -178,13 +178,15 @@ export default async function handle(payload: RenewedPayload): Promise<void> {
       sourceOrderId: payload.sourceOrderId,
       code: 'subscription_amended',
       reference,
-    })
+    }, 'cpq.subscription.renewed', (refused) => reportRefusedCharges(container, scope, 'cpq.subscription.renewed', refused, { rerate: true }))
   }
 
   const added = payload.addedItems ?? []
   if (added.length === 0) return
   const setup = await loadArcBillStartSetup(container, scope, payload.sourceOrderId)
-  const newPayloads = buildRenewedItemPayloads(accountId, payload, setup)
+  const rejected: RejectedCharge[] = []
+  const newPayloads = buildRenewedItemPayloads(accountId, payload, setup, rejected)
+  await reportRefusedCharges(container, scope, 'cpq.subscription.renewed', rejected)
   if (newPayloads.length === 0) return
   await billingApi.bulkCreateItems(scope, newPayloads)
   const account = await billingApi.findAccountById(scope, accountId)

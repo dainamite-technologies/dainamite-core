@@ -1,7 +1,9 @@
+import { MERGED_PHASES_TOO_MANY, linesOverPhaseLimit } from './phaseLimit'
 import { isArcMirrorLine } from '../arcPriceFreeze'
 import { ADJUSTMENT_TOGGLE, REASON_DICTIONARY } from '../../data/price-adjustments'
 export { ADJUSTMENT_TOGGLE, REASON_DICTIONARY } from '../../data/price-adjustments'
 import { loadQuoteAdjustments } from './loadQuoteAdjustments'
+import { withAuthors } from './adjustmentReadModel'
 import { randomUUID } from 'node:crypto'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { findWithDecryption, findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
@@ -13,6 +15,7 @@ import { cpqPriceAdjustmentInputSchema, cpqPriceAdjustmentPatchSchema, type Pric
 import { QuotingError, type DefaultCpqQuotingService } from '../cpqQuotingService'
 import { TERMINAL_STATUSES, type CpqStatus, type QuoteResult, type TenantScope } from '../types'
 import { withQuotePricingWrite } from './quotePricingWrite'
+import { isPhasedRange, rangesOverlap, type MonthRange } from '../../lib/priceSchedule'
 
 /** Quote statuses in which reps may still add / edit / delete manual adjustments. */
 const ADJUSTMENT_MUTABLE_STATUSES: readonly CpqStatus[] = ['new', 'incomplete', 'ready']
@@ -27,7 +30,10 @@ type Dependencies = {
 export function adjustmentInput(row: CpqQuotePriceAdjustment): PriceAdjustmentInput {
   return cpqPriceAdjustmentInputSchema.parse({ level: row.level, quoteLineId: row.quoteLineId,
     chargeCode: row.chargeCode, chargeTypeFilter: row.chargeTypeFilter, adjustmentType: row.adjustmentType,
-    value: Number(row.value), currencyCode: row.currencyCode, reasonCode: row.reasonCode, reasonNote: row.reasonNote })
+    value: Number(row.value), currencyCode: row.currencyCode, reasonCode: row.reasonCode, reasonNote: row.reasonNote,
+    // Month range (price phases); a permanent row keeps the historical shape.
+    ...(isPhasedRange(row) ? { windowKind: 'relative' as const, fromMonth: row.fromMonth, toMonth: row.toMonth } : {}),
+    ...(row.phaseName ? { phaseName: row.phaseName } : {}) })
 }
 export function adjustmentSnapshot(row: CpqQuotePriceAdjustment) {
   return { id: row.id, ...adjustmentInput(row), quoteConfigurationId: row.quoteConfigurationId,
@@ -37,10 +43,14 @@ export function adjustmentSnapshot(row: CpqQuotePriceAdjustment) {
 }
 export type AdjustmentSnapshot = ReturnType<typeof adjustmentSnapshot>
 
-type OverlapKey = { id: string; level: string; quoteLineId: string; chargeCode?: string | null; chargeTypeFilter?: string | null }
-/** Same level and target; line filters overlap when either covers all charges or both match. */
+type OverlapKey = { id: string; level: string; quoteLineId: string; chargeCode?: string | null; chargeTypeFilter?: string | null } & MonthRange
+/**
+ * Same level and target, in at least one common month (phases on one target
+ * never overlap); line filters overlap when either covers all charges or both match.
+ */
 export function adjustmentsOverlap(a: OverlapKey, b: OverlapKey): boolean {
   if (a.id === b.id || a.level !== b.level || a.quoteLineId !== b.quoteLineId) return false
+  if (!rangesOverlap(a, b)) return false
   if (a.level === 'charge') return (a.chargeCode ?? null) === (b.chargeCode ?? null)
   return !a.chargeTypeFilter || !b.chargeTypeFilter || a.chargeTypeFilter === b.chargeTypeFilter
 }
@@ -71,19 +81,23 @@ export class CpqAdjustmentService {
       this.enabled(scope.tenantId),
       this.reasons(em, scope),
     ])
-    return { items: rows.map(adjustmentSnapshot), total, page, pageSize, totalPages: Math.ceil(total / pageSize), pricingRevision: quote.pricingRevision ?? 0, enabled, reasons }
+    const items = await withAuthors(em, rows.map(adjustmentSnapshot), scope)
+    return { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize), pricingRevision: quote.pricingRevision ?? 0, enabled, reasons }
   }
 
   /**
    * Reason options for the adjustment dialog. Served here so reps need only
-   * `cpq.quotes.view`, not `dictionaries.view`. An inactive dictionary yields
-   * no options, matching `requireReason`.
+   * `cpq.quotes.view`, not `dictionaries.view`. Every entry is listed, so
+   * stored rows always read by name (as the order read does); `active` is
+   * false when the dictionary is inactive, matching `requireReason`: such a
+   * reason names old rows but cannot be picked.
    */
-  async reasons(em: EntityManager, scope: TenantScope): Promise<Array<{ value: string; label: string }>> {
-    const dictionary = await findOneWithDecryption(em, Dictionary, { key: REASON_DICTIONARY, ...scope, deletedAt: null, isActive: true }, undefined, scope)
+  async reasons(em: EntityManager, scope: TenantScope): Promise<Array<{ value: string; label: string; active: boolean }>> {
+    const dictionary = await findOneWithDecryption(em, Dictionary, { key: REASON_DICTIONARY, ...scope, deletedAt: null }, undefined, scope)
     if (!dictionary) return []
     const entries = await findWithDecryption(em, DictionaryEntry, { dictionary: dictionary.id, ...scope }, { orderBy: { position: 'asc', label: 'asc' } }, scope)
-    return entries.map((entry) => ({ value: entry.value, label: entry.label }))
+    const active = dictionary.isActive !== false
+    return entries.map((entry) => ({ value: entry.value, label: entry.label, active }))
   }
 
   async preview(quoteId: string, input: PriceAdjustmentInput, replaceAdjustmentId: string | undefined, scope: TenantScope) {
@@ -105,7 +119,12 @@ export class CpqAdjustmentService {
     const draft = { ...parsed, id: replaceAdjustmentId ?? randomUUID() }
     const adjustments = [...stored.filter((row) => row.id !== replaceAdjustmentId), draft]
     const result = await this.deps.quotingService.recalculateLockedQuote(em, quote, scope, false, adjustments)
-    return { quote: result, errors: result.adjustmentErrors ?? [] }
+    const errors = [...(result.adjustmentErrors ?? [])]
+    // Review #1: billing takes at most 12 phases per item (merged schedule).
+    if (linesOverPhaseLimit(result, [parsed.quoteLineId]).length > 0) {
+      errors.push({ adjustmentId: draft.id, quoteLineId: parsed.quoteLineId, code: MERGED_PHASES_TOO_MANY })
+    }
+    return { quote: result, errors }
   }
 
   async create(quoteId: string, input: PriceAdjustmentInput, actor: string, scope: TenantScope): Promise<AdjustmentWriteResult> {
@@ -175,18 +194,20 @@ export class CpqAdjustmentService {
     })
   }
 
-  private inputFromSnapshot(snapshot: AdjustmentSnapshot): PriceAdjustmentInput {
+  inputFromSnapshot(snapshot: AdjustmentSnapshot): PriceAdjustmentInput {
     const { id, quoteConfigurationId, quoteId, tenantId, organizationId, createdByUserId, createdAt, updatedAt, deletedAt, isActive, ...input } = snapshot
     return input
   }
 
-  private values(input: PriceAdjustmentInput) {
+  // values / write / require* / assertMutable are shared with `targetPriceService` (one target's price).
+  values(input: PriceAdjustmentInput) {
     return { level: input.level, quoteLineId: input.quoteLineId, chargeCode: input.chargeCode ?? null,
       chargeTypeFilter: input.chargeTypeFilter ?? null, adjustmentType: input.adjustmentType, value: String(input.value),
-      currencyCode: input.currencyCode ?? null, reasonCode: input.reasonCode, reasonNote: input.reasonNote ?? null }
+      currencyCode: input.currencyCode ?? null, reasonCode: input.reasonCode, reasonNote: input.reasonNote ?? null,
+      windowKind: 'relative', fromMonth: input.fromMonth ?? 1, toMonth: input.toMonth ?? null, phaseName: input.phaseName ?? null }
   }
 
-  private write<T>(quoteId: string, scope: TenantScope, revision: number | undefined, execute: (em: EntityManager, quote: CpqQuoteConfiguration) => Promise<T>) {
+  write<T>(quoteId: string, scope: TenantScope, revision: number | undefined, execute: (em: EntityManager, quote: CpqQuoteConfiguration) => Promise<T>) {
     return withQuotePricingWrite(this.deps.em, quoteId, scope, execute, (status, message) => new QuotingError(status, message), revision, undefined, { pricingCause: 'adjustment' })
   }
 
@@ -199,17 +220,21 @@ export class CpqAdjustmentService {
     if (!priced) throw new Error('Adjustment recalculation did not return a quote')
     const invalid = priced.adjustmentErrors?.find((error) => error.adjustmentId === row.id)
     if (rejectInvalid && invalid) throw new QuotingError(422, invalid.code, undefined, { code: invalid.code, adjustmentId: row.id })
+    if (rejectInvalid && linesOverPhaseLimit(priced, [row.quoteLineId]).length > 0) {
+      throw new QuotingError(422, MERGED_PHASES_TOO_MANY, undefined, { code: MERGED_PHASES_TOO_MANY, adjustmentId: row.id })
+    }
     return { adjustment: adjustmentSnapshot(row), before, quote: priced }
   }
 
-  private async requireEnabled(scope: TenantScope) {
+  async requireEnabled(scope: TenantScope) {
     if (!(await this.enabled(scope.tenantId))) throw new QuotingError(403, 'Manual price adjustments are disabled')
   }
 
-  private async requireTarget(em: EntityManager, quote: CpqQuoteConfiguration, quoteLineId: string, scope: TenantScope) {
+  async requireTarget(em: EntityManager, quote: CpqQuoteConfiguration, quoteLineId: string, scope: TenantScope) {
     const line = await findOneWithDecryption(em, CpqQuoteLineConfiguration, { quoteConfigurationId: quote.id, quoteLineId, ...scope, deletedAt: null }, undefined, scope)
     if (!line) throw new QuotingError(404, 'Quote line not found')
     if (!(line.offeringId || line.productId) || isArcMirrorLine(line.configuration, quote.quoteType)) throw new QuotingError(422, 'LINE_NOT_ELIGIBLE')
+    return line
   }
 
   /**
@@ -224,13 +249,13 @@ export class CpqAdjustmentService {
     }
   }
 
-  private async requireReason(em: EntityManager, code: string, scope: TenantScope) {
+  async requireReason(em: EntityManager, code: string, scope: TenantScope) {
     const dictionary = await findOneWithDecryption(em, Dictionary, { key: REASON_DICTIONARY, ...scope, deletedAt: null, isActive: true }, undefined, scope)
     const entry = dictionary && await findOneWithDecryption(em, DictionaryEntry, { dictionary: dictionary.id, ...scope, value: code }, undefined, scope)
     if (!entry) throw new QuotingError(422, 'REASON_NOT_FOUND')
   }
 
-  private async assertMutable(em: EntityManager, quote: CpqQuoteConfiguration, scope: TenantScope, invalidDelete = false) {
+  async assertMutable(em: EntityManager, quote: CpqQuoteConfiguration, scope: TenantScope, invalidDelete = false) {
     const order = await findOneWithDecryption(em, CpqOrderConfiguration, { sourceQuoteId: quote.id, ...scope, deletedAt: null }, undefined, scope)
     const allowed = ADJUSTMENT_MUTABLE_STATUSES.includes(quote.cpqStatus as CpqStatus)
     const invalidException = invalidDelete && !TERMINAL_STATUSES.includes(quote.cpqStatus as CpqStatus)
@@ -244,6 +269,6 @@ export class CpqAdjustmentService {
   }
 }
 
-function snapshotKey(snapshot: AdjustmentSnapshot): string {
+export function snapshotKey(snapshot: AdjustmentSnapshot): string {
   return JSON.stringify(Object.entries(snapshot).sort(([left], [right]) => left.localeCompare(right)))
 }

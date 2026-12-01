@@ -1,8 +1,9 @@
 "use client"
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { MoneyInput } from './MoneyInput'
 import { counterpartAmount, type PriceBasis } from '../lib/lineAmounts'
+import { formatBillingMoney } from '../lib/displayMoney'
 
 export type ItemPriceFieldProps = {
   label: string
@@ -48,6 +49,7 @@ export function ItemPriceField({
   help,
 }: ItemPriceFieldProps) {
   const t = useT()
+  const locale = useLocale()
   const amount = parse(value)
   const rate = parse(taxRate) ?? 0
   const counterpart =
@@ -70,8 +72,7 @@ export function ItemPriceField({
           {priceBasis === 'gross'
             ? t('billing.items.form.price.net_preview', 'Net')
             : t('billing.items.form.price.gross_preview', 'Gross')}{' '}
-          <span className="font-medium text-foreground">{counterpart.toFixed(precision)}</span>
-          {currencyCode ? ` ${currencyCode}` : ''}
+          <span className="font-medium text-foreground">{formatBillingMoney(counterpart, currencyCode || null, locale, precision)}</span>
           {` · ${t('billing.items.form.price.vat_preview', 'VAT')} ${rate} %`}
         </span>
       ) : null}

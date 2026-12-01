@@ -80,3 +80,13 @@ export function resolvePaymentReturnTarget(params: { from?: string | null; accou
 export function invoicePdfHref(invoiceId: string): string {
   return `/api/billing/invoices/${encodeURIComponent(invoiceId)}/pdf`
 }
+
+/**
+ * Admin page of the CPQ subscription behind a CPQ-sourced billing line
+ * (`subscription_id` set by the connector). Billing does not import CPQ; this
+ * is a plain link that only resolves when CPQ is installed, which is the only
+ * way such a line exists.
+ */
+export function cpqSubscriptionHref(subscriptionId: string): string {
+  return `/backend/cpq/inventory/subscriptions/${encodeURIComponent(subscriptionId)}`
+}

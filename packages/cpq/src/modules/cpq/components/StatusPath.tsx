@@ -32,6 +32,7 @@ export function StatusPath({
   allowedTransitions,
   disabled,
   ariaLabel,
+  hints,
 }: {
   current: string
   /** Happy-path statuses in order. */
@@ -49,6 +50,8 @@ export function StatusPath({
   disabled?: boolean
   /** Translated accessible name; defaults to "Status path". */
   ariaLabel?: string
+  /** Optional translated tooltip per target status (what the move does); defaults to "Transition to {status}". */
+  hints?: Record<string, string>
 }) {
   const t = useT()
   // Build the displayed sequence. Aliases can swap into the happy
@@ -94,7 +97,7 @@ export function StatusPath({
                 type="button"
                 onClick={() => onTransition!(status)}
                 aria-current={isCurrent ? 'step' : undefined}
-                title={t('cpq.statusPath.transitionTo', 'Transition to {status}', { status: label })}
+                title={hints?.[status] ?? t('cpq.statusPath.transitionTo', 'Transition to {status}', { status: label })}
                 className={wrapperClass}
               >
                 <Tag variant={variant} dot={isCurrent} className={tagClass}>

@@ -9,6 +9,7 @@ import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
+import { serverErrorCode } from '../lib/apiErrors'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { formatMoney } from './InvoicesTable'
 
@@ -128,7 +129,7 @@ export function CreateMemoDialog({
       onClose()
       if (call.result?.memoId) onCreated(call.result.memoId)
     } catch (err) {
-      const code = (err as { body?: { code?: string } } | null)?.body?.code
+      const code = serverErrorCode(err)
       flash(
         code === 'billing.memo.exceeds_invoice'
           ? t('billing.memo.error.exceeds', 'The credit is more than what is left to credit on this invoice')

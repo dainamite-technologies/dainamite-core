@@ -293,7 +293,16 @@ jobs:
           restore-keys: playwright-${{ runner.os }}-
 
       - name: Install Playwright Chromium + system deps
-        run: npx playwright install --with-deps chromium
+        # security.ubuntu.com times out now and then (apt exit 100 on font
+        # packages); retry so a mirror hiccup does not fail the PR.
+        run: |
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "::warning::Playwright install failed (attempt $attempt), retrying in 20s"
+            sleep 20
+            sudo apt-get update -qq || true
+          done
+          exit 1
 
       - name: Build workspace packages
         # See unit-tests job for rationale — all @dainamite/* dist/

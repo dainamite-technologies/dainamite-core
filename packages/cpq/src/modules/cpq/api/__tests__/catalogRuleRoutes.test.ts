@@ -172,6 +172,13 @@ describe('POST /api/cpq/product-offerings', () => {
     expect(body.details).toEqual([{ rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required' }])
   })
 
+  it('V-OFF-3: an unchecked required boolean (no key, as the editors send it) is accepted as false', async () => {
+    tables.set(CpqProductAttribute, [
+      { specId: A, code: 'managed', name: 'Managed', attributeType: 'boolean', resolutionTime: 'design_time', isActive: true, isRequired: true },
+    ])
+    expect((await post({ specId: A, code: 'O', name: 'O', designTimeValues: {} })).status).toBe(201)
+  })
+
   it('V-OFF-4: 400 for a design-time value outside the options', async () => {
     tables.set(CpqProductAttribute, [
       { specId: A, code: 'bandwidth', name: 'Bandwidth', attributeType: 'select', resolutionTime: 'design_time', isActive: true, isRequired: true, options: [{ value: '100mb', label: '100' }] },

@@ -192,7 +192,8 @@ now refused with 400 (409 for duplicates):
 - `POST /product-offerings`: a specification with `isActive: false` or
   `lifecycleStatus: deprecated` (V-OFF-2; `draft` is still accepted), design-time
   values that miss a required attribute, do not fit its type, options or
-  number constraints, or break a `filter_options` dependency (V-OFF-3..5),
+  number constraints, or break a `filter_options` dependency (V-OFF-3..5; a
+  missing `boolean` value counts as its default, else `false`),
   a `catalogOfferId` that is not a catalog offer of the specification's product
   (V-OFF-6), and a bundle created `active` while its specification has a
   required slot group (V-OFF-8). Create such a bundle as `draft`, add the

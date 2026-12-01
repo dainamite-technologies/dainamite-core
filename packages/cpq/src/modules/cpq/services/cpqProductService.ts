@@ -34,6 +34,23 @@ export interface DesignTimeValidationResult {
   errors: DesignTimeValidationError[]
 }
 
+/**
+ * The values with every boolean attribute that has no value (undefined or
+ * null) set to its boolean `defaultValue`, else `false`.
+ */
+function withBooleanDefaults(
+  values: Record<string, unknown>,
+  attributes: Array<Pick<CpqProductAttribute, 'code' | 'attributeType' | 'defaultValue'>>,
+): Record<string, unknown> {
+  const out = { ...values }
+  for (const attr of attributes) {
+    if (attr.attributeType !== 'boolean') continue
+    if (out[attr.code] !== undefined && out[attr.code] !== null) continue
+    out[attr.code] = typeof attr.defaultValue === 'boolean' ? attr.defaultValue : false
+  }
+  return out
+}
+
 export class DefaultCpqProductService {
   private em: EntityManager
 
@@ -184,6 +201,10 @@ export class DefaultCpqProductService {
    *
    * Keys that are not design-time attributes are left alone: offerings may
    * carry extra values (the Puffin seeds store plan figures there).
+   *
+   * A boolean attribute without a value counts as its boolean `defaultValue`,
+   * else `false`, never as missing: the offering editors write a boolean only
+   * when its checkbox is toggled, so an unchecked box sends no key.
    */
   async validateDesignTimeValues(params: {
     specId: string
@@ -201,9 +222,10 @@ export class DefaultCpqProductService {
     })
 
     const errors: DesignTimeValidationError[] = []
+    const values = withBooleanDefaults(params.values, designTimeAttrs)
 
     for (const attr of designTimeAttrs) {
-      const value = params.values[attr.code]
+      const value = values[attr.code]
 
       if (isEmptyValue(value)) {
         if (attr.isRequired) {
@@ -224,7 +246,7 @@ export class DefaultCpqProductService {
         continue
       }
 
-      const options = await this.resolveDesignTimeOptions(attr, params.values, scope)
+      const options = await this.resolveDesignTimeOptions(attr, values, scope)
       if (options.length > 0 && !valuesWithin(value, options)) {
         errors.push({
           rule: 'V-OFF-4',
@@ -234,12 +256,12 @@ export class DefaultCpqProductService {
         continue
       }
 
-      const allowedByDependency = this.dependencyAllowedOptions(attr.dependsOn, params.values)
+      const allowedByDependency = this.dependencyAllowedOptions(attr.dependsOn, values)
       if (allowedByDependency && !valuesWithin(value, allowedByDependency.options)) {
         errors.push({
           rule: 'V-OFF-5',
           attribute: attr.code,
-          message: `${attr.name} must be one of: ${allowedByDependency.options.join(', ')} when ${allowedByDependency.parentCode} is ${String(params.values[allowedByDependency.parentCode])}`,
+          message: `${attr.name} must be one of: ${allowedByDependency.options.join(', ')} when ${allowedByDependency.parentCode} is ${String(values[allowedByDependency.parentCode])}`,
         })
       }
     }

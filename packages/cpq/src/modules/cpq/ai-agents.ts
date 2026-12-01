@@ -317,6 +317,10 @@ const CATALOG_RULES = [
   '- A write is proposed only by calling its write tool; the approval card appears only then. Never say a',
   '  change is submitted or awaiting confirmation unless you called the write tool in this turn.',
   '- If the server refuses a write with a V-* code, quote the message and explain what to change.',
+  '- A bundle offering whose specification has a required slot group (min 1 or more) can become active only',
+  '  once every required group has a component (V-OFF-8). Create such a bundle as draft, add its components,',
+  '  then tell the operator to set it active at /backend/cpq/offerings/<id>: you cannot change an offering\'s',
+  '  lifecycle status, specification fields or relationships yourself.',
   '- Removing a component does not change quotes already priced; say so when asked.',
   ONE_WRITE_AT_A_TIME,
 ].join('\n')

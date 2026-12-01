@@ -84,6 +84,8 @@ The runner refuses to call a route that does not export `openApi`. Every route l
 | `cpq.add_bundle_component` | `POST /api/cpq/offering-components` | `cpq.offerings.manage` + `cpq.offerings.view` + `cpq.specifications.view` | Adds a child offering to a slot of a bundle offering, optionally as a default component. Bundle rules (V-COMP codes) apply. |
 | `cpq.remove_bundle_component` | `DELETE /api/cpq/offering-components` | `cpq.offerings.manage` + `cpq.offerings.view` | Removes a component from a bundle. Refuses a component id that does not belong to the named bundle. Priced quotes keep their lines. |
 
+**Deliberately not agent tools.** Changing an offering after creation (including setting a bundle `active`, which V-OFF-8 allows only once every required slot group has a component), and creating or editing specifications, relationships, slots, charges and price rules have no AI tool. These are catalog design decisions made in the backoffice. The catalog assistant creates a bundle with required slot groups as `draft`, adds its components, then tells the operator to activate it at `/backend/cpq/offerings/<id>`.
+
 ### Customer lookups (from the core customers module)
 
 `cpq.create_quote` needs the customer's entity id, and optionally a deal id. The quoting assistant finds them by name with read-only tools from the core `customers` module. They are not CPQ tools: they come from `@open-mercato/core`, keep their own permissions and are only allowlisted on the quoting assistant. No customer write tool is allowlisted.

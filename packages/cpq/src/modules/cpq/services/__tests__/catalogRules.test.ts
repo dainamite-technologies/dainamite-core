@@ -210,6 +210,48 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
     expect(result.errors.map((e) => [e.rule, e.attribute])).toEqual([['V-OFF-3', 'bandwidth'], ['V-OFF-3', 'features']])
   })
 
+  describe('V-OFF-3: a required boolean without a value counts as false, not missing', () => {
+    // The offering editors write a boolean only when its checkbox is toggled,
+    // so an unchecked required checkbox arrives as a missing key.
+    const managed = { code: 'managed', name: 'Managed', attributeType: 'boolean', isRequired: true }
+
+    it.each([[{}], [{ managed: null }], [{ managed: false }], [{ managed: true }]])('accepts %p', async (values) => {
+      const service = designTimeService([managed])
+      expect(await validate(service, values)).toEqual({ valid: true, errors: [] })
+    })
+
+    it('still type-checks a value that is present', async () => {
+      const service = designTimeService([managed])
+      expect((await validate(service, { managed: 'yes' })).errors).toEqual([
+        { rule: 'V-OFF-4', attribute: 'managed', message: 'Managed must be true or false' },
+      ])
+    })
+
+    it('uses the boolean defaultValue for a dependency on the missing value', async () => {
+      const service = designTimeService([
+        { ...managed, defaultValue: true },
+        {
+          code: 'tier',
+          name: 'Tier',
+          attributeType: 'text',
+          dependsOn: {
+            attributeCode: 'managed',
+            effect: 'filter_options',
+            rules: [{ when: { operator: 'any' }, then: { options: ['gold'] } }],
+          },
+        },
+      ])
+      expect((await validate(service, { tier: 'silver' })).errors).toEqual([
+        { rule: 'V-OFF-5', attribute: 'tier', message: 'Tier must be one of: gold when managed is true' },
+      ])
+    })
+
+    it('does not default other types: a missing required text value is still V-OFF-3', async () => {
+      const service = designTimeService([{ code: 'label', name: 'Label', attributeType: 'text' }])
+      expect((await validate(service, {})).errors[0]).toMatchObject({ rule: 'V-OFF-3', attribute: 'label' })
+    })
+  })
+
   it.each([
     ['number', 'abc', 'must be a number'],
     ['boolean', 'yes', 'must be true or false'],

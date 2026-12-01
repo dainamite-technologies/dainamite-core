@@ -119,6 +119,8 @@ Components link child offerings to the bundle's slots.
 
 **To add components manually:** click **"+ Add"** in the relevant slot section, select the child offering, save.
 
+**Activate the bundle.** A new bundle offering starts as **draft**. Once every required slot group (a slot with *Min* 1 or more) has at least one component, edit the offering and set **Lifecycle Status** to **active**. Saving it as active earlier, or creating it as active while the specification has a required group, is refused with `V-OFF-8: A bundle offering can be active only when every required slot group has a component; missing: <groups>`.
+
 > **Default? = Yes** means the component is added automatically when the bundle is added to a quote (Step 2.2). A component you removed can be added again. Only child offerings that are active with lifecycle status **Active** are added as defaults.
 
 **Component-only offerings.** An offering created only to be part of a bundle should not be quoted on its own. On the child offering's detail page, untick **Sellable on its own?**. It then shows a **Component only** tag in the offerings list, disappears from the quote's **Add Offering** list and from the wizard offering step, and the API refuses it as a top-level line with `422 V-QLINE-1: Offering <code> can only be sold as part of a bundle`. It can still be a bundle component (default or added with **Add Component**) and keeps its own charges and price rules.

@@ -36,10 +36,16 @@ async function createSpec(request: APIRequestContext, token: string, specType: '
   return body.id as string
 }
 
-async function createOffering(request: APIRequestContext, token: string, specId: string, label: string): Promise<Json> {
+async function createOffering(
+  request: APIRequestContext,
+  token: string,
+  specId: string,
+  label: string,
+  lifecycleStatus: 'draft' | 'active' = 'active',
+): Promise<Json> {
   // offeringType deliberately omitted: it must follow the specification (#122).
   const { status, body } = await post(request, token, '/api/cpq/product-offerings', {
-    specId, code: `TC013-OFF-${label}-${uniq()}`, name: `TC-013 ${label}`, lifecycleStatus: 'active',
+    specId, code: `TC013-OFF-${label}-${uniq()}`, name: `TC-013 ${label}`, lifecycleStatus,
   })
   expect(status, `create ${label} offering: ${JSON.stringify(body)}`).toBe(201)
   return body
@@ -74,7 +80,14 @@ test.describe('TC-CPQ-013: bundle setup and bundle quoting (API)', () => {
 
     const fiber = await createOffering(request, token, accessSpec, 'fiber')
     const ont = await createOffering(request, token, cpeSpec, 'ont')
-    const bundle = await createOffering(request, token, bundleSpec, 'bundle')
+    // V-OFF-8: the bundle has two required slot groups and no components yet,
+    // so it cannot be created active; it starts as draft.
+    const activeTooEarly = await post(request, token, '/api/cpq/product-offerings', {
+      specId: bundleSpec, code: `TC013-OFF-early-${uniq()}`, name: 'TC-013 early', lifecycleStatus: 'active',
+    })
+    expect(activeTooEarly.status, JSON.stringify(activeTooEarly.body)).toBe(400)
+    expect(activeTooEarly.body.code).toBe('V-OFF-8')
+    const bundle = await createOffering(request, token, bundleSpec, 'bundle', 'draft')
     cleanup.push(del('/api/cpq/product-offerings', fiber.id as string), del('/api/cpq/product-offerings', ont.id as string), del('/api/cpq/product-offerings', bundle.id as string))
     expect(fiber.offeringType).toBe('simple')
     expect(bundle.offeringType).toBe('bundle') // #122: derived from the bundle spec
@@ -101,6 +114,10 @@ test.describe('TC-CPQ-013: bundle setup and bundle quoting (API)', () => {
       offeringId: bundle.id, slotId: cpeSlot.body.id, childOfferingId: ont.id, isDefault: true,
     })
     expect(cpeComponent.status).toBe(201)
+
+    // V-OFF-8: with a component in every required group the bundle can go live.
+    const activated = await apiRequest(request, 'PUT', '/api/cpq/product-offerings', { token, data: { id: bundle.id, lifecycleStatus: 'active' } })
+    expect(activated.status(), await activated.text()).toBe(200)
 
     const missingSlot = await post(request, token, '/api/cpq/offering-components', {
       offeringId: bundle.id, slotId: '00000000-0000-4000-8000-000000000000', childOfferingId: ont.id,

@@ -62,6 +62,31 @@ CpqProductOffering         sellable instance of a spec: offeringType simple | bu
 - **No catalog ORM relations.** CPQ stores catalog ids as strings
   (`productId`, `catalogOfferId`).
 
+## Catalog write rules (enforced in the routes)
+
+The spec / offering / relationship routes run the XD-187 and XD-223 rules
+before any write and answer `{ error: '<code>: ...', code, details? }` with 400
+(409 `RELATIONSHIP_EXISTS` for a duplicate relationship), never 500:
+
+- **Relationships**: V-REL-1 no self-reference, V-REL-2 no `parent_child`
+  cycle, V-REL-3 no `requires` with `excludes` for the same pair (`excludes`
+  counts in both directions), V-REL-4 / V-REL-5 cardinality bounds, both specs
+  exist (`SPEC_NOT_FOUND`).
+- **Offerings**: V-OFF-2 spec not switched off or deprecated (draft is fine),
+  V-OFF-3..5 design-time values (required, type, options, number constraints,
+  `filter_options` dependencies), V-OFF-6 `catalogOfferId` of the spec's
+  product, V-OFF-7 type follows the spec, V-OFF-8 a bundle becomes `active`
+  only with a component in every required slot group (create it as `draft`).
+- **Specifications**: V-SPEC-5 `specType` is fixed once offerings or slots exist.
+- On `PUT` a rule runs only when a field it checks changes: the detail pages
+  resend every field, and stored rows must stay editable.
+- Seeds write with the EntityManager and bypass these checks; keep seed data
+  valid by hand.
+
+Throw `CpqCatalogRuleError` (and test it with `isCpqCatalogRuleError`, never
+`instanceof`) for a new catalog rule; map it in the route with
+`catalogRuleErrorResponse`.
+
 ## Common tasks
 
 ### Add a new attribute type

@@ -1,7 +1,7 @@
 # XD-223: Bundled Offerings — Implementation Spec
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, fix/cpq-catalog-validation
 
 ## Summary
 
@@ -629,10 +629,10 @@ interface BundleTreeNode {
 
 ### Specification Validation (extended)
 
-| Rule | Description |
-|------|-------------|
-| V-SPEC-5 | `spec_type` cannot be changed after creation if offerings or slots exist. |
-| V-SPEC-6 | A `simple` spec cannot have bundle slots. |
+| Rule | Description | Status |
+|------|-------------|--------|
+| V-SPEC-5 | `spec_type` cannot be changed after creation if offerings or slots exist. | Enforced |
+| V-SPEC-6 | A `simple` spec cannot have bundle slots. | Enforced through V-SLOT-1 and V-SPEC-5 |
 
 ### Bundle Slot Validation
 
@@ -658,10 +658,10 @@ interface BundleTreeNode {
 
 ### Offering Validation (extended)
 
-| Rule | Description |
-|------|-------------|
-| V-OFF-7 | `offering_type` must match the spec's `spec_type`. A `bundle` offering must reference a `bundle` spec. |
-| V-OFF-8 | A bundle offering should have components for all required slot groups (`cardinality_min >= 1`) before it can transition to `active` lifecycle status. |
+| Rule | Description | Status |
+|------|-------------|--------|
+| V-OFF-7 | `offering_type` must match the spec's `spec_type`. A `bundle` offering must reference a `bundle` spec. | Enforced |
+| V-OFF-8 | A bundle offering should have components for all required slot groups (`cardinality_min >= 1`) before it can transition to `active` lifecycle status. | Enforced on the transition (see As-built notes) |
 
 ---
 
@@ -851,6 +851,7 @@ Note: Router and Mesh System are separate optional slots in the same `device` gr
 | 1. Schema | Implemented | 52540b6 (migrated from old repo), 41c8b6d (#25) | 2026-04-27 / 2026-05-09 | `packages/cpq/src/modules/cpq/migrations/Migration20260412000000_cpq_bundled_offerings.ts`; `slot_id` on quote lines dropped. `cpq_off_comp_unique` made partial (`WHERE deleted_at IS NULL`) in #131 (e7aa870, `Migration20261117120000_cpq_offering_components_partial_unique.ts`) |
 | 2a. Bundle service + slot / component APIs | Implemented | 52540b6, 41c8b6d | 2026-04-27 | `services/cpqBundleService.ts`, `api/bundle-slots/route.ts`, `api/offering-components/route.ts`, `api/bundle-tree/route.ts`; tests `services/__tests__/cpqBundleService.test.ts`, `__integration__/TC-CPQ-004.spec.ts` |
 | 2b. Quote integration: default expansion, V-QBUN-1..5 | Implemented | #131 (8d3429b, cfc020f, cccf4de) | 2026-11-17 | Built under [cpq bundle setup and quote completeness](../../.ai/specs/2026-11-17-cpq-bundle-setup-and-quote-completeness.md); tests `services/__tests__/quoteBundleExpansion.test.ts`, `validateBundleSlots.test.ts`, `__integration__/TC-CPQ-013.spec.ts` |
+| Validation rules V-SPEC-5, V-OFF-8 | Implemented | fix/cpq-catalog-validation | 2026-12-01 | V-SPEC-5 in `services/cpqCatalogRulesService.ts` (`PUT /api/cpq/product-specifications`), V-OFF-8 in `cpqBundleService.assertBundleCanBeActive` (`POST` / `PUT /api/cpq/product-offerings`). Tests: `services/__tests__/catalogRules.test.ts`, `cpqBundleService.test.ts`, `api/__tests__/catalogRuleRoutes.test.ts`, `__integration__/TC-CPQ-013.spec.ts` |
 | 3. Inventory decomposition by `is_assetizable` | Implemented, tests missing: order activation path | 41c8b6d; ARC path ebab2ec (XD-273) | 2026-05-09 | Split in `services/cpqOrderService.ts` (order activation) and `services/cpqInventoryService.ts` (ARC add lines). Only the ARC path has a test (`services/__tests__/cpqInventoryService.arc.test.ts`); no unit test asserts asset creation on order activation |
 
 ## As-built notes
@@ -860,4 +861,8 @@ Note: Router and Mesh System are separate optional slots in the same `device` gr
 - **Quote-time rules**: V-QBUN-1..4 run in `validateBundleSlots` (`packages/cpq/src/modules/cpq/services/cpqValidationService.ts`) on every recalculation. Errors carry `type: 'bundle_slot'`; ARC-mirrored bundles are grandfathered; `parent_child` add-ons are exempt from V-QBUN-3. Quote to order conversion returns 422 `BUNDLE_INCOMPLETE` while stored slot errors exist.
 - **Route shape**: CPQ `route.ts` style with `?id=` on `GET` and `id` in the request for `PUT` / `DELETE`, not `/:id` segments. `GET /api/cpq/bundle-slots` takes `id` or the required `specId`; the `componentGroup` filter is not implemented. An extra `GET /api/cpq/bundle-tree?offeringId=` returns the resolved tree and completeness (`cpq.offerings.view`).
 - **Component-only offerings** (#133, feea38b): `CpqProductOffering.isSellable = false` lets an offering be quoted only as a bundle component; conversion refuses a top-level line for it (`V-QLINE-1`).
-- UNRESOLVED: spec says V-SPEC-5 (`spec_type` cannot change once offerings or slots exist) and V-OFF-8 (a bundle offering needs components for all required slot groups before it can become `active`); code enforces neither in `packages/cpq/src/modules/cpq/api/product-specifications/route.ts` or `api/product-offerings/route.ts`.
+- **V-SPEC-5** (2026-12-01, fix/cpq-catalog-validation): `PUT /api/cpq/product-specifications` refuses a `specType` change with 400 `V-SPEC-5` while the specification has live (not soft-deleted) offerings or bundle slots it owns, active or not (`DefaultCpqCatalogRulesService.assertSpecTypeChangeAllowed`). Sending the stored type again is not a change. Together with V-SLOT-1 this also keeps V-SPEC-6: a bundle spec with slots cannot become `simple`.
+- **V-OFF-8** (2026-12-01, fix/cpq-catalog-validation): `DefaultCpqBundleService.assertBundleCanBeActive` answers 400 `V-OFF-8` naming the missing groups. A group is required when any of its active slots has `cardinalityMin >= 1`; it is satisfied by one live, active component in any slot of the group (same test as `validateBundleCompleteness`, which now shares `requiredSlotGroupsWithoutComponents`). Checked when a bundle offering becomes `active`: on `POST` with `lifecycleStatus: 'active'` (a new offering has no components, so this only passes when the spec has no required group) and on `PUT` when the stored status was not `active` or the spec / type changes. Create the bundle as `draft`, add components, then set it `active`. An already active bundle stays editable.
+- **Seed data and V-SLOT-3**: the Puffin bundle seeds (`src/modules/demo_puffin/seeds/seeders/bundles.ts`) give slots of one component group different cardinalities (ecommerce `database` 1..1 + `cache` 0..1; business `compute` 1..1 + 0..2 and `workspace` 1..1 + 0..1). Seeds write with the EntityManager, so V-SLOT-3 never runs on them. V-OFF-8 treats such a group as required; every seeded bundle has a component in each required group.
+- UNRESOLVED: V-OFF-8 guards the transition to `active` only. Should removing the last component of a required group from an `active` bundle, or adding a required slot to a bundle spec whose offerings are already `active`, also be refused (or move the offering back to `draft`)? Not enforced.
+- UNRESOLVED: V-SPEC-5 counts slots the specification owns. Should slots of other bundles that target this specification also freeze its `specType` (turning a slot target into a bundle bypasses the V-SLOT-7 cycle check done at slot creation)? Not enforced.

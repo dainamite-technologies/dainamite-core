@@ -60,7 +60,9 @@ export const createOfferingInput = z
     lifecycleStatus: z
       .enum(['draft', 'active', 'deprecated'])
       .optional()
-      .describe('Lifecycle status (default draft). Only active offerings can be quoted.'),
+      .describe(
+        'Lifecycle status (default draft). Only active offerings can be quoted. A bundle offering whose specification has a required slot group must be created as draft: it can become active only once every required group has a component (V-OFF-8).',
+      ),
     isSellable: z
       .boolean()
       .optional()
@@ -68,7 +70,9 @@ export const createOfferingInput = z
     designTimeValues: z
       .record(z.string(), z.unknown())
       .optional()
-      .describe('Fixed attribute values of this offering, keyed by attribute code.'),
+      .describe(
+        'Fixed values of the specification\'s design-time attributes, keyed by attribute code (see cpq.get_specification). Every required design-time attribute needs a value that fits its type and options (V-OFF-3..5).',
+      ),
   })
   .strict()
 type CreateOfferingInput = z.infer<typeof createOfferingInput>
@@ -78,7 +82,7 @@ createOfferingTool = defineCpqApiTool<CreateOfferingInput, Record<string, unknow
   name: 'cpq.create_offering',
   displayName: 'Create CPQ offering',
   description:
-    'Create a CPQ product offering on a specification. Its type (simple or bundle) follows the specification. Goes through the operator approval card before anything is saved. Returns { offering } with the new id. Charges and bundle components are added separately.',
+    'Create a CPQ product offering on a specification. Its type (simple or bundle) follows the specification. Goes through the operator approval card before anything is saved. Returns { offering } with the new id. Charges and bundle components are added separately. A catalog rule violation fails with its code (for example V-OFF-3 for a missing design-time value, V-OFF-8 for an active bundle without components); report it to the operator instead of retrying.',
   inputSchema: createOfferingInput,
   requiredFeatures: ['cpq.offerings.manage', 'cpq.specifications.view'],
   isMutation: true,

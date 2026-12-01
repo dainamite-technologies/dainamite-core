@@ -166,6 +166,45 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-01 - Catalog validation rules enforced (XD-187, XD-223)
+
+**Migration.** None. Seed and import code that writes entities directly with
+the EntityManager is not checked; only the API routes are.
+
+**API (additive).** Rule errors carry `code` next to `error`, and design-time
+errors carry `details: [{ rule, attribute, message }]`. New DI service
+`cpqCatalogRulesService` (`assertRelationshipValid`,
+`assertSpecificationAcceptsOfferings`, `assertCatalogOfferForSpecification`,
+`assertSpecTypeChangeAllowed`); `cpqProductService` gains
+`assertDesignTimeValues`; `cpqBundleService` gains
+`requiredSlotGroupsWithoutComponents` and `assertBundleCanBeActive`.
+
+**Behaviour changes (consumers must act).** Requests that used to succeed are
+now refused with 400 (409 for duplicates):
+
+- `POST /product-relationships`: a self-relationship (V-REL-1), a
+  `parent_child` cycle (V-REL-2), `requires` next to `excludes` for the same
+  pair in either direction (V-REL-3), `cardinalityMin < 0` (V-REL-4),
+  `cardinalityMax < cardinalityMin` (V-REL-5), an unknown specification
+  (`SPEC_NOT_FOUND`). A duplicate `(source, target, type)` answers 409
+  `RELATIONSHIP_EXISTS` (was 500), also when a removed relationship with the
+  same key still holds the full unique constraint.
+- `POST /product-offerings`: a specification with `isActive: false` or
+  `lifecycleStatus: deprecated` (V-OFF-2; `draft` is still accepted), design-time
+  values that miss a required attribute, do not fit its type, options or
+  number constraints, or break a `filter_options` dependency (V-OFF-3..5),
+  a `catalogOfferId` that is not a catalog offer of the specification's product
+  (V-OFF-6), and a bundle created `active` while its specification has a
+  required slot group (V-OFF-8). Create such a bundle as `draft`, add the
+  components, then `PUT` it `active`.
+- `PUT /product-offerings`: the same rules, each only when a field it checks
+  changes (spec, type, design-time values, `catalogOfferId`, or the bundle
+  becoming `active`).
+- `PUT /product-specifications`: changing `specType` once the specification
+  has offerings or bundle slots (V-SPEC-5).
+
+The AI tool `cpq.create_offering` surfaces these errors with their rule code.
+
 ### 2026-12-01 - Charge billing periods, status actions, price phases and the Price dialog (#153)
 
 **Migrations.** `Migration20261126100000_cpq_charge_billing_period`,

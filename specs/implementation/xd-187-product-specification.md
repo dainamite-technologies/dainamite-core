@@ -1,7 +1,7 @@
 # XD-187: Product Specification & Offering Implementation
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, fix/cpq-catalog-validation
 
 ## Summary
 
@@ -737,24 +737,24 @@ interface CpqProductOfferingService {
 
 ### Offering Validation
 
-| Rule | Description |
-|------|-------------|
-| V-OFF-1 | `code` must be unique within org+tenant |
-| V-OFF-2 | `specId` must reference an active `CpqProductSpecification` |
-| V-OFF-3 | `designTimeValues` must contain a valid value for every required `design_time` attribute on the spec |
-| V-OFF-4 | Each design-time value must pass type validation and constraints |
-| V-OFF-5 | Design-time attribute dependencies must be satisfied within the design-time values |
-| V-OFF-6 | `catalogOfferId` (if set) must reference an existing `CatalogOffer` for the same product |
+| Rule | Description | Status |
+|------|-------------|--------|
+| V-OFF-1 | `code` must be unique within org+tenant | Unique index only (see As-built notes) |
+| V-OFF-2 | `specId` must reference an active `CpqProductSpecification` | Enforced, partly (see As-built notes) |
+| V-OFF-3 | `designTimeValues` must contain a valid value for every required `design_time` attribute on the spec | Enforced |
+| V-OFF-4 | Each design-time value must pass type validation and constraints | Enforced |
+| V-OFF-5 | Design-time attribute dependencies must be satisfied within the design-time values | Enforced for `filter_options` |
+| V-OFF-6 | `catalogOfferId` (if set) must reference an existing `CatalogOffer` for the same product | Enforced |
 
 ### Relationship Validation
 
-| Rule | Description |
-|------|-------------|
-| V-REL-1 | Source and target must be different specifications |
-| V-REL-2 | No circular `parent_child` chains (A->B->C->A) |
-| V-REL-3 | A spec cannot have conflicting relationships with the same target (e.g. both `requires` and `excludes`) |
-| V-REL-4 | `cardinalityMin` must be >= 0 |
-| V-REL-5 | `cardinalityMax` must be >= `cardinalityMin` if set |
+| Rule | Description | Status |
+|------|-------------|--------|
+| V-REL-1 | Source and target must be different specifications | Enforced |
+| V-REL-2 | No circular `parent_child` chains (A->B->C->A) | Enforced |
+| V-REL-3 | A spec cannot have conflicting relationships with the same target (e.g. both `requires` and `excludes`) | Enforced for `requires` + `excludes` |
+| V-REL-4 | `cardinalityMin` must be >= 0 | Enforced |
+| V-REL-5 | `cardinalityMax` must be >= `cardinalityMin` if set | Enforced |
 
 ### Attribute Dependency Validation
 
@@ -861,6 +861,7 @@ A `run_time` attribute may depend on a `design_time` attribute (cross-resolution
 | Admin UI (list + detail) | Implemented | 41c8b6d (#25), refreshed in aab828a (#39) | 2026-05-09 / 2026-05-15 | `backend/cpq/specifications/page.tsx`, `[id]/page.tsx`, same for `offerings`; `__integration__/TC-CPQ-006.spec.ts`, `TC-CPQ-007.spec.ts` |
 | Lifecycle merge `retired` into `deprecated` | Implemented | aab828a (#39) | 2026-05-15 | `Migration20260514000000_cpq_spec_merge_retired_deprecated.ts`, `Migration20260514100000_cpq_offering_merge_retired_deprecated.ts` |
 | Component-only offerings (`isSellable`) | Implemented | feea38b (#133) | 2026-11-23 | `Migration20261123100000_cpq_offering_is_sellable.ts` |
+| Validation rules V-REL-1..5, V-OFF-2..6 | Implemented | fix/cpq-catalog-validation | 2026-12-01 | `services/cpqCatalogRulesService.ts`, `cpqProductService.assertDesignTimeValues`, wired in `api/product-relationships/route.ts` and `api/product-offerings/route.ts`. Tests: `services/__tests__/catalogRules.test.ts`, `api/__tests__/catalogRuleRoutes.test.ts` |
 
 ## As-built notes
 
@@ -869,5 +870,15 @@ A `run_time` attribute may depend on a `design_time` attribute (cross-resolution
 - **Spec create without `productId`**: `productId` is optional; when omitted, `POST /api/cpq/product-specifications` reuses or creates a `CatalogProduct` from the spec `code` / `name`.
 - **Lifecycle**: specs and offerings have three states (`draft`, `active`, `deprecated`); `retired` was merged into `deprecated` (aab828a, #39), so the four-state enum in the Data Model is stale.
 - **Extra columns** added by later specs: `specType`, `isAssetizable` on the specification and `offeringType` on the offering ([XD-223](xd-223-bundled-offerings.md)); `defaultOfferingSellable` on the specification and `isSellable` on the offering (#133, feea38b). Attribute type enum also accepts `enum`.
-- UNRESOLVED: spec says V-REL-1..5 (source != target, no circular `parent_child`, no `requires` + `excludes` on the same target, cardinality bounds, auto-bidirectional `excludes`); code does none of these in `packages/cpq/src/modules/cpq/api/product-relationships/route.ts` (the create schema only checks types; a duplicate hits the unique index and returns 500).
-- UNRESOLVED: spec says V-OFF-3..5 validate `designTimeValues` on offering create / update; code has `validateDesignTimeValues` in `cpqProductService.ts` but `packages/cpq/src/modules/cpq/api/product-offerings/route.ts` does not call it. V-OFF-2 (spec must be active) and V-OFF-6 (`catalogOfferId` check) are not enforced either.
+- **Validation rules enforced** (2026-12-01, fix/cpq-catalog-validation): the routes call the rules before any write and answer `{ error: '<code>: <message>', code, details? }` with 400 (409 for duplicates), never 500. On `PUT` a rule runs only when a field it checks changes (the detail pages resend every field), so rows stored before the rules existed stay editable. Seeds and imports that write with the EntityManager are not checked.
+  - **Relationships** (`DefaultCpqCatalogRulesService.assertRelationshipValid`, `packages/cpq/src/modules/cpq/services/cpqCatalogRulesService.ts`): V-REL-1..5; both specifications must exist in the organization (400 `SPEC_NOT_FOUND`); a live duplicate `(source, target, type)` answers 409 `RELATIONSHIP_EXISTS`. V-REL-2 walks live `parent_child` edges level by level from the target. Every live row counts for V-REL-2 / V-REL-3, active or not, so switching a row back on cannot create a conflict.
+  - **"excludes are auto-bidirectional"**: no mirror row is created. `excludes` already works in both directions at quote time (`cpqValidationService.validateRelationships` flags co-existence whichever line carries the row), and V-REL-3 counts an `excludes` row in either direction as a conflict for `requires`.
+  - **Offerings**: V-OFF-2 and V-OFF-6 in `DefaultCpqCatalogRulesService`; V-OFF-3..5 in `DefaultCpqProductService.validateDesignTimeValues` / `assertDesignTimeValues`. Only active design-time attributes count; keys that are not design-time attributes are ignored. V-OFF-4 checks the type (`number` also takes a numeric string; `boolean`; `text` / `select` / `enum` / `reference` take a string; `multi-select` a string or a list of strings), options (static, or resolved from `constraints.dynamicOptionsSource`; skipped when none resolve) and `min` / `max` / `step`. V-OFF-6 matches `CatalogOffer` by id, the spec's `productId`, the organization and `deletedAt: null`. Errors list every violation in `details` (`rule`, `attribute`, `message`); the code is the first one's rule.
+  - **V-OFF-2 enforces the unambiguous part only**: a specification with `isActive: false` or `lifecycleStatus: 'deprecated'` is refused; a `draft` specification still accepts offerings (it is how the catalog is built today: spec, then offerings, then activation).
+  - **V-OFF-5 enforces `filter_options` only**: the value must be among the options the parent's matching rule allows. `set_value` and `toggle_required` are not evaluated anywhere in CPQ (neither at design time nor at run time), so they are not enforced here either.
+- **V-OFF-1 (unique code) has only the database index**: `cpq_product_offerings_code_unique` is a full unique constraint and the routes do not map it, so a duplicate code answers 500. Not part of this change.
+- **Offering spec change**: the `PUT /api/cpq/product-offerings` design says "cannot change `specId` after creation"; the code still allows it, re-checking V-OFF-2, V-OFF-3..5, V-OFF-6 and V-OFF-7 against the new specification.
+- UNRESOLVED: V-OFF-2 says the specification must be "active". Is a `draft` specification allowed to get offerings (current behaviour), or must its `lifecycleStatus` be `active`? Refusing drafts would change the catalog setup order in the backoffice.
+- UNRESOLVED: V-REL-3 names `requires` + `excludes` as the conflict. Is `parent_child` + `excludes` for the same pair also a conflict? Not enforced.
+- UNRESOLVED: V-OFF-5 and `depends_on` effects `set_value` / `toggle_required`: enforce them at design time, and if so also at run time? Not enforced.
+- UNRESOLVED: `cpq_product_relationships_unique` is a full unique constraint, so a removed (soft-deleted) relationship blocks creating the same `(source, target, type)` again (now 409 `RELATIONSHIP_EXISTS` instead of 500). Making it partial (`WHERE deleted_at IS NULL`, as done for offering components in #131) needs a migration.

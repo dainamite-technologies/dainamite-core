@@ -75,6 +75,7 @@ describe('isOrderError', () => {
 
 describe('isCpqCatalogRuleError', () => {
   it('recognises an error thrown by a separate copy of the module', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- a second, isolated copy of the module (same pattern as above)
     const other = loadIsolated<CatalogRuleModule>(() => require('../catalogRuleError'))
     const err = new other.CpqCatalogRuleError('V-REL-1', 'Source and target must be different specifications')
 

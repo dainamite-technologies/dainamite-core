@@ -145,7 +145,12 @@ function useDynamicOptions(
   )
   const requestKey = JSON.stringify(requests.map((r) => r.key))
   const valuesRef = React.useRef(values)
-  valuesRef.current = values
+  // Keep the latest values for the fetch below without re-running it on every
+  // keystroke. Updated in an effect (declared before the fetch effect, so it runs
+  // first), not during render.
+  React.useEffect(() => {
+    valuesRef.current = values
+  }, [values])
 
   React.useEffect(() => {
     if (!specId || requests.length === 0) return

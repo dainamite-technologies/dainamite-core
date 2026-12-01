@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Browser cookies are shared across ports on the same host, so two local apps on `127.0.0.1` log each other out.** (2026-12-01, pre-pr-verify UI workers)
+  Two ephemeral environments (`yarn mercato test:ephemeral`, e.g. :5001 and :63111) opened in one Chrome profile overwrite each other's session cookie. Open one as `127.0.0.1:<port>` and the other as `localhost:<port>` (different cookie host), or run the UI checks one after another.
+
 - **An unquoted skill or agent `description` containing `: ` or ` #` is invalid YAML.** (2026-12-01, chore/agent-harness)
   The frontmatter fails to parse and the skill or agent may not load. Quote the value (`description: "..."`) or rephrase; check with a YAML parser before committing.
 - **Next 16 removed `next lint`.** (2026-12-01, chore/agent-harness)

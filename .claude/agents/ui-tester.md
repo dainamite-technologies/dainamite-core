@@ -15,6 +15,9 @@ Browser rules:
 - Never trigger native alert/confirm dialogs. If a delete needs a confirm, skip it
   and note it.
 - Login as `admin@acme.com` / `secret` unless the brief names another user.
+- Use exactly the base URL the caller gives. Cookies are shared across ports on the
+  same host: if another environment runs on the same host, do not log in there
+  (two apps on `127.0.0.1` log each other out; `localhost` vs `127.0.0.1` are separate).
 - If the browser tools fail 2-3 times, stop and report "UI: BLOCKED (browser)";
   the caller asks the user.
 

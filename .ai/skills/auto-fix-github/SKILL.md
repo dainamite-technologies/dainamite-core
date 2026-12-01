@@ -227,7 +227,7 @@ Per iteration:
 Before publishing, run the **`pre-pr-verify`** skill. At its core:
 
 - `yarn build:packages && yarn generate && yarn typecheck && yarn test`
-- `yarn lint`
+- `yarn lint:changed`
 - `yarn test:integration:ephemeral` when UI, flows, or several modules changed
 - If root `yarn typecheck` runs out of memory, run `yarn workspace @dainamite/<pkg> typecheck` for each touched package.
 

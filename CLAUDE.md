@@ -81,7 +81,8 @@ file per area: `framework.md`, `mikro-orm-zod.md`, `cpq.md`, `billing.md`,
 
 Agents and skills here are meant to fire on their own. Match the situation, do
 not wait to be asked. Agents live in `.claude/agents/`, skills in `.ai/skills/`
-(`.claude/skills` is a symlink to it; `yarn skills:link` recreates it).
+(`.claude/skills` is a symlink to it; `yarn skills:link` recreates it, and on
+Windows run it once after cloning, because git checks the link out as a plain file there).
 
 | Situation | Use (automatically) |
 |---|---|

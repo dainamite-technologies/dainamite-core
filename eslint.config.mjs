@@ -12,6 +12,7 @@ const config = [
       '.mercato/**',
       '.next/**',
       '.ai/**',
+      '.claude/worktrees/**',
       'coverage/**',
       'storage/**',
       'data/**',

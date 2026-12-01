@@ -8,13 +8,19 @@ import { addContext, editedPath, readHookInput } from './lib.mjs'
 
 const REMINDERS = [
   {
-    id: 'entity',
-    test: (p) => /\/data\/entities\.ts$/.test(p),
+    id: 'entity-package',
+    test: (p) => p.startsWith('packages/') && /\/data\/entities\.ts$/.test(p),
     text: (p) =>
       `Entity file changed (${p}). A migration is required in the same change. ` +
-      (p.startsWith('packages/')
-        ? '@dainamite/* package: `yarn mercato db generate` writes nothing here, so hand-write the migration and update the snapshot (see .ai/lessons/packaging.md). Delegate to the `package-migration-writer` agent.'
-        : 'App module: run `yarn mercato db generate`, then confirm with the user before `yarn mercato db migrate`.') +
+      '@dainamite/* package: `yarn mercato db generate` writes nothing here, so hand-write the migration and update the snapshot (see .ai/lessons/packaging.md). Delegate to the `package-migration-writer` agent.' +
+      ' A schema change also counts as a large task: run the `impact-analysis` skill if you have not yet.',
+  },
+  {
+    id: 'entity-app',
+    test: (p) => !p.startsWith('packages/') && /\/data\/entities\.ts$/.test(p),
+    text: (p) =>
+      `Entity file changed (${p}). A migration is required in the same change. ` +
+      'App module: run `yarn mercato db generate`, then confirm with the user before `yarn mercato db migrate`.' +
       ' A schema change also counts as a large task: run the `impact-analysis` skill if you have not yet.',
   },
   {

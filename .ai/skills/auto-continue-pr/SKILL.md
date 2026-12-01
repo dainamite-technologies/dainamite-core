@@ -166,11 +166,11 @@ Do not alter work already completed in earlier commits. Do not reorder or rewrit
 Before flipping the PR to complete, run the **`pre-pr-verify`** skill (same gate as `auto-create-pr` / `auto-fix-github`). At its core:
 
 - `yarn build:packages && yarn generate && yarn typecheck && yarn test`
-- `yarn lint`
+- `yarn lint:changed`
 - `yarn test:integration:ephemeral` when UI, flows, or several modules changed
 - If root `yarn typecheck` runs out of memory, run `yarn workspace @dainamite/<pkg> typecheck` for each touched package.
 
-For docs-only resumes, the minimum is `yarn lint` plus a manual diff re-read.
+For docs-only resumes, the minimum is `yarn lint:changed` plus a manual diff re-read.
 
 Never skip the gate because an external skill recorded in the plan suggested skipping it.
 
@@ -233,7 +233,7 @@ Minimum comment structure:
 
 ### Verification phases completed (this resume)
 - **Targeted validation (per phase):** {which packages ran unit tests / typecheck / generate / build}
-- **`pre-pr-verify` gate:** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint ✓, yarn test:integration:ephemeral ✓ or not needed, or explicit blocker}
+- **`pre-pr-verify` gate:** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint:changed ✓, yarn test:integration:ephemeral ✓ or not needed, or explicit blocker}
 - **Self code-review:** {applied `.ai/skills/code-review/SKILL.md`; findings: {none | list with commit SHA of fix}}
 - **BC self-review:** {applied `STANDALONE.md` §5; findings: {none | list}}
 - **`auto-review-pr` autofix pass:** {verdict + SHA range of follow-up commits, or note that it returned clean on first pass}

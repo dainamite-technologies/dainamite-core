@@ -398,7 +398,7 @@ Record the outcome in `${RUN_DIR}/final-gate-checks.md`. Keep raw command output
 **Validation gate:** run the **`pre-pr-verify`** skill (same gate as `auto-create-pr-loop` / `auto-fix-github`). At its core:
 
 - `yarn build:packages && yarn generate && yarn typecheck && yarn test`
-- `yarn lint`
+- `yarn lint:changed`
 - If root `yarn typecheck` runs out of memory, run `yarn workspace @dainamite/<pkg> typecheck` for each touched package.
 
 **Full integration suite** (mandatory at spec completion when the run touched code; skip ONLY for docs-only resumes):
@@ -407,7 +407,7 @@ Record the outcome in `${RUN_DIR}/final-gate-checks.md`. Keep raw command output
 
 **UI consistency pass:** when the branch touched UI, re-check the touched pages against the `backend-ui-design` skill (shared components, `FormHeader` / `DataTable` conventions, loading / empty / error states). Land fixes as new `X.Y-ui-fix` Steps and re-run the focused integration specs afterwards. (There is no `ds-guardian` skill in this repo.)
 
-For docs-only resumes, the minimum is `yarn lint` plus a manual diff re-read. The integration suite and the UI pass are skipped; record that explicitly in `final-gate-checks.md`.
+For docs-only resumes, the minimum is `yarn lint:changed` plus a manual diff re-read. The integration suite and the UI pass are skipped; record that explicitly in `final-gate-checks.md`.
 
 Never skip the gate because an external skill recorded in the plan suggested skipping it.
 
@@ -473,7 +473,7 @@ Minimum comment structure:
 - **Checkpoint verification (every ~5 Steps in this resume):** `{run-folder}/checkpoint-<N>-checks.md` with optional `checkpoint-<N>-artifacts/` (Playwright transcripts + screenshots when UI was touched in the window).
 - **Per-checkpoint validation:** {which packages ran typecheck / unit tests / generate / build at each checkpoint}
 - **Focused integration tests per checkpoint (UI-touched windows):** {which `__integration__` folders were exercised, screenshots captured}
-- **`pre-pr-verify` gate (at spec completion):** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint ✓, or explicit blocker}
+- **`pre-pr-verify` gate (at spec completion):** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint:changed ✓, or explicit blocker}
 - **Full integration suite:** {yarn test:integration:ephemeral ✓ / ✗, summary + link to report}
 - **UI consistency pass:** {fixes applied (SHA range) | clean | not applicable}
 - **Self code-review:** {applied `.ai/skills/code-review/SKILL.md` — findings: {none | list with commit SHA of fix}}

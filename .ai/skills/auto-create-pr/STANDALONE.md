@@ -73,7 +73,7 @@ yarn build:packages   # @dainamite/* dist/ must exist before generate / typechec
 yarn generate
 yarn typecheck        # if tsc runs out of memory: yarn workspace @dainamite/<pkg> typecheck per touched package
 yarn test             # jest over src/** and packages/*/src/**/__tests__
-yarn lint
+yarn lint:changed
 yarn test:integration:ephemeral   # Playwright on an ephemeral app; run for UI, flow or multi-module changes
 ```
 
@@ -88,7 +88,7 @@ Probe before running anything not listed above:
 has_script() { node -e "process.exit(require('./package.json').scripts?.['$1'] ? 0 : 1)"; }
 ```
 
-Docs-only changes (only `.md`, specs, manuals, skills): run `yarn lint` if it
+Docs-only changes (only `.md`, specs, manuals, skills): run `yarn lint:changed` if it
 covers the touched files, and re-read the diff.
 
 ## 4. File layout: packages first, then app modules

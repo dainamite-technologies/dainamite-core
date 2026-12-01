@@ -300,7 +300,7 @@ Mandatory scope and gates:
 
 - Scope changed files with `gh pr diff {prNumber} --name-only`
 - Gather context from all matching `AGENTS.md` files, related specs, and `.ai/lessons/`
-- Run the verification gate from the `pre-pr-verify` skill (core: `yarn build:packages && yarn generate && yarn typecheck && yarn test`, plus `yarn lint`; `yarn test:integration:ephemeral` for UI/flow changes)
+- Run the verification gate from the `pre-pr-verify` skill (core: `yarn build:packages && yarn generate && yarn typecheck && yarn test`, plus `yarn lint:changed`; `yarn test:integration:ephemeral` for UI/flow changes)
 - Apply the backward-compatibility checklist in `../auto-create-pr/STANDALONE.md` §5
 - Apply the full review checklist
 - Verify test coverage and cross-module impact

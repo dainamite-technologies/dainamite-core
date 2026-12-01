@@ -14,7 +14,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { block, branchSlug, git, readHookInput, repoRoot } from './lib.mjs'
 
-const DOCS_ONLY = /(\.md$|^manuals\/|^docs\/|^specs\/|^\.ai\/|^\.changeset\/)/
+// Markdown anywhere, plus doc-only folders. Not `.ai/` as a whole: `.ai/qa/tests` holds Playwright code.
+const DOCS_ONLY = /(\.md$|^manuals\/|^docs\/|^specs\/|^\.changeset\/)/
 const CONTRACT_FILE = /(\/data\/entities\.ts$|\/migrations\/|\/events\.ts$|\/acl\.ts$|\/data\/validators\.ts$|\/subscribers\/|ai-tools)/
 const AREAS = [/^packages\/cpq\//, /^packages\/billing\//, /^packages\/cpq-billing-connector\//, /^src\//]
 
@@ -27,13 +28,48 @@ const AREAS = [/^packages\/cpq\//, /^packages\/billing\//, /^packages\/cpq-billi
 export function isGatedCommand(command) {
   const stripped = command
     .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, ' ')
+    // Keep a quoted path to the gh binary ("/opt/homebrew/bin/gh") as a command word.
+    .replace(/(['"])([^'"\s]*\/gh)\1/g, '$2')
     .replace(/'[^']*'|"[^"]*"/g, ' ')
-  const segments = stripped.split(/\n|&&|\|\||;|\|/).map((s) => s.trim().replace(/^(?:\w+=\S*\s+)*/, ''))
-  return segments.some((seg) => {
-    if (/^gh\s+pr\s+create\b/.test(seg)) return !/--draft\b|(^|\s)-d\b|--help\b/.test(seg)
-    if (/^gh\s+pr\s+ready\b/.test(seg)) return !/--undo\b|--help\b/.test(seg)
-    return false
-  })
+  return stripped
+    .split(/\n|&&|\|\||;|\||&|\(|\)|`|\$\(/)
+    .some((segment) => isGatedSegment(segment.trim().split(/\s+/).filter(Boolean)))
+}
+
+const WRAPPERS = new Set(['env', 'command', 'time', 'exec', 'nohup', 'sudo'])
+const GH_GLOBAL_FLAGS_WITH_VALUE = new Set(['-R', '--repo', '--hostname'])
+
+function isGatedSegment(tokens) {
+  let i = 0
+  // Skip `VAR=value` prefixes and wrappers such as `env`, `command`, `time`.
+  const isPrefix = (k) =>
+    /^\w+=/.test(tokens[k]) || WRAPPERS.has(tokens[k]) || (tokens[k].startsWith('-') && k > 0 && WRAPPERS.has(tokens[k - 1]))
+  while (i < tokens.length && isPrefix(i)) i++
+  if (!/(^|\/)gh$/.test(tokens[i] ?? '')) return false
+  i++
+  // Skip gh global flags before the `pr` subcommand (`gh -R owner/repo pr create`).
+  while (i < tokens.length && tokens[i].startsWith('-')) {
+    if (GH_GLOBAL_FLAGS_WITH_VALUE.has(tokens[i])) i++
+    i++
+  }
+  // `gh api .../pulls` with a body or POST creates a PR without `gh pr create`.
+  if (tokens[i] === 'api') {
+    const rest = tokens.slice(i + 1)
+    const pullsCreate = rest.some((t) => /(^|\/)pulls\/?$/.test(t))
+    const writes = rest.some((t) => /^(-f|-F|--field|--raw-field|--input)$/.test(t) || /^(-XPOST|--method=POST)$/i.test(t)) ||
+      rest.some((t, k) => /^(-X|--method)$/.test(t) && /^post$/i.test(rest[k + 1] ?? ''))
+    return pullsCreate && writes
+  }
+  if (tokens[i] !== 'pr') return false
+  const sub = tokens[i + 1]
+  const args = tokens.slice(i + 2)
+  if (args.includes('--help') || args.includes('-h')) return false
+  if (sub === 'create') {
+    const draft = args.some((a) => a === '-d' || a === '--draft' || a === '--draft=true')
+    return !draft
+  }
+  if (sub === 'ready') return !args.includes('--undo')
+  return false
 }
 
 export function isLargeChange(files) {

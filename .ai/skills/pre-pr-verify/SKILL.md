@@ -40,7 +40,7 @@ If the change is large (rule in `.ai/skills/impact-analysis/SKILL.md`) and
 yarn build:packages          # when packages/** changed
 yarn generate
 yarn typecheck               # OOM? use: yarn workspace @dainamite/<pkg> typecheck per touched package
-git diff --name-only --diff-filter=d $(git merge-base origin/main HEAD)...HEAD -- '*.ts' '*.tsx' | xargs -r npx eslint
+yarn lint:changed            # ESLint on changed .ts/.tsx/.mjs, same as CI
 ```
 
 Fix failures before spending workers. Never pipe a gate through `tail`/`head`: the

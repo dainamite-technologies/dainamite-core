@@ -153,4 +153,3 @@ settings, export, transaction adjust. Billing ships 16 tools.
 - `packages/billing/README.md` says draft invoices go to `@open-mercato/core/sales` and that `sales` and a "Bill Run worker" are required. `BL/index.ts` requires `auth`, `directory`, `attachments`. `payment_gateways` is optional (`BL/lib/paymentGateway.ts`), although the SPEC-002 section of `MIGRATION.md` says it is required.
 - `packages/cpq-billing-connector/README.md` says proration math lives in the connector via `cycleContaining`. No such call exists; billing prorates.
 - Both READMEs say "not yet on npm" while the packages are at 1.1.2 / 5.3.0 with changesets. Check before quoting.
-- `CLAUDE.md` says "never hand-write migrations". That does not hold for package modules (see above).

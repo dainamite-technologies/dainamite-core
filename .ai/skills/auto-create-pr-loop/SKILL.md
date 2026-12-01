@@ -465,7 +465,7 @@ Record the outcome in `${RUN_DIR}/final-gate-checks.md`. If raw command output i
 **Validation gate:** run the **`pre-pr-verify`** skill (same gate as `auto-create-pr` / `auto-fix-github`). At its core:
 
 - `yarn build:packages && yarn generate && yarn typecheck && yarn test`
-- `yarn lint`
+- `yarn lint:changed`
 - If root `yarn typecheck` runs out of memory, run `yarn workspace @dainamite/<pkg> typecheck` for each touched package.
 
 **Full integration suite** (mandatory at spec completion for any run with code changes; skip ONLY for docs-only runs):
@@ -476,7 +476,7 @@ Record the outcome in `${RUN_DIR}/final-gate-checks.md`. If raw command output i
 
 For **docs-only** runs (no code changes, only `.md` or spec edits), the minimum gate is:
 
-- `yarn lint` if it covers the touched files.
+- `yarn lint:changed` (ESLint on the files this branch changed).
 - A manual re-read of the diff.
 - The integration suite and the UI pass are skipped; record that explicitly in `final-gate-checks.md`.
 
@@ -498,7 +498,7 @@ If self-review finds issues, fix them and loop back to step 6 (new Step, new com
 
 ### 9. Open the PR
 
-Open the PR against `main` in the current repository, only after `pre-pr-verify` passed (or its blocker is documented in the PR body).
+Open the PR against `main` in the current repository, only after `pre-pr-verify` passed. If it is blocked, open it as a draft (`gh pr create --draft`) with the blocker in the PR body; the PR gate hook refuses a non-draft PR without a PASS report.
 
 PR title convention (same as `auto-fix-github`): conventional-commit prefix scoped to the primary area.
 
@@ -621,7 +621,7 @@ Minimum comment structure:
 - **Checkpoint verification (every ~5 Steps):** `.ai/runs/${DATE}-${SLUG}/checkpoint-<N>-checks.md` with optional `checkpoint-<N>-artifacts/` (Playwright transcripts + screenshots when UI was touched in the window).
 - **Per-checkpoint validation:** {which packages ran typecheck / unit tests / generate / build at each checkpoint}
 - **Focused integration tests per checkpoint (UI-touched windows):** {which `__integration__` folders were exercised, screenshots captured}
-- **`pre-pr-verify` gate (at spec completion):** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint ✓, or explicit blocker}
+- **`pre-pr-verify` gate (at spec completion):** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint:changed ✓, or explicit blocker}
 - **Full integration suite:** {yarn test:integration:ephemeral ✓ / ✗, summary + link to report}
 - **UI consistency pass:** {fixes applied (SHA range) | clean | not applicable}
 - **Self code-review:** {applied `.ai/skills/code-review/SKILL.md`; findings: {none | list with commit SHA of fix}}

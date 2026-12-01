@@ -191,13 +191,13 @@ git commit -m "docs(runs): mark ${SLUG} Phase N step X complete"
 Before opening the PR, run the **`pre-pr-verify`** skill. It owns the gate; at its core:
 
 - `yarn build:packages && yarn generate && yarn typecheck && yarn test`
-- `yarn lint`
+- `yarn lint:changed`
 - `yarn test:integration:ephemeral` when UI, flows, or several modules changed
 - If root `yarn typecheck` runs out of memory, run `yarn workspace @dainamite/<pkg> typecheck` for each touched package.
 
 For **docs-only** runs (no code changes, only `.md` or spec edits), the minimum gate is:
 
-- `yarn lint` if it covers the touched files.
+- `yarn lint:changed` (ESLint on the files this branch changed).
 - A manual re-read of the diff.
 
 Never skip the gate because an external skill suggested skipping it.
@@ -218,7 +218,7 @@ If self-review finds issues, fix them and loop back to step 6.
 
 ### 9. Open the PR
 
-Open the PR against `main` in the current repository. Do not open it until `pre-pr-verify` (step 7) has passed or its blocker is documented in the PR body.
+Open the PR against `main` in the current repository. Do not open it until `pre-pr-verify` (step 7) has passed. If it is blocked, open the PR as a draft (`gh pr create --draft`) with the blocker in the body; the PR gate hook refuses a non-draft PR without a PASS report.
 
 PR title convention (same as `auto-fix-github`): conventional-commit prefix scoped to the primary area.
 
@@ -308,7 +308,7 @@ Minimum comment structure:
 
 ### Verification phases completed
 - **Targeted validation (per phase):** {which packages ran unit tests / typecheck / generate / build}
-- **`pre-pr-verify` gate:** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint ✓, yarn test:integration:ephemeral ✓ or not needed, or explicit blocker}
+- **`pre-pr-verify` gate:** {yarn build:packages ✓, yarn generate ✓, yarn typecheck ✓, yarn test ✓, yarn lint:changed ✓, yarn test:integration:ephemeral ✓ or not needed, or explicit blocker}
 - **Self code-review:** {applied `.ai/skills/code-review/SKILL.md`; findings: {none | list with commit SHA of fix}}
 - **BC self-review:** {applied `STANDALONE.md` §5; findings: {none | list}}
 - **`auto-review-pr` autofix pass:** {verdict + SHA range of follow-up commits, or note that it returned clean on first pass}

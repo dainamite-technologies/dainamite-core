@@ -31,8 +31,9 @@
     ],
     "deny": [
       "Bash(git credential *)",
-      "Read(./.env)",
-      "Read(./.env.*)"
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)"
     ]
   },
   "hooks": {
@@ -44,7 +45,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/pr-gate.mjs\"", "timeout": 20 }
         ]

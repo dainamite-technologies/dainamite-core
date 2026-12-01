@@ -183,6 +183,9 @@ export function scheduledRunSkippedNotification(scope: ScheduledRunScope, asOfDa
   const bodyKey = 'billing.notifications.scheduledRunSkipped.body'
   return {
     requiredFeature: SCHEDULED_RUN_NOTIFY_FEATURE,
+    // Only users of the organization whose run was skipped: core fans out to the
+    // whole tenant unless this is set.
+    restrictRecipientsToOrganization: true,
     type: SCHEDULED_RUN_SKIPPED_NOTIFICATION,
     titleKey,
     bodyKey,

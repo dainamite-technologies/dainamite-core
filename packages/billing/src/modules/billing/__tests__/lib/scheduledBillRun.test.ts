@@ -349,6 +349,8 @@ describe('skipped-run notification', () => {
     const input = scheduledRunSkippedNotification(scope, '2026-12-01')
     expect(input).toMatchObject({
       requiredFeature: SCHEDULED_RUN_NOTIFY_FEATURE,
+      // Only the skipped organization's users, never the whole tenant.
+      restrictRecipientsToOrganization: true,
       type: SCHEDULED_RUN_SKIPPED_NOTIFICATION,
       titleKey: 'billing.notifications.scheduledRunSkipped.title',
       bodyKey: 'billing.notifications.scheduledRunSkipped.body',

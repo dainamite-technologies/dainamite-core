@@ -11,7 +11,7 @@ import { compareMoney, fromUnits, subMoney, toUnits } from './money'
  *   - prepaid:  max(0, −balance) — the portion of the balance gone negative
  *     (drawing on the credit line).
  *   - postpaid: Σ outstanding (posted, not-yet-paid) invoice `outstanding`
- *     amounts from core/sales.
+ *     amounts from the billing-owned `billing_invoices` (Spec 0).
  *
  * `available_credit = credit_limit − credit_used` (unified across both modes;
  * for prepaid this equals `balance + credit_limit` when balance < 0, else

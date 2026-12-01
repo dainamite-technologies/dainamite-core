@@ -11,7 +11,7 @@ import { getCreditSnapshot } from '../../../../lib/accountStatus'
  * blocks; the quote→order flow (e.g. a CPQ credit guard) decides what to do.
  *
  *   - prepaid:  credit_used = max(0, −balance)
- *   - postpaid: credit_used = Σ posted-unpaid invoice outstanding (core/sales)
+ *   - postpaid: credit_used = Σ posted-unpaid invoice outstanding (billing_invoices)
  */
 
 export const metadata = {

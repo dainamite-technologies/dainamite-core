@@ -1,6 +1,7 @@
-// demo_puffin is a seed-only module — no user-facing pages or APIs, hence
-// no ACL features. Permissions for the Puffin tenant are inherited from
-// cpq.acl.
+// demo_puffin has no admin (backend) pages; its only APIs are the public
+// storefront calculator routes (`api/cloud-pricing-calculator/*`,
+// requireAuth: false), hence no ACL features. Permissions for the Puffin
+// tenant's admin users are inherited from cpq.acl.
 
 export const features: string[] = []
 

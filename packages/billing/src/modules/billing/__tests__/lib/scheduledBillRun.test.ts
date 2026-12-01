@@ -9,7 +9,19 @@
 
 import { BillingRun, BillingSettings } from '../../data/entities'
 import { BillRunSkippedError, type RunBillRunParams } from '../../lib/billRunEngine'
-import { resolveJobScope, runScheduledBillRun } from '../../lib/scheduledBillRun'
+import {
+  SCHEDULED_RUN_GIVE_UP_AFTER_MS,
+  SCHEDULED_RUN_NOTIFY_FEATURE,
+  SCHEDULED_RUN_REQUEUE_DELAY_MS,
+  SCHEDULED_RUN_SKIPPED_NOTIFICATION,
+  handleScheduledRunJob,
+  readRetryState,
+  resolveJobScope,
+  resolveTenantJobScope,
+  runScheduledBillRun,
+  scheduledRunSkippedNotification,
+} from '../../lib/scheduledBillRun'
+import { notificationTypes } from '../../notifications'
 import { TenantLockBusyError } from '../../lib/tenantLock'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
@@ -199,5 +211,153 @@ describe('runScheduledBillRun', () => {
     await expect(
       runScheduledBillRun(createEm(world) as never, {} as never, scope, { runBillRun: run as never, now: () => NOW }),
     ).rejects.toBeInstanceOf(BillRunSkippedError)
+  })
+})
+
+describe('resolveTenantJobScope (tenant maintenance rows)', () => {
+  it('accepts a tenant-only scope and keeps an organization when given', () => {
+    expect(resolveTenantJobScope({ scope: { tenantId: TENANT, organizationId: null } })).toEqual({ tenantId: TENANT, organizationId: null })
+    expect(resolveTenantJobScope({ scope: { tenantId: TENANT, organizationId: ORG } })).toEqual(scope)
+    expect(resolveTenantJobScope({ scope: {} })).toBeNull()
+  })
+})
+
+describe('handleScheduledRunJob: busy lock -> re-queue, then notify', () => {
+  const busyWorld = () => {
+    const world = createWorld()
+    world.lockHeld = true
+    return world
+  }
+  const ports = () => ({
+    requeue: jest.fn(async (_payload: Record<string, unknown>, _delayMs: number) => undefined),
+    notifications: { createForFeature: jest.fn(async (_input: Record<string, unknown>, _ctx: unknown) => undefined) },
+  })
+  const fastDeps = (world: World, now: Date) => ({
+    runBillRun: fakeEngine(world) as never,
+    sleep: async () => undefined,
+    now: () => now,
+  })
+
+  beforeEach(() => {
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
+  })
+  afterEach(() => jest.restoreAllMocks())
+
+  it('first busy attempt re-queues the job in 15 minutes, keeping its day and first attempt time', async () => {
+    const world = busyWorld()
+    const p = ports()
+    const result = await handleScheduledRunJob(createEm(world) as never, {} as never, { scope }, p, fastDeps(world, NOW))
+    expect(result).toEqual({ status: 'requeued', attempt: 2, delayMs: SCHEDULED_RUN_REQUEUE_DELAY_MS })
+    expect(p.requeue).toHaveBeenCalledWith(
+      { scope, retry: { firstAttemptAt: NOW.toISOString(), asOfDate: '2026-12-01', attempt: 2 } },
+      15 * 60_000,
+    )
+    expect(p.notifications.createForFeature).not.toHaveBeenCalled()
+    expect(world.committed).toHaveLength(0)
+  })
+
+  it('a re-queued job bills its original day, even after midnight', async () => {
+    const world = createWorld()
+    const run = fakeEngine(world)
+    const later = new Date('2026-12-02T00:10:00Z')
+    const payload = { scope, retry: { firstAttemptAt: '2026-12-01T22:00:00.000Z', asOfDate: '2026-12-01', attempt: 9 } }
+    const result = await handleScheduledRunJob(createEm(world) as never, {} as never, payload, ports(), {
+      runBillRun: run as never,
+      now: () => later,
+    })
+    expect(result.status).toBe('ran')
+    expect(((run.mock.calls[0] as unknown[])[2] as RunBillRunParams).asOfDate.toISOString()).toBe('2026-12-01T00:00:00.000Z')
+  })
+
+  it('a re-queued job still honours the once-per-day check under the lock', async () => {
+    const world = createWorld()
+    world.committed.push({ id: 'run-0', triggeredBy: 'schedule', asOfDate: '2026-12-01', organizationId: ORG })
+    const payload = { scope, retry: { firstAttemptAt: NOW.toISOString(), asOfDate: '2026-12-01', attempt: 2 } }
+    const result = await handleScheduledRunJob(createEm(world) as never, {} as never, payload, ports(), fastDeps(world, NOW))
+    expect(result).toEqual({ status: 'already_ran', billRunId: 'run-0' })
+  })
+
+  it('keeps re-queueing until 4 hours after the first attempt, then notifies and logs instead', async () => {
+    const first = NOW
+    const p = ports()
+    // 3h44 after the first attempt: one more 15-minute retry still fits.
+    let world = busyWorld()
+    let now = new Date(first.getTime() + SCHEDULED_RUN_GIVE_UP_AFTER_MS - SCHEDULED_RUN_REQUEUE_DELAY_MS - 60_000)
+    let payload: Record<string, unknown> = { scope, retry: { firstAttemptAt: first.toISOString(), asOfDate: '2026-12-01', attempt: 15 } }
+    expect((await handleScheduledRunJob(createEm(world) as never, {} as never, payload, p, fastDeps(world, now))).status).toBe('requeued')
+
+    // 3h50: the next retry would land past the 4-hour window.
+    world = busyWorld()
+    now = new Date(first.getTime() + SCHEDULED_RUN_GIVE_UP_AFTER_MS - 10 * 60_000)
+    payload = { scope, retry: { firstAttemptAt: first.toISOString(), asOfDate: '2026-12-01', attempt: 16 } }
+    const result = await handleScheduledRunJob(createEm(world) as never, {} as never, payload, p, fastDeps(world, now))
+    expect(result).toEqual({ status: 'gave_up', attempts: 16, asOfDate: '2026-12-01', notified: true })
+    expect(p.requeue).toHaveBeenCalledTimes(1)
+    expect(p.notifications.createForFeature).toHaveBeenCalledWith(scheduledRunSkippedNotification(scope, '2026-12-01'), {
+      tenantId: TENANT,
+      organizationId: ORG,
+    })
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('scheduled Bill Run did not run'),
+      expect.objectContaining({ ...scope, asOfDate: '2026-12-01', attempts: 16 }),
+    )
+  })
+
+  it('a failed re-queue is reported right away instead of dropping the run silently', async () => {
+    const world = busyWorld()
+    const p = ports()
+    p.requeue.mockRejectedValueOnce(new Error('redis down'))
+    const result = await handleScheduledRunJob(createEm(world) as never, {} as never, { scope }, p, fastDeps(world, NOW))
+    expect(result).toMatchObject({ status: 'gave_up', notified: true })
+  })
+
+  it('without a notification service it still logs and reports', async () => {
+    const world = busyWorld()
+    const payload = { scope, retry: { firstAttemptAt: '2026-11-30T20:00:00.000Z', asOfDate: '2026-12-01', attempt: 17 } }
+    const result = await handleScheduledRunJob(createEm(world) as never, {} as never, payload, { requeue: jest.fn(), notifications: null }, fastDeps(world, NOW))
+    expect(result).toMatchObject({ status: 'gave_up', notified: false })
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('no scope: nothing runs', async () => {
+    const world = createWorld()
+    const run = fakeEngine(world)
+    await expect(handleScheduledRunJob(createEm(world) as never, {} as never, {}, ports(), { runBillRun: run as never })).resolves.toEqual({
+      status: 'no_scope',
+    })
+    expect(run).not.toHaveBeenCalled()
+  })
+})
+
+describe('readRetryState', () => {
+  it('reads a valid state and ignores anything else', () => {
+    expect(readRetryState({ retry: { firstAttemptAt: NOW.toISOString(), asOfDate: '2026-12-01', attempt: 2 } })).toEqual({
+      firstAttemptAt: NOW.toISOString(),
+      asOfDate: '2026-12-01',
+      attempt: 2,
+    })
+    expect(readRetryState({ scope })).toBeNull()
+    expect(readRetryState({ retry: { firstAttemptAt: 'x', asOfDate: '2026-12-01', attempt: 2 } })).toBeNull()
+    expect(readRetryState({ retry: { firstAttemptAt: NOW.toISOString(), asOfDate: '1.12.2026', attempt: 2 } })).toBeNull()
+    expect(readRetryState({ retry: { firstAttemptAt: NOW.toISOString(), asOfDate: '2026-12-01', attempt: 0 } })).toBeNull()
+  })
+})
+
+describe('skipped-run notification', () => {
+  it('goes to users who can trigger runs, is declared in notifications.ts and groups per organization and day', () => {
+    const input = scheduledRunSkippedNotification(scope, '2026-12-01')
+    expect(input).toMatchObject({
+      requiredFeature: SCHEDULED_RUN_NOTIFY_FEATURE,
+      type: SCHEDULED_RUN_SKIPPED_NOTIFICATION,
+      titleKey: 'billing.notifications.scheduledRunSkipped.title',
+      bodyKey: 'billing.notifications.scheduledRunSkipped.body',
+      bodyVariables: { date: '2026-12-01' },
+      sourceModule: 'billing',
+      linkHref: '/backend/billing/runs',
+      groupKey: `billing:scheduled_run_skipped:${ORG}:2026-12-01`,
+    })
+    expect(SCHEDULED_RUN_NOTIFY_FEATURE).toBe('billing.run.trigger')
+    expect(notificationTypes.map((type) => type.type)).toContain(SCHEDULED_RUN_SKIPPED_NOTIFICATION)
   })
 })

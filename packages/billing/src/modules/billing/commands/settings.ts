@@ -5,7 +5,7 @@ import { ensureOrganizationScope, ensureTenantScope } from '@open-mercato/shared
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { billingSettingsUpdateSchema, type BillingSettingsUpdateInput } from '../data/validators'
 import { getBillingSettings, serializeBillingSettings, taxRateColumn } from '../lib/billingSettings'
-import { isSchedulerAvailable, syncBillRunSchedule, type SchedulerContainer } from '../lib/billingSchedules'
+import { isSchedulerAvailable, registerTenantSchedules, syncBillRunSchedule, type SchedulerContainer } from '../lib/billingSchedules'
 
 /**
  * `billing.settings.update` — edits the organization's billing settings
@@ -18,7 +18,8 @@ import { isSchedulerAvailable, syncBillRunSchedule, type SchedulerContainer } fr
  * is saved. Turning the schedule on is refused (422) when the scheduler
  * module is missing or rejects the entry, so the setting never says "on"
  * while nothing would fire. Turning it off never fails on the scheduler: the
- * worker re-checks the setting at run time.
+ * worker re-checks the setting at run time. A schedule change also creates
+ * the tenant's reaper / reconciliation rows when missing (best effort).
  */
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
@@ -84,6 +85,12 @@ const updateSettingsCommand: CommandHandler<
     }
     settings.updatedAt = new Date()
     await em.flush()
+    if (scheduleChanged) {
+      // Lazy, best effort: organizations created in the admin UI never run
+      // `seedDefaults`, so the tenant's reaper / reconciliation rows are
+      // (re)created here too. Never changes their enabled flag.
+      await registerTenantSchedules(ctx.container as unknown as SchedulerContainer, parsed.tenantId)
+    }
     return serializeBillingSettings(settings)
   },
 }

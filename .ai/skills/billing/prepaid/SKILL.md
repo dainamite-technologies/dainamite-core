@@ -30,7 +30,7 @@ non-fiscal **statement**.
 | Statements on demand | `BL/commands/statements.ts` (`billing.statements.generate`) |
 | Routes | `BL/api/accounts/[id]/balance/route.ts`, `BL/api/accounts/[id]/credit-status/route.ts`, `BL/api/accounts/[id]/topups/route.ts`, `BL/api/topups/route.ts`, `BL/api/transactions/route.ts`, `BL/api/transactions/adjust/route.ts`, `BL/api/statements/route.ts`, `BL/api/statements/generate/route.ts`, `BL/api/usage/route.ts` (returns the balance for prepaid accounts) |
 | Subscribers | `BL/subscribers/prepaid-topup-captured.ts`, `prepaid-topup-failed.ts`, `prepaid-topup-expired.ts`, `prepaid-topup-cancelled.ts` |
-| Worker (never enqueued) | `BL/workers/reconcile-prepaid-balances.ts` |
+| Worker (scheduled daily at 03:30 UTC, one scheduler row per tenant, xd-249) | `BL/workers/reconcile-prepaid-balances.ts` |
 | UI | `BL/backend/billing/topups/`, `BL/backend/billing/statements/`, `BL/backend/billing/transactions/` (list + `[id]` each), `BL/components/PrepaidPanel.tsx`, `BL/components/TransactionDescription.tsx` |
 | AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_transactions`, `billing.list_statements`, `billing.get_statement`) |
 
@@ -51,7 +51,7 @@ non-fiscal **statement**.
 ## Traps
 
 - Do not compute a historical balance from the cache row. Sum the ledger by bill date.
-- The reconciliation worker only logs drift and is not scheduled. Unit tests are the real guard.
+- The reconciliation worker only logs drift, never fixes it. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule`); unit tests stay the real guard.
 - `prepaidConfig.ts`, `topupTransition.ts`, `balanceEvents.ts`, `commands/statements.ts`, `commands/usage.ts` and the four `prepaid-topup-*` subscribers have no unit tests. There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
 
 ## Tests to run

@@ -47,7 +47,7 @@ describe('reconcile-prepaid-balances worker', () => {
     expect(metadata.queue).toBe(RECONCILE_PREPAID_QUEUE)
   })
 
-  it('narrows the scan to the scheduled organization', async () => {
+  it('narrows the scan to one organization when the job names it', async () => {
     const em = createEm()
     await handle({ payload: { scope: { tenantId: TENANT, organizationId: ORG } } } as never, { resolve: () => em } as never)
     expect(em.find).toHaveBeenCalledWith(
@@ -57,6 +57,13 @@ describe('reconcile-prepaid-balances worker', () => {
     )
     expect(reconcile).toHaveBeenCalledTimes(1)
     expect(reconcile.mock.calls[0][1]).toEqual({ tenantId: TENANT, organizationId: ORG, billAccountId: 'acc-1' })
+  })
+
+  it('a tenant row checks every organization of its tenant', async () => {
+    const em = createEm()
+    await handle({ payload: { scope: { tenantId: TENANT, organizationId: null } } } as never, { resolve: () => em } as never)
+    expect(em.find.mock.calls[0][1]).toEqual({ tenantId: TENANT })
+    expect(reconcile).toHaveBeenCalledTimes(2)
   })
 
   it('without a scope scans every organization, as before', async () => {

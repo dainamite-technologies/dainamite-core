@@ -121,11 +121,14 @@ const paymentsSample: ModuleCli = {
 /**
  * `mercato billing schedule [--run] [--tenant <id>] [--org <id>]`
  *
- * xd-249 (decided 2026-12-01): registers the billing scheduler entries
- * (scheduled Bill Run, stale-run reaper, prepaid reconciliation) for every
- * active organization, or the ones matching `--tenant` / `--org`. Run it
- * once after upgrading; new organizations get them from `setup.ts`. The
- * scheduled Bill Run stays off until enabled on the billing settings page.
+ * xd-249 (decided 2026-12-01): registers the billing scheduler entries for
+ * every active organization, or the ones matching `--tenant` / `--org`: the
+ * tenant's reaper and reconciliation rows (one each per tenant; created when
+ * missing, an operator's enabled / disabled choice is kept) and each opted-in
+ * organization's scheduled Bill Run row. Run it once after upgrading.
+ * `setup.ts` covers organizations made by `mercato init` / the demo runner;
+ * organizations created in the admin UI are covered by their tenant's rows,
+ * and get their Bill Run row when the schedule is turned on in settings.
  * `--run` also runs the scheduled Bill Run now for organizations that
  * opted in (at most once per day). Idempotent.
  */

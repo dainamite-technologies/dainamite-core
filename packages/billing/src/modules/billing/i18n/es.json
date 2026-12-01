@@ -1184,5 +1184,8 @@
   "billing.weekday.sun": "domingo",
   "billing.weekday.thu": "jueves",
   "billing.weekday.tue": "martes",
-  "billing.weekday.wed": "miércoles"
+  "billing.weekday.wed": "miércoles",
+  "billing.notifications.scheduledRunSkipped.label": "Ejecución de facturación programada omitida",
+  "billing.notifications.scheduledRunSkipped.title": "La ejecución de facturación programada no se realizó",
+  "billing.notifications.scheduledRunSkipped.body": "La ejecución de facturación programada del {date} no pudo iniciarse durante 4 horas porque otra ejecución seguía en curso. No se creó ningún borrador. Inicia una ejecución manual o espera a la siguiente programada, que pondrá al día lo pendiente."
 }

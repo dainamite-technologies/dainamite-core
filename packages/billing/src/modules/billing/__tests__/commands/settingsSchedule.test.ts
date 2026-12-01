@@ -5,7 +5,7 @@
  */
 
 import { updateSettingsCommand } from '../../commands/settings'
-import { BILL_RUN_SCHEDULE_QUEUE } from '../../lib/billingSchedules'
+import { BILL_RUN_SCHEDULE_QUEUE, RECONCILE_PREPAID_QUEUE, REAP_STALE_RUNS_QUEUE } from '../../lib/billingSchedules'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -53,7 +53,13 @@ describe('billing.settings.update - scheduled Bill Run', () => {
       { ...base, scheduledRunEnabled: true, scheduledRunTime: '06:45' },
       env.ctx as never,
     )
-    expect(env.register).toHaveBeenCalledTimes(1)
+    // Bill Run row first (before saving), then the tenant rows (lazy, after saving).
+    expect(env.register).toHaveBeenCalledTimes(3)
+    expect(env.register!.mock.calls.map((call) => (call[0] as { targetQueue: string }).targetQueue)).toEqual([
+      BILL_RUN_SCHEDULE_QUEUE,
+      REAP_STALE_RUNS_QUEUE,
+      RECONCILE_PREPAID_QUEUE,
+    ])
     expect(env.register!.mock.calls[0][0]).toMatchObject({
       targetQueue: BILL_RUN_SCHEDULE_QUEUE,
       organizationId: ORG,
@@ -102,7 +108,8 @@ describe('billing.settings.update - scheduled Bill Run', () => {
     })
     const env = createEnv({ register, enabled: true })
     await updateSettingsCommand.execute({ ...base, scheduledRunEnabled: false }, env.ctx as never)
-    expect(register).toHaveBeenCalledTimes(1)
+    // Bill Run row + the two tenant rows: every failure is logged, the save stands.
+    expect(register).toHaveBeenCalledTimes(3)
     expect(env.settings.scheduledRunEnabled).toBe(false)
     expect(env.em.flush).toHaveBeenCalled()
   })
@@ -118,5 +125,30 @@ describe('billing.settings.update - scheduled Bill Run', () => {
     await updateSettingsCommand.execute({ ...base, scheduledRunTime: '22:10' }, env.ctx as never)
     expect(env.register!.mock.calls[0][0]).toMatchObject({ isEnabled: true, scheduleValue: '10 22 * * *' })
     expect(env.settings.scheduledRunTime).toBe('22:10')
+  })
+
+  it('the lazily registered tenant rows never carry an enabled flag (operator choice is kept)', async () => {
+    const env = createEnv({})
+    await updateSettingsCommand.execute({ ...base, scheduledRunEnabled: true }, env.ctx as never)
+    const tenantRows = env.register!.mock.calls.map((call) => call[0] as Record<string, unknown>).slice(1)
+    expect(tenantRows).toHaveLength(2)
+    for (const row of tenantRows) {
+      expect(row).toMatchObject({ scopeType: 'tenant', tenantId: TENANT })
+      expect(row).not.toHaveProperty('isEnabled')
+    }
+  })
+
+  it('a turned-off schedule with no scheduler row creates none', async () => {
+    const register = jest.fn(async (_registration: unknown) => undefined)
+    const exists = jest.fn(async () => false)
+    const env = createEnv({ register, enabled: true })
+    ;(env.ctx.container.resolve as jest.Mock).mockImplementation((name: string) =>
+      name === 'schedulerService' ? { register, exists } : env.em,
+    )
+    await updateSettingsCommand.execute({ ...base, scheduledRunEnabled: false }, env.ctx as never)
+    expect(register.mock.calls.map((call) => (call[0] as { targetQueue: string }).targetQueue)).toEqual([
+      REAP_STALE_RUNS_QUEUE,
+      RECONCILE_PREPAID_QUEUE,
+    ])
   })
 })

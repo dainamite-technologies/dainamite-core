@@ -7,7 +7,7 @@ import { metadata as reconcileMetadata } from '../../workers/reconcile-prepaid-b
 import { metadata as reaperMetadata } from '../../workers/reap-stale-bill-runs'
 import {
   billRunScheduleRegistration,
-  maintenanceScheduleRegistrations,
+  tenantScheduleRegistrations,
 } from '../../lib/billingSchedules'
 import { BillingRun, BillingSettings } from '../../data/entities'
 import type { RunBillRunParams } from '../../lib/billRunEngine'
@@ -33,7 +33,7 @@ describe('scheduler entries target billing workers', () => {
   it('every registered queue has a billing worker, so the scheduler accepts the module-authored rows', () => {
     const queues = [
       billRunScheduleRegistration(scope, { scheduledRunEnabled: false, scheduledRunTime: '02:00' }).targetQueue,
-      ...maintenanceScheduleRegistrations(scope).map((reg) => reg.targetQueue),
+      ...tenantScheduleRegistrations(TENANT).map((reg) => reg.targetQueue),
     ]
     const workers = [metadata, reaperMetadata, reconcileMetadata]
     expect(workers.map((w) => w.queue).sort()).toEqual([...queues].sort())
@@ -47,6 +47,10 @@ describe('scheduler entries target billing workers', () => {
   })
 })
 
+function ports() {
+  return { requeue: jest.fn(async () => undefined), notifications: { createForFeature: jest.fn(async () => undefined) } }
+}
+
 describe('handleScheduledBillRun', () => {
   beforeEach(() => {
     jest.spyOn(console, 'info').mockImplementation(() => undefined)
@@ -57,7 +61,7 @@ describe('handleScheduledBillRun', () => {
   it('runs a real scheduled Bill Run for the job organization', async () => {
     const em = createEm(true)
     const runBillRun = jest.fn(async () => ({ billRun: { id: 'run-1', status: 'completed' }, outcomes: [] }))
-    await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never })
+    await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never }, ports())
     expect(runBillRun).toHaveBeenCalledTimes(1)
     expect((runBillRun.mock.calls[0] as unknown[])[2]).toMatchObject({ ...scope, triggeredBy: 'schedule', mode: 'real' })
   })
@@ -65,7 +69,7 @@ describe('handleScheduledBillRun', () => {
   it('respects the opt-in setting', async () => {
     const em = createEm(false)
     const runBillRun = jest.fn()
-    await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never })
+    await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never }, ports())
     expect(runBillRun).not.toHaveBeenCalled()
   })
 
@@ -77,7 +81,7 @@ describe('handleScheduledBillRun', () => {
       created.push('run-2')
       return { billRun: { id: 'run-2', status: 'completed' }, outcomes: [] }
     })
-    await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never })
+    await handleScheduledBillRun({ payload: { scope } }, { resolve: (() => em) as never }, { runBillRun: runBillRun as never }, ports())
     expect(runBillRun).toHaveBeenCalledTimes(1)
     expect(created).toEqual([])
   })

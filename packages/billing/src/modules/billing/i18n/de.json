@@ -1184,5 +1184,8 @@
   "billing.weekday.sun": "Sonntag",
   "billing.weekday.thu": "Donnerstag",
   "billing.weekday.tue": "Dienstag",
-  "billing.weekday.wed": "Mittwoch"
+  "billing.weekday.wed": "Mittwoch",
+  "billing.notifications.scheduledRunSkipped.label": "Geplanter Abrechnungslauf ausgelassen",
+  "billing.notifications.scheduledRunSkipped.title": "Der geplante Abrechnungslauf wurde nicht ausgeführt",
+  "billing.notifications.scheduledRunSkipped.body": "Der geplante Abrechnungslauf für {date} konnte 4 Stunden lang nicht starten, weil ein anderer Abrechnungslauf lief. Es wurden keine Entwürfe erstellt. Starten Sie einen Lauf manuell oder warten Sie auf den nächsten geplanten Lauf, der Rückstände nachholt."
 }

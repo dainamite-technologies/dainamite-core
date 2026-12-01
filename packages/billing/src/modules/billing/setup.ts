@@ -16,12 +16,16 @@ import { registerBillingSchedules, type SchedulerContainer } from './lib/billing
  *   - one `billing_settings` row per organization with the defaults
  *     (prepaid defaults + number masks). `getBillingSettings` also creates
  *     it lazily, so this is only a warm-up.
- *   - the organization's scheduler entries (xd-249, decided 2026-12-01):
- *     the scheduled Bill Run (disabled until the organization opts in on the
- *     billing settings page), the stale-run reaper (every 15 minutes) and
- *     the prepaid balance reconciliation (daily). Skipped when the optional
- *     `scheduler` module is not installed. Existing tenants get them from
- *     `mercato billing schedule`.
+ *   - scheduler entries (xd-249, decided 2026-12-01): the tenant's stale-run
+ *     reaper (every 15 minutes) and prepaid reconciliation (daily), one row
+ *     per tenant, created when missing and never re-enabled; plus the
+ *     organization's scheduled Bill Run row only when it opted in. Skipped
+ *     without the optional `scheduler` module. `seedDefaults` runs only
+ *     from `mercato init`, `mercato seed:defaults` and the demo runner, not
+ *     when an organization is created in the admin UI: those organizations
+ *     are covered by the tenant rows, and their Bill Run row is created when
+ *     the schedule is turned on in billing settings. Existing tenants run
+ *     `mercato billing schedule` once.
  *
  * Default role-feature grants:
  *   - `admin` gets every `billing.*` feature.

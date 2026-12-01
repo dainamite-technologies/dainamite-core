@@ -2,16 +2,23 @@ import type { JobContext, QueuedJob, WorkerMeta } from '@open-mercato/queue'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
 import { BILL_RUN_SCHEDULE_QUEUE } from '../lib/billingSchedules'
-import { resolveJobScope, runScheduledBillRun, type ScheduledRunDeps } from '../lib/scheduledBillRun'
+import {
+  handleScheduledRunJob,
+  resolveJobScope,
+  type ScheduledJobPorts,
+  type ScheduledRunDeps,
+} from '../lib/scheduledBillRun'
 
 /**
  * Scheduled Bill Run (xd-249 Phase 2, decided 2026-12-01).
  *
- * The scheduler enqueues one job per organization every day at the
- * organization's `scheduled_run_time` (registered by `setup.ts`, the
- * settings command and `mercato billing schedule`). The job runs a real Bill
- * Run with `triggeredBy: 'schedule'` when the organization opted in; see
- * `lib/scheduledBillRun.ts` for the guards (setting, once per day, lock).
+ * The scheduler enqueues one job per opted-in organization every day at the
+ * organization's `scheduled_run_time` (row registered by the settings
+ * command, `setup.ts` and `mercato billing schedule`). The job runs a real
+ * Bill Run with `triggeredBy: 'schedule'`; see `lib/scheduledBillRun.ts` for
+ * the guards (setting, once per day under the lock) and the busy-lock path
+ * (re-queue every 15 minutes for up to 4 hours, then notify users with
+ * `billing.run.trigger` and log).
  *
  * Not `schedulerSafe`: only billing's own module-authored scheduler rows may
  * target this queue, never a schedule created through the scheduler API.
@@ -26,13 +33,36 @@ type HandlerContext = JobContext & {
   resolve: <T = unknown>(name: string) => T
 }
 
+/** Runtime ports: the module queue for re-queueing, the core notification service. */
+export async function defaultScheduledJobPorts(ctx: Pick<HandlerContext, 'resolve'>): Promise<ScheduledJobPorts> {
+  let notifications: ScheduledJobPorts['notifications'] = null
+  try {
+    const { resolveNotificationService } = await import('@open-mercato/core/modules/notifications/lib/notificationService')
+    notifications = resolveNotificationService(ctx as never) as unknown as ScheduledJobPorts['notifications']
+  } catch (err) {
+    console.warn('[billing/scheduled-run] notification service unavailable; skipped runs are only logged', err instanceof Error ? err.message : err)
+  }
+  return {
+    notifications,
+    requeue: async (payload, delayMs) => {
+      const { createModuleQueue } = await import('@open-mercato/queue')
+      const queue = createModuleQueue<Record<string, unknown>>(BILL_RUN_SCHEDULE_QUEUE)
+      try {
+        await queue.enqueue(payload, { delayMs })
+      } finally {
+        await queue.close()
+      }
+    },
+  }
+}
+
 export async function handleScheduledBillRun(
   job: Pick<QueuedJob, 'payload'>,
   ctx: Pick<HandlerContext, 'resolve'>,
   deps: ScheduledRunDeps = {},
+  ports?: ScheduledJobPorts,
 ): Promise<void> {
-  const scope = resolveJobScope(job.payload)
-  if (!scope) {
+  if (!resolveJobScope(job.payload)) {
     console.warn('[billing/scheduled-run] job without tenant / organization scope, skipped')
     return
   }
@@ -40,14 +70,9 @@ export async function handleScheduledBillRun(
   // The engine takes a container for API symmetry; the per-job worker
   // context resolves the same DI keys.
   const container = ctx as unknown as AwilixContainer
-  const outcome = await runScheduledBillRun(em, container, scope, deps)
-  if (outcome.status === 'ran') {
-    console.info('[billing/scheduled-run] Bill Run finished', { ...scope, ...outcome })
-  } else if (outcome.status === 'lock_busy') {
-    console.warn('[billing/scheduled-run] another Bill Run held the tenant lock, skipped until the next run', {
-      ...scope,
-      attempts: outcome.attempts,
-    })
+  const result = await handleScheduledRunJob(em, container, job.payload, ports ?? (await defaultScheduledJobPorts(ctx)), deps)
+  if (result.status === 'ran') {
+    console.info('[billing/scheduled-run] Bill Run finished', result)
   }
 }
 

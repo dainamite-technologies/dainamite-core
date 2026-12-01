@@ -290,18 +290,25 @@ Organizacja może włączyć codzienny przebieg w trybie `real`. Domyślnie jest
    zaplanowane przebiegi; kolumna i strona szczegółów pokazują nazwę
    triggera (*Schedule* / *Manual*).
 5. Przebieg ręczny i zaplanowany nigdy się nie nakładają (ta sama blokada
-   tenanta). Ręczny w trakcie zaplanowanego dostaje 409; zaplanowany czeka
-   kilka minut na zakończenie ręcznego, a potem odpuszcza do następnego dnia
-   (catch-up nadrobi). Jeden zaplanowany przebieg na organizację na dzień.
+   tenanta). Ręczny w trakcie zaplanowanego dostaje 409. Zaplanowany, który
+   trafi na trwający przebieg, ponawia próbę co 15 minut przez maksymalnie
+   4 godziny od pierwszej próby (rozlicza dalej ten sam dzień). Jeśli przez
+   ten czas się nie uda, użytkownicy z uprawnieniem uruchamiania przebiegów
+   dostają powiadomienie *The scheduled Bill Run did not run* (dzwonek, link
+   do listy Bill Runs), a w logu workera jest błąd. Wtedy uruchom przebieg
+   ręcznie albo poczekaj do następnego dnia (catch-up nadrobi). Jeden
+   zaplanowany przebieg na organizację na dzień.
 6. Bez modułu `scheduler` przełącznik jest nieaktywny (*Unavailable*), a
    próba włączenia przez API zwraca 422.
 
 Administrator po aktualizacji pakietu uruchamia raz
-`yarn mercato billing schedule` (rejestruje harmonogramy dla istniejących
-organizacji; `--run` od razu wykonuje zaplanowany przebieg tam, gdzie jest
-włączony). Ten sam rejestr zawiera dwa zadania techniczne, zawsze włączone:
-sprzątanie zawieszonych przebiegów co 15 minut i codzienne uzgadnianie sald
-prepaid.
+`yarn mercato billing schedule` (rejestruje harmonogramy istniejących
+tenantów i organizacji; `--run` od razu wykonuje zaplanowany przebieg tam,
+gdzie jest włączony). Są też dwa zadania techniczne, po jednym na tenanta
+(obejmują wszystkie jego organizacje): sprzątanie zawieszonych przebiegów co
+15 minut i codzienne uzgadnianie sald prepaid. Można je wstrzymać w
+harmonogramie zadań; ponowne uruchomienie komendy, `mercato init` ani
+`seed:defaults` nie włączy ich z powrotem.
 
 ## 5. Szybki scenariusz end-to-end (~5 minut)
 

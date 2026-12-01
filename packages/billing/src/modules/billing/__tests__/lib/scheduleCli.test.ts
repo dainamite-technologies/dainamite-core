@@ -3,7 +3,7 @@
  */
 
 import { BillingRun, BillingSettings } from '../../data/entities'
-import { BILL_RUN_SCHEDULE_QUEUE } from '../../lib/billingSchedules'
+import { BILL_RUN_SCHEDULE_QUEUE, RECONCILE_PREPAID_QUEUE, REAP_STALE_RUNS_QUEUE } from '../../lib/billingSchedules'
 import { applyBillingSchedules, formatScheduleReport } from '../../lib/scheduleCli'
 import cli from '../../cli'
 
@@ -43,18 +43,17 @@ describe('mercato billing schedule', () => {
     expect(cli.map((command) => command.command)).toContain('schedule')
   })
 
-  it('registers the three schedules for every organization, keeping each opt-in setting', async () => {
+  it('registers the tenant rows once and a Bill Run row only for the organization that opted in', async () => {
     const register = jest.fn(async (_registration: unknown) => undefined)
     const em = createEm({ [ORG_A]: true })
     const reports = await applyBillingSchedules({ em: em as never, container: schedulerContainer(register), scopes, run: false })
-    expect(register).toHaveBeenCalledTimes(6)
-    const billRunRegs = register.mock.calls
-      .map((call) => call[0] as { targetQueue: string; organizationId: string; isEnabled: boolean; scheduleValue: string })
-      .filter((reg) => reg.targetQueue === BILL_RUN_SCHEDULE_QUEUE)
-    expect(billRunRegs).toEqual([
-      expect.objectContaining({ organizationId: ORG_A, isEnabled: true, scheduleValue: '0 5 * * *' }),
-      expect.objectContaining({ organizationId: ORG_B, isEnabled: false }),
-    ])
+    const regs = register.mock.calls.map(
+      (call) => call[0] as { targetQueue: string; scopeType: string; organizationId?: string; isEnabled?: boolean; scheduleValue: string },
+    )
+    expect(regs.map((reg) => reg.targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, BILL_RUN_SCHEDULE_QUEUE])
+    expect(regs[2]).toMatchObject({ organizationId: ORG_A, isEnabled: true, scheduleValue: '0 5 * * *' })
+    expect(regs.filter((reg) => reg.scopeType === 'tenant')).toHaveLength(2)
+    expect(reports[1].registration.skipped).toEqual(['bill-run'])
     expect(reports.map((r) => r.run)).toEqual([undefined, undefined])
     expect(formatScheduleReport(reports[0])).toContain('scheduled Bill Run ON at 05:00 UTC')
     expect(formatScheduleReport(reports[1])).toContain('scheduled Bill Run off')

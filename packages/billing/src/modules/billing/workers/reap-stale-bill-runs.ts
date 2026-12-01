@@ -2,7 +2,7 @@ import type { JobContext, QueuedJob, WorkerMeta } from '@open-mercato/queue'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingRun } from '../data/entities'
 import { REAP_STALE_RUNS_QUEUE } from '../lib/billingSchedules'
-import { resolveJobScope } from '../lib/scheduledBillRun'
+import { resolveTenantJobScope } from '../lib/scheduledBillRun'
 import { BILL_RUN_LOCK_NAME, tryWithTenantLock } from '../lib/tenantLock'
 
 export const metadata: WorkerMeta = {
@@ -18,7 +18,8 @@ type HandlerContext = JobContext & {
 /**
  * Reaper for "zombie" Bill Runs left in `status='running'`.
  *
- * Scheduled every 15 minutes per organization (`lib/billingSchedules.ts`).
+ * Scheduled every 15 minutes, one row per tenant (`lib/billingSchedules.ts`):
+ * the job covers every organization of the tenant.
  * A run counts as stale only when BOTH hold (xd-249, decided 2026-12-01):
  *   - it started more than `STALE_THRESHOLD_MS` ago, and
  *   - its tenant's Bill Run advisory lock is NOT held.
@@ -39,14 +40,14 @@ export type ReapResult = { tenantsChecked: number; tenantsLocked: number; reaped
 
 export async function reapStaleBillRuns(
   em: EntityManager,
-  scope: { tenantId: string; organizationId: string } | null,
+  scope: { tenantId: string; organizationId?: string | null } | null,
   now: Date = new Date(),
 ): Promise<ReapResult> {
   const threshold = new Date(now.getTime() - STALE_THRESHOLD_MS)
   const where: Record<string, unknown> = { status: 'running', startedAt: { $lt: threshold }, deletedAt: null }
   if (scope) {
     where.tenantId = scope.tenantId
-    where.organizationId = scope.organizationId
+    if (scope.organizationId) where.organizationId = scope.organizationId
   }
   const candidates = await em.find(BillingRun, where as never)
   const tenantIds = Array.from(new Set(candidates.map((run) => run.tenantId)))
@@ -60,6 +61,7 @@ export async function reapStaleBillRuns(
         id: { $in: ids },
         status: 'running',
         startedAt: { $lt: threshold },
+        deletedAt: null,
       } as never)
       for (const run of stale) {
         run.status = 'failed'
@@ -78,7 +80,7 @@ export async function reapStaleBillRuns(
 
 export default async function handle(job: QueuedJob, ctx: HandlerContext): Promise<void> {
   const em = ctx.resolve<EntityManager>('em').fork()
-  const result = await reapStaleBillRuns(em, resolveJobScope(job.payload))
+  const result = await reapStaleBillRuns(em, resolveTenantJobScope(job.payload))
   if (result.reaped > 0) {
     console.warn('[billing/reaper] stale Bill Runs marked failed', result)
   }

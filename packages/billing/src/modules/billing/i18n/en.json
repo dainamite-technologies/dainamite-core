@@ -1184,5 +1184,8 @@
   "billing.weekday.sun": "Sunday",
   "billing.weekday.thu": "Thursday",
   "billing.weekday.tue": "Tuesday",
-  "billing.weekday.wed": "Wednesday"
+  "billing.weekday.wed": "Wednesday",
+  "billing.notifications.scheduledRunSkipped.label": "Scheduled Bill Run skipped",
+  "billing.notifications.scheduledRunSkipped.title": "The scheduled Bill Run did not run",
+  "billing.notifications.scheduledRunSkipped.body": "The scheduled Bill Run for {date} could not start for 4 hours because another Bill Run kept running. No drafts were created. Start a run manually, or wait for the next scheduled run, which catches up."
 }

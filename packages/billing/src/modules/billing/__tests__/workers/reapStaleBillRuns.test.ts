@@ -110,11 +110,21 @@ describe('reap-stale-bill-runs worker', () => {
     expect(em.find.mock.calls[0][1]).toMatchObject({ tenantId: TENANT_A, organizationId: ORG, status: 'running', deletedAt: null })
   })
 
-  it('handler reads the scope from the scheduler payload', async () => {
+  it('handler: a tenant row covers every organization of its tenant', async () => {
     const { em } = createEm([])
-    await handle({ payload: { scope: { tenantId: TENANT_A, organizationId: ORG } } } as never, {
+    await handle({ payload: { scope: { tenantId: TENANT_A, organizationId: null }, tenantId: TENANT_A, organizationId: null } } as never, {
       resolve: () => em,
     } as never)
-    expect(em.find.mock.calls[0][1]).toMatchObject({ tenantId: TENANT_A, organizationId: ORG })
+    const where = em.find.mock.calls[0][1] as Record<string, unknown>
+    expect(where).toMatchObject({ tenantId: TENANT_A, status: 'running', deletedAt: null })
+    expect(where).not.toHaveProperty('organizationId')
+  })
+
+  it('the re-read under the lock skips soft-deleted runs', async () => {
+    const run = staleRun('run-1')
+    const { em } = createEm([run])
+    await reapStaleBillRuns(em as never, { tenantId: TENANT_A }, NOW)
+    const reRead = em.find.mock.calls[1][1] as Record<string, unknown>
+    expect(reRead).toMatchObject({ id: { $in: ['run-1'] }, status: 'running', deletedAt: null })
   })
 })

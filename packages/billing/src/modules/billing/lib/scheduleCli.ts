@@ -6,12 +6,15 @@ import { runScheduledBillRun, type ScheduledRunDeps, type ScheduledRunOutcome } 
 
 /**
  * `mercato billing schedule [--run] [--tenant <id>] [--org <id>]` (xd-249,
- * decided 2026-12-01). Organizations created before the scheduled jobs
- * existed have no scheduler rows: this registers the three billing schedules
- * for every matching active organization (idempotent upsert, the scheduled
- * Bill Run keeps the organization's opt-in setting). With `--run` it also runs
- * the scheduled Bill Run right away, with the same guards as the job (only
- * when the organization opted in, at most once per day).
+ * decided 2026-12-01). Registers the billing schedules for every matching
+ * active organization: the tenant's reaper and reconciliation rows (once per
+ * tenant; created when missing, enabled flag never changed) and the
+ * organization's scheduled Bill Run row when it opted in (or already has a
+ * row, kept in sync with the setting). Needed once after upgrading, and for
+ * organizations created in the admin UI before anyone saved their schedule
+ * setting. With `--run` it also runs the scheduled Bill Run right away, with
+ * the same guards as the job (only when the organization opted in, at most
+ * once per day).
  */
 
 export type ScheduleCliScope = { tenantId: string; organizationId: string }
@@ -31,10 +34,14 @@ export async function applyBillingSchedules(params: {
   deps?: ScheduledRunDeps
 }): Promise<ScheduleCliReport[]> {
   const reports: ScheduleCliReport[] = []
+  const tenantsDone = new Set<string>()
   for (const scope of params.scopes) {
     const em = params.em.fork()
     const settings = await getBillingSettings(em, scope)
-    const registration = await registerBillingSchedules(params.container, scope, settings)
+    const registration = await registerBillingSchedules(params.container, scope, settings, {
+      tenantRows: !tenantsDone.has(scope.tenantId),
+    })
+    tenantsDone.add(scope.tenantId)
     const report: ScheduleCliReport = {
       ...scope,
       scheduledRunEnabled: settings.scheduledRunEnabled === true,
@@ -52,7 +59,7 @@ export async function applyBillingSchedules(params: {
 export function formatScheduleReport(report: ScheduleCliReport): string {
   const head = `[billing schedule] tenant=${report.tenantId} org=${report.organizationId}`
   const registration = report.registration.schedulerAvailable
-    ? `registered ${report.registration.registered.join(', ') || 'nothing'}` +
+    ? `registered ${report.registration.registered.join(', ') || 'nothing new (tenant rows done above)'}` +
       (report.registration.failed.length
         ? `; failed ${report.registration.failed.map((f) => `${f.kind} (${f.error})`).join(', ')}`
         : '')

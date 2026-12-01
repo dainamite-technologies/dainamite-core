@@ -29,10 +29,18 @@ hand-written like the earlier billing migrations; no data changes.
    yarn mercato billing schedule --org <id> # or one organization (--tenant <id> also works)
    ```
 
-   It registers three scheduler entries per organization (idempotent upsert):
-   the scheduled Bill Run (stays **off**), the stale-run reaper (every 15
-   minutes) and the prepaid balance reconciliation (daily, 03:30 UTC). New
-   organizations get them from `setup.ts`. Needs the optional
+   It registers, per tenant, one stale-run reaper row (every 15 minutes) and
+   one prepaid balance reconciliation row (daily, 03:30 UTC), each covering
+   every organization of the tenant, plus a scheduled Bill Run row for each
+   organization that already turned the schedule on (none right after the
+   upgrade). Idempotent: it creates missing rows and refreshes cron / target /
+   payload, but never changes the enabled flag of an existing reaper or
+   reconciliation row, so a row an operator paused in the scheduler UI stays
+   paused. `yarn mercato seed:defaults --module billing` and `mercato init` do
+   the same. Organizations created later in the admin UI never run
+   `seedDefaults`: they are covered by their tenant's rows, and get their Bill
+   Run row when the schedule is turned on in billing settings (which also
+   registers the tenant rows when missing). Needs the optional
    `@open-mercato/scheduler` module; without it nothing is registered and
    manual runs work as before.
 
@@ -43,7 +51,11 @@ hand-written like the earlier billing migrations; no data changes.
   settings page (`/backend/config/billing`) or with
   `PUT /api/billing/settings { scheduledRunEnabled: true, scheduledRunTime: "02:00" }`.
   It is a real run with `triggeredBy: 'schedule'`, once per organization per
-  day, through the same engine and tenant lock as a manual run.
+  day, through the same engine and tenant lock as a manual run. If another run
+  holds the tenant lock, the job re-queues itself every 15 minutes for up to
+  4 hours; if it still cannot run, users with `billing.run.trigger` get the
+  in-app notification `billing.scheduled_run.skipped` (new notification type)
+  and the worker logs an error.
 - **API:** `GET /api/billing/settings` returns `settings.scheduledRunEnabled`,
   `settings.scheduledRunTime` and `capabilities.scheduledRuns`. `PUT` accepts
   both fields; a bad time is 400 (`billing.settings.error.schedule_time_invalid`),

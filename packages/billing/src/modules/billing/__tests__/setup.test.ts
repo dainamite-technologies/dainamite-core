@@ -29,27 +29,31 @@ describe('billing setup — contract', () => {
     expect(em.execute).not.toHaveBeenCalled()
   })
 
-  it('seedDefaults registers the organization billing schedules, the Bill Run one off (xd-249)', async () => {
+  it('seedDefaults registers the tenant maintenance rows and no Bill Run row while opted out (xd-249)', async () => {
     const row = { id: 's-1', scheduledRunEnabled: false, scheduledRunTime: '02:00' }
     const em = { findOne: jest.fn(async () => row), execute: jest.fn() }
     const register = jest.fn(async (_registration: unknown) => undefined)
+    const exists = jest.fn(async () => false)
     const container = {
       hasRegistration: (name: string) => name === 'schedulerService',
-      resolve: () => ({ register }),
+      resolve: () => ({ register, exists }),
     }
     await setup.seedDefaults!({ em, tenantId: 't-1', organizationId: 'o-1', container } as never)
-    expect(register).toHaveBeenCalledTimes(3)
-    const byQueue = Object.fromEntries(
-      register.mock.calls.map((call) => {
-        const reg = (call as unknown[])[0] as { targetQueue: string; isEnabled: boolean }
-        return [reg.targetQueue, reg.isEnabled]
-      }),
-    )
-    expect(byQueue).toEqual({
-      'billing-scheduled-bill-run': false,
-      'billing-reap-stale-runs': true,
-      'billing-reconcile-prepaid-balances': true,
-    })
+    const regs = register.mock.calls.map((call) => (call as unknown[])[0] as Record<string, unknown>)
+    expect(regs.map((reg) => reg.targetQueue)).toEqual(['billing-reap-stale-runs', 'billing-reconcile-prepaid-balances'])
+    for (const reg of regs) {
+      expect(reg).toMatchObject({ scopeType: 'tenant', tenantId: 't-1' })
+      expect(reg).not.toHaveProperty('isEnabled')
+    }
+  })
+
+  it('seedDefaults also registers the Bill Run row of an organization that opted in', async () => {
+    const row = { id: 's-1', scheduledRunEnabled: true, scheduledRunTime: '05:00' }
+    const em = { findOne: jest.fn(async () => row), execute: jest.fn() }
+    const register = jest.fn(async (_registration: unknown) => undefined)
+    const container = { hasRegistration: (name: string) => name === 'schedulerService', resolve: () => ({ register }) }
+    await setup.seedDefaults!({ em, tenantId: 't-1', organizationId: 'o-1', container } as never)
+    expect(register.mock.calls[2][0]).toMatchObject({ targetQueue: 'billing-scheduled-bill-run', organizationId: 'o-1', isEnabled: true })
   })
 
   it('seedDefaults skips the schedules when the scheduler module is not installed', async () => {

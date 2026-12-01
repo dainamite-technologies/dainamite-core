@@ -11,9 +11,9 @@ violation and refactor later.
 
 These principles apply to:
 
-- `src/modules/<id>/` (in-tree modules)
-- `packages/<package>/src/modules/<id>/` (published modules — CPQ, future
-  `@dainamite/*`)
+- `packages/<package>/src/modules/<id>/` (published L2 modules: `@dainamite/cpq`,
+  `@dainamite/billing`, `@dainamite/cpq-billing-connector`)
+- `src/modules/<id>/` (in-tree app and demo modules: `demo_*`, `demo_tenants`)
 - Workers, scheduled jobs, CLI commands, ARC/billing flows
 - React components, services, hooks, validators, indexers
 
@@ -128,9 +128,7 @@ This system is meant for hundreds of thousands of records per tenant.
 workflow MUST be designed for that scale from the first commit.** Never
 "works on 50 records, we'll optimize later."
 
-### The hard rules (this section is repeated from
-[`feedback_scale_first.md`](../../../../../Users/Kamil/.claude/projects/c--RepozytoriaPrywatne-dainamite-core/memory/feedback_scale_first.md)
-on purpose — it's load-bearing)
+### The hard rules (load-bearing, follow every one)
 
 #### No N+1 queries
 
@@ -243,7 +241,7 @@ home. The point isn't pure DRY (some duplication is fine). The point is:
 | Scope | Location |
 |---|---|
 | Cross-module infrastructure (boolean parsing, scoped payloads, encryption helpers, command flush) | `@open-mercato/shared/lib/<area>/` — read [`node_modules/@open-mercato/shared/AGENTS.md`](../../../node_modules/@open-mercato/shared/AGENTS.md) FIRST before inventing a new helper |
-| Single-module helpers used in multiple files | `src/modules/<id>/lib/` or a sibling helpers file |
+| Single-module helpers used in multiple files | `<module root>/lib/` (`packages/<pkg>/src/modules/<id>/lib/` or `src/modules/<id>/lib/`) or a sibling helpers file |
 | Component composition helpers (form serialization, filter-param builders) | Colocated with the component (e.g. `priceRuleFormToPayload` lives in `PriceRuleForm.tsx`) |
 | Service-internal utilities | Private static methods on the service, OR a `services/<aggregate>/_helpers.ts` |
 | Test fixtures / EM mocks | Module-local `__tests__/_helpers.ts` (per `unit-tests/SKILL.md`) |
@@ -271,7 +269,7 @@ home. The point isn't pure DRY (some duplication is fine). The point is:
 2. Is there already one in `@open-mercato/core/src/modules/<module>/`?
    Cross-module helpers often live in the customers/sales/catalog
    modules.
-3. Is there a CPQ-internal one in `src/modules/cpq/lib/`?
+3. Is there a package-internal one in `packages/<pkg>/src/modules/<id>/lib/` (e.g. `packages/cpq/src/modules/cpq/lib/`, `packages/billing/src/modules/billing/lib/`)?
 
 If steps 1–3 all return no, only then write a new util. Place it in the
 narrowest scope that fits (sibling file → module `lib/` → shared

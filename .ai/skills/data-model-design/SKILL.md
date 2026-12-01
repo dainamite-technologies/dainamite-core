@@ -321,6 +321,15 @@ const enricher: ResponseEnricher = {
 
 ### Creating a Migration
 
+The path depends on where the entity lives:
+
+| Entity lives in | How the migration is made |
+|---|---|
+| App module `src/modules/<module_id>/` | `yarn db:generate` (never hand-write) |
+| `@dainamite/*` package `packages/<pkg>/src/modules/<module_id>/` | **Hand-written.** `yarn mercato db generate` does not write migrations for package modules here (it reports only `@app` modules; see `.ai/lessons/packaging.md`). Write it in the generator's style and update the module's `migrations/.snapshot-open-mercato.json` in the same PR. |
+
+App module:
+
 ```bash
 # 1. Modify or create entity files
 # 2. Generate migration
@@ -331,6 +340,20 @@ yarn db:generate
 
 # 4. Apply migration (confirm with user first)
 yarn db:migrate
+```
+
+`@dainamite/*` package module:
+
+```bash
+# 1. Modify the entity in packages/<pkg>/src/modules/<module_id>/data/entities.ts
+# 2. Write packages/<pkg>/src/modules/<module_id>/migrations/Migration<YYYYMMDDHHMMSS>_<slug>.ts
+#    by hand, copying the structure of the newest existing migration there
+#    (class name = file name, up() with this.addSql(...), down() that reverts it)
+# 3. Update migrations/.snapshot-open-mercato.json for the changed tables / columns / indexes
+# 4. Build and apply (confirm with user first)
+yarn workspace @dainamite/<pkg> build
+yarn db:migrate
+# 5. Add a changeset for the package
 ```
 
 ### Migration Best Practices
@@ -353,11 +376,13 @@ new_field: string = ''
 new_field: string | null = null
 ```
 
-Then:
+Then (app module):
 ```bash
 yarn db:generate   # Creates ALTER TABLE ADD COLUMN migration
 yarn db:migrate    # Applies it
 ```
+
+For a `@dainamite/*` package module, write the `ALTER TABLE ... ADD COLUMN` migration by hand and update the snapshot (see "Creating a Migration").
 
 ### Removing a Column
 
@@ -484,7 +509,7 @@ export class TicketHistory {
 | `@ManyToOne` across modules | Tight coupling, breaks module isolation | Store FK as `uuid` column, use enrichers |
 | Storing computed values | Stale data, maintenance burden | Compute on read via enrichers or queries |
 | Using `any` for JSONB fields | No type safety | Define a Zod schema, use `z.infer` |
-| Manual migration SQL | Fragile, version-dependent | Use `yarn db:generate` |
+| Manual migration SQL in an app module | Fragile, version-dependent | Use `yarn db:generate` (package modules are the exception: hand-written + snapshot update) |
 | Renaming columns | Breaks existing data/queries | Add new column, migrate data, drop old |
 | Missing `organization_id` | Cross-tenant data leaks | Always include and index |
 | Using `varchar` without `length` | Defaults vary by DB | Always specify `length` |
@@ -500,7 +525,8 @@ export class TicketHistory {
 - **MUST** include standard columns (`id`, `created_at`, `updated_at`, `deleted_at`, `is_active`)
 - **MUST** use UUID v4 for primary keys
 - **MUST** index all FK columns and `organization_id` / `tenant_id`
-- **MUST** run `yarn db:generate` after entity changes, never hand-write migrations
+- **MUST** run `yarn db:generate` after entity changes in `src/modules/*` app modules, never hand-write those
+- **MUST** hand-write the migration and update `.snapshot-open-mercato.json` for entity changes in `packages/*` (`@dainamite/*`) modules, in the same PR
 - **MUST** review generated migration before applying
 - **MUST** use `nullable: true` with `= null` default for optional fields
 - **MUST** specify `length` on all `varchar` columns

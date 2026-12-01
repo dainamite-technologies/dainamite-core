@@ -40,10 +40,22 @@ For the **mechanical** how-to of extracting CPQ specifically to
 └─────────────────────────────────────────────────────────────┘
 ```
 
-`dainamite-core` is **L3** today (the first customer demo).
-The CPQ module physically lives at `src/modules/cpq/` here for now but is
-destined to graduate to L2 — see `packages/cpq/` (placeholder) and
-`packages/cpq/MIGRATION.md`.
+`dainamite-core` is an **L3** app (the first customer demo) that also hosts the
+L2 packages as yarn workspaces while they are developed:
+
+| Package | Source | Registered in `src/modules.ts` as |
+|---|---|---|
+| `@dainamite/cpq` | `packages/cpq/src/modules/cpq/` | `{ id: 'cpq', from: '@dainamite/cpq' }` |
+| `@dainamite/billing` | `packages/billing/src/modules/billing/` | `{ id: 'billing', from: '@dainamite/billing' }` |
+| `@dainamite/cpq-billing-connector` | `packages/cpq-billing-connector/src/modules/cpq_billing_connector/` | `{ id: 'cpq_billing_connector', from: '@dainamite/cpq-billing-connector' }` |
+
+The L3 code of this repo is the demo / tenant modules in `src/modules/`
+(`demo_acme`, `demo_gix`, `demo_puffin`, `demo_tenants`), registered with
+`from: '@app'`. In this repo app modules sit directly under
+`src/modules/<feature>/`; read `src/modules/@app/<feature>/` below as "an
+`@app` module in `src/modules/`". Release mechanics: changesets
+(`.changeset/`), per-package `CHANGELOG.md`, and `MIGRATION.md` for breaking
+changes (`packages/cpq/MIGRATION.md`, `packages/billing/MIGRATION.md`).
 
 ## Decision tree — where does new code go?
 
@@ -108,7 +120,7 @@ For code that stays in `dainamite-core` (or any future customer repo):
 | **No customer name in module IDs going to L2** | If you write `acme-pricing-rules`, it's L3 forever. Generic name + config = candidate for L2 promotion later |
 | **`yarn mercato eject <core-module>` is last resort** | Freezes the customer on the current upstream version of that module. UMES (enrichers / interceptors / widgets / replacement) handles 90% of customisation needs without ejecting |
 | **Customer-specific test data and seeds in L3** | Customer-specific fixtures, test customers, demo offerings — never in `@dainamite/*` |
-| **L3 imports `@dainamite/*` like a third-party package** | Even today when `@dainamite/cpq` doesn't yet exist as a package, treat `src/modules/cpq/` as a black box: don't import it from `src/modules/@app/<x>/` directly. Use events / REST / response enrichers |
+| **L3 imports `@dainamite/*` like a third-party package** | Even though the packages live in `packages/*` of this repo, treat them as black boxes: `src/modules/<x>/` imports only their public exports (`@dainamite/<pkg>/...`), never relative paths into `packages/`. Prefer events / REST / response enrichers |
 
 ## Promotion: L3 → L2
 

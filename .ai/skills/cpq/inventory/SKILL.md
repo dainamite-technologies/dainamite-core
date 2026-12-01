@@ -1,138 +1,113 @@
 ---
 name: cpq-inventory
-description: Customer inventory work in CPQ — what survives after a quote becomes an order. Subscriptions (commercial wrappers), subscription items (concrete services), and assets (the physical/intangible thing the customer ends up owning). Load when modifying `cpq_inventory_*` tables, the inventory backend, or any flow that mutates installed-base data after order activation.
+description: CPQ customer inventory in `packages/cpq` - what survives after a quote becomes an order. Subscriptions (commercial wrappers), subscription items (concrete services), assets (devices, licences), their statuses and transitions, the Expiring filter, and the customer-page inventory tab. Load when modifying `cpq_inventory_*` tables, `cpqInventoryService`, the inventory backend, or any flow that mutates installed-base data after order activation.
 ---
 
-# CPQ — Customer Inventory
+# CPQ - Customer Inventory
+
+Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the repo root.
 
 ## Mental model
 
 ```
-CpqInventorySubscription          commercial wrapper (contract terms, billing cycle)
+CpqInventorySubscription          commercial wrapper (term, billing cycle, currency, status, version)
         │
-        └─ CpqInventorySubscriptionItem    one per service/product the customer pays for
+        └─ CpqInventorySubscriptionItem    one per service the customer pays for (charges, mrc / nrc)
                 │
-                └─ CpqInventoryAsset        the actual thing (hardware unit, license,
-                                            allocation, fee — assets can also stand alone)
+                └─ CpqInventoryAsset        device / licence (from specs with isAssetizable)
 ```
 
-> **Naming note.** This is *customer* inventory — not warehouse stock. It
-> tracks the installed base / running services per customer. There is no
-> address-inventory module in this repo.
+> This is *customer* inventory (installed base), not warehouse stock.
 
 ## Canonical files
 
 | Concern | File |
 |---|---|
-| Inventory service | [`src/modules/cpq/services/cpqInventoryService.ts`](../../../../src/modules/cpq/services/cpqInventoryService.ts) (~870 lines) |
-| Entities | `data/entities.ts` — `CpqInventorySubscription`, `CpqInventorySubscriptionItem`, `CpqInventoryAsset` |
-| API | `api/inventory/subscriptions/`, `api/inventory/subscription-items/`, `api/inventory/assets/`, `api/inventory/customer/[customerId]/`, `api/inventory/customer/[customerId]/parent-items/` |
-| Backend pages | `backend/cpq/inventory/`, `backend/cpq/inventory/subscriptions/[id]/`, `backend/cpq/inventory/assets/[id]/` |
-| Customer-page widget | `widgets/injection/customer-inventory/` (drops a tab onto the customer detail page) |
-| Status enums | `services/types.ts` — `INVENTORY_SUBSCRIPTION_STATUSES`, `INVENTORY_ASSET_STATUSES` |
+| Inventory service | [`services/cpqInventoryService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqInventoryService.ts) |
+| Entities | `data/entities.ts`: `CpqInventorySubscription`, `CpqInventorySubscriptionItem`, `CpqInventoryAsset`, `CpqSubscriptionChangeLog` |
+| Statuses and transitions | `services/types.ts`: `INVENTORY_SUBSCRIPTION_STATUSES` + `INVENTORY_SUBSCRIPTION_TRANSITIONS`, `INVENTORY_SUBSCRIPTION_ITEM_STATUSES`, `INVENTORY_ASSET_STATUSES` + `INVENTORY_ASSET_TRANSITIONS`, `LIVE_ASSET_STATUSES` |
+| API | `api/inventory/subscriptions/`, `subscriptions/status/`, `subscriptions/expiring/`, `subscriptions/[subscriptionId]/change-log/`, `subscription-items/`, `assets/`, `assets/status/`, `customer/[customerId]/`, `customer/[customerId]/parent-items/` |
+| Backend pages | `backend/cpq/inventory/page.tsx` (`SubscriptionsTable.tsx` with the Expiring filter, `AssetsTable.tsx`), `subscriptions/[id]/page.tsx`, `assets/[id]/page.tsx`, labels in `shared.tsx` |
+| Status badges | `components/statusMaps.ts`, `components/StatusPath.tsx` |
+| Customer-page tab | `widgets/injection/customer-inventory/` |
+| AI tools | `ai-tools/inventory-pack.ts` |
 
 ## Mandatory reading
 
-1. [`manuals/xd-215-customer-inventory.md`](../../../../manuals/xd-215-customer-inventory.md) — operator-facing model
-2. [`specs/implementation/xd-215-customer-inventory.md`](../../../../specs/implementation/xd-215-customer-inventory.md) — long-form spec
+1. [`manuals/xd-215-customer-inventory.md`](../../../../manuals/xd-215-customer-inventory.md): operator model
+2. [`specs/implementation/xd-215-customer-inventory.md`](../../../../specs/implementation/xd-215-customer-inventory.md): long-form spec
 
 ## Domain rules
 
-- **Inventory rows are written by order activation, not by quoting.** When a
-  CPQ order is activated (`api/orders/[orderId]/activate/route.ts` →
-  `cpqOrderService`), `cpqInventoryService` materialises subscriptions,
-  items, and assets keyed off the order line configuration.
-- **Subscriptions group items.** Same billing cycle, same contract term,
-  same renewal policy. Splitting a quote across multiple billing cycles
-  produces multiple subscriptions on activation.
-- **Items can survive their parent.** Status transitions on a subscription
-  (suspended, terminated) propagate to items by default but item statuses
-  can override (e.g. an item is replaced mid-contract).
-- **Assets are independent.** An asset can be re-pointed to a different
-  subscription item over time (hardware swap, license re-allocation).
-- **Cross-customer joins are by `customer_id` string.** No ORM relation
-  to the `customers` module — the customer-inventory widget uses a
-  Response Enricher / dedicated API path to surface the data.
+- **Inventory is written by order activation** (`cpqOrderService.activateOrder`
+  -> `createInventoryFromOrder`), not by quoting. A new-sale order creates
+  **one subscription** (`billingCycle: 'monthly'`) with an item per
+  non-assetizable line and an asset per line whose spec has `isAssetizable`.
+- **New subscriptions start `pending`.** The operator activates them
+  (`POST /api/cpq/inventory/subscriptions/status`, `targetStatus: 'active'`).
+- **Status changes go through the transition tables**
+  (`transitionSubscriptionStatus`, `transitionAssetStatus`), never by
+  writing `status` directly.
+- **ARC changes live subscriptions** via `applyAmendment` / `applyRenewal` /
+  `applyMergeRenewal` / `applyCancel` in this service, with a
+  `CpqSubscriptionChangeLog` row and optimistic locking on `version`. Load
+  [`../arc/SKILL.md`](../arc/SKILL.md) first.
+- **Billing reacts to events, not to this service.** `cpq.subscription.*`
+  events are emitted by `cpqOrderService.activateOrder` after commit; the
+  billing connector consumes them (see [`../SKILL.md`](../SKILL.md)
+  "Events and the billing connector").
+- **Cross-module ids are strings** (`customerId`, `sourceQuoteId`,
+  `sourceOrderId`). The customer tab reads `api/inventory/customer/[customerId]/`.
 
 ## Common tasks
 
-### Add a new asset kind
+### Add a subscription status
 
-1. Extend the `kind` discriminator on `CpqInventoryAsset` (jsonb `config`
-   schema if needed).
-2. Update validators.
-3. Surface it in the asset detail page (`backend/cpq/inventory/assets/[id]/`).
-4. Add the activation rule in `cpqInventoryService` so order activation
-   creates the asset.
+1. Add it to `INVENTORY_SUBSCRIPTION_STATUSES` and
+   `INVENTORY_SUBSCRIPTION_TRANSITIONS` (and the item list if items share
+   it); extend `services/__tests__/types.test.ts`.
+2. Update the badge (`components/statusMaps.ts`), the label
+   (`backend/cpq/inventory/shared.tsx`) and the detail page's
+   `ALLOWED_TRANSITIONS` (`subscriptions/[id]/page.tsx`).
+3. If billing must react, emit a declared event after commit and update the
+   connector in the same PR.
 
-### Add a new subscription status
+### Add an asset kind or asset rule
 
-1. Add the constant to `INVENTORY_SUBSCRIPTION_STATUSES` in
-   `services/types.ts`.
-2. Update the state-machine in `cpqInventoryService` (allowed transitions).
-3. Update the status badge styling in `backend/cpq/inventory/`.
+1. Extend the asset fields / validators.
+2. Decide the creation rule in `cpqOrderService.createInventoryFromOrder`
+   (and ARC mirroring if devices move with amendments).
+3. Show it on `assets/[id]/page.tsx`.
 
-### Show inventory on a non-customer page
+### Show inventory on another page
 
-Use the existing widget pattern from
-`widgets/injection/customer-inventory/widget.ts` — register an injection
-with `InjectionPosition` at the target slot, fetch via
-`api/inventory/customer/[customerId]/`. Don't directly import the
-inventory service from outside CPQ.
-
-## Anti-patterns to flag in review
-
-- Writing inventory rows from a quote-side flow — only order activation
-  should create them.
-- Reading `cpq_inventory_*` from the sales/customers module directly —
-  surface via Response Enricher or REST.
-- Letting an asset point at a deleted subscription item without status
-  reconciliation.
+Reuse the pattern of `widgets/injection/customer-inventory/widget.ts`
+(injection slot + fetch from `api/inventory/customer/[customerId]/`). Do not
+import the inventory service from outside CPQ.
 
 ## Required detail pages
 
 | Entity | List | Detail |
 |---|---|---|
-| `CpqInventorySubscription` | [`backend/cpq/inventory/page.tsx`](../../../../src/modules/cpq/backend/cpq/inventory/page.tsx) | [`subscriptions/[id]/page.tsx`](../../../../src/modules/cpq/backend/cpq/inventory/subscriptions/[id]/page.tsx) — must show items + assets + lifecycle timeline |
-| `CpqInventorySubscriptionItem` | inline on subscription detail | inline editor with asset drilldown |
-| `CpqInventoryAsset` | listed inline on customer / subscription | [`assets/[id]/page.tsx`](../../../../src/modules/cpq/backend/cpq/inventory/assets/[id]/page.tsx) — must show owning subscription, history, status |
+| `CpqInventorySubscription` | `backend/cpq/inventory/page.tsx` | `backend/cpq/inventory/subscriptions/[id]/page.tsx`: items, assets, change history |
+| `CpqInventorySubscriptionItem` | inline on subscription detail | inline |
+| `CpqInventoryAsset` | inventory page assets tab | `backend/cpq/inventory/assets/[id]/page.tsx` |
 
-The customer-facing widget [`widgets/injection/customer-inventory/`](../../../../src/modules/cpq/widgets/injection/customer-inventory/)
-is part of the "detail page experience" too — when you change subscription /
-asset shape, verify the widget still renders without breaking the customer
-detail page.
+## Tests
 
-## Required tests
-
-Place under `src/modules/cpq/services/__tests__/`:
-
-| Test file | Asserts |
+| Test file | Covers |
 |---|---|
-| `cpqInventoryService.materialise.test.ts` | Order activation creates one subscription per billing cycle, items mirror order lines, assets created per asset-yielding line |
-| `cpqInventoryService.statemachine.test.ts` | Every legal subscription/item/asset transition allowed; every illegal one throws; status propagation respects per-item overrides |
-| `cpqInventoryService.idempotency.test.ts` | Re-activating an already-activated order does NOT create duplicate inventory rows (regression guard for the future idempotency work flagged in `orders/SKILL.md`) |
-| `cpqInventoryService.reassignment.test.ts` | Re-pointing an asset to a different subscription item updates history + clears stale FK; old subscription item's asset reference is removed |
-| `data/validators.inventory.test.ts` | Zod schemas for status enums match `INVENTORY_*_STATUSES` exactly (catches drift) |
+| `services/__tests__/cpqInventoryService.test.ts` | subscription / asset transitions, create, list, customer inventory |
+| `services/__tests__/cpqInventoryService.arc.test.ts`, `arcAddedItems.test.ts` | ARC apply paths |
+| `services/__tests__/types.test.ts` | inventory transition tables |
+| `services/__tests__/cpqOrderService.test.ts` | creation on activation |
+| `api/__tests__/inventoryRouteErrors.test.ts` | route error shapes |
+| `__integration__/TC-CPQ-ARC-*.spec.ts` | subscription page, Expiring filter, change history |
 
 ## Self-review checklist
 
-- [ ] OpenAPI updated for any `api/inventory/*` change
-> **ARC note** (XD-250): subscription mutations through Amend / Renew /
-> Cancel quotes go through `applyAmendment` / `applyRenewal` /
-> `applyMergeRenewal` / `applyCancel` in this same service, plus a
-> `CpqSubscriptionChangeLog` audit trail. Load
-> [`../arc/SKILL.md`](../arc/SKILL.md) before touching those.
-
-- [ ] Inventory writes happen only on order activation paths
-- [ ] Status transitions go through the state-machine in
-      `cpqInventoryService`, not direct property writes
-- [ ] All cross-module references (`customer_id`, `quote_id`,
-      `order_id`) are FK strings
-- [ ] New status added to `services/types.ts` enum, not hardcoded
-- [ ] Customer detail widget still renders after schema change
-- [ ] Detail pages: subscriptions/`[id]` and assets/`[id]` updated for new
-      fields; inline editors for subscription-items current
-- [ ] Unit tests cover materialise, state machine, idempotency, and asset
-      reassignment
-- [ ] User-facing strings translated
-- [ ] `yarn generate` re-run after touching widget/injection-table
+- [ ] Inventory created only on activation paths
+- [ ] Statuses / transitions only in `services/types.ts`; badge, label and detail page updated together
+- [ ] Billing-relevant change emits a declared event after commit; connector updated
+- [ ] Customer tab still renders after a shape change
+- [ ] Generic CPQ Definition of Done in [`../SKILL.md`](../SKILL.md)

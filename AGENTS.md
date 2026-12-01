@@ -41,7 +41,7 @@ step, you WILL produce incorrect imports and miss required patterns.
 
 | Task | Load |
 |---|---|
-| Add/modify an entity, create migration | `.ai/guides/core.md` → Module Files, then `yarn mercato db generate` |
+| Add/modify an entity, create migration | `.ai/guides/core.md` → Module Files, then `yarn mercato db generate` (app modules) or a hand-written migration + snapshot (`@dainamite/*` packages, see Critical rule 1) |
 | Add a REST API endpoint | `.ai/guides/core.md` → API Routes, **and** `.ai/skills/mcp-tools/SKILL.md` (the route ships with its MCP / AI tool) |
 | Add or change an AI / MCP tool or agent | `.ai/skills/mcp-tools/SKILL.md` |
 | Add a backend page | `.ai/guides/ui.md` → CrudForm / DataTable |
@@ -81,12 +81,14 @@ These guides ship automatically when the corresponding module is installed.
 | **Any new page / service / list view / bulk op / report / refactor — START HERE** | `.ai/skills/engineering-principles/SKILL.md` |
 | Debug / fix errors | `.ai/skills/troubleshooter/SKILL.md` |
 | Review code changes | `.ai/skills/code-review/SKILL.md` |
-| Any task: read known pitfalls first; record a new lesson learned | `.ai/lessons.md`, `.ai/skills/lessons/SKILL.md` |
+| Any task: read known pitfalls first; record a new lesson learned | `.ai/lessons/`, `.ai/skills/lessons/SKILL.md` |
 | Write a spec | `.ai/skills/spec-writing/SKILL.md`, `.ai/specs/SPEC-000-template.md` |
 | Implement a spec (or selected phases) | `.ai/skills/implement-spec/SKILL.md` |
 | Write / run unit tests (services, validators, state machines, seeds) | `.ai/skills/unit-tests/SKILL.md` |
 | Create / run integration tests | `.ai/skills/integration-tests/SKILL.md` |
-| Upgrade framework from 0.4.10 to 0.5.0 | `.ai/skills/auto-upgrade-0.4.10-to-0.5.0/SKILL.md` |
+| Upgrade the Open Mercato framework | upstream skills shipped in `node_modules/@open-mercato/cli/dist/agentic/shared/ai/skills/om-auto-upgrade-*` |
+| Large change (entities, events, ACL, API contract, 2+ packages, >10 files) | `.ai/skills/impact-analysis/SKILL.md` (before coding) |
+| Work done, next step is a PR | `.ai/skills/pre-pr-verify/SKILL.md` (mandatory; the PR gate hook enforces it) |
 
 ## Module Anatomy
 
@@ -127,7 +129,7 @@ Register in `src/modules.ts`: `{ id: '<id>', from: '@app' }`
 
 ## CRITICAL rules — always follow without exception
 
-1. **After editing any entity file**: run `yarn mercato db generate` (never hand-write migrations)
+1. **After editing any entity file**: app modules in `src/modules/*`: run `yarn mercato db generate` (never hand-write those migrations). `@dainamite/*` packages in `packages/*`: `db generate` writes nothing there, so hand-write the migration and update the snapshot (`.ai/lessons/packaging.md`; the `package-migration-writer` agent does it)
 2. **After editing `src/modules.ts`** or any structural module file: run `yarn generate`
 3. **Never edit `.mercato/generated/*`** — auto-generated. Never edit `node_modules/@open-mercato/*` — eject instead.
 4. **Confirm migrations with user** before running `yarn mercato db migrate`
@@ -148,6 +150,15 @@ Register in `src/modules.ts`: `{ id: '<id>', from: '@app' }`
 - Settings pages MUST use `pageContext: 'settings' as const` and MUST NOT set `navHidden` when they should be listed in the Settings sidebar. The nav builder (`@open-mercato/ui/backend/utils/nav.ts`) drops `navHidden` routes from **every** sidebar, settings included, and the main sidebar already filters out `pageContext !== 'main'`. Use `navHidden: true` only for settings sub-pages reached from another settings page.
 - All related pages within a module MUST share the same `pageGroupKey`
 - DataTable MUST wire pagination props (`page`, `pageSize`, `totalCount`, `onPageChange`)
+- **Show names, not ids.** Never show a raw id/UUID to a user when the record has a
+  human label. Use, in this order: the record's name or title, then its autonumber
+  (quote / order / invoice / bill run number), then the id only as a last resort.
+  Applies everywhere a user reads it: table columns (FK columns included), detail
+  headers, breadcrumbs, select / lookup options and chips, flash messages,
+  notifications, audit and timeline entries, PDFs, emails, AI tool answers. Resolve
+  FK labels in bulk (response enricher, a batch lookup, or a joined projection),
+  never one fetch per row. Ids stay allowed in technical spots only: a "copy id"
+  action, API docs, debug panels. See `.ai/skills/backend-ui-design/SKILL.md`.
 
 ## Naming Conventions
 

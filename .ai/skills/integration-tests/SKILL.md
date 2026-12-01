@@ -1,21 +1,23 @@
 ---
 name: integration-tests
-description: Run and create QA integration tests (Playwright TypeScript), including executing the full suite, converting optional markdown scenarios, and generating new tests from specs or feature descriptions. Use when the user says "run integration tests", "test this feature", "create test for", "convert test case", "run QA tests", or "integration test".
+description: Run and create Playwright integration tests (TC-*.spec.ts in packages/*/src/modules/*/__integration__/ and src/modules/*/__integration__/), including the full suite (yarn test:integration:ephemeral), converting optional markdown scenarios, and generating new tests from specs or feature descriptions. Use when the user says "run integration tests", "test this feature", "create test for", "convert test case", "run QA tests", or "integration test".
 ---
 
 # Integration Tests Skill
 
-This skill generates executable Playwright tests in module-local `__integration__` directories (for example `src/modules/sales/__integration__/TC-SALES-*.spec.ts`) by exploring the running application. It also covers running existing integration tests after feature/bug implementation and reporting failures with artifact-based diagnosis. It optionally produces a markdown scenario (`.ai/qa/scenarios/TC-*.md`) for documentation — the scenario is **not required**.
+This skill generates executable Playwright tests in module-local `__integration__` directories (for example `packages/cpq/src/modules/cpq/__integration__/TC-CPQ-*.spec.ts`, `packages/billing/src/modules/billing/__integration__/TC-BILL-*.spec.ts`, or `src/modules/<demo_module>/__integration__/` for app modules) by exploring the running application. It also covers running existing integration tests after feature/bug implementation and reporting failures with artifact-based diagnosis. It optionally produces a markdown scenario (`.ai/qa/scenarios/TC-*.md`) for documentation; the scenario is **not required**.
 
 ## Quick Reference
 
 | Action | Command |
 |--------|---------|
-| Run all tests | `npx playwright test --config .ai/qa/tests/playwright.config.ts` |
+| Run all tests on an ephemeral app (what CI-like checks and `pre-pr-verify` use) | `yarn test:integration:ephemeral` |
+| Run all tests against the running dev server | `yarn test:integration` (= `npx playwright test --config .ai/qa/tests/playwright.config.ts`) |
+| Run one module | `npx playwright test --config .ai/qa/tests/playwright.config.ts packages/<pkg>/src/modules/<module>/__integration__` |
 | Run single test | `npx playwright test --config .ai/qa/tests/playwright.config.ts <path>` |
 | Debug (fail-fast) | `npx playwright test --config .ai/qa/tests/playwright.config.ts <path> --retries=0` |
 | View report | `npx playwright show-report .ai/qa/test-results/html` |
-| Test files location | `src/modules/<module>/__integration__/TC-XXX.spec.ts` |
+| Test files location | `packages/<pkg>/src/modules/<module>/__integration__/TC-XXX.spec.ts` (L2 packages) or `src/modules/<module>/__integration__/TC-XXX.spec.ts` (app / demo modules); auto-discovered by the config |
 | Scenario sources (optional) | `.ai/qa/scenarios/TC-XXX-*.md` |
 
 ## Runtime Policy
@@ -53,7 +55,7 @@ List existing test cases in the target category to determine the next sequential
 
 ```bash
 ls .ai/qa/scenarios/TC-{CATEGORY}-*.md 2>/dev/null | sort | tail -1
-find src/modules -type f -name "TC-{CATEGORY}-*.spec.ts" 2>/dev/null | sort | tail -1
+find packages/*/src/modules src/modules -type f -name "TC-{CATEGORY}-*.spec.ts" 2>/dev/null | sort | tail -1
 ```
 
 Use the highest number found across both directories, then increment. For example, if the last scenario is TC-CRM-011 but the last test is TC-CRM-013, use TC-CRM-014.
@@ -87,7 +89,8 @@ For API tests, use cURL to discover:
 Create the test in the module where the behavior lives:
 
 ```
-src/modules/<module>/__integration__/TC-{CATEGORY}-{XXX}.spec.ts
+packages/<pkg>/src/modules/<module>/__integration__/TC-{CATEGORY}-{XXX}.spec.ts   # @dainamite/* package modules
+src/modules/<module>/__integration__/TC-{CATEGORY}-{XXX}.spec.ts                   # app / demo modules
 ```
 
 Use the locators discovered in Phase 4 (not guessed). If a scenario was written, reference it in a comment.
@@ -233,7 +236,7 @@ When reading a spec, extract test scenarios from these sections:
 
 **MUST cross-check the spec against the actual code.** Specs drift — features get added, removed, or modified after the spec is written and those changes are often not reflected back. Before finalizing the scenario list:
 
-1. Inspect the relevant module (`src/modules/<module>/api/`, `services/`, `backend/`, `data/validators.ts`, `data/entities.ts`) to enumerate **what actually exists today**.
+1. Inspect the relevant module (`packages/<pkg>/src/modules/<module>/` or `src/modules/<module>/`: `api/`, `services/`, `backend/`, `data/validators.ts`, `data/entities.ts`) to enumerate **what actually exists today**.
 2. Compare against the spec. For every divergence, decide:
    - **Code has feature, spec doesn't** → add a TC for the undocumented behavior; flag it to the user so the spec gets updated.
    - **Spec has feature, code doesn't** → do NOT write a TC for it; flag it (spec ahead of implementation, or feature was dropped).
@@ -285,7 +288,7 @@ Overridable via env: `OM_INIT_SUPERADMIN_EMAIL`, `OM_INIT_SUPERADMIN_PASSWORD`
 - MUST verify the test passes before finishing
 - MUST analyze failed test artifacts (`stdout`, `error-context.md`, screenshots/report) before reporting failures
 - MUST report failures in a per-test table that includes reason, evidence, and suggested owner
-- MUST place new tests in module-local `__integration__` directories under `src/modules/`
+- MUST place new tests in the module-local `__integration__` directory of the module that owns the behaviour (`packages/<pkg>/src/modules/<module>/` or `src/modules/<module>/`)
 - MUST use `meta.ts` dependency metadata for module-gated folders and per-test `.meta.ts` for individual gating
 - When deriving from a spec, focus on the happy path first, then add edge cases as separate test cases
 - Each test file covers one scenario — create multiple files for multiple scenarios

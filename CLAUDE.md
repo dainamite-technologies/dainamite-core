@@ -4,7 +4,10 @@
 
 This is the **first L3 customer demo** in the Dainamite product line — a
 standalone Open Mercato application that consumes `@open-mercato/*` from
-`node_modules/` and currently hosts the in-tree CPQ module.
+`node_modules/` and hosts the Dainamite product packages in `packages/`:
+`@dainamite/cpq`, `@dainamite/billing` and `@dainamite/cpq-billing-connector`
+(yarn workspaces, registered from `@dainamite/*` in `src/modules.ts`), plus the
+demo tenant modules in `src/modules/demo_*`.
 
 ## Open Mercato framework expertise — table stakes
 
@@ -62,15 +65,50 @@ when you spot a conflict, surface it rather than picking sides silently.
 
 ## Lessons learned: read first, write as you go
 
-[`.ai/lessons.md`](.ai/lessons.md) holds verified, non-obvious lessons from
-this repo (framework behaviour, pitfalls, root causes, environment traps).
+[`.ai/lessons/`](.ai/lessons/README.md) holds verified, non-obvious lessons from
+this repo (framework behaviour, pitfalls, root causes, environment traps), one
+file per area: `framework.md`, `mikro-orm-zod.md`, `cpq.md`, `billing.md`,
+`packaging.md`, `environment.md`.
 
-- **Before coding**, read the sections of `.ai/lessons.md` that match the task.
+- **Before coding**, read the files in `.ai/lessons/` that match the task.
 - **When you learn something non-obvious and verified** that the code and
   docs do not already say (or the user corrects you), add or update a lesson
   in the same PR. Rules and format:
   [`.ai/skills/lessons/SKILL.md`](.ai/skills/lessons/SKILL.md).
 - Fix or delete a lesson that turns out to be wrong.
+
+## Agents, skills and automation: what fires when
+
+Agents and skills here are meant to fire on their own. Match the situation, do
+not wait to be asked. Agents live in `.claude/agents/`, skills in `.ai/skills/`
+(`.claude/skills` is a symlink to it; `yarn skills:link` recreates it).
+
+| Situation | Use (automatically) |
+|---|---|
+| Task touches entities, migrations, validators, events, ACL, an API contract, AI tools or subscribers; spans 2+ of `packages/cpq`, `packages/billing`, `packages/cpq-billing-connector`, `src/`; >10 files; or a spec phase | `impact-analysis` skill (runs the `impact-analyzer` agent) BEFORE the first code edit |
+| Work is done and the next step is a PR (or marking a draft ready) | `pre-pr-verify` skill: parallel `unit-tester`, `api-tester`, `ui-tester` (Claude in Chrome) and `pre-pr-reviewer` workers |
+| Entity changed in `packages/*` | `package-migration-writer` agent |
+| Question, investigation or plan about CPQ | `cpq-expert` agent |
+| Question, investigation or plan about billing or the connector | `billing-expert` agent |
+| Jira ticket (XD-NNN) handed over for new work | `jira-to-spec` agent |
+| Code in `packages/cpq`, `packages/billing` or the connector grew or changed behaviour (new entity, service, route, event, ACL, AI tool, page, invariant; spec phase done) | `knowledge-keeper` agent: updates the CPQ / billing skills, context maps, lessons and spec status in the same PR (step 0 of `pre-pr-verify`, plus weekly in CI) |
+| After a large merge, package move, or "are the docs up to date?" | `docs-drift-auditor` agent |
+| Learned something non-obvious and verified (trap, root cause, user correction) | `lessons` skill: add it to the area file in `.ai/lessons/` |
+
+Hooks in `.claude/settings.json` enforce the critical parts:
+
+- `pr-gate.mjs` blocks `gh pr create` / `gh pr ready` until
+  `.ai/.verification/<branch>/report.md` says `verdict: PASS` for the current
+  HEAD, and, for a large change, `impact.md` exists. Draft PRs and docs-only
+  changes pass.
+- `guard-generated.mjs` blocks edits to `.mercato/`, `node_modules/`,
+  `packages/*/dist/`, `packages/billing/generated/`.
+- `post-edit-reminders.mjs` injects the rule for the file just edited (entity:
+  migration; route: openApi + MCP tool; UI: names not ids; events/ACL: impact).
+
+CI: `claude-review.yml` reviews every ready PR with the same rules;
+`claude-knowledge-upkeep.yml` runs `knowledge-keeper` (last 7 days on main) and
+`docs-drift-auditor` weekly and opens one docs-only PR.
 
 ## Engineering bar — applies to ALL contributors
 
@@ -102,42 +140,49 @@ The four non-negotiables (full version with rationale lives in
    [`.ai/skills/integration-tests/SKILL.md`](.ai/skills/integration-tests/SKILL.md).
 
 The full **Definition of Done** checklist (read it before opening a PR) is in
-[`.ai/skills/cpq/SKILL.md`](.ai/skills/cpq/SKILL.md). It covers OpenAPI,
-validators, atomic flush, ACL wiring, i18n, generators, manual updates, and
-the migration log in `packages/cpq/MIGRATION.md`.
+the package skill: [`.ai/skills/cpq/SKILL.md`](.ai/skills/cpq/SKILL.md) or
+[`.ai/skills/billing/SKILL.md`](.ai/skills/billing/SKILL.md). It covers
+OpenAPI, validators, atomic flush, ACL wiring, i18n, generators, manual
+updates, migrations, changesets and the package's `MIGRATION.md`. Every DoD
+ends with `pre-pr-verify`.
 
 For the full distribution architecture (L1 = Open Mercato core, L2 =
 `@dainamite/*` product modules, L3 = customer apps), read
 [`.ai/specs/SPEC-001-2026-04-23-module-distribution-architecture.md`](.ai/specs/SPEC-001-2026-04-23-module-distribution-architecture.md).
 
-## CPQ module
+## Dainamite packages (CPQ, billing, connector)
 
-The Dainamite CPQ module lives at [`src/modules/cpq/`](src/modules/cpq/) and
-is registered as `{ id: 'cpq', from: '@app' }` in
-[`src/modules.ts`](src/modules.ts).
+| Package | Source | Module id |
+|---|---|---|
+| `@dainamite/cpq` | [`packages/cpq/src/modules/cpq/`](packages/cpq/src/modules/cpq/) | `cpq` |
+| `@dainamite/billing` | [`packages/billing/src/modules/billing/`](packages/billing/src/modules/billing/) | `billing` |
+| `@dainamite/cpq-billing-connector` | [`packages/cpq-billing-connector/src/modules/cpq_billing_connector/`](packages/cpq-billing-connector/src/modules/cpq_billing_connector/) | `cpq_billing_connector` |
 
-**It will be extracted to `@dainamite/cpq` and published to GitHub Packages.**
-The eventual home is [`packages/cpq/`](packages/cpq/) — see
-[`packages/cpq/MIGRATION.md`](packages/cpq/MIGRATION.md) for the phased plan.
+They are yarn workspaces, registered in [`src/modules.ts`](src/modules.ts) with
+`from: '@dainamite/<pkg>'`, and published as npm packages. Every change in
+`packages/` is code that ships to customer repos. Hard consequences:
 
-Treat every change in `src/modules/cpq/` as code that will ship as a
-standalone npm package. That has hard consequences:
-
-- **No imports from `src/modules/<other>/`** — CPQ must be installable in any
-  customer repo without our other in-tree modules. Use FK ids and Response
-  Enrichers / Widget Injection for cross-module integration.
-- **No ORM relations to entities outside `cpq`** (`@ManyToOne` / `@OneToMany`
-  to `catalog`, `sales`, `customers`, etc.). Cross-module references are
-  string columns (`customer_id`, `product_id`) resolved at runtime.
-- **Customer-specific tweaks DO NOT belong in `src/modules/cpq/`.** Put them
-  in a separate `src/modules/@app/<feature>/` module that depends on CPQ via
-  events or REST.
-- **Migrations live in `src/modules/cpq/migrations/`** and ship with the
-  package — never hand-write them, always go through `yarn mercato db generate`.
-- The CPQ module already uses Next.js-style `api/<resource>/route.ts` routes
-  (not the framework's method-first `api/<method>/<path>.ts`). When extending
-  CPQ, **match CPQ's style**; when scaffolding a *new* module, use the
-  framework convention.
+- **No imports from `src/modules/*`.** A package must install in any customer
+  repo. Use FK ids, events, Response Enrichers and Widget Injection.
+- **No ORM relations across modules or packages** (`@ManyToOne` / `@OneToMany`
+  to `catalog`, `sales`, `customers`, or between cpq and billing).
+  Cross-module references are string columns resolved at runtime. CPQ and
+  billing talk only through events and the connector package.
+- **Customer or demo tweaks never go into `packages/`.** Put them in a module
+  under `src/modules/` that depends on the package via events or REST.
+- **Migrations ship with the package**, in
+  `packages/<pkg>/src/modules/<module>/migrations/`. `yarn mercato db generate`
+  writes none for `@dainamite/*` packages, so hand-write the migration and
+  update the snapshot (`.ai/lessons/packaging.md`; agent
+  `package-migration-writer`). App modules in `src/modules/` still use
+  `db generate`.
+- **Build before generate**: `yarn build:packages` before `yarn generate`,
+  `yarn typecheck` or `yarn initialize` (the app imports each package's `dist`).
+  `yarn dev` runs the package watchers.
+- **Changeset per package change** (`yarn changeset`), and a `MIGRATION.md`
+  entry when consumers must act. CI checks the changeset.
+- Packages use Next.js-style `api/<resource>/route.ts` routes. Match that
+  inside a package; new app modules use the framework's `api/<method>/<path>.ts`.
 
 ### CPQ → Task → Context Map
 
@@ -154,9 +199,29 @@ generic Task → Context Map (in AGENTS.md) tells you to load.
 | Quote → Order conversion / order activation | `.ai/skills/cpq/orders/SKILL.md`, `manuals/cpq-quote-to-order-conversion.md` |
 | ARC — Amend / Renew / Cancel a live subscription via quote (XD-273) | `.ai/skills/cpq/arc/SKILL.md`, `manuals/xd-250-arc-flow.md`, `specs/implementation/xd-250-arc-spec.md` |
 | Calculate-price API contract | `manuals/xd-187-calculate-price-api.md` |
-| Extract / package CPQ as `@dainamite/cpq` (mechanical) | `.ai/skills/cpq/packaging/SKILL.md`, `packages/cpq/MIGRATION.md` |
-| Modify CPQ seed data, add a new demo tenant, or change tenant provisioning | `specs/implementation/xd-276-cpq-data-seed.md`, `src/modules/cpq/lib/seeds/api.ts`, `src/modules/demo_tenants/`, the `demo_<x>` modules |
+| Price adjustments, manual / target price, price phases on quote lines | `.ai/skills/cpq/price-adjustments/SKILL.md`, `manuals/cpq-price-adjustments.md` |
+| CPQ AI tools / agent | `.ai/skills/mcp-tools/SKILL.md`, `manuals/cpq-ai-agent.md` |
+| Release, publish, package migrations, changesets | `.ai/skills/cpq/packaging/SKILL.md`, `packages/cpq/MIGRATION.md`, `packages/cpq/PUBLISH-CHECKLIST.md` |
+| Modify CPQ seed data, add a new demo tenant, or change tenant provisioning | `specs/implementation/xd-276-cpq-data-seed.md`, `packages/cpq/src/modules/cpq/lib/seeds/api.ts`, `src/modules/demo_tenants/`, the `demo_<x>` modules |
 | Modify the Puffin public pricing calculator (storefront, admin proxy, lead capture, calculator-specific wizard step types) | `manuals/puffin-public-pricing-calculator.md`, `specs/implementation/xd-275-public-pricing-calculator.md`, `src/modules/demo_puffin/api/cloud-pricing-calculator/`, `src/modules/demo_puffin/lib/public-calculator/`, `src/modules/demo_puffin/frontend/demo_puffin/cloud-pricing-calculator/`, `src/modules/demo_puffin/workflows/steps/` |
+
+### Billing → Task → Context Map
+
+When the task touches `packages/billing` or `packages/cpq-billing-connector`,
+add these to the generic map. Several billing specs carry stale status
+headers: the code wins (see "Known gaps" in the billing skill).
+
+| Task | Load |
+|---|---|
+| Anything touching `packages/billing/` or `packages/cpq-billing-connector/` (start here) | `.ai/skills/billing/SKILL.md`, `.ai/lessons/billing.md`, `.ai/lessons/packaging.md` |
+| Bill runs, cycles, catch-up, proration, usage rating, test / dry runs | `.ai/skills/billing/bill-runs/SKILL.md`, `.ai/specs/2026-11-14-billing-cycle-semantics.md` |
+| Invoices, posting, numbering, VAT, PDF, email, credit / debit memos, billing settings | `.ai/skills/billing/documents/SKILL.md`, `.ai/specs/2026-11-14-billing-standalone-invoice-ledger.md` |
+| Payments, CSV import, allocation, account credit | `.ai/skills/billing/payments/SKILL.md`, `.ai/specs/2026-11-14-billing-payments.md` |
+| Prepaid balance, top-ups, statements, credit limit | `.ai/skills/billing/prepaid/SKILL.md`, `.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md` |
+| Billing items: dates, change price, credit reason, timing / proration, net / gross | `.ai/skills/billing/item-schedules/SKILL.md` |
+| CPQ subscription events to billing, order billing setup (Billing tab) | `.ai/skills/billing/connector/SKILL.md`, `manuals/cpq-billing-end-to-end.md`, `.ai/skills/cpq/arc/SKILL.md` |
+| Billing AI tools / agent | `.ai/skills/mcp-tools/SKILL.md`, `manuals/billing-ai-agent.md` |
+| Billing UI testing | `manuals/billing-ui-testing.md` |
 
 ### Cross-cutting: where does this code live?
 
@@ -169,22 +234,23 @@ Before adding a new module, package, or large feature, decide which layer
 | Promoting an `@app/<feature>` to a `@dainamite/*` package | `.ai/skills/dainamite-layering/SKILL.md` → "Promotion: L3 → L2" |
 | Considering ejecting a core module | `.ai/skills/dainamite-layering/SKILL.md` → "Ejection", `.ai/skills/eject-and-customize/SKILL.md` |
 
-### Two spec conventions in this repo
+### Three spec conventions in this repo
 
-This repo uses two parallel specification systems — don't mix them up.
+1. **Jira feature specs**: [`specs/implementation/xd-{JIRA}-{slug}.md`](specs/implementation/),
+   the 16-section format (see `xd-201-quoting.md`). Use for new ticketed
+   feature work (agent `jira-to-spec` drafts one from a ticket).
+2. **Dated feature and change specs**: [`.ai/specs/{date}-{slug}.md`](.ai/specs/)
+   (for example `2026-11-26-billing-price-phases-ramp-deals.md`). Use for
+   follow-up changes, operator feedback rounds and phases inside a package.
+3. **Architectural specs**: [`.ai/specs/SPEC-{NNN}-{date}-{slug}.md`](.ai/specs/)
+   for cross-cutting or framework-level decisions such as SPEC-001.
 
-1. **Project feature specs**: [`specs/implementation/xd-{JIRA}-{slug}.md`](specs/implementation/) —
-   JIRA-linked feature specs in the 16-section format (see
-   `xd-201-quoting.md`, `xd-215-customer-inventory.md`). Use this for new
-   feature work.
-2. **Architectural specs**: [`.ai/specs/SPEC-{NNN}-{date}-{slug}.md`](.ai/specs/) —
-   cross-cutting / framework-level decisions. Use this for architecture
-   choices like SPEC-001.
+Keep each spec's status header in sync with its implementation-status table.
 
 ## Manuals
 
 [`manuals/`](manuals/) contains the canonical functional/operator-facing
-documentation for CPQ flows. When implementing or modifying a flow, read the
+documentation for CPQ and billing flows. When implementing or modifying a flow, read the
 relevant manual — they encode product decisions that are **not** derivable
 from the code.
 

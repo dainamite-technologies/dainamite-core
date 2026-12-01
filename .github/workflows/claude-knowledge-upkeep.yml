@@ -1,0 +1,73 @@
+name: Claude knowledge upkeep
+
+# Weekly, two agents from .claude/agents/ keep the agent-facing knowledge in
+# step with the code:
+#   1. `knowledge-keeper` catches up on everything merged to main in the last
+#      7 days in packages/cpq, packages/billing and the connector, and adds the
+#      new knowledge to the CPQ / billing skills, context maps, lessons and
+#      spec status (a safety net for PRs that skipped it in pre-pr-verify).
+#   2. `docs-drift-auditor` fixes docs that no longer match the code (CLAUDE.md,
+#      AGENTS.md, .ai/skills, .ai/lessons/, specs, manuals, package READMEs).
+# Docs only, never source code. Changes go to one docs-only PR.
+# Auth: same CLAUDE_CODE_OAUTH_TOKEN secret as claude-review.yml.
+
+on:
+  schedule:
+    - cron: '0 5 * * 1' # Monday 05:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: claude-knowledge-upkeep
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Audit and fix docs drift
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: |
+            --max-turns 80
+            --model claude-opus-5-5
+            --allowedTools "Read,Glob,Grep,Edit,Write,Agent,Task,Bash(git:*),Bash(gh pr create:*),Bash(gh pr list:*),Bash(node scripts/link-skills.mjs:*),Bash(ls:*),Bash(cat:*)"
+          prompt: |
+            Step 1: run the `knowledge-keeper` agent with the input
+            "commits merged to origin/main in the last 7 days"
+            (`git log --since="7 days ago" --first-parent origin/main`),
+            limited to changes under packages/cpq, packages/billing and
+            packages/cpq-billing-connector.
+
+            Step 2: run the `docs-drift-auditor` agent on this repository in
+            FIX mode.
+
+            Rules:
+            - Change documentation only: CLAUDE.md, AGENTS.md, .ai/skills/**,
+              .ai/lessons/, .ai/specs/**, specs/implementation/**, manuals/**,
+              packages/*/README.md, packages/*/MIGRATION.md. Never source code.
+            - Every fix must be verified against the code (the path, symbol or
+              script exists; the spec status matches what is implemented).
+            - Do not rewrite style or reflow text; fix only what is wrong.
+            - No em dash or en dash characters.
+
+            If neither step changed anything, print "Knowledge up to date." and stop.
+
+            If there are fixes and no open PR with the label-free title prefix
+            "docs: knowledge upkeep" exists (`gh pr list --search "docs: knowledge upkeep in:title" --state open`):
+              1. git switch -c docs/knowledge-upkeep-$(date +%Y-%m-%d)
+              2. git add the changed docs, commit with message
+                 "docs: knowledge upkeep (weekly)"
+              3. git push -u origin HEAD
+              4. gh pr create --base main --title "docs: knowledge upkeep $(date +%Y-%m-%d)"
+                 with a body that lists each change as `file - added/fixed - why`.

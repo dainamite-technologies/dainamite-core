@@ -1,124 +1,107 @@
 ---
 name: cpq-orders
-description: Quote → Order conversion and order lifecycle in CPQ. Load when modifying the conversion path, order activation, order status transitions, the `cpq_order_*` tables, or the order-tab widget injected into the sales order page.
+description: CPQ quote-to-order conversion and order lifecycle in `packages/cpq` - conversion guards, `CpqOrderConfiguration` / line rows, order statuses, order activation (new sale and ARC), the `cpq.subscription.*` events that feed billing, the CPQ order pages and the order tab on the sales order. Load when modifying `cpqOrderService`, `api/orders/*`, the `cpq_order_*` tables, or anything that happens on activation.
 ---
 
-# CPQ — Orders & Quote-to-Order
+# CPQ - Orders and Quote-to-Order
+
+Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the repo root.
 
 ## Canonical files
 
 | Concern | File |
 |---|---|
-| Order service | [`src/modules/cpq/services/cpqOrderService.ts`](../../../../src/modules/cpq/services/cpqOrderService.ts) |
+| Order service | [`services/cpqOrderService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqOrderService.ts): `convertQuoteToOrder`, `transitionOrderStatus`, `activateOrder`, `createInventoryFromOrder`, event emitters |
+| Order pricing summary | `services/orderPricingSummary.ts` (quote-style waterfall from stored line charges) |
 | Inventory service (called on activation) | `services/cpqInventoryService.ts` |
-| Entities | `data/entities.ts` — `CpqOrderConfiguration`, `CpqOrderLineConfiguration` |
-| APIs | `api/orders/`, `api/orders/[orderId]/`, `api/orders/[orderId]/status/`, `api/orders/[orderId]/activate/` |
-| Backend pages | `backend/cpq/orders/`, `backend/cpq/orders/[id]/` |
-| Order tab widget on sales order detail | `widgets/injection/order-cpq-tab/` |
-| Status enum | `services/types.ts` — `CPQ_ORDER_STATUSES` |
+| Event payload helpers | `lib/activatedEventCustomer.ts` |
+| Entities | `data/entities.ts`: `CpqOrderConfiguration`, `CpqOrderLineConfiguration` |
+| APIs | `api/orders/` (list, convert), `api/orders/[orderId]/`, `api/orders/[orderId]/status/`, `api/orders/[orderId]/activate/` |
+| Backend pages | `backend/cpq/orders/page.tsx`, `backend/cpq/orders/[id]/page.tsx` (extra tabs via `lib/orderDetailInjection.ts`) |
+| Shared pricing UI | `components/PricingSummaryCard.tsx`, `components/ChargeBreakdownTable.tsx`, `components/ArcLineDiff.tsx` (also used by the quote page) |
+| Order tab on the sales order | `widgets/injection/order-cpq-tab/` |
+| AI tools | `ai-tools/orders-pack.ts` |
+| Statuses | `services/types.ts`: `CPQ_ORDER_STATUSES` (`draft`, `pending_activation`, `active`, `cancelled`, `fulfilled`) + `CPQ_ORDER_TRANSITIONS` |
 
 ## Mandatory reading
 
-1. [`manuals/cpq-quote-to-order-conversion.md`](../../../../manuals/cpq-quote-to-order-conversion.md) — happy path & edge cases
+1. [`manuals/cpq-quote-to-order-conversion.md`](../../../../manuals/cpq-quote-to-order-conversion.md): happy path and edge cases
+2. [`manuals/cpq-billing-end-to-end.md`](../../../../manuals/cpq-billing-end-to-end.md): what billing does after activation
 
 ## Domain rules
 
-- **Order = sales.Order + CpqOrderConfiguration**, mirroring the quote
-  pattern. CPQ does not own the order header — sales does. CPQ owns the
-  configuration that travelled from the quote.
-- **Conversion copies, doesn't move.** When a quote becomes an order, CPQ
-  duplicates `CpqQuoteLineConfiguration` rows into
-  `CpqOrderLineConfiguration` so the original quote stays auditable.
-  `salesDocumentNumberGenerator` (injected via DI) issues the order
-  number.
-- **Activation is irreversible by default.** `api/orders/[orderId]/activate/`
-  triggers `cpqInventoryService` to materialise subscriptions / items /
-  assets. Don't make activation idempotent unless you also make inventory
-  creation idempotent — currently it's not.
-- **Status transitions live in `CPQ_ORDER_STATUSES`.** Don't introduce
-  ad-hoc statuses inline.
-- **The order tab widget is injected into the sales order detail page**
-  (`widgets/injection/order-cpq-tab/`). It must keep working when CPQ is
-  later extracted to `@dainamite/cpq` — the injection mechanism is
-  framework-level and survives the package boundary.
+- **Order = sales order header + `CpqOrderConfiguration`.** Conversion
+  creates `SalesOrder` / `SalesOrderLine` with `em.create` (number from
+  `salesDocumentNumberGenerator`) and copies the quote's CPQ lines into
+  `CpqOrderLineConfiguration`; the quote stays as it was.
+- **Conversion guards** (`OrderError`): quote status not blocked (409), not
+  already converted (409), at least one line (422), no invalid stored price
+  adjustment (`422 ADJUSTMENT_INVALID`), complete bundles
+  (`422 BUNDLE_INCOMPLETE`), sellable top-level lines. Conversion copies the
+  stored prices and never re-prices.
+- **Activation** runs only from `draft` or `pending_activation` (otherwise
+  409), so a second activate cannot duplicate inventory. New sale: creates
+  the subscription (status `pending`), items and assets. ARC quote: routes to
+  `applyAmendment` / `applyRenewal` / `applyMergeRenewal` / `applyCancel`,
+  each idempotent per (order, subscription) through the change log, with
+  optimistic locking on the subscription `version`.
+- **Events after commit.** `activateOrder` is the only emitter of
+  `cpq.subscription.activated` (new sale) and `amended` / `renewed` /
+  `merged` / `cancelled` / `superseded` (ARC). The billing connector
+  (`packages/cpq-billing-connector`) onboards and updates billing from them.
+  Payload changes are a public contract: update the connector in the same
+  PR and record it in `packages/cpq/MIGRATION.md`. See
+  [`../SKILL.md`](../SKILL.md) "Events and the billing connector" and
+  [`../../billing/SKILL.md`](../../billing/SKILL.md).
 
 ## Common tasks
 
-### Add a new order status
+### Add an order status
 
-1. Extend `CPQ_ORDER_STATUSES` in `services/types.ts`.
-2. Update the transition map in `cpqOrderService`.
-3. Update the order detail page status badge.
-4. If activation behavior changes for the new status, update
-   `api/orders/[orderId]/activate/route.ts`.
+1. Extend `CPQ_ORDER_STATUSES` and `CPQ_ORDER_TRANSITIONS` in
+   `services/types.ts`; extend `services/__tests__/types.test.ts`.
+2. Update the status badge (`components/statusMaps.ts`) and the order page.
+3. If activation must accept it, update the guard in `activateOrder`.
 
-### Make activation idempotent
+### Change what activation creates
 
-This is a bigger change — see the domain rule above. Required:
-
-- Tag the order configuration with an `activated_at` timestamp.
-- Make `cpqInventoryService` activation methods upsert by deterministic
-  keys instead of always inserting.
-- Add a regression test that calls activate twice and asserts no
-  duplicate inventory rows.
-
-### Cancel a pending order without activating inventory
-
-`api/orders/[orderId]/status/route.ts` — transitions to
-`cancelled`/`rejected` should short-circuit before activation logic. Test
-that no `cpq_inventory_*` rows are written.
+1. Change `createInventoryFromOrder` (new sale) or `buildArcLineChange` /
+   the `apply*` call (ARC).
+2. Keep event emission after commit; extend the payload only additively.
+3. Check the connector's subscriber and mapper
+   (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/`).
 
 ## Anti-patterns to flag in review
 
-- Mutating `sales_orders` directly from CPQ — go through the sales
-  module's command layer.
-- Activation paths that bypass `cpqInventoryService` (writing inventory
-  rows ad-hoc).
-- Hardcoded status strings (`'activated'`, `'pending'`, …) outside
-  `services/types.ts`.
+- Writing sales order rows outside `cpqOrderService`.
+- Activation paths that bypass `cpqInventoryService`.
+- Emitting `cpq.subscription.*` from inside the transaction or from anywhere
+  other than `activateOrder`.
+- Hardcoded status strings outside `services/types.ts`.
 
 ## Required detail pages
 
 | Entity | List | Detail |
 |---|---|---|
-| Sales Order (sales module owns header) | sales pages | CPQ contributes via `widgets/injection/order-cpq-tab/` widget on the sales order detail page |
-| `CpqOrderConfiguration` | not standalone | CPQ orders list at [`backend/cpq/orders/page.tsx`](../../../../src/modules/cpq/backend/cpq/orders/page.tsx) for ops/audit; detail at [`[id]/page.tsx`](../../../../src/modules/cpq/backend/cpq/orders/[id]/page.tsx) |
-| `CpqOrderLineConfiguration` | inline on order detail | inline editor |
+| CPQ order | `backend/cpq/orders/page.tsx` | `backend/cpq/orders/[id]/page.tsx` |
+| Sales order | sales pages | CPQ adds `widgets/injection/order-cpq-tab/` |
+| `CpqOrderLineConfiguration` | inline on order detail | inline |
 
-If you add new order-related entities (e.g. order revisions, change orders)
-they MUST follow Engineering bar §3 — list page + `[id]` detail page.
+## Tests
 
-## Required tests
-
-Place under `src/modules/cpq/services/__tests__/`:
-
-| Test file | Asserts |
+| Test file | Covers |
 |---|---|
-| `cpqOrderService.convert.test.ts` | Quote → Order conversion copies (not moves) `CpqQuoteLineConfiguration` rows into `CpqOrderLineConfiguration`; source quote stays in its prior status; document number issued via `salesDocumentNumberGenerator` |
-| `cpqOrderService.statemachine.test.ts` | Every legal transition in `CPQ_ORDER_STATUSES` allowed; cancellation from any pre-activation status short-circuits before inventory creation |
-| `cpqOrderService.activate.test.ts` | Activation triggers `cpqInventoryService` materialisation; activation failure does not partially write (transactional boundary held); status reflects activation outcome |
-| `cpqOrderService.idempotency.test.ts` | (When activation idempotency lands per the domain rules above) Re-activating produces no duplicate inventory rows; regression guard if/when this work happens |
-
-> **ARC note** (XD-250): when the source quote's `quoteType !== 'new'`,
-> `cpqOrderService` activation routes per ARC type — calls `applyAmendment`
-> / `applyRenewal` / `applyMergeRenewal` / `applyCancel` on
-> `cpqInventoryService` instead of creating a fresh subscription.
-> `buildArcLineChange` translates quote line configs into the apply input
-> shape. Load [`../arc/SKILL.md`](../arc/SKILL.md) before touching the
-> activation routing block or any `apply*` translator.
+| `services/__tests__/cpqOrderService.test.ts` | conversion guards, state machine, activation guards, list / get, stored adjustment baseline, incomplete bundles |
+| `services/__tests__/orderPricingSummary.test.ts` | order waterfall summary |
+| `services/__tests__/types.test.ts` | `CPQ_ORDER_TRANSITIONS` |
+| `lib/__tests__/activatedEventCustomer.test.ts` | activation event customer fields |
+| `__integration__/TC-CPQ-*.spec.ts` | quote to order to activation |
 
 ## Self-review checklist
 
-- [ ] OpenAPI updated for any `api/orders/*` change
-- [ ] Quote-to-order conversion copies CPQ rows; doesn't repurpose the
-      quote rows
-- [ ] Activation goes through `cpqInventoryService` only
-- [ ] Status transitions validated against `CPQ_ORDER_STATUSES`
-- [ ] Order tab widget still renders after schema change
-- [ ] All cross-module references are FK strings
-- [ ] Detail pages: CPQ orders list + `[id]` reflect new fields; sales
-      order detail's `order-cpq-tab` widget unbroken
-- [ ] Unit tests cover convert, state machine, activation, and (when
-      applicable) idempotency
-- [ ] Updated [`manuals/cpq-quote-to-order-conversion.md`](../../../../manuals/cpq-quote-to-order-conversion.md)
-      if the flow changed
+- [ ] Conversion copies CPQ rows and stored prices; quote rows untouched
+- [ ] Activation guarded by status; inventory only through `cpqInventoryService`
+- [ ] Events after commit, payload additive or versioned, connector checked
+- [ ] Order tab on the sales order still renders
+- [ ] [`manuals/cpq-quote-to-order-conversion.md`](../../../../manuals/cpq-quote-to-order-conversion.md) updated if the flow changed
+- [ ] Generic CPQ Definition of Done in [`../SKILL.md`](../SKILL.md)

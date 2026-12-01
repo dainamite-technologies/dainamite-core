@@ -1,9 +1,11 @@
 ---
 name: cpq-arc
-description: Amend / Renew / Cancel — operator changes a *live* subscription through a quote. Spawns a new ARC quote from a sub, attaches one or more sub targets, drives it through the standard approval ladder, converts to order, and on activation mutates the source subscription(s). Load whenever a task touches `quoteType` other than `'new'`, `CpqQuoteTargetSubscription`, `CpqSubscriptionChangeLog`, the ARC drawer (`ArcQuoteConfigurator.tsx`), `applyAmendment` / `applyRenewal` / `applyMergeRenewal` / `applyCancel`, or any of the `from-subscription`, `target-subscriptions`, `cancel-meta`, `merge-meta`, `change-log` API routes.
+description: CPQ ARC in `packages/cpq` (Amend / Renew / Cancel) - an operator changes a *live* subscription through a quote. Spawns a new ARC quote from a sub, attaches one or more sub targets, drives it through the standard approval ladder, converts to order, and on activation mutates the source subscription(s). Load whenever a task touches `quoteType` other than `'new'`, `CpqQuoteTargetSubscription`, `CpqSubscriptionChangeLog`, the ARC drawer (`ArcQuoteConfigurator.tsx`), `applyAmendment` / `applyRenewal` / `applyMergeRenewal` / `applyCancel`, or any of the `from-subscription`, `target-subscriptions`, `cancel-meta`, `merge-meta`, `change-log` API routes.
 ---
 
-# CPQ — ARC (Amend / Renew / Cancel)
+# CPQ - ARC (Amend / Renew / Cancel)
+
+Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the repo root.
 
 ARC reuses the entire Quote → Order pipeline (status ladder, approval gates,
 convert, activate) but the order's activation, instead of creating a *new*
@@ -46,27 +48,27 @@ sub.click("Amend / Renew /  ─┬─→  ├─ renew (standalone) → extend t
 
 | Concern | File |
 |---|---|
-| Service — quote side | [`cpqQuotingService.ts`](../../../../src/modules/cpq/services/cpqQuotingService.ts) — `createQuoteFromSubscription`, `attachTargetSubscription`, `validateArcQuote`, `mirrorTargetSubscriptionItems` (helper), `pickArcMirrorCharges`, `buildRenewDefaults`, `resolveArcLineTargetSubscriptionId` |
-| Service — apply side | [`cpqInventoryService.ts`](../../../../src/modules/cpq/services/cpqInventoryService.ts) — `applyAmendment`, `applyRenewal`, `applyMergeRenewal`, `applyCancel`, `applyLineChanges` (private), `snapshotSubscription` (private), `createChangeLog` (private) |
-| Service — order routing | [`cpqOrderService.ts`](../../../../src/modules/cpq/services/cpqOrderService.ts) — activation routing per `quoteType`, `buildArcLineChange` (translator), `pickArcSourceFromConfig` |
-| Entities | `data/entities.ts` — extra columns on `CpqQuoteConfiguration` (`quoteType`, `arcReasonCode`, `arcEtfAmount`, `arcMergeNew*`), `CpqQuoteLineConfiguration` (`targetSubscriptionId`, `sourceSubscriptionItemId`); `CpqQuoteTargetSubscription` (per-target row); `CpqSubscriptionChangeLog` (audit trail) |
-| Validators | `data/validators.ts` — `cpqAttachTargetSubscriptionSchema`, `cpqCancelMetaSchema`, `cpqMergeMetaSchema`, `cpqChangeLogQuerySchema` |
-| Events | `events.ts` — `cpq.subscription.amended/renewed/cancelled/merged/superseded` (typed) |
-| Subscribers | `subscribers/subscription-{amended,renewed,cancelled,merged,superseded}-log.ts` (placeholder log handlers; downstream billing/notifications subscribes here) |
+| Service - quote side | [`cpqQuotingService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqQuotingService.ts) - `createQuoteFromSubscription`, `attachTargetSubscription`, `validateArcQuote`, `mirrorTargetSubscriptionItems` (helper), `pickArcMirrorCharges`, `buildRenewDefaults`, `resolveArcLineTargetSubscriptionId` |
+| Service - apply side | [`cpqInventoryService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqInventoryService.ts) - `applyAmendment`, `applyRenewal`, `applyMergeRenewal`, `applyCancel`, `applyLineChanges` (private), `snapshotSubscription` (private), `createChangeLog` (private) |
+| Service - order routing | [`cpqOrderService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqOrderService.ts) - activation routing per `quoteType`, `buildArcLineChange` (translator), `pickArcSourceFromConfig` |
+| Entities | `data/entities.ts` - extra columns on `CpqQuoteConfiguration` (`quoteType`, `arcReasonCode`, `arcEtfAmount`, `arcMergeNew*`), `CpqQuoteLineConfiguration` (`targetSubscriptionId`, `sourceSubscriptionItemId`); `CpqQuoteTargetSubscription` (per-target row); `CpqSubscriptionChangeLog` (audit trail) |
+| Validators | `data/validators.ts` - `cpqAttachTargetSubscriptionSchema`, `cpqCancelMetaSchema`, `cpqMergeMetaSchema`, `cpqChangeLogQuerySchema` |
+| Events | `events.ts` - `cpq.subscription.amended/renewed/cancelled/merged/superseded` (typed) |
+| Subscribers | `subscribers/subscription-{amended,renewed,cancelled,merged,superseded}-log.ts` (log handlers only). Billing reacts in `packages/cpq-billing-connector/src/modules/cpq_billing_connector/subscribers/cpq-subscription-*.ts` |
 | API routes | `api/quotes/from-subscription/` (POST), `api/quotes/[quoteId]/target-subscriptions/` (GET/POST/DELETE), `api/quotes/[quoteId]/cancel-meta/`, `api/quotes/[quoteId]/merge-meta/`, `api/inventory/subscriptions/[subscriptionId]/change-log/`, `api/inventory/subscriptions/expiring/` |
 | API helpers | `api/_helpers/handleArcError.ts` (error → JSON normaliser; duck-types `QuotingError` to survive Turbopack class drift) |
-| UI — drawer | `backend/cpq/quotes/[id]/_components/ArcQuoteConfigurator.tsx` (right-side modal: `pick-targets → config-renew/cancel → review → submit`) |
-| UI — quote detail (ARC additions) | `backend/cpq/quotes/[id]/page.tsx` — banner, multi-target Add Offering picker, per-line target badge, inline `Change Preview` (before/after) |
-| UI — order detail (ARC additions) | `backend/cpq/orders/[id]/page.tsx` — header AMEND/RENEW/CANCEL badge, `ArcLineDiff` per line |
-| UI — sub detail (ARC additions) | `backend/cpq/inventory/subscriptions/[id]/page.tsx` — Amend/Renew/Cancel buttons, `ChangeLogLineDetails` (per-line +/~/− glyphs, before→after MRC) |
-| UI — Expiring view | `backend/cpq/inventory/subscriptions/expiring/page.tsx` (window-preset filter + cycle filter, Renew/Modify per row) |
-| Seed | `src/modules/demo_gix/seeds/arc-examples.ts` (`seedCpqArcExamples`) — 11 demo subs across all ARC scenarios under "Meridian Connectivity Sp. z o.o."; invoked from `demo_gix/seeds/index.ts → seedGixExamples` per XD-276 use-case bundle architecture (skipped when `ctx.withExamples` is false) |
-| Manual | [`manuals/xd-250-arc-flow.md`](../../../../manuals/xd-250-arc-flow.md) — 11 click-by-click operator scenarios |
+| UI - drawer | `backend/cpq/quotes/[id]/_components/ArcQuoteConfigurator.tsx` (right-side modal: `pick-targets → config-renew/cancel → review → submit`) |
+| UI - quote detail (ARC additions) | `backend/cpq/quotes/[id]/page.tsx` - banner, multi-target Add Offering picker, per-line target badge, inline `Change Preview` (before/after) |
+| UI - order detail (ARC additions) | `backend/cpq/orders/[id]/page.tsx` - header AMEND/RENEW/CANCEL badge, `ArcLineDiff` per line |
+| UI - sub detail (ARC additions) | `backend/cpq/inventory/subscriptions/[id]/page.tsx` - Amend/Renew/Cancel buttons, `ChangeLogLineDetails` (per-line +/~/− glyphs, before→after MRC) |
+| UI - Expiring | Not a separate page: the "Expiring in N days" filter on the subscriptions list (`backend/cpq/inventory/SubscriptionsTable.tsx`, with a billing-cycle filter), backed by `api/inventory/subscriptions/expiring/` |
+| Seed | `src/modules/demo_gix/seeds/arc-examples.ts` (`seedCpqArcExamples`) - 11 demo subs across all ARC scenarios under "Meridian Connectivity Sp. z o.o."; invoked from `demo_gix/seeds/index.ts → seedGixExamples` per XD-276 use-case bundle architecture (skipped when `ctx.withExamples` is false) |
+| Manual | [`manuals/xd-250-arc-flow.md`](../../../../manuals/xd-250-arc-flow.md) - 11 click-by-click operator scenarios |
 | Spec | [`specs/implementation/xd-250-arc-spec.md`](../../../../specs/implementation/xd-250-arc-spec.md) |
 | Migration | `migrations/Migration20260504064621_cpq_arc.ts` |
-| Integration tests | `__integration__/TC-CPQ-ARC-001.spec.ts` … `012.spec.ts` (cover amend, remove-existing-item → cancel line + restore, multi-target amend, merge renew, cancel + ETF, Expiring filter, concurrent rejection, renew-from-Expiring, suspended ARC, terminal-status gate, Change History empty, full lifecycle) |
+| Integration tests | `__integration__/TC-CPQ-ARC-001.spec.ts` to `TC-CPQ-ARC-014.spec.ts` (amend, multi-target amend, merge renew, cancel + ETF, Expiring filter, concurrent rejection, renew-from-Expiring, suspended ARC, terminal-status gate, Change History, full lifecycle, remove line -> cancel line + restore (012), device swap (013), renew with a removed add-on end-dating its billing item (014)); list the folder for the current set |
 
-## Hard rules — non-negotiable invariants
+## Hard rules - non-negotiable invariants
 
 1. **`quoteType` is one-way.** Once a quote is created with
    `quoteType ∈ {amend, renew, cancel}`, it CANNOT transition back to `'new'`
@@ -83,7 +85,7 @@ sub.click("Amend / Renew /  ─┬─→  ├─ renew (standalone) → extend t
      points at one of the attached targets.
    - merge-`renew` lines (≥2 absorb targets) → `targetSubscriptionId` MUST be
      `null` (the resulting merged sub doesn't exist yet at quote time).
-   - Cross-target lines aren't supported — one line, one target.
+   - Cross-target lines aren't supported - one line, one target.
 
 4. **`sourceSubscriptionItemId` required for `modify` and `cancel` line actions.**
    `add` lines must omit it (no source item to mutate). The activation
@@ -108,7 +110,7 @@ sub.click("Amend / Renew /  ─┬─→  ├─ renew (standalone) → extend t
 
 8. **Pre-generate UUIDs for new sub items in `applyLineChanges` and merge
    carry-over.** `CpqInventorySubscriptionItem.id` uses `defaultRaw:
-   'gen_random_uuid()'` which only fires at INSERT — without an explicit
+   'gen_random_uuid()'` which only fires at INSERT - without an explicit
    `id:` the entity's id is `undefined` between `em.create()` and
    `em.flush()`. That breaks: (a) `summary.push({ itemId: item.id })` in
    change-log line summaries → UI falls back to "New item"; (b) asset rows
@@ -149,7 +151,7 @@ Behaviour notes:
   via `addMonthsToIso`; merge mode defaults **Start** to today via
   `todayIso`.
 - Multi-target Add Offering uses checkbox list (default = all targets
-  picked). Submitting fires one POST per checked target — backend creates
+  picked). Submitting fires one POST per checked target - backend creates
   one line per target, each tagged appropriately.
 
 ## What gets written to `CpqSubscriptionChangeLog`
@@ -159,12 +161,12 @@ Behaviour notes:
 | `amend` | `applyAmendment` | sub state pre-mutation | sub state post-mutation | `{action, itemId, mrcDelta}` for actual deltas only |
 | `renew` | `applyRenewal` | pre | post (+ `termChange`) | as above |
 | `cancel` | `applyCancel` | pre | post (status=`terminated`) | `null` (UI derives from `beforeSnapshot.items`) |
-| `merge-source` | `applyMergeRenewal` per source | pre | `null` (sources end terminal) | — |
+| `merge-source` | `applyMergeRenewal` per source | pre | `null` (sources end terminal) | - |
 | `merge-result` | `applyMergeRenewal` once on M | `null` (M is brand-new) | M's full state (+ `termChange`, `mergedFromSubscriptionIds`) | combined |
 
 UI joining: the subscription detail page (`ChangeLogLineDetails`) reads the
 log row's `lineChanges` array and resolves item names by looking up
-`itemId` in `before/afterSnapshot.items` — that's why pre-generating the
+`itemId` in `before/afterSnapshot.items` - that's why pre-generating the
 new item id in `applyLineChanges` matters.
 
 ## ACL features (XD-250)
@@ -180,7 +182,7 @@ cpq.inventory.view            # Expiring Subscriptions filter + expiring API (cp
 ```
 
 ARC quote approval (status transitions through the lifecycle) reuses
-`cpq.quotes.manage` — no new approval feature.
+`cpq.quotes.manage` - no new approval feature.
 
 ## Common gotchas
 
@@ -202,7 +204,7 @@ ARC quote approval (status transitions through the lifecycle) reuses
   `resolveProductCharges` returned `[]` for items with no offering / product.
 
 - **Activation is per target.** Multi-target amend/cancel runs the
-  corresponding `apply*` once per target subscription independently — each
+  corresponding `apply*` once per target subscription independently - each
   emits its own event and writes its own change-log row. `Inconsistent renew
   targets` error fires if a renew quote mixes `standalone` and `absorb`.
 
@@ -210,7 +212,7 @@ ARC quote approval (status transitions through the lifecycle) reuses
   (NRC / MRC / deal value with depth, ARC current → new MRC row),
   `components/ChargeBreakdownTable.tsx` (list / standard / offer + waterfall)
   and `components/ArcLineDiff.tsx` (`ArcLineDiff`, `LineActionBadge`) are used
-  by both — change them once. The order API computes the quote-style
+  by both - change them once. The order API computes the quote-style
   waterfall summary from its stored line charges via
   `services/orderPricingSummary.ts`.
 
@@ -221,7 +223,7 @@ ARC quote approval (status transitions through the lifecycle) reuses
   charges; recalc skips pricing and validation for them
   (`isArcCancelledLine`), and `restoreQuoteItem` rebuilds them from the
   subscription item. Pure rules live in `services/arcLineRemoval.ts`. Cancel
-  quotes are excluded — their cancel lines keep their price.
+  quotes are excluded - their cancel lines keep their price.
 
 - **`buildArcLineChange.add` MUST carry `parentQuoteLineId`.** Otherwise
   bundle-component lines added through ARC end up as standalone sub items
@@ -229,9 +231,9 @@ ARC quote approval (status transitions through the lifecycle) reuses
   either an existing modify line's `sourceSubscriptionItemId` or another
   add line's pre-generated id (built in a `quoteLineToFinalItemId` map).
 
-## Definition of Done — ARC-specific
+## Definition of Done - ARC-specific
 
-On top of the generic CPQ DoD ([`../SKILL.md`](../SKILL.md) → "Definition of Done"):
+On top of the generic CPQ Definition of Done ([`../SKILL.md`](../SKILL.md)):
 
 - [ ] `validateArcQuote` updated if you added a new invariant
 - [ ] If a new line action (currently {`add`, `modify`, `cancel`}) is
@@ -243,5 +245,6 @@ On top of the generic CPQ DoD ([`../SKILL.md`](../SKILL.md) → "Definition of D
       if a contract changed
 - [ ] Integration test (`__integration__/TC-CPQ-ARC-*.spec.ts`) covers any
       new operator-facing scenario
-- [ ] `MIGRATION.md` carries the entity change if a new column lands on
+- [ ] `packages/cpq/MIGRATION.md` carries the entity change if a new column lands on
       ARC entities (target sub, change-log, quote-config ARC fields)
+- [ ] Billing connector checked when an ARC event payload or line action changes

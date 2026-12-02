@@ -628,9 +628,13 @@ describe('DefaultCpqInventoryService — soft delete + 404s for missing resource
     expect(em.find).toHaveBeenNthCalledWith(1, expect.anything(), { subscriptionId: 's1', ...tenant })
     expect(em.find).toHaveBeenNthCalledWith(2, expect.anything(), {
       ...tenant,
-      // An asset that kept a source item id but moved to another subscription (ARC merge) is not taken.
-      $or: [{ subscriptionId: 's1' }, { subscriptionItemId: { $in: ['i1', 'i2'] }, subscriptionId: { $in: ['s1', null] } }],
+      // Assets of the subscription, plus assets on one of its items without a subscription. An asset that
+      // kept a source item id but moved to another subscription (ARC merge) is not taken.
+      $or: [{ subscriptionId: 's1' }, { subscriptionId: null, subscriptionItemId: { $in: ['i1', 'i2'] } }],
     })
+    // SQL `IN (..., NULL)` never matches NULL: the filter must not put null inside an `$in`.
+    const where = JSON.stringify(em.find.mock.calls[1][1])
+    expect(where).not.toMatch(/"\$in":\[[^\]]*null/)
     expect(sub.deletedAt).toBeInstanceOf(Date)
     for (const row of [...items, ...assets]) expect(row.deletedAt).toBe(sub.deletedAt)
     expect(em.flush).toHaveBeenCalledTimes(1)

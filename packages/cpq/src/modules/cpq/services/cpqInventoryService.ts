@@ -601,9 +601,11 @@ export class DefaultCpqInventoryService {
       $or: itemIds.length > 0
         ? [
             { subscriptionId: sub.id },
-            // An asset moved to another subscription (ARC merge) can keep the
-            // id of a source item: take it only while it has no other subscription.
-            { subscriptionItemId: { $in: itemIds }, subscriptionId: { $in: [sub.id, null] } },
+            // An asset on an item but without a subscription goes too. An asset
+            // moved to another subscription (ARC merge) can keep the id of a
+            // source item: it is not taken. (No `null` inside `$in`: SQL
+            // `IN (..., NULL)` never matches NULL.)
+            { subscriptionId: null, subscriptionItemId: { $in: itemIds } },
           ]
         : [{ subscriptionId: sub.id }],
     })) ?? []

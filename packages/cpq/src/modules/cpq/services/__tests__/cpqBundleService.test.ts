@@ -1063,6 +1063,15 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       expect(offerings.find((o) => o.id === 'fiber')?.deletedAt).toBeUndefined()
     })
 
+    it('softDeleteOffering also deletes the components that point at the offering (none stays behind a deleted child)', async () => {
+      const { service, components } = setup()
+      expect(await service.softDeleteOffering('tv', SCOPE)).toBe(true)
+      const behind = components.filter((c) => c.childOfferingId === 'tv')
+      expect(behind.length).toBeGreaterThan(0)
+      for (const component of behind) expect(component.deletedAt).toBeInstanceOf(Date)
+      expect(components.filter((c) => c.childOfferingId !== 'tv').every((c) => !c.deletedAt)).toBe(true)
+    })
+
     it('softDeleteOffering returns false for an unknown or already deleted offering', async () => {
       const { service } = setup()
       expect(await service.softDeleteOffering('nothing', SCOPE)).toBe(false)

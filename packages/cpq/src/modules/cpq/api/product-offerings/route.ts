@@ -399,10 +399,15 @@ export async function PUT(req: Request) {
     let saved: CpqProductOffering | null
     if (nextType === 'bundle' && becomesActive) {
       const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
-      saved = await bundleService.withBundleSpecLock([entity.specId, nextSpecId], tenantScope, async (em, bundles) => {
-        await bundles.assertBundleCanBeActive(nextSpecId, entity.id, tenantScope)
-        return write(em)
-      })
+      saved = await bundleService.withBundleSpecLock(
+        [entity.specId, nextSpecId],
+        tenantScope,
+        async (em, bundles) => {
+          await bundles.assertBundleCanBeActive(nextSpecId, entity.id, tenantScope)
+          return write(em)
+        },
+        { lockOfferingId: entity.id },
+      )
     } else {
       saved = await write(ctx.em)
     }

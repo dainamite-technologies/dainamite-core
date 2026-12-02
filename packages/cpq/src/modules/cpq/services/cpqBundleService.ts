@@ -660,7 +660,12 @@ export class DefaultCpqBundleService {
       await bundles.lockSpecsUntilStable(scope, () => bundles.parentBundleSpecIds(offering.id, scope))
       await bundles.assertOfferingRemovalKeepsBundlesComplete(offering, scope)
 
-      offering.deletedAt = new Date()
+      // The components that point at the deleted offering go with it: a
+      // component behind a deleted child covers no slot and cannot be quoted.
+      const deletedAt = new Date()
+      offering.deletedAt = deletedAt
+      const behind = await em.find(CpqOfferingComponent, { childOfferingId: offering.id, ...scope, deletedAt: null })
+      for (const component of behind) component.deletedAt = deletedAt
       await em.flush()
       return true
     })
@@ -679,8 +684,19 @@ export class DefaultCpqBundleService {
     specIds: string[],
     scope: TenantScope,
     work: (em: EntityManager, bundles: DefaultCpqBundleService) => Promise<T>,
+    options: { lockOfferingId?: string } = {},
   ): Promise<T> {
     return this.inTransaction(async (em, bundles) => {
+      // Lock order: the offering row first, then the specifications, like
+      // every other V-OFF-8 writer (row locks before spec locks), so an
+      // activation cannot deadlock with an add or delete of the same row.
+      if (options.lockOfferingId) {
+        await em.findOne(
+          CpqProductOffering,
+          { id: options.lockOfferingId, ...scope, deletedAt: null },
+          { lockMode: LockMode.PESSIMISTIC_WRITE },
+        )
+      }
       await lockBundleSpecs(em, scope, specIds)
       return work(em, bundles)
     })

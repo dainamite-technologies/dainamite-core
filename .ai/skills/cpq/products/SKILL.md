@@ -139,7 +139,9 @@ The rules:
     `BundleSpecLockRestart`, the transaction runs again, at most 3 times, then
     409 `CATALOG_BUSY`). Offering row locks come before spec locks:
     `softDeleteOffering` locks its row `FOR UPDATE`, `addComponent` the child
-    row `FOR SHARE`. Never write before the locks: a restart re-runs the work.
+    row `FOR SHARE`, bundle activation (`withBundleSpecLock` with
+    `lockOfferingId`) the bundle row `FOR UPDATE`. `softDeleteOffering` also
+    soft-deletes every component that points at the deleted offering. Never write before the locks: a restart re-runs the work.
 - **Specifications**: V-SPEC-5 `specType` is fixed once the spec has
   offerings, its own bundle slots, or is the target of a slot of another
   bundle (live rows, active or not). The refusal names them (at most

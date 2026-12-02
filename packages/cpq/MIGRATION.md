@@ -203,6 +203,10 @@ and add `params` (names and numbers behind the message; schema
   no slot). Deleting the children of a required group of an active bundle one
   by one is now refused at the last one, and such a component no longer lets
   a bundle become `active`.
+- Deleting an offering (`DELETE /product-offerings`) also soft-deletes the
+  bundle components that point at it as their child. Before, those rows
+  stayed live behind the deleted child; a client that listed them must not
+  expect them any more.
 - `DELETE /bundle-slots` runs V-OFF-8 (`params.reason: 'slot_delete'`):
   deleting an optional first slot that makes its group required is refused
   while an active bundle has no component for the group. A slot with active

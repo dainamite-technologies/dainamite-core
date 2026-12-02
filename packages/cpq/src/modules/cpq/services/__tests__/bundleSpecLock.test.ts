@@ -177,6 +177,21 @@ describe('V-OFF-8 writes take the bundle spec lock in a transaction, before the 
     })
     expect(log.indexOf(`lock ${SPEC_LOCK}`)).toBeLessThan(log.indexOf('work'))
   })
+
+  it('withBundleSpecLock with lockOfferingId locks the offering row before the specification (row locks first)', async () => {
+    const { em, log, service } = loggingEm()
+    const findOne = em.findOne.getMockImplementation()!
+    em.findOne.mockImplementation(async (entity: unknown, where: Row, options?: { lockMode?: unknown }) => {
+      if (options?.lockMode !== undefined) log.push(`row lock ${String(where.id)}`)
+      return findOne(entity, where)
+    })
+    await service.withBundleSpecLock(['spec-1'], SCOPE, async () => {
+      log.push('work')
+    }, { lockOfferingId: 'pro' })
+    expect(log.indexOf('row lock pro')).toBeGreaterThanOrEqual(0)
+    expect(log.indexOf('row lock pro')).toBeLessThan(log.indexOf(`lock ${SPEC_LOCK}`))
+    expect(log.indexOf(`lock ${SPEC_LOCK}`)).toBeLessThan(log.indexOf('work'))
+  })
 })
 
 /**

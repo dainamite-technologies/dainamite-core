@@ -76,8 +76,10 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 - **Deleting a subscription deletes its items and assets** (same
   `deletedAt`, one flush; assets of the subscription or of one of its items).
   A rule that counts items or assets must still only count those under a live
-  subscription (rows left live by deletes before 2026-12-02 are NOT cleaned
-  up). Deleting one item
+  subscription (rows left live by deletes before 2026-12-02 are cleaned up
+  by the data migration
+  `Migration20261202120000_cpq_orphaned_rows_cleanup`, but other paths may
+  still write such rows). Deleting one item
   leaves its assets and child items alone.
 - **Cross-module ids are strings** (`customerId`, `sourceQuoteId`,
   `sourceOrderId`). The customer tab reads `api/inventory/customer/[customerId]/`.

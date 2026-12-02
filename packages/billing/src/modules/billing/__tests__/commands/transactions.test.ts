@@ -1,3 +1,9 @@
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
+
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { adjustTransactionCommand } from '../../commands/transactions'
 import { createPrepaidMockEm, type MockEm } from '../helpers/prepaidMockEm'
 
@@ -103,5 +109,27 @@ describe('adjustTransactionCommand', () => {
       status: 409,
       body: expect.objectContaining({ code: 'billing.account.not_prepaid' }),
     })
+  })
+})
+
+describe('adjustTransactionCommand - cached Transactions list', () => {
+  it('clears the Transactions list key (billing.account.transaction), not the adjust route key', async () => {
+    const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+    clear.mockClear()
+    const em = createPrepaidMockEm({
+      account: prepaidAccount(),
+      balance: { tenantId: TENANT, billAccountId: ACCT, balance: '100.0000' },
+    })
+    const ctx = makeCtx(em)
+    const result = await adjustTransactionCommand.execute(
+      { tenantId: TENANT, organizationId: ORG, billAccountId: ACCT, amount: 5, description: 'Goodwill' } as never,
+      ctx as never,
+    )
+    expect(clear).toHaveBeenCalledWith(
+      ctx.container,
+      'billing.account.transaction',
+      [{ id: result.transactionId, tenantId: TENANT, organizationId: ORG }],
+      'transactions.adjust',
+    )
   })
 })

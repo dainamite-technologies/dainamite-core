@@ -1,3 +1,9 @@
+jest.mock('../../lib/salesListCache', () => {
+  const actual = jest.requireActual('../../lib/salesListCache')
+  return { ...actual, invalidateSalesListCache: jest.fn(async () => undefined) }
+})
+
+import { invalidateSalesListCache } from '../../lib/salesListCache'
 import { LockMode } from '@mikro-orm/core'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { CpqQuoteConfiguration } from '../../data/entities'
@@ -71,4 +77,22 @@ it('refuses to run inside an ambient transaction instead of deadlocking on its o
   await expect(withQuotePricingWrite(em, 'quote', scope, write, error)).rejects.toThrow('must not run inside an existing transaction')
   expect(root.fork).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
+})
+
+describe('core Sales list cache', () => {
+  const clear = invalidateSalesListCache as jest.MockedFunction<typeof invalidateSalesListCache>
+  beforeEach(() => clear.mockClear())
+
+  it('clears the cached sales quote and order lists after the write committed', async () => {
+    const { isolated, em } = setup()
+    await withQuotePricingWrite(em, 'quote', scope, async () => 'saved', error)
+    expect(clear).toHaveBeenCalledWith(['sales.quote', 'sales.order'], [{ id: 'sales', tenantId: 'tenant', organizationId: 'org' }], 'quote_write')
+    expect(isolated.transactional.mock.invocationCallOrder[0]).toBeLessThan(clear.mock.invocationCallOrder[0])
+  })
+
+  it('clears nothing when the write rolls back', async () => {
+    const { em } = setup()
+    await expect(withQuotePricingWrite(em, 'quote', scope, async () => { throw new Error('boom') }, error)).rejects.toThrow('boom')
+    expect(clear).not.toHaveBeenCalled()
+  })
 })

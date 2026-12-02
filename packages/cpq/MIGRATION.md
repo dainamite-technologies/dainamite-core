@@ -166,6 +166,50 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-02 - Clean-up of rows left live behind deleted parents (XD-215, XD-223)
+
+**Migration (data only, irreversible).** Approved by Kamil on 2026-12-02 as
+a separate change. An earlier draft (`Migration20261202110000_cpq_orphaned_rows_cleanup`,
+which also took ARC-moved assets) existed only on an unmerged branch and was
+never released or applied to a persistent database.
+`Migration20261202120000_cpq_orphaned_rows_cleanup` soft-deletes rows that
+earlier deletes left live behind a deleted parent, the ones the delete takes
+along since the 2026-12-02 entry below. No schema change, no snapshot change.
+
+- `cpq_offering_components` whose child offering is soft-deleted (what
+  `softDeleteOffering` now takes). Components of a deleted bundle offering
+  itself are not touched, like the delete.
+- `cpq_inventory_assets` whose `subscription_id` is a soft-deleted
+  subscription; then assets with no `subscription_id` attached to a live item
+  of a soft-deleted subscription; then the live
+  `cpq_inventory_subscription_items` of a soft-deleted subscription (what
+  `deleteSubscription` now takes). Not touched, like the delete: an asset an
+  ARC merge moved to another subscription while it kept a source item id (its
+  own `subscription_id` is set and live), and assets with no
+  `subscription_id` of their own on an item deleted on its own before its
+  subscription. An asset whose own `subscription_id` is the deleted
+  subscription is taken whatever its item (order activation sets
+  `subscription_id` on every asset it creates).
+
+Billing is not touched: billing items keep the CPQ item / asset id as plain
+text and do not look at CPQ, so deleting a CPQ subscription (now or earlier)
+does not stop its billing. End billing through ARC cancel / terminate, not
+through a subscription delete.
+
+Each row gets its parent's `deleted_at` (and `updated_at = now()`), only rows
+of the same organization and tenant as the parent are touched, and only live
+rows, so running it again changes nothing. Before this, such rows showed as
+"Unknown" components on the bundle page, on the customer inventory tab, the
+assets list and the add-on parent picker, and blocked `SPEC_IN_USE`.
+
+**Irreversible.** `down()` is a deliberate no-op: once cleaned up, the rows
+cannot be told apart from rows a delete took along later (same `deleted_at`
+as the parent). Back up `cpq_offering_components`,
+`cpq_inventory_subscription_items` and `cpq_inventory_assets` first if you
+may want such rows back.
+
+**Upgrade.** Run `yarn mercato db migrate`. No API or code change.
+
 ### 2026-12-02 - Catalog rule error params, V-OFF-8 lock, slot toggle, confirm dialogs (XD-187, XD-223)
 
 **Migrations.**
@@ -299,7 +343,9 @@ validation error `{ code: 'OFFERING_DELETED', params: { offeringName } }`
 offering answers 404 `Offering not found` (no id in the text).
 
 **Upgrade.** Run `yarn mercato db migrate` (the migration above). Rows left live
-by earlier deletes are not cleaned up; the rules ignore them.
+by earlier deletes are cleaned up by `Migration20261202120000_cpq_orphaned_rows_cleanup` (see the entry
+"Clean-up of rows left live behind deleted parents" above); the rules ignore
+them either way.
 
 ### 2026-12-01 - Catalog rule decisions: active bundles, slot targets, relationships, quote status (XD-187, XD-223)
 

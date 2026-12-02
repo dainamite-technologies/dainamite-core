@@ -5,6 +5,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { CpqQuoteConfiguration } from '../../data/entities'
 import type { TenantScope } from '../types'
 import { captureQuoteEventState, emitQuoteWriteEvents, type QuoteEventState, type QuoteWriteEvents } from './quotePricingEvents'
+import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../../lib/salesListCache'
 
 /** Every pricing write and conversion locks the same scoped aggregate row. */
 export async function withQuotePricingWrite<T>(
@@ -47,5 +48,14 @@ export async function withQuotePricingWrite<T>(
   }, { clear: true })
   // `transactional` resolved, so the write is committed; a rolled-back write never reaches here.
   if (committed.quote && committed.before) await emitQuoteWriteEvents(committed.before, committed.quote, events)
+  // The write changed the core SalesQuote (totals, status, lines) and, for a
+  // conversion, created a SalesOrder: clear the cached core Sales lists.
+  if (committed.quote) {
+    await invalidateSalesListCache(
+      [SALES_CACHE_RESOURCES.quote, SALES_CACHE_RESOURCES.order],
+      [{ id: committed.quote.quoteId, tenantId: scope.tenantId, organizationId: scope.organizationId }],
+      'quote_write',
+    )
+  }
   return result
 }

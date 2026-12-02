@@ -112,6 +112,13 @@ Look at the folder for current counts; do not trust numbers in docs.
   side in step (blocks terminal quotes, soft-deletes / restores the
   configuration on execute / undo). Do not add new direct writes to other
   `sales_*` tables (payments, shipments, invoices); use sales commands or events.
+  Because these writes skip the sales commands, each one clears the cached
+  core Sales lists after it committed (`invalidateSalesListCache`,
+  `lib/salesListCache.ts`: `withQuotePricingWrite`, `createQuote`,
+  `createQuoteFromSubscription`, `attachTargetSubscription`, order activation
+  and status changes). A new direct `SalesQuote` / `SalesOrder` write must do
+  the same, or `/api/sales/quotes` / `/api/sales/orders` serve the old page
+  while `ENABLE_CRUD_API_CACHE` is on (lessons, "framework").
 - **Routes**: CPQ uses `api/<resource>/route.ts` (Next.js style). Every
   route calls `cpqContextError(ctx)` (from `api/context.ts`) for the
   organization context and exports `openApi` (checked by

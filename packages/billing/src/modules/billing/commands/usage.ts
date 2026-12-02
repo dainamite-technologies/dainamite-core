@@ -20,6 +20,7 @@ import {
   consumePrepaidUsage,
   type PrepaidConsumeResult,
 } from '../lib/prepaidConsume'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { emitBillingEvent, type BillingEventId } from '../events'
 
 /**
@@ -129,6 +130,12 @@ const createUsageCommand: CommandHandler<BillingUsageCreateInput, CreateUsageRes
       indexer: usageIndexer,
       events: usageEvents,
     })
+    await invalidateBillingListCache(
+      ctx.container,
+      BILLING_CACHE_RESOURCES.usage,
+      [{ id: entity.id, tenantId: entity.tenantId, organizationId: entity.organizationId }],
+      'usage.create',
+    )
 
     return { id: entity.id, deduplicated: false }
   },
@@ -197,6 +204,13 @@ async function executePrepaidConsume(
         events: usageEvents,
       })
     }
+    // The consume also wrote a prepaid ledger row: both lists go.
+    await invalidateBillingListCache(
+      ctx.container,
+      [BILLING_CACHE_RESOURCES.usage, BILLING_CACHE_RESOURCES.transaction],
+      [{ id: outcome.result.id, tenantId: parsed.tenantId, organizationId: parsed.organizationId }],
+      'usage.consume',
+    )
   }
 
   // Domain events fire AFTER the DB commit (consistent with the post command).

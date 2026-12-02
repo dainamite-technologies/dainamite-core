@@ -38,6 +38,7 @@ import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
 import { loadOrderPriceAdjustments, type OrderPriceAdjustment } from './priceAdjustments/adjustmentReadModel'
+import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -445,6 +446,11 @@ export class DefaultCpqOrderService {
     salesOrder.placedAt = new Date()
 
     await em.flush()
+    await invalidateSalesListCache(
+      SALES_CACHE_RESOURCES.order,
+      [{ id: salesOrder.id, tenantId: scope.tenantId, organizationId: scope.organizationId }],
+      'order_activate',
+    )
 
     // Emit lifecycle events AFTER the activation transaction commits.
     for (const fire of postCommitEvents) {
@@ -946,6 +952,11 @@ export class DefaultCpqOrderService {
     salesOrder.status = CPQ_TO_SALES_ORDER_STATUS[targetStatus as CpqOrderStatus] ?? targetStatus
 
     await em.flush()
+    await invalidateSalesListCache(
+      SALES_CACHE_RESOURCES.order,
+      [{ id: salesOrder.id, tenantId: scope.tenantId, organizationId: scope.organizationId }],
+      'order_status',
+    )
 
     const lines = await em.find(CpqOrderLineConfiguration, {
       orderConfigurationId: orderConfig.id,

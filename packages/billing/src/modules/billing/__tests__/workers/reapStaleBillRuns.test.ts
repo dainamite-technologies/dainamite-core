@@ -3,6 +3,12 @@
  * running past the threshold AND its tenant lock is not held.
  */
 
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
+
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import handle, {
   REAPER_MESSAGE,
   STALE_THRESHOLD_MS,
@@ -126,5 +132,21 @@ describe('reap-stale-bill-runs worker', () => {
     await reapStaleBillRuns(em as never, { tenantId: TENANT_A }, NOW)
     const reRead = em.find.mock.calls[1][1] as Record<string, unknown>
     expect(reRead).toMatchObject({ id: { $in: ['run-1'] }, status: 'running', deletedAt: null })
+  })
+
+  it('clears the cached Runs list for the reaped rows after the reap commits; a locked tenant clears nothing', async () => {
+    const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+    clear.mockClear()
+    const container = { resolve: jest.fn() }
+    const { em } = createEm([staleRun('run-a', TENANT_A), staleRun('run-b', TENANT_B)], new Set([TENANT_B]))
+    await reapStaleBillRuns(em as never, null, NOW, container)
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(clear).toHaveBeenCalledWith(
+      container,
+      'billing.run',
+      [{ id: 'run-a', tenantId: TENANT_A, organizationId: ORG }],
+      'reap_stale_runs',
+    )
+    expect(em.transactional.mock.invocationCallOrder[0]).toBeLessThan(clear.mock.invocationCallOrder[0])
   })
 })

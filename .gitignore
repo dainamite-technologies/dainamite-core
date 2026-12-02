@@ -104,6 +104,7 @@ package-lock.json
 .ai/.verification/
 # ephemeral test environment state and caches (yarn mercato test:ephemeral)
 .ai/qa/ephemeral-*
+.ai/qa/email-capture.jsonl
 .playwright-mcp
 .agents/
 

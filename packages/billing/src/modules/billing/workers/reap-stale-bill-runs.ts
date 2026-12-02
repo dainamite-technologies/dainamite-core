@@ -4,6 +4,7 @@ import { BillingRun } from '../data/entities'
 import { REAP_STALE_RUNS_QUEUE } from '../lib/billingSchedules'
 import { resolveTenantJobScope } from '../lib/scheduledBillRun'
 import { BILL_RUN_LOCK_NAME, tryWithTenantLock } from '../lib/tenantLock'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer, type CachedRowRef } from '../lib/crudListCache'
 
 export const metadata: WorkerMeta = {
   queue: REAP_STALE_RUNS_QUEUE,
@@ -38,10 +39,16 @@ export const REAPER_MESSAGE = 'Stale running run reaped; no Bill Run held the te
 
 export type ReapResult = { tenantsChecked: number; tenantsLocked: number; reaped: number }
 
+/**
+ * `container` (optional) clears the cached Runs list pages of the reaped rows
+ * after each tenant's reap commits: without it the list kept showing
+ * "running" (`lib/crudListCache.ts`).
+ */
 export async function reapStaleBillRuns(
   em: EntityManager,
   scope: { tenantId: string; organizationId?: string | null } | null,
   now: Date = new Date(),
+  container?: CacheContainer | null,
 ): Promise<ReapResult> {
   const threshold = new Date(now.getTime() - STALE_THRESHOLD_MS)
   const where: Record<string, unknown> = { status: 'running', startedAt: { $lt: threshold }, deletedAt: null }
@@ -70,17 +77,21 @@ export async function reapStaleBillRuns(
         run.summary = { ...((run.summary ?? {}) as Record<string, unknown>), reaper_message: REAPER_MESSAGE, reaped_at: now.toISOString() }
       }
       await tem.flush()
-      return stale.length
+      return stale.map((run): CachedRowRef => ({ id: run.id, tenantId: run.tenantId, organizationId: run.organizationId }))
     })
-    if (attempt.acquired) result.reaped += attempt.result
-    else result.tenantsLocked += 1
+    if (attempt.acquired) {
+      result.reaped += attempt.result.length
+      await invalidateBillingListCache(container, BILLING_CACHE_RESOURCES.run, attempt.result, 'reap_stale_runs')
+    } else result.tenantsLocked += 1
   }
   return result
 }
 
 export default async function handle(job: QueuedJob, ctx: HandlerContext): Promise<void> {
   const em = ctx.resolve<EntityManager>('em').fork()
-  const result = await reapStaleBillRuns(em, resolveTenantJobScope(job.payload))
+  const result = await reapStaleBillRuns(em, resolveTenantJobScope(job.payload), new Date(), {
+    resolve: (name: string) => ctx.resolve(name),
+  } as CacheContainer)
   if (result.reaped > 0) {
     console.warn('[billing/reaper] stale Bill Runs marked failed', result)
   }

@@ -23,10 +23,13 @@ import { Migration } from '@mikro-orm/migrations';
  * Like the delete, it leaves alone an asset that an ARC merge moved to
  * another subscription while it kept a source item id (`subscription_id`
  * set and different from the deleted subscription; such an asset is taken
- * only when its own subscription is deleted), and the assets of an item that
- * was deleted on its own before its subscription (deleting one item leaves
- * its assets). That is why the asset statements run before the item one:
- * the item-based statement only follows items that are still live.
+ * only when its own subscription is deleted), and assets with no
+ * `subscription_id` of their own on an item deleted on its own before its
+ * subscription (deleting one item leaves its assets). An asset whose own
+ * `subscription_id` is the deleted subscription is taken whatever its item
+ * (order activation sets it on every asset). The item-based asset
+ * statement only follows items that are still live, which is why the asset
+ * statements run before the item one.
  *
  * NULL semantics: the joined tenant columns, `child_offering_id` and the
  * item's `subscription_id` are NOT NULL; an asset's `subscription_id` and

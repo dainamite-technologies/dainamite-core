@@ -182,8 +182,11 @@ along since the 2026-12-02 entry below. No schema change, no snapshot change.
   `cpq_inventory_subscription_items` of a soft-deleted subscription (what
   `deleteSubscription` now takes). Not touched, like the delete: an asset an
   ARC merge moved to another subscription while it kept a source item id (its
-  own `subscription_id` is set and live), and the assets of an item that was
-  deleted on its own before its subscription.
+  own `subscription_id` is set and live), and assets with no
+  `subscription_id` of their own on an item deleted on its own before its
+  subscription. An asset whose own `subscription_id` is the deleted
+  subscription is taken whatever its item (order activation sets
+  `subscription_id` on every asset it creates).
 
 Each row gets its parent's `deleted_at` (and `updated_at = now()`), only rows
 of the same organization and tenant as the parent are touched, and only live

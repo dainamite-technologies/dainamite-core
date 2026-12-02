@@ -168,7 +168,10 @@ the `@dainamite/cpq` package, per
 
 ### 2026-12-02 - Clean-up of rows left live behind deleted parents (XD-215, XD-223)
 
-**Migration (data only, irreversible).**
+**Migration (data only, irreversible).** Approved by Kamil on 2026-12-02 as
+a separate change. An earlier draft (`Migration20261202110000_cpq_orphaned_rows_cleanup`,
+which also took ARC-moved assets) existed only on an unmerged branch and was
+never released or applied to a persistent database.
 `Migration20261202120000_cpq_orphaned_rows_cleanup` soft-deletes rows that
 earlier deletes left live behind a deleted parent, the ones the delete takes
 along since the 2026-12-02 entry below. No schema change, no snapshot change.
@@ -187,6 +190,11 @@ along since the 2026-12-02 entry below. No schema change, no snapshot change.
   subscription. An asset whose own `subscription_id` is the deleted
   subscription is taken whatever its item (order activation sets
   `subscription_id` on every asset it creates).
+
+Billing is not touched: billing items keep the CPQ item / asset id as plain
+text and do not look at CPQ, so deleting a CPQ subscription (now or earlier)
+does not stop its billing. End billing through ARC cancel / terminate, not
+through a subscription delete.
 
 Each row gets its parent's `deleted_at` (and `updated_at = now()`), only rows
 of the same organization and tenant as the parent are touched, and only live

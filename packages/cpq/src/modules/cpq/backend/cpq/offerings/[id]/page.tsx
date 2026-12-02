@@ -11,6 +11,7 @@ import { NumberInput } from '../../../../components/NumberInput'
 import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
 import { activeDesignTimeAttributes } from '../../../../lib/designTimeAttributes'
 import { catalogResponseErrorText } from '../../../../lib/catalogErrorText'
+import { detailHeaderFromRecord, detailHeaderToShow, type DetailHeader } from '../../../../lib/detailHeader'
 import { normalizeChargePricing } from '../../../../data/charge-pricing'
 import { billingPeriodLabel, catalogChargePeriodSuffix } from '../../../../lib/chargeBillingPeriodLabel'
 import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, isSupportedBillingPeriod, normalizeBillingPeriod } from '../../../../lib/chargeBillingPeriod'
@@ -256,6 +257,8 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
 
   const [tab, setTab] = React.useState<'general' | 'charges' | 'components'>('general')
   const [form, setForm] = React.useState(EMPTY_FORM)
+  // Header name and status as stored; the form may hold a refused edit.
+  const [savedHeader, setSavedHeader] = React.useState<DetailHeader | null>(null)
   const [designTimeValues, setDesignTimeValues] = React.useState<Record<string, unknown>>({})
   const [charges, setCharges] = React.useState<Charge[]>([])
   const [attributes, setAttributes] = React.useState<Attribute[]>([])
@@ -321,6 +324,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
             isActive: data.isActive,
             specId: data.specId,
           })
+          setSavedHeader(detailHeaderFromRecord(data))
           setDesignTimeValues(data.designTimeValues ?? {})
           setCharges(data.charges ?? [])
           setSpecDetail(data.specification ?? null)
@@ -419,6 +423,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
           specId: saved.specId,
         })
         setDesignTimeValues(saved.designTimeValues ?? {})
+        setSavedHeader(detailHeaderFromRecord(saved))
         // Save succeeded — drop snapshots and flip back to read-only.
         setFormSnapshot(null)
         setDesignTimeSnapshot(null)
@@ -532,6 +537,8 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
     return <div className="text-sm text-muted-foreground">{t('cpq.common.loading', 'Loading...')}</div>
   }
 
+  const header = detailHeaderToShow(savedHeader, form)
+
   return (
     <div className="space-y-6">
       {ConfirmDialogElement}
@@ -545,11 +552,11 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
             ← {t('cpq.common.back', 'Back')}
           </button>
           <h1 className="text-2xl font-bold">
-            {isNew ? t('cpq.offerings.new', 'New Offering') : form.name}
+            {isNew ? t('cpq.offerings.new', 'New Offering') : header.name}
           </h1>
-          {!isNew && (
-            <Tag variant={lifecycleStatusMap[form.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(form.lifecycleStatus)}
+          {!isNew && header.lifecycleStatus && (
+            <Tag variant={lifecycleStatusMap[header.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
+              {formatStatusLabel(header.lifecycleStatus)}
             </Tag>
           )}
           {specDetail && (

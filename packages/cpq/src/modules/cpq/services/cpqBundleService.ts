@@ -7,7 +7,7 @@ import {
   CpqProductOffering,
   CpqProductCharge,
 } from '../data/entities'
-import { CpqCatalogRuleError } from './catalogRuleError'
+import { CATALOG_RULE_NAME_LIMIT, CpqCatalogRuleError } from './catalogRuleError'
 import {
   BundleSpecLockRestart,
   extendBundleSpecLocks,
@@ -410,15 +410,7 @@ export class DefaultCpqBundleService {
     const slot = await this.em.findOne(CpqBundleSlot, { id: slotId, ...scope, deletedAt: null })
     if (!slot) return false
 
-    const activeComponents = await this.em.count(CpqOfferingComponent, {
-      slotId,
-      ...scope,
-      deletedAt: null,
-      isActive: true,
-    })
-    if (activeComponents > 0) {
-      throw new Error('Cannot delete slot with active offering components')
-    }
+    await this.assertSlotHasNoComponents(slot, scope)
 
     // V-OFF-8 on active bundles: the slot's group (or the group's minimum,
     // when it was the first slot) must not become required and uncovered.
@@ -434,6 +426,51 @@ export class DefaultCpqBundleService {
     slot.deletedAt = new Date()
     await this.em.flush()
     return true
+  }
+
+  /**
+   * XD-223 (`DELETE /api/cpq/bundle-slots`): a slot that still holds active
+   * offering components cannot be deleted. Refused with 400
+   * `SLOT_HAS_COMPONENTS`, naming the slot, the component offerings and the
+   * bundle offerings that hold them (at most `CATALOG_RULE_NAME_LIMIT` names
+   * per kind, by name, next to the exact counts). A component whose bundle
+   * offering or child offering is deleted holds nothing and does not count.
+   */
+  private async assertSlotHasNoComponents(slot: CpqBundleSlot, scope: TenantScope): Promise<void> {
+    const components = await this.em.find(CpqOfferingComponent, {
+      slotId: slot.id,
+      ...scope,
+      deletedAt: null,
+      isActive: true,
+    })
+    if (components.length === 0) return
+    const offeringIds = [...new Set(components.flatMap((c) => [c.offeringId, c.childOfferingId]))]
+    const liveOfferings = await this.em.find(CpqProductOffering, { id: { $in: offeringIds }, ...scope, deletedAt: null })
+    const nameById = new Map(liveOfferings.map((o) => [o.id, o.name]))
+    const live = components.filter((c) => nameById.has(c.offeringId) && nameById.has(c.childOfferingId))
+    if (live.length === 0) return
+
+    const sortedNames = (ids: string[]) =>
+      [...new Set(ids.map((id) => nameById.get(id) as string))].sort((a, b) => a.localeCompare(b))
+    const bundleNames = sortedNames(live.map((c) => c.offeringId))
+    const childNames = sortedNames(live.map((c) => c.childOfferingId))
+    const offerings = bundleNames.slice(0, CATALOG_RULE_NAME_LIMIT)
+    const childList = childNames.slice(0, CATALOG_RULE_NAME_LIMIT)
+    const more = (shown: string[], total: number) => (total > shown.length ? `, +${total - shown.length}` : '')
+    throw new CpqCatalogRuleError(
+      'SLOT_HAS_COMPONENTS',
+      `Cannot delete slot ${slot.name}: it still holds ${live.length} active offering component(s) (${childList.join(', ')}${more(childList, childNames.length)}) in bundle offering(s) ${offerings.join(', ')}${more(offerings, bundleNames.length)}. Remove those components first, or switch the slot off instead`,
+      400,
+      undefined,
+      {
+        slotName: slot.name,
+        componentCount: live.length,
+        childOfferingCount: childNames.length,
+        offeringCount: bundleNames.length,
+        offerings,
+        components: childList,
+      },
+    )
   }
 
   // ─── Offering Components ──────────────────────────────────────

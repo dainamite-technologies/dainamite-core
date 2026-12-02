@@ -1,6 +1,6 @@
 /**
  * Catalog rules: `DefaultCpqCatalogRulesService` (XD-187 V-REL-1..5, V-OFF-2,
- * V-OFF-6; XD-223 V-SPEC-5) and the design-time value rules on
+ * V-OFF-6, SPEC_IN_USE; XD-223 V-SPEC-5) and the design-time value rules on
  * `DefaultCpqProductService` (XD-187 V-OFF-3..5).
  */
 import { DefaultCpqProductService } from '../cpqProductService'
@@ -8,6 +8,8 @@ import { DefaultCpqCatalogRulesService, SPEC_IN_USE_NAME_LIMIT, SPEC_IN_USE_SLOT
 import { isCpqCatalogRuleError } from '../catalogRuleError'
 import {
   CpqBundleSlot,
+  CpqInventoryAsset,
+  CpqInventorySubscriptionItem,
   CpqPricingTable,
   CpqPricingTableEntry,
   CpqProductAttribute,
@@ -636,5 +638,71 @@ describe('structured params next to the English error (translated in the backoff
       const slotRead = em.find.mock.calls.find(([entity, where]) => entity === CpqBundleSlot && (where as Row).targetSpecId === 'spec-1')
       expect((slotRead as unknown[] | undefined)?.[2]).toEqual({ orderBy: { specId: 'asc' }, limit })
     }
+  })
+})
+
+describe('assertSpecificationCanBeDeleted (XD-187 SPEC_IN_USE, decided 2026-12-02)', () => {
+  function serviceWith(tables: { offerings?: Row[]; slots?: Row[]; specs?: Row[]; items?: Row[]; assets?: Row[] }) {
+    const em = fakeEm(new Map<unknown, Row[]>([
+      [CpqProductOffering, tables.offerings ?? []],
+      [CpqBundleSlot, tables.slots ?? []],
+      [CpqProductSpecification, tables.specs ?? []],
+      [CpqInventorySubscriptionItem, tables.items ?? []],
+      [CpqInventoryAsset, tables.assets ?? []],
+    ]))
+    return new DefaultCpqCatalogRulesService(em as never)
+  }
+  const del = (service: DefaultCpqCatalogRulesService) => service.assertSpecificationCanBeDeleted({ specId: 'spec-1', ...SCOPE })
+
+  it('allows deleting a specification nothing uses (deleted rows, ended inventory and other specs do not count)', async () => {
+    const service = serviceWith({
+      offerings: [{ specId: 'spec-1', name: 'Gone', deletedAt: new Date() }, { specId: 'spec-2', name: 'Other' }],
+      slots: [{ specId: 'spec-1', name: 'Gone', deletedAt: new Date() }, { specId: 'b', targetSpecId: 'spec-1', name: 'Gone', deletedAt: new Date() }],
+      items: [{ specId: 'spec-1', status: 'terminated' }, { specId: 'spec-1', status: 'superseded' }, { specId: 'spec-1', status: 'active', deletedAt: new Date() }],
+      assets: [{ specId: 'spec-1', status: 'returned' }, { specId: 'spec-1', status: 'cancelled' }],
+    })
+    await expect(del(service)).resolves.toBeUndefined()
+  })
+
+  it('refuses while offerings, own slots or slots of other bundles use it (inactive rows count), naming them', async () => {
+    const err = await ruleError(del(serviceWith({
+      offerings: [{ specId: 'spec-1', name: 'Fiber 300', isActive: false }, { specId: 'spec-1', name: 'Fiber 1G' }],
+      slots: [
+        { specId: 'spec-1', name: 'Router slot', targetSpecId: 'spec-9' },
+        { specId: 'bundle-a', name: 'Access', targetSpecId: 'spec-1', isActive: false },
+      ],
+      specs: [{ id: 'bundle-a', name: 'Business bundle' }],
+    })))
+    expect(err).toMatchObject({ code: 'SPEC_IN_USE', status: 400 })
+    expect(err.params).toEqual({
+      offeringCount: 2,
+      slotCount: 1,
+      targetingSlotCount: 1,
+      inventoryCount: 0,
+      offerings: ['Fiber 300', 'Fiber 1G'],
+      slots: ['Router slot'],
+      bundles: ['Business bundle'],
+    })
+    expect(err.message).toBe(
+      'SPEC_IN_USE: The specification cannot be deleted while it is in use: 2 offering(s) (Fiber 300, Fiber 1G); 1 bundle slot(s) (Router slot); 1 slot(s) of other bundles (Business bundle)',
+    )
+  })
+
+  it('refuses while active inventory is built on it, even with its offerings gone', async () => {
+    const err = await ruleError(del(serviceWith({
+      offerings: [{ specId: 'spec-1', name: 'Gone', deletedAt: new Date() }],
+      items: [{ specId: 'spec-1', status: 'active' }, { specId: 'spec-1', status: 'paused' }, { specId: 'spec-1', status: 'expired' }],
+      assets: [{ specId: 'spec-1', status: 'delivered' }],
+    })))
+    expect(err.code).toBe('SPEC_IN_USE')
+    expect(err.params).toMatchObject({ offeringCount: 0, slotCount: 0, targetingSlotCount: 0, inventoryCount: 3 })
+    expect(err.message).toBe('SPEC_IN_USE: The specification cannot be deleted while it is in use: 3 active inventory item(s)')
+  })
+
+  it('lists at most SPEC_IN_USE_NAME_LIMIT offering names; the count stays exact', async () => {
+    const offerings = Array.from({ length: SPEC_IN_USE_NAME_LIMIT + 2 }, (_, i) => ({ specId: 'spec-1', name: `O${i}` }))
+    const err = await ruleError(del(serviceWith({ offerings })))
+    expect(err.params?.offeringCount).toBe(SPEC_IN_USE_NAME_LIMIT + 2)
+    expect(err.params?.offerings).toHaveLength(SPEC_IN_USE_NAME_LIMIT)
   })
 })

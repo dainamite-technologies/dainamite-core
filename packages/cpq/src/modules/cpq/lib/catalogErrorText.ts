@@ -1,9 +1,9 @@
 /**
  * Translated text for catalog rule refusals shown in the backoffice: the
  * specification, offering, relationship, bundle slot and bundle component
- * writes (XD-187 V-REL-1..5, V-OFF-2..7; XD-223 V-OFF-8, V-SPEC-5; plus
- * `RELATIONSHIP_EXISTS`, `SPEC_NOT_FOUND`, `CHILD_OFFERING_NOT_FOUND` and
- * `CATALOG_BUSY`).
+ * writes (XD-187 V-REL-1..5, V-OFF-2..7, `SPEC_IN_USE`; XD-223 V-OFF-8,
+ * V-SPEC-5, `SLOT_HAS_COMPONENTS`; plus `RELATIONSHIP_EXISTS`,
+ * `SPEC_NOT_FOUND`, `CHILD_OFFERING_NOT_FOUND` and `CATALOG_BUSY`).
  *
  * The server answers `{ error, code, params?, details? }`: `error` stays
  * English for API and AI callers, `code` + `params` (and `details[].params`
@@ -11,7 +11,9 @@
  * (`api/_helpers/catalogRuleErrors.ts`). This helper maps a known code to a
  * dictionary key and falls back to the server's `error` text for anything
  * else (an unknown code, an older server without `params`), so the operator
- * always sees something. Every translation keeps the rule code in front.
+ * always sees something. Translations carry no rule code in front (the
+ * operator reads the sentence; the English `error` keeps the code for API and
+ * AI callers), while the fallbacks show the server text as it is.
  *
  * Keys are literal (the i18n guard in `__tests__/i18n/sourceScan.ts` only
  * sees literal keys) and avoid plural forms: counts read "offerings (3)".
@@ -106,32 +108,32 @@ export function designTimeDetailText(t: TranslateText, detail: unknown): string 
   if (!attributeName) return null
   switch (params.check) {
     case 'required':
-      return t('cpq.catalogErrors.vOff3', 'V-OFF-3: "{attributeName}" is required', { attributeName })
+      return t('cpq.catalogErrors.vOff3', '"{attributeName}" is required', { attributeName })
     case 'number':
-      return t('cpq.catalogErrors.vOff4.number', 'V-OFF-4: "{attributeName}" must be a number', { attributeName })
+      return t('cpq.catalogErrors.vOff4.number', '"{attributeName}" must be a number', { attributeName })
     case 'boolean':
-      return t('cpq.catalogErrors.vOff4.boolean', 'V-OFF-4: "{attributeName}" must be yes or no', { attributeName })
+      return t('cpq.catalogErrors.vOff4.boolean', '"{attributeName}" must be yes or no', { attributeName })
     case 'list':
-      return t('cpq.catalogErrors.vOff4.list', 'V-OFF-4: "{attributeName}" must be a list of option values', { attributeName })
+      return t('cpq.catalogErrors.vOff4.list', '"{attributeName}" must be a list of option values', { attributeName })
     case 'text':
-      return t('cpq.catalogErrors.vOff4.text', 'V-OFF-4: "{attributeName}" must be a text value', { attributeName })
+      return t('cpq.catalogErrors.vOff4.text', '"{attributeName}" must be a text value', { attributeName })
     case 'min': {
       const min = count(params.min)
-      return min === null ? null : t('cpq.catalogErrors.vOff4.min', 'V-OFF-4: "{attributeName}" must be at least {min}', { attributeName, min })
+      return min === null ? null : t('cpq.catalogErrors.vOff4.min', '"{attributeName}" must be at least {min}', { attributeName, min })
     }
     case 'max': {
       const max = count(params.max)
-      return max === null ? null : t('cpq.catalogErrors.vOff4.max', 'V-OFF-4: "{attributeName}" must be at most {max}', { attributeName, max })
+      return max === null ? null : t('cpq.catalogErrors.vOff4.max', '"{attributeName}" must be at most {max}', { attributeName, max })
     }
     case 'step': {
       const step = count(params.step)
-      return step === null ? null : t('cpq.catalogErrors.vOff4.step', 'V-OFF-4: "{attributeName}" must be in increments of {step}', { attributeName, step })
+      return step === null ? null : t('cpq.catalogErrors.vOff4.step', '"{attributeName}" must be in increments of {step}', { attributeName, step })
     }
     case 'options': {
       const options = names(params.options)
       return options === null
         ? null
-        : t('cpq.catalogErrors.vOff4.options', 'V-OFF-4: "{attributeName}" must be one of: {options}', { attributeName, options: options.join(', ') })
+        : t('cpq.catalogErrors.vOff4.options', '"{attributeName}" must be one of: {options}', { attributeName, options: options.join(', ') })
     }
     case 'dependency': {
       const options = names(params.options)
@@ -140,7 +142,7 @@ export function designTimeDetailText(t: TranslateText, detail: unknown): string 
       if (options === null || !parentCode || parentValue === null) return null
       return t(
         'cpq.catalogErrors.vOff5',
-        'V-OFF-5: "{attributeName}" must be one of: {options} when {parentCode} is {parentValue}',
+        '"{attributeName}" must be one of: {options} when {parentCode} is {parentValue}',
         { attributeName, options: options.join(', '), parentCode, parentValue },
       )
     }
@@ -171,7 +173,7 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
       return groups
         ? t(
             'cpq.catalogErrors.vOff8.activation',
-            'V-OFF-8: A bundle offering can be active only when every required slot group has a component; missing: {groups}',
+            'A bundle offering can be active only when every required slot group has a component; missing: {groups}',
             { groups: quotedList(t, groups) },
           )
         : null
@@ -180,7 +182,7 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
       return groups && offeringName
         ? t(
             'cpq.catalogErrors.vOff8.componentRemoval',
-            'V-OFF-8: The active bundle offering "{offeringName}" needs a component in every required slot group; removing this component would leave {groups} without one. Add another component to the group first, or set the offering to draft',
+            'The active bundle offering "{offeringName}" needs a component in every required slot group; removing this component would leave {groups} without one. Add another component to the group first, or set the offering to draft',
             { offeringName, groups: quotedList(t, groups) },
           )
         : null
@@ -190,7 +192,7 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
       return groups && offerings
         ? t(
             'cpq.catalogErrors.vOff8.slotRequired',
-            'V-OFF-8: Required slot group {groups} would have no component on these active bundle offerings: {offerings}. Add the components to those offerings first, set them to draft, or create the slot as optional (minimum 0) and make it required once the components are in place',
+            'Required slot group {groups} would have no component on these active bundle offerings: {offerings}. Add the components to those offerings first, set them to draft, or create the slot as optional (minimum 0) and make it required once the components are in place',
             { groups: quotedList(t, groups), offerings: offerings.join(', ') },
           )
         : null
@@ -201,7 +203,7 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
       return groups && offerings && slotName
         ? t(
             'cpq.catalogErrors.vOff8.slotSwitchOff',
-            'V-OFF-8: Switching off slot "{slotName}" would leave required slot group {groups} without a component on these active bundle offerings: {offerings}. Add a component in another active slot of the group first, or set those offerings to draft',
+            'Switching off slot "{slotName}" would leave required slot group {groups} without a component on these active bundle offerings: {offerings}. Add a component in another active slot of the group first, or set those offerings to draft',
             { slotName, groups: quotedList(t, groups), offerings: offerings.join(', ') },
           )
         : null
@@ -212,7 +214,7 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
       return groups && offerings && slotName
         ? t(
             'cpq.catalogErrors.vOff8.slotDelete',
-            'V-OFF-8: Deleting slot "{slotName}" would leave required slot group {groups} without a component on these active bundle offerings: {offerings}. Add the components to those offerings first, or set them to draft',
+            'Deleting slot "{slotName}" would leave required slot group {groups} without a component on these active bundle offerings: {offerings}. Add the components to those offerings first, or set them to draft',
             { slotName, groups: quotedList(t, groups), offerings: offerings.join(', ') },
           )
         : null
@@ -235,7 +237,7 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
       }
       return t(
         'cpq.catalogErrors.vOff8.offeringRemoval',
-        'V-OFF-8: Offering "{offeringName}" is the last component of a required slot group of an active bundle offering: {where}. Add another component to the group first, or set the bundle offering to draft, then delete it',
+        'Offering "{offeringName}" is the last component of a required slot group of an active bundle offering: {where}. Add another component to the group first, or set the bundle offering to draft, then delete it',
         { offeringName, where: where.join('; ') },
       )
     }
@@ -244,7 +246,8 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
   }
 }
 
-function vSpec5Text(t: TranslateText, params: Params): string | null {
+/** What uses a specification (V-SPEC-5, SPEC_IN_USE): one part per kind with a count above zero, or null. */
+function specUses(t: TranslateText, params: Params): string[] | null {
   const offeringCount = count(params.offeringCount)
   const slotCount = count(params.slotCount)
   const targetingSlotCount = count(params.targetingSlotCount)
@@ -275,10 +278,51 @@ function vSpec5Text(t: TranslateText, params: Params): string | null {
       }),
     )
   }
+  return uses
+}
+
+function vSpec5Text(t: TranslateText, params: Params): string | null {
+  const uses = specUses(t, params)
+  if (!uses) return null
   return t(
     'cpq.catalogErrors.vSpec5.inUse',
-    'V-SPEC-5: The specification type cannot be changed while the specification is in use: {uses}',
+    'The specification type cannot be changed while the specification is in use: {uses}',
     { uses: uses.join('; ') },
+  )
+}
+
+function specInUseText(t: TranslateText, params: Params): string | null {
+  const uses = specUses(t, params)
+  const inventoryCount = count(params.inventoryCount)
+  if (!uses || inventoryCount === null) return null
+  if (inventoryCount > 0) {
+    uses.push(t('cpq.catalogErrors.specInUse.inventory', 'active inventory items ({count})', { count: inventoryCount }))
+  }
+  if (uses.length === 0) return null
+  return t('cpq.catalogErrors.specInUse.delete', 'The specification cannot be deleted while it is in use: {uses}', {
+    uses: uses.join('; '),
+  })
+}
+
+function slotHasComponentsText(t: TranslateText, params: Params): string | null {
+  const slotName = text(params.slotName)
+  const componentCount = count(params.componentCount)
+  const childOfferingCount = count(params.childOfferingCount)
+  const offeringCount = count(params.offeringCount)
+  const components = names(params.components)
+  const offerings = names(params.offerings)
+  if (!slotName || componentCount === null || childOfferingCount === null || offeringCount === null || !components || !offerings) {
+    return null
+  }
+  return t(
+    'cpq.catalogErrors.slotHasComponents',
+    'Slot "{slotName}" cannot be deleted: it still holds active components ({count}): {components}, in the bundle offerings {offerings}. Remove those components first, or switch the slot off instead',
+    {
+      slotName,
+      count: componentCount,
+      components: nameList(components, childOfferingCount),
+      offerings: nameList(offerings, offeringCount),
+    },
   )
 }
 
@@ -286,11 +330,11 @@ function vSpec5Text(t: TranslateText, params: Params): string | null {
 function translatedCatalogError(t: TranslateText, code: string, params: Params, details: unknown): string | null {
   switch (code) {
     case 'V-REL-1':
-      return t('cpq.catalogErrors.vRel1', 'V-REL-1: Source and target must be different specifications')
+      return t('cpq.catalogErrors.vRel1', 'Source and target must be different specifications')
     case 'V-REL-2': {
       const pair = specPair(params)
       return pair
-        ? t('cpq.catalogErrors.vRel2', 'V-REL-2: A parent / child relationship from "{sourceSpec}" to "{targetSpec}" would create a circular chain', pair)
+        ? t('cpq.catalogErrors.vRel2', 'A parent / child relationship from "{sourceSpec}" to "{targetSpec}" would create a circular chain', pair)
         : null
     }
     case 'V-REL-3': {
@@ -300,7 +344,7 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
       if (!pair || !relationshipType || !existingType) return null
       return t(
         'cpq.catalogErrors.vRel3',
-        'V-REL-3: A "{relationshipType}" relationship between "{sourceSpec}" and "{targetSpec}" conflicts with their existing "{existingType}" relationship',
+        'A "{relationshipType}" relationship between "{sourceSpec}" and "{targetSpec}" conflicts with their existing "{existingType}" relationship',
         {
           ...pair,
           relationshipType: relationshipTypeLabel(t, relationshipType),
@@ -312,7 +356,7 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
       const cardinalityMin = count(params.cardinalityMin)
       return cardinalityMin === null
         ? null
-        : t('cpq.catalogErrors.vRel4', 'V-REL-4: The minimum cardinality must be 0 or more (given: {cardinalityMin})', { cardinalityMin })
+        : t('cpq.catalogErrors.vRel4', 'The minimum cardinality must be 0 or more (given: {cardinalityMin})', { cardinalityMin })
     }
     case 'V-REL-5': {
       const cardinalityMin = count(params.cardinalityMin)
@@ -320,7 +364,7 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
       if (cardinalityMin === null || cardinalityMax === null) return null
       return t(
         'cpq.catalogErrors.vRel5',
-        'V-REL-5: The maximum cardinality ({cardinalityMax}) cannot be lower than the minimum ({cardinalityMin})',
+        'The maximum cardinality ({cardinalityMax}) cannot be lower than the minimum ({cardinalityMin})',
         { cardinalityMin, cardinalityMax },
       )
     }
@@ -328,27 +372,27 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
       const pair = specPair(params)
       const relationshipType = text(params.relationshipType)
       if (!pair || !relationshipType) {
-        return t('cpq.catalogErrors.relationshipExistsGeneric', 'RELATIONSHIP_EXISTS: A relationship of this type between these specifications already exists')
+        return t('cpq.catalogErrors.relationshipExistsGeneric', 'A relationship of this type between these specifications already exists')
       }
       return t(
         'cpq.catalogErrors.relationshipExists',
-        'RELATIONSHIP_EXISTS: A "{relationshipType}" relationship from "{sourceSpec}" to "{targetSpec}" already exists',
+        'A "{relationshipType}" relationship from "{sourceSpec}" to "{targetSpec}" already exists',
         { ...pair, relationshipType: relationshipTypeLabel(t, relationshipType) },
       )
     }
     case 'SPEC_NOT_FOUND':
-      if (params.side === 'source') return t('cpq.catalogErrors.specNotFound.source', 'SPEC_NOT_FOUND: The source specification was not found')
-      if (params.side === 'target') return t('cpq.catalogErrors.specNotFound.target', 'SPEC_NOT_FOUND: The target specification was not found')
+      if (params.side === 'source') return t('cpq.catalogErrors.specNotFound.source', 'The source specification was not found')
+      if (params.side === 'target') return t('cpq.catalogErrors.specNotFound.target', 'The target specification was not found')
       return null
     case 'V-OFF-2': {
       const specName = text(params.specName)
       const specCode = text(params.specCode)
       if (!specName || !specCode) return null
       if (params.reason === 'inactive') {
-        return t('cpq.catalogErrors.vOff2.inactive', 'V-OFF-2: Specification "{specName}" ({specCode}) is switched off; offerings need an active specification', { specName, specCode })
+        return t('cpq.catalogErrors.vOff2.inactive', 'Specification "{specName}" ({specCode}) is switched off; offerings need an active specification', { specName, specCode })
       }
       if (params.reason === 'deprecated') {
-        return t('cpq.catalogErrors.vOff2.deprecated', 'V-OFF-2: Specification "{specName}" ({specCode}) is deprecated; offerings need an active specification', { specName, specCode })
+        return t('cpq.catalogErrors.vOff2.deprecated', 'Specification "{specName}" ({specCode}) is deprecated; offerings need an active specification', { specName, specCode })
       }
       return null
     }
@@ -357,12 +401,12 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
     case 'V-OFF-5':
       return designTimeText(t, details)
     case 'V-OFF-6':
-      return t('cpq.catalogErrors.vOff6', "V-OFF-6: The channel offer must be an offer of the specification's catalog product")
+      return t('cpq.catalogErrors.vOff6', "The channel offer must be an offer of the specification's catalog product")
     case 'V-OFF-7': {
       const offeringType = text(params.offeringType)
       const specType = text(params.specType)
       return offeringType && specType
-        ? t('cpq.catalogErrors.vOff7', 'V-OFF-7: The offering type "{offeringType}" must match the specification type "{specType}"', {
+        ? t('cpq.catalogErrors.vOff7', 'The offering type "{offeringType}" must match the specification type "{specType}"', {
             offeringType: offeringTypeLabel(t, offeringType),
             specType: specTypeLabel(t, specType),
           })
@@ -372,10 +416,14 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
       return vOff8Text(t, params)
     case 'V-SPEC-5':
       return vSpec5Text(t, params)
+    case 'SPEC_IN_USE':
+      return specInUseText(t, params)
+    case 'SLOT_HAS_COMPONENTS':
+      return slotHasComponentsText(t, params)
     case 'CHILD_OFFERING_NOT_FOUND':
-      return t('cpq.catalogErrors.childOfferingNotFound', 'CHILD_OFFERING_NOT_FOUND: The child offering does not exist or was deleted')
+      return t('cpq.catalogErrors.childOfferingNotFound', 'The child offering does not exist or was deleted')
     case 'CATALOG_BUSY':
-      return t('cpq.catalogErrors.catalogBusy', 'CATALOG_BUSY: The bundle specification changed while this change waited for it; try again')
+      return t('cpq.catalogErrors.catalogBusy', 'The bundle specification changed while this change waited for it; try again')
     default:
       return null
   }

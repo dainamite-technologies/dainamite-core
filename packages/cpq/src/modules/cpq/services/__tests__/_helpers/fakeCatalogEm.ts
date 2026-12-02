@@ -1,7 +1,7 @@
 /**
  * In-memory EntityManager stand-in for the catalog rule tests: rows per entity
  * class, and a matcher for the `where` shapes those rules use (equality,
- * `$in`, `$ne`, `$or`, `deletedAt: null`). Organization and tenant filters are
+ * `$in`, `$nin`, `$ne`, `$or`, `deletedAt: null`). Organization and tenant filters are
  * accepted as-is; scoping is asserted separately where it matters.
  */
 export type Row = Record<string, unknown>
@@ -10,8 +10,9 @@ export function matchesWhere(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, cond]) => {
     if (key === '$or') return (cond as Row[]).some((branch) => matchesWhere(row, branch))
     if (cond && typeof cond === 'object' && !Array.isArray(cond) && !(cond instanceof Date)) {
-      const op = cond as { $in?: unknown[]; $ne?: unknown }
+      const op = cond as { $in?: unknown[]; $nin?: unknown[]; $ne?: unknown }
       if (op.$in) return op.$in.includes(row[key])
+      if (op.$nin) return !op.$nin.includes(row[key])
       if ('$ne' in op) return row[key] !== op.$ne
     }
     if (key === 'deletedAt') return (row.deletedAt ?? null) === cond

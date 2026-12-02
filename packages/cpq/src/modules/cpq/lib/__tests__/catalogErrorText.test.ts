@@ -52,6 +52,9 @@ describe('catalogErrorText: mapping', () => {
     ['CHILD_OFFERING_NOT_FOUND', {}, 'cpq.catalogErrors.childOfferingNotFound'],
     ['CATALOG_BUSY', {}, 'cpq.catalogErrors.catalogBusy'],
     ['V-SPEC-5', { offeringCount: 1, slotCount: 0, targetingSlotCount: 0, offerings: ['O'], slots: [], bundles: [] }, 'cpq.catalogErrors.vSpec5.inUse'],
+    ['SPEC_IN_USE', { offeringCount: 1, slotCount: 0, targetingSlotCount: 0, inventoryCount: 0, offerings: ['O'], slots: [], bundles: [] }, 'cpq.catalogErrors.specInUse.delete'],
+    ['SPEC_IN_USE', { offeringCount: 0, slotCount: 0, targetingSlotCount: 0, inventoryCount: 2, offerings: [], slots: [], bundles: [] }, 'cpq.catalogErrors.specInUse.inventory'],
+    ['SLOT_HAS_COMPONENTS', { slotName: 'A', componentCount: 1, childOfferingCount: 1, offeringCount: 1, components: ['C'], offerings: ['B'] }, 'cpq.catalogErrors.slotHasComponents'],
   ])('%s %j -> %s', (code, params, key) => {
     const { t, calls } = recordingT()
     catalogErrorText(t, { error: `${code}: server text`, code, params }, FALLBACK)
@@ -129,6 +132,8 @@ describe('catalogErrorText: fallback to the server text', () => {
     expect(catalogErrorText(t, { error: 'V-OFF-8: older server text', code: 'V-OFF-8' }, FALLBACK)).toBe('V-OFF-8: older server text')
     expect(catalogErrorText(t, { error: 'V-OFF-8: x', code: 'V-OFF-8', params: { reason: 'slot_required', groups: ['cpe'] } }, FALLBACK)).toBe('V-OFF-8: x')
     expect(catalogErrorText(t, { error: 'V-REL-2: x', code: 'V-REL-2', params: {} }, FALLBACK)).toBe('V-REL-2: x')
+    expect(catalogErrorText(t, { error: 'SPEC_IN_USE: x', code: 'SPEC_IN_USE', params: { offeringCount: 1, slotCount: 0, targetingSlotCount: 0 } }, FALLBACK)).toBe('SPEC_IN_USE: x')
+    expect(catalogErrorText(t, { error: 'SLOT_HAS_COMPONENTS: x', code: 'SLOT_HAS_COMPONENTS', params: { slotName: 'A' } }, FALLBACK)).toBe('SLOT_HAS_COMPONENTS: x')
     expect(catalogErrorText(t, { error: 'Validation error' }, FALLBACK)).toBe('Validation error')
   })
 
@@ -150,14 +155,14 @@ describe('catalogErrorText with the real dictionaries', () => {
   const pl = dictionaryT('pl')
   const en = dictionaryT('en')
 
-  it('V-OFF-8 component removal reads naturally in Polish and keeps the code', () => {
+  it('V-OFF-8 component removal reads naturally in Polish, without the rule code in front', () => {
     const err = new CpqCatalogRuleError('V-OFF-8', 'The active bundle offering Fiber Home ...', 400, undefined, {
       reason: 'component_removal',
       offeringName: 'Fiber Home',
       groups: ['access'],
     })
     expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
-      'V-OFF-8: Aktywny pakiet „Fiber Home” musi mieć komponent w każdej wymaganej grupie slotów; usunięcie tego komponentu zostawi bez komponentu: „access”. Najpierw dodaj do grupy inny komponent albo przestaw pakiet na wersję roboczą',
+      'Aktywny pakiet „Fiber Home” musi mieć komponent w każdej wymaganej grupie slotów; usunięcie tego komponentu zostawi bez komponentu: „access”. Najpierw dodaj do grupy inny komponent albo przestaw pakiet na wersję roboczą',
     )
   })
 
@@ -169,7 +174,7 @@ describe('catalogErrorText with the real dictionaries', () => {
       offerings: ['Fiber Home', 'Fiber Pro'],
     })
     const text = catalogErrorText(pl, body(err), FALLBACK)
-    expect(text).toMatch(/^V-OFF-8: Wyłączenie slotu „Access” /)
+    expect(text).toMatch(/^Wyłączenie slotu „Access” /)
     expect(text).toContain('„access”')
     expect(text).toContain('Fiber Home, Fiber Pro')
   })
@@ -195,7 +200,7 @@ describe('catalogErrorText with the real dictionaries', () => {
       bundles: ['Business bundle'],
     })
     expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
-      'V-SPEC-5: Nie można zmienić typu specyfikacji, która jest w użyciu: produkty handlowe (12): A, B, +10; sloty innych pakietów (1) w: Business bundle',
+      'Nie można zmienić typu specyfikacji, która jest w użyciu: produkty handlowe (12): A, B, +10; sloty innych pakietów (1) w: Business bundle',
     )
   })
 
@@ -207,7 +212,7 @@ describe('catalogErrorText with the real dictionaries', () => {
       existingType: 'excludes',
     })
     expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
-      'V-REL-3: Relacja „Wymaga” między „Port” a „Peering” jest sprzeczna z ich istniejącą relacją „Wyklucza”',
+      'Relacja „Wymaga” między „Port” a „Peering” jest sprzeczna z ich istniejącą relacją „Wyklucza”',
     )
   })
 
@@ -224,25 +229,71 @@ describe('catalogErrorText with the real dictionaries', () => {
       },
       FALLBACK,
     )
-    expect(text).toBe('V-OFF-3: Pole „Przepustowość” jest wymagane; V-OFF-4: „vCPU” musi wynosić co najmniej 1')
+    expect(text).toBe('Pole „Przepustowość” jest wymagane; „vCPU” musi wynosić co najmniej 1')
   })
 
   it('V-OFF-7 in Polish names the types in Polish', () => {
     const err = new CpqCatalogRuleError('V-OFF-7', '...', 400, undefined, { offeringType: 'bundle', specType: 'simple' })
-    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe('V-OFF-7: Typ produktu handlowego „Pakiet” musi być zgodny z typem specyfikacji „Prosta”')
+    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe('Typ produktu handlowego „Pakiet” musi być zgodny z typem specyfikacji „Prosta”')
   })
 
   it('V-OFF-8 slot_delete in Polish', () => {
     const err = new CpqCatalogRuleError('V-OFF-8', '...', 400, undefined, { reason: 'slot_delete', slotName: 'CPE', groups: ['cpe'], offerings: ['Dom', 'Firma'] })
     expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
-      'V-OFF-8: Usunięcie slotu „CPE” zostawiłoby wymaganą grupę slotów „cpe” bez komponentu w tych aktywnych pakietach: Dom, Firma. Najpierw dodaj komponenty do tych pakietów albo przestaw je na wersję roboczą',
+      'Usunięcie slotu „CPE” zostawiłoby wymaganą grupę slotów „cpe” bez komponentu w tych aktywnych pakietach: Dom, Firma. Najpierw dodaj komponenty do tych pakietów albo przestaw je na wersję roboczą',
     )
   })
 
-  it('English output keeps the code prefix', () => {
-    const err = new CpqCatalogRuleError('V-OFF-8', '...', 400, undefined, { reason: 'activation', groups: ['cpe', 'access'] })
+  it('English output shows the sentence without the rule code; the API error keeps it', () => {
+    const err = new CpqCatalogRuleError('V-OFF-8', 'A bundle offering ...', 400, undefined, { reason: 'activation', groups: ['cpe', 'access'] })
     expect(catalogErrorText(en, body(err), FALLBACK)).toBe(
-      'V-OFF-8: A bundle offering can be active only when every required slot group has a component; missing: "cpe", "access"',
+      'A bundle offering can be active only when every required slot group has a component; missing: "cpe", "access"',
+    )
+    expect(body(err).error).toMatch(/^V-OFF-8: /)
+  })
+
+  it('no translated catalog error in any dictionary starts with a rule code', () => {
+    for (const locale of ['en', 'pl', 'de', 'es']) {
+      const dict = JSON.parse(readFileSync(join(__dirname, '..', '..', 'i18n', `${locale}.json`), 'utf8')) as Record<string, string>
+      const prefixed = Object.entries(dict)
+        .filter(([key, value]) => key.startsWith('cpq.catalogErrors.') && /^(V-[A-Z]+-\d+|[A-Z][A-Z_]+): /.test(value))
+        .map(([key]) => `${locale}:${key}`)
+      expect(prefixed).toEqual([])
+    }
+  })
+
+  it('SLOT_HAS_COMPONENTS in Polish names the slot, the components and the bundles', () => {
+    const err = new CpqCatalogRuleError('SLOT_HAS_COMPONENTS', '...', 400, undefined, {
+      slotName: 'Access',
+      componentCount: 3,
+      childOfferingCount: 2,
+      offeringCount: 12,
+      components: ['Fiber 1G', 'Fiber 2G'],
+      offerings: ['Dom', 'Firma'],
+    })
+    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
+      'Nie można usunąć slotu „Access”: nadal ma aktywne komponenty (3): Fiber 1G, Fiber 2G, w pakietach Dom, Firma, +10. Najpierw usuń te komponenty albo zamiast tego wyłącz slot',
+    )
+  })
+
+  it('SPEC_IN_USE in Polish lists what uses the specification, inventory included', () => {
+    const err = new CpqCatalogRuleError('SPEC_IN_USE', '...', 400, undefined, {
+      offeringCount: 1,
+      slotCount: 0,
+      targetingSlotCount: 2,
+      inventoryCount: 4,
+      offerings: ['Fiber 1G'],
+      slots: [],
+      bundles: ['Business bundle'],
+    })
+    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
+      'Nie można usunąć specyfikacji, która jest w użyciu: produkty handlowe (1): Fiber 1G; sloty innych pakietów (2) w: Business bundle; aktywne pozycje w inwentarzu klientów (4)',
+    )
+    const inventoryOnly = new CpqCatalogRuleError('SPEC_IN_USE', '...', 400, undefined, {
+      offeringCount: 0, slotCount: 0, targetingSlotCount: 0, inventoryCount: 1, offerings: [], slots: [], bundles: [],
+    })
+    expect(catalogErrorText(en, body(inventoryOnly), FALLBACK)).toBe(
+      'The specification cannot be deleted while it is in use: active inventory items (1)',
     )
   })
 })

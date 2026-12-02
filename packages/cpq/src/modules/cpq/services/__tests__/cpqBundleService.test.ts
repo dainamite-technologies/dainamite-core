@@ -342,12 +342,34 @@ describe('DefaultCpqBundleService.deleteSlot', () => {
     expect(em.execute).not.toHaveBeenCalled()
   })
 
-  it('rejects deletion when active components reference the slot', async () => {
+  it('rejects deletion with SLOT_HAS_COMPONENTS when active components reference the slot', async () => {
     const { em, service } = makeService()
-    em.findOne.mockResolvedValue({ id: 's1', specId: 'spec-1', deletedAt: null })
-    em.count.mockResolvedValueOnce(2)
+    em.findOne.mockResolvedValue({ id: 's1', name: 'Access', specId: 'spec-1', deletedAt: null })
+    em.find
+      .mockResolvedValueOnce([
+        { offeringId: 'b1', childOfferingId: 'c1' },
+        { offeringId: 'b2', childOfferingId: 'c1' },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'b1', name: 'Home' },
+        { id: 'b2', name: 'Business' },
+        { id: 'c1', name: 'Fiber 1G' },
+      ])
 
-    await expect(service.deleteSlot('s1', SCOPE)).rejects.toThrow(/active offering components/)
+    await expect(service.deleteSlot('s1', SCOPE)).rejects.toMatchObject({
+      code: 'SLOT_HAS_COMPONENTS',
+      status: 400,
+      message:
+        'SLOT_HAS_COMPONENTS: Cannot delete slot Access: it still holds 2 active offering component(s) (Fiber 1G) in bundle offering(s) Business, Home. Remove those components first, or switch the slot off instead',
+      params: {
+        slotName: 'Access',
+        componentCount: 2,
+        childOfferingCount: 1,
+        offeringCount: 2,
+        offerings: ['Business', 'Home'],
+        components: ['Fiber 1G'],
+      },
+    })
     expect(em.flush).not.toHaveBeenCalled()
   })
 
@@ -355,7 +377,7 @@ describe('DefaultCpqBundleService.deleteSlot', () => {
     const { em, service } = makeService()
     const slot = { id: 's1', specId: 'spec-1', deletedAt: null, isActive: false }
     em.findOne.mockResolvedValue(slot)
-    em.count.mockResolvedValueOnce(0)
+    em.find.mockResolvedValueOnce([])
 
     expect(await service.deleteSlot('s1', SCOPE)).toBe(true)
     expect(slot.deletedAt).toBeInstanceOf(Date)
@@ -1150,9 +1172,34 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       expect(await filled.service.deleteSlot('slot-cpe-opt', SCOPE)).toBe(true)
     })
 
-    it('a slot that still has active components keeps the plain refusal', async () => {
-      const { service } = setup()
-      await expect(service.deleteSlot('slot-access', SCOPE)).rejects.toThrow('Cannot delete slot with active offering components')
+    it('a slot that still has active components is refused with SLOT_HAS_COMPONENTS, naming components and bundles', async () => {
+      const { service, slots } = setup()
+      const err = await ruleError(service.deleteSlot('slot-access', SCOPE))
+      expect(err).toMatchObject({
+        code: 'SLOT_HAS_COMPONENTS',
+        status: 400,
+        params: {
+          slotName: 'Access',
+          componentCount: 3,
+          childOfferingCount: 1,
+          offeringCount: 3,
+          offerings: ['Fiber Draft', 'Fiber Home', 'Fiber Pro'],
+          components: ['Fiber 1G'],
+        },
+      })
+      expect(slots.find((s) => s.id === 'slot-access')?.deletedAt).toBeUndefined()
+    })
+
+    it('components behind a deleted child or bundle offering do not hold the slot', async () => {
+      // slot-access-2 holds only pro-access-2 (Fiber Pro -> Fiber Pro 2G).
+      const deletedChild = setup()
+      deletedChild.offerings.find((o) => o.id === 'fiber-pro')!.deletedAt = new Date()
+      expect(await deletedChild.service.deleteSlot('slot-access-2', SCOPE)).toBe(true)
+
+      // slot-extras holds only home-extras (Fiber Home -> TV).
+      const deletedBundle = setup()
+      deletedBundle.offerings.find((o) => o.id === 'home')!.deletedAt = new Date()
+      expect(await deletedBundle.service.deleteSlot('slot-extras', SCOPE)).toBe(true)
     })
   })
 })

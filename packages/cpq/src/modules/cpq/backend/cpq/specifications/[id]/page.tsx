@@ -18,6 +18,7 @@ import {
 } from '../../../../components/statusMaps'
 import { DependsOnRulesEditor } from './DependsOnRulesEditor'
 import { catalogResponseErrorText } from '../../../../lib/catalogErrorText'
+import { detailHeaderFromRecord, detailHeaderToShow, type DetailHeader } from '../../../../lib/detailHeader'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -251,6 +252,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
 
   const [tab, setTab] = React.useState<'general' | 'attributes' | 'offerings' | 'relationships' | 'slots'>('general')
   const [form, setForm] = React.useState(EMPTY_SPEC)
+  // Header name and status as stored; the form may hold a refused edit.
+  const [savedHeader, setSavedHeader] = React.useState<DetailHeader | null>(null)
   const [attributes, setAttributes] = React.useState<Attribute[]>([])
   const [offerings, setOfferings] = React.useState<Offering[]>([])
   const [relationships, setRelationships] = React.useState<Relationship[]>([])
@@ -340,6 +343,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
             effectiveTo: spec.effectiveTo,
             isActive: spec.isActive,
           })
+          setSavedHeader(detailHeaderFromRecord(spec))
           setAttributes(spec.attributes ?? [])
           setOfferings(spec.offerings ?? [])
           setRelationships(spec.relationships ?? [])
@@ -396,6 +400,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
           effectiveTo: saved.effectiveTo,
           isActive: saved.isActive,
         })
+        setSavedHeader(detailHeaderFromRecord(saved))
         // Save succeeded — drop the snapshot and flip back to read-only.
         setFormSnapshot(null)
         setGeneralMode('view')
@@ -766,6 +771,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
     return <div className="text-sm text-muted-foreground">{t('cpq.common.loading', 'Loading...')}</div>
   }
 
+  const header = detailHeaderToShow(savedHeader, form)
+
   const designTimeAttrs = activeDesignTimeAttributes(attributes)
   const yesNoLabels = { yes: t('cpq.common.yes', 'Yes'), no: t('cpq.common.no', 'No') }
 
@@ -782,11 +789,11 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
             ← {t('cpq.common.back', 'Back')}
           </button>
           <h1 className="text-2xl font-bold">
-            {isNew ? t('cpq.specifications.new', 'New Specification') : form.name}
+            {isNew ? t('cpq.specifications.new', 'New Specification') : header.name}
           </h1>
-          {!isNew && (
-            <Tag variant={specificationLifecycleStatusMap[form.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(form.lifecycleStatus)}
+          {!isNew && header.lifecycleStatus && (
+            <Tag variant={specificationLifecycleStatusMap[header.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
+              {formatStatusLabel(header.lifecycleStatus)}
             </Tag>
           )}
         </div>

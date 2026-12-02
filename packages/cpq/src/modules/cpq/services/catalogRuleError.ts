@@ -14,6 +14,13 @@
  * this package once per server layer, so a route can catch an error built
  * from another copy of this module (same approach as `isQuotingError`).
  */
+/**
+ * A refusal that names the rows behind it (V-SPEC-5, `SPEC_IN_USE`,
+ * `SLOT_HAS_COMPONENTS`) lists at most this many names per kind; the counts
+ * next to them stay exact.
+ */
+export const CATALOG_RULE_NAME_LIMIT = 10
+
 const CATALOG_RULE_ERROR_BRAND = Symbol.for('@dainamite/cpq/CatalogRuleError')
 
 /** Structured values behind a rule message: names, counts, lists of names. */

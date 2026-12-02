@@ -167,6 +167,35 @@ test.describe('TC-CPQ-001: Product Specification CRUD (API)', () => {
     expect(detail.status()).toBe(404)
   })
 
+  test('refuses to delete a specification its offering uses (SPEC_IN_USE), then deletes it once the offering is gone', async ({ request }) => {
+    const code = `SPEC-${uniq()}`
+    const created = await apiRequest(request, 'POST', '/api/cpq/product-specifications', {
+      token,
+      data: { code, name: 'In use', lifecycleStatus: 'active' },
+    })
+    expect(created.ok()).toBeTruthy()
+    const { id } = await created.json()
+    createdIds.push(id)
+    const offering = await apiRequest(request, 'POST', '/api/cpq/product-offerings', {
+      token,
+      data: { specId: id, code: `OFF-${uniq()}`, name: `Offering ${code}`, lifecycleStatus: 'draft' },
+    })
+    expect(offering.ok()).toBeTruthy()
+    const { id: offeringId } = await offering.json()
+
+    const refused = await apiRequest(request, 'DELETE', '/api/cpq/product-specifications', { token, data: { id } })
+    expect(refused.status()).toBe(400)
+    const body = await refused.json()
+    expect(body.code).toBe('SPEC_IN_USE')
+    expect(body.error).toMatch(/^SPEC_IN_USE: /)
+    expect(body.params).toMatchObject({ offeringCount: 1, offerings: [`Offering ${code}`] })
+
+    const offeringDeleted = await apiRequest(request, 'DELETE', '/api/cpq/product-offerings', { token, data: { id: offeringId } })
+    expect(offeringDeleted.ok()).toBeTruthy()
+    const deleted = await apiRequest(request, 'DELETE', '/api/cpq/product-specifications', { token, data: { id } })
+    expect(deleted.ok(), `DELETE status was ${deleted.status()}`).toBeTruthy()
+  })
+
   test('rejects unauthenticated requests', async ({ request }) => {
     const res = await request.fetch(
       `${process.env.BASE_URL || 'http://localhost:3000'}/api/cpq/product-specifications`,

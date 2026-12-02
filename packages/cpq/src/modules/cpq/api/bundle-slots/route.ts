@@ -115,9 +115,6 @@ export async function DELETE(req: Request) {
   } catch (err) {
     const ruleError = catalogRuleErrorResponse(err)
     if (ruleError) return ruleError
-    if (err instanceof Error && err.message.includes('active offering components')) {
-      return NextResponse.json({ error: err.message }, { status: 400 })
-    }
     console.error('[cpq/bundle-slots.DELETE]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -168,11 +165,11 @@ export const openApi: OpenApiRouteDoc = {
     DELETE: {
       summary: 'Delete a bundle slot',
       description:
-        'Refused while active offering components still use the slot. V-OFF-8 (XD-223): also refused with 400 `V-OFF-8` when deleting the slot makes a component group required that an `active` bundle offering of the specification has no component for (a group\'s minimum is read from its first slot, so deleting an optional first slot can make the group required). Runs under the bundle specification\'s V-OFF-8 lock.',
+        'Refused with 400 `SLOT_HAS_COMPONENTS` while active offering components still use the slot (a component whose bundle or child offering is deleted does not count). V-OFF-8 (XD-223): also refused with 400 `V-OFF-8` when deleting the slot makes a component group required that an `active` bundle offering of the specification has no component for (a group\'s minimum is read from its first slot, so deleting an optional first slot can make the group required). Runs under the bundle specification\'s V-OFF-8 lock.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [
-        catalogRuleErrorDoc(400, 'Missing or invalid id, the slot still has active offering components (`{ error }`), or `V-OFF-8` with `params` (`reason: slot_delete`, `slotName`, `groups`, `offerings`) and one `details` entry per affected offering'),
+        catalogRuleErrorDoc(400, 'Missing or invalid id, `SLOT_HAS_COMPONENTS` (the slot still holds active components; `params`: `slotName`, `componentCount`, `childOfferingCount`, `offeringCount`, `components` (child offering names) and `offerings` (bundle offering names), at most 10 names each), or `V-OFF-8` with `params` (`reason: slot_delete`, `slotName`, `groups`, `offerings`) and one `details` entry per affected offering'),
         cpqErrorDoc(404, 'Slot not found'),
         catalogBusyErrorDoc,
         cpqErrorDoc(500, 'Internal error'),

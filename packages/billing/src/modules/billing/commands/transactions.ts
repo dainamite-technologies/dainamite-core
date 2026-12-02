@@ -16,6 +16,7 @@ import {
   type BalanceStatus,
 } from '../data/validators'
 import { applyBalanceMovement } from '../lib/balanceLedger'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { buildBalanceCrossingEvents } from '../lib/balanceEvents'
 import { computeBalanceStatus, resolveLowBalanceThreshold } from '../lib/balanceStatus'
 import { formatMoney } from '../lib/money'
@@ -118,6 +119,16 @@ const adjustTransactionCommand: CommandHandler<BillingTransactionAdjustInput, Ad
       indexer: transactionIndexer,
       events: transactionEvents,
     })
+    // The adjust route's own cache key is `billing.transaction`; the
+    // Transactions list is `billing.account.transaction` (`lib/crudListCache.ts`).
+    if (!outcome.deduplicated) {
+      await invalidateBillingListCache(
+        ctx.container,
+        BILLING_CACHE_RESOURCES.transaction,
+        [{ id: created.id, tenantId: created.tenantId, organizationId: created.organizationId }],
+        'transactions.adjust',
+      )
+    }
 
     if (!outcome.deduplicated) {
       const events = buildBalanceCrossingEvents({

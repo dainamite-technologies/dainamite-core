@@ -82,6 +82,7 @@ export default async function handle(payload: CapturedPayload): Promise<void> {
       taxRate,
       gatewayTransactionId: payload.transactionId ?? null,
     },
+    container,
   )
 
   if (result.status !== 'captured') return

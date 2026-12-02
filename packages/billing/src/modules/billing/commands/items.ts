@@ -32,6 +32,7 @@ import {
 } from '../lib/pricePhases'
 import { createPhaseRows, itemResolvedPhases, loadPhasesByItem, loadStatusPeriodsByItem, phaseRowToDefinition } from '../lib/itemSchedules'
 import { toIsoDate } from '../lib/dateOnly'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CachedRowRef } from '../lib/crudListCache'
 import {
   billingItemBulkCreateSchema,
   billingItemChangePriceSchema,
@@ -114,6 +115,19 @@ function invalid(message: string, code: string, extra: Record<string, unknown> =
 
 const itemIndexer = { entityType: billingEntityIds.item } as const
 const itemEvents = { module: 'billing', entity: 'item', persistent: true } as const
+
+/**
+ * Clears the cached item list pages after a write: the connector, action
+ * routes and AI tools run these commands outside the items CRUD route, which
+ * is the only other thing that clears them (`lib/crudListCache.ts`).
+ */
+async function clearItemListCache(ctx: CommandRuntimeContext, rows: CachedRowRef[], reason: string): Promise<void> {
+  await invalidateBillingListCache(ctx.container, BILLING_CACHE_RESOURCES.item, rows, reason)
+}
+
+function rowRef(item: Pick<BillingItem, 'id' | 'tenantId' | 'organizationId'>): CachedRowRef {
+  return { id: item.id, tenantId: item.tenantId, organizationId: item.organizationId }
+}
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
   return (ctx.container.resolve('em') as EntityManager).fork()
@@ -232,6 +246,7 @@ const createItemCommand: CommandHandler<
       indexer: itemIndexer,
       events: itemEvents,
     })
+    await clearItemListCache(ctx, [rowRef(entity)], 'items.create')
 
     return { id: entity.id, deduplicated: false }
   },
@@ -392,6 +407,7 @@ const updateItemCommand: CommandHandler<BillingItemUpdateInput, { id: string }> 
       indexer: itemIndexer,
       events: itemEvents,
     })
+    await clearItemListCache(ctx, [rowRef(record)], 'items.update')
 
     return { id: record.id }
   },
@@ -435,6 +451,7 @@ const deleteItemCommand: CommandHandler<BillingItemDeleteInput, { id: string }> 
       indexer: itemIndexer,
       events: itemEvents,
     })
+    await clearItemListCache(ctx, [rowRef(record)], 'items.delete')
 
     return { id: record.id }
   },
@@ -629,6 +646,13 @@ const bulkCreateItemsCommand: CommandHandler<
         events: itemEvents,
       })
     }
+    // New rows sit in no cached page's record tags: one collection clear per
+    // organization is enough, however large the batch.
+    await clearItemListCache(
+      ctx,
+      createdEntities.map((item) => ({ tenantId: item.tenantId, organizationId: item.organizationId })),
+      'items.bulk_create',
+    )
 
     return {
       created: createdEntities.length,
@@ -757,6 +781,7 @@ const changeItemPriceCommand: CommandHandler<
       indexer: itemIndexer,
       events: itemEvents,
     })
+    await clearItemListCache(ctx, [rowRef(previous), rowRef(created)], 'items.change_price')
     return { previousItemId: previous.id, newItemId: created.id }
   },
 }

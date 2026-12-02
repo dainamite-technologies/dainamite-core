@@ -1,3 +1,9 @@
+jest.mock('../../lib/salesListCache', () => {
+  const actual = jest.requireActual('../../lib/salesListCache')
+  return { ...actual, invalidateSalesListCache: jest.fn(async () => undefined) }
+})
+
+import { invalidateSalesListCache } from '../../lib/salesListCache'
 import {
   CpqOrderConfiguration,
   CpqOrderLineConfiguration,
@@ -193,6 +199,8 @@ describe('DefaultCpqOrderService.convertQuoteToOrder — guard rails', () => {
 })
 
 describe('DefaultCpqOrderService.transitionOrderStatus — state machine guard', () => {
+  beforeEach(() => (invalidateSalesListCache as jest.Mock).mockClear())
+
   it('throws 409 when target is not in CPQ_ORDER_TRANSITIONS for current status', async () => {
     const { em, service } = createService()
     em.findOne
@@ -208,6 +216,7 @@ describe('DefaultCpqOrderService.transitionOrderStatus — state machine guard',
       status: 409,
       message: "Cannot transition from 'draft' to 'fulfilled'",
     })
+    expect(invalidateSalesListCache).not.toHaveBeenCalled()
   })
 
   it('throws 409 from a terminal status (cancelled has empty transitions)', async () => {
@@ -258,6 +267,10 @@ describe('DefaultCpqOrderService.transitionOrderStatus — state machine guard',
     expect(salesOrder.status).toBe('cancelled')
     expect(em.flush).toHaveBeenCalled()
     expect(result.cpqStatus).toBe('cancelled')
+    // The core SalesOrder status changed: the cached /api/sales/orders pages go, after the flush.
+    const clear = invalidateSalesListCache as jest.MockedFunction<typeof invalidateSalesListCache>
+    expect(clear).toHaveBeenCalledWith('sales.order', [{ id: 'o1', tenantId: SCOPE.tenantId, organizationId: SCOPE.organizationId }], 'order_status')
+    expect(em.flush.mock.invocationCallOrder[0]).toBeLessThan(clear.mock.invocationCallOrder[clear.mock.calls.length - 1])
   })
 
   it('persists draft → pending_activation', async () => {

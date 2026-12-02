@@ -22,6 +22,7 @@ import {
   type BillingAccountUpdateInput,
 } from '../data/validators'
 import { ensureBalanceRow } from '../lib/balanceLedger'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { formatMoney } from '../lib/money'
 import { accountCycleSpec, resolveCreateCycle, resolveCycleUpdate } from '../lib/accountCycle'
 
@@ -41,6 +42,23 @@ import { accountCycleSpec, resolveCreateCycle, resolveCycleUpdate } from '../lib
 
 const accountIndexer = { entityType: billingEntityIds.account } as const
 const accountEvents = { module: 'billing', entity: 'account', persistent: true } as const
+
+/**
+ * Clears the cached account list pages after a write: the CPQ connector
+ * creates accounts outside the accounts CRUD route (`lib/crudListCache.ts`).
+ */
+async function clearAccountListCache(
+  ctx: CommandRuntimeContext,
+  account: Pick<BillingAccount, 'id' | 'tenantId' | 'organizationId'>,
+  reason: string,
+): Promise<void> {
+  await invalidateBillingListCache(
+    ctx.container,
+    BILLING_CACHE_RESOURCES.account,
+    [{ id: account.id, tenantId: account.tenantId, organizationId: account.organizationId }],
+    reason,
+  )
+}
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
   return (ctx.container.resolve('em') as EntityManager).fork()
@@ -128,6 +146,7 @@ const createAccountCommand: CommandHandler<BillingAccountCreateInput, { id: stri
       indexer: accountIndexer,
       events: accountEvents,
     })
+    await clearAccountListCache(ctx, entity, 'accounts.create')
 
     return { id: entity.id }
   },
@@ -221,6 +240,7 @@ const updateAccountCommand: CommandHandler<BillingAccountUpdateInput, { id: stri
       indexer: accountIndexer,
       events: accountEvents,
     })
+    await clearAccountListCache(ctx, record, 'accounts.update')
 
     return { id: record.id }
   },
@@ -264,6 +284,7 @@ const deleteAccountCommand: CommandHandler<BillingAccountDeleteInput, { id: stri
       indexer: accountIndexer,
       events: accountEvents,
     })
+    await clearAccountListCache(ctx, record, 'accounts.delete')
 
     return { id: record.id }
   },

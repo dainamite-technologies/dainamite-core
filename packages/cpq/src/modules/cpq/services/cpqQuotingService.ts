@@ -13,6 +13,7 @@ import { loadQuoteAdjustments } from './priceAdjustments/loadQuoteAdjustments'
 import { resolveManualAdjustments } from './priceAdjustments/resolveManualAdjustments'
 import { withChargeWaterfall } from './priceAdjustments/chargeWaterfall'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
+import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
 import { emitQuoteWriteEvents, type QuoteWriteEvents } from './priceAdjustments/quotePricingEvents'
 import { computeWaterfallSummary } from './priceAdjustments/pricingSnapshot'
 import { storedRuleCodes, withoutSchedule } from '../lib/priceSchedule'
@@ -211,6 +212,7 @@ export class DefaultCpqQuotingService {
     em.persist(cpqConfig)
 
     await em.flush()
+    await invalidateSalesListCache(SALES_CACHE_RESOURCES.quote, [{ id: salesQuote.id, ...scopeRef(scope) }], 'quote_create')
 
     return this.buildQuoteResult(em, cpqConfig, salesQuote, [])
   }
@@ -2016,6 +2018,11 @@ const EDITABLE_QUOTE_STATUSES: ReadonlySet<string> = new Set([
   'ready',
 ])
 
+/** Tenant + organization of a write, for `invalidateSalesListCache`. */
+function scopeRef(scope: TenantScope): { tenantId: string; organizationId: string } {
+  return { tenantId: scope.tenantId, organizationId: scope.organizationId }
+}
+
 function ensureEditable(cpqConfig: CpqQuoteConfiguration): void {
   if (!EDITABLE_QUOTE_STATUSES.has(cpqConfig.cpqStatus)) {
     throw new QuotingError(
@@ -2210,6 +2217,7 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
   await mirrorTargetSubscriptionItems(em, cpqConfig, sub, salesQuote, input.type, scope)
 
   await em.flush()
+  await invalidateSalesListCache(SALES_CACHE_RESOURCES.quote, [{ id: salesQuoteId, ...scopeRef(scope) }], 'quote_from_subscription')
   return { quoteId: salesQuoteId, cpqConfigId: cpqConfig.id }
 }
 
@@ -2423,6 +2431,8 @@ DefaultCpqQuotingService.prototype.attachTargetSubscription = async function (
     }
 
     await em.flush()
+    // The mirrored items are new core SalesQuote lines.
+    await invalidateSalesListCache(SALES_CACHE_RESOURCES.quote, [{ id: salesQuote.id, ...scopeRef(scope) }], 'quote_attach_target')
   }
 
   return mapTargetView(em, target, scope)

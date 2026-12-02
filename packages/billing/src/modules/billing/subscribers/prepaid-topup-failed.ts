@@ -28,5 +28,6 @@ export default async function handle(payload: Payload): Promise<void> {
       organizationId: payload.organizationId,
     },
     'failed',
+    container,
   )
 }

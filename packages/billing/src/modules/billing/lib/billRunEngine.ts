@@ -36,6 +36,7 @@ import { accountCycleSpec } from './accountCycle'
 import { processPrepaidAccount } from './prepaidPeriodClose'
 import type { DomainEvent } from './balanceEvents'
 import { emitBillingEvent, type BillingEventId } from '../events'
+import { BILL_RUN_CACHE_RESOURCES, invalidateBillingListCache } from './crudListCache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
 
 const logger = createLogger('billing')
@@ -196,6 +197,16 @@ export async function runBillRun(
   for (const ev of output.pendingEvents) {
     await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
   }
+  // The run writes items (`billed_to_date`), accounts, ledger rows, usage
+  // (`rated_in_bill_run_id`), prepaid statements, its run row and outcomes
+  // directly, so their cached list pages are cleared here (a scheduled run has
+  // no CRUD route to do it; `lib/crudListCache.ts`).
+  await invalidateBillingListCache(
+    container,
+    BILL_RUN_CACHE_RESOURCES,
+    [{ tenantId: params.tenantId, organizationId: params.organizationId }],
+    'bill_run',
+  )
   if (params.mode === 'real') await emitRunCompleted(output.billRun)
   return { billRun: output.billRun, outcomes: output.outcomes }
 }

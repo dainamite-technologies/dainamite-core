@@ -4,7 +4,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqOfferingComponentCreateSchema, cpqOfferingComponentUpdateSchema } from '../../data/validators'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
-import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
@@ -118,7 +118,7 @@ const V_OFF_8_COMPONENT_DESCRIPTION =
   'V-OFF-8 (XD-223): the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be removed; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\' }` naming the slot group. Add another component to the group first, or set the offering to draft. Draft bundles are not checked.'
 
 const COMPONENT_LOSS_ERRORS = [
-  cpqErrorDoc(400, 'Validation error, missing id, or `V-OFF-8` (the last component of a required slot group of an active bundle); the rule body carries `code`'),
+  catalogRuleErrorDoc(400, 'Validation error, missing id, or `V-OFF-8` (the last component of a required slot group of an active bundle); the rule body carries `code` and `params` (`reason: component_removal`, `offeringName`, `groups`)'),
   cpqErrorDoc(404, 'Record not found'),
   cpqErrorDoc(500, 'Internal error'),
 ]

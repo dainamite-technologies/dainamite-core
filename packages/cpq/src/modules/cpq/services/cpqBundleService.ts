@@ -7,6 +7,7 @@ import {
   CpqProductCharge,
 } from '../data/entities'
 import { CpqCatalogRuleError } from './catalogRuleError'
+import { lockBundleSpecs } from './bundleSpecLock'
 import {
   missingRequiredSlotGroups,
   newlyMissingRequiredSlotGroups,
@@ -22,6 +23,29 @@ const NEW_SLOT_ID = '__new_slot__'
 /** `"a"`, or `"a", "b"`: slot group names in rule messages. */
 function quoteList(names: string[]): string {
   return names.map((name) => `"${name}"`).join(', ')
+}
+
+export type SlotCreateInput = {
+  specId: string
+  targetSpecId: string
+  componentGroup: string
+  name: string
+  description?: string | null
+  cardinalityMin?: number
+  cardinalityMax?: number | null
+  sortOrder?: number
+  metadata?: Record<string, unknown> | null
+}
+
+export type SlotUpdateInput = {
+  componentGroup?: string
+  name?: string
+  description?: string | null
+  cardinalityMin?: number
+  cardinalityMax?: number | null
+  sortOrder?: number
+  isActive?: boolean
+  metadata?: Record<string, unknown> | null
 }
 
 export interface BundleSlotResult {
@@ -161,20 +185,16 @@ export class DefaultCpqBundleService {
     }
   }
 
-  async createSlot(
-    input: {
-      specId: string
-      targetSpecId: string
-      componentGroup: string
-      name: string
-      description?: string | null
-      cardinalityMin?: number
-      cardinalityMax?: number | null
-      sortOrder?: number
-      metadata?: Record<string, unknown> | null
-    },
-    scope: TenantScope,
-  ): Promise<BundleSlotResult> {
+  /**
+   * Creates a slot. Runs in a transaction holding the V-OFF-8 lock of the
+   * bundle specification (`bundleSpecLock.ts`), so the "new required group"
+   * check and the insert cannot interleave with another V-OFF-8 write.
+   */
+  async createSlot(input: SlotCreateInput, scope: TenantScope): Promise<BundleSlotResult> {
+    return this.withBundleSpecLock([input.specId], scope, (_em, bundles) => bundles.createSlotLocked(input, scope))
+  }
+
+  private async createSlotLocked(input: SlotCreateInput, scope: TenantScope): Promise<BundleSlotResult> {
     // V-SLOT-1: spec must be bundle type
     const spec = await this.em.findOne(CpqProductSpecification, {
       id: input.specId,
@@ -249,18 +269,22 @@ export class DefaultCpqBundleService {
     return this.getSlot(entity.id, scope) as Promise<BundleSlotResult>
   }
 
-  async updateSlot(
+  /**
+   * Updates a slot. Runs in a transaction holding the V-OFF-8 lock of the
+   * slot's bundle specification, taken before the check reads anything.
+   */
+  async updateSlot(slotId: string, input: SlotUpdateInput, scope: TenantScope): Promise<BundleSlotResult | null> {
+    return this.inTransaction(async (em, bundles) => {
+      const slot = await em.findOne(CpqBundleSlot, { id: slotId, ...scope, deletedAt: null })
+      if (!slot) return null
+      await lockBundleSpecs(em, scope, [slot.specId])
+      return bundles.updateSlotLocked(slotId, input, scope)
+    })
+  }
+
+  private async updateSlotLocked(
     slotId: string,
-    input: {
-      componentGroup?: string
-      name?: string
-      description?: string | null
-      cardinalityMin?: number
-      cardinalityMax?: number | null
-      sortOrder?: number
-      isActive?: boolean
-      metadata?: Record<string, unknown> | null
-    },
+    input: SlotUpdateInput,
     scope: TenantScope,
   ): Promise<BundleSlotResult | null> {
     const slot = await this.em.findOne(CpqBundleSlot, { id: slotId, ...scope, deletedAt: null })
@@ -484,6 +508,11 @@ export class DefaultCpqBundleService {
     return components.find((c) => c.id === entity.id)!
   }
 
+  /**
+   * Updates a component. Switching it off (`isActive: false`) counts as
+   * removing it for V-OFF-8, so that case runs under the bundle
+   * specification's lock, like `removeComponent`.
+   */
   async updateComponent(
     componentId: string,
     input: {
@@ -494,38 +523,125 @@ export class DefaultCpqBundleService {
     },
     scope: TenantScope,
   ): Promise<OfferingComponentResult | null> {
-    const component = await this.em.findOne(CpqOfferingComponent, {
-      id: componentId,
-      ...scope,
-      deletedAt: null,
+    return this.inTransaction(async (em, bundles) => {
+      const component = await em.findOne(CpqOfferingComponent, { id: componentId, ...scope, deletedAt: null })
+      if (!component) return null
+
+      // V-OFF-8 on active bundles: switching a component off counts as removing it.
+      if (input.isActive === false && component.isActive) {
+        await bundles.lockOfferingBundleSpec(component.offeringId, scope)
+        await bundles.assertComponentLossKeepsBundleComplete(component, scope)
+      }
+
+      em.assign(component, input)
+      await em.flush()
+
+      const components = await bundles.getComponents(component.offeringId, scope)
+      return components.find((c) => c.id === componentId) ?? null
     })
-    if (!component) return null
-
-    // V-OFF-8 on active bundles: switching a component off counts as removing it.
-    if (input.isActive === false && component.isActive) {
-      await this.assertComponentLossKeepsBundleComplete(component, scope)
-    }
-
-    this.em.assign(component, input)
-    await this.em.flush()
-
-    const components = await this.getComponents(component.offeringId, scope)
-    return components.find((c) => c.id === componentId) ?? null
   }
 
+  /**
+   * Removes a component (soft delete). The V-OFF-8 check and the write run in
+   * one transaction holding the bundle specification's lock, so two removals
+   * of a required group's last two components cannot both pass.
+   */
   async removeComponent(componentId: string, scope: TenantScope): Promise<boolean> {
-    const component = await this.em.findOne(CpqOfferingComponent, {
-      id: componentId,
-      ...scope,
-      deletedAt: null,
+    return this.inTransaction(async (em, bundles) => {
+      const component = await em.findOne(CpqOfferingComponent, { id: componentId, ...scope, deletedAt: null })
+      if (!component) return false
+
+      await bundles.lockOfferingBundleSpec(component.offeringId, scope)
+      await bundles.assertComponentLossKeepsBundleComplete(component, scope)
+
+      component.deletedAt = new Date()
+      await em.flush()
+      return true
     })
-    if (!component) return false
+  }
 
-    await this.assertComponentLossKeepsBundleComplete(component, scope)
+  /**
+   * Soft-deletes an offering, refusing it with V-OFF-8 while it is the last
+   * component of a required slot group of an active bundle offering
+   * (`assertOfferingRemovalKeepsBundlesComplete`). Check and write run in one
+   * transaction holding the lock of every bundle specification that uses the
+   * offering as a component. Returns false when the offering does not exist.
+   */
+  async softDeleteOffering(offeringId: string, scope: TenantScope): Promise<boolean> {
+    return this.inTransaction(async (em, bundles) => {
+      const offering = await em.findOne(CpqProductOffering, { id: offeringId, ...scope, deletedAt: null })
+      if (!offering) return false
 
-    component.deletedAt = new Date()
-    await this.em.flush()
-    return true
+      const asChild = await em.find(CpqOfferingComponent, {
+        childOfferingId: offering.id,
+        ...scope,
+        deletedAt: null,
+        isActive: true,
+      })
+      if (asChild.length > 0) {
+        const parents = await em.find(CpqProductOffering, {
+          id: { $in: [...new Set(asChild.map((c) => c.offeringId))] },
+          ...scope,
+          deletedAt: null,
+        })
+        await lockBundleSpecs(em, scope, parents.map((p) => p.specId))
+      }
+      await bundles.assertOfferingRemovalKeepsBundlesComplete(offering, scope)
+
+      offering.deletedAt = new Date()
+      await em.flush()
+      return true
+    })
+  }
+
+  // ─── V-OFF-8 locking ──────────────────────────────────────────
+
+  /**
+   * Runs `work` in a database transaction that holds the V-OFF-8 lock of
+   * each bundle specification (`bundleSpecLock.ts`), taken before `work`
+   * starts. `work` gets the transaction's EntityManager and a bundle service
+   * bound to it: the check and the write must both go through them, or they
+   * run outside the transaction. The routes use it for bundle activation.
+   */
+  async withBundleSpecLock<T>(
+    specIds: string[],
+    scope: TenantScope,
+    work: (em: EntityManager, bundles: DefaultCpqBundleService) => Promise<T>,
+  ): Promise<T> {
+    return this.inTransaction(async (em, bundles) => {
+      await lockBundleSpecs(em, scope, specIds)
+      return work(em, bundles)
+    })
+  }
+
+  /**
+   * Runs `work` in a transaction on a clean fork of this service's
+   * EntityManager (no entities carried in from the caller; MikroORM merges
+   * the committed ones back afterwards).
+   */
+  private inTransaction<T>(work: (em: EntityManager, bundles: DefaultCpqBundleService) => Promise<T>): Promise<T> {
+    return this.em.transactional(
+      async (transaction) => {
+        const em = transaction as EntityManager
+        return work(em, new DefaultCpqBundleService(em))
+      },
+      { clear: true },
+    )
+  }
+
+  /**
+   * Takes the V-OFF-8 lock of a bundle offering's specification. Reads the
+   * offering again after the lock: if a concurrent write moved it to another
+   * specification meanwhile, that one is locked too.
+   */
+  private async lockOfferingBundleSpec(offeringId: string, scope: TenantScope): Promise<void> {
+    const locked = new Set<string>()
+    for (;;) {
+      const offering = await this.em.findOne(CpqProductOffering, { id: offeringId, ...scope, deletedAt: null })
+      if (!offering || locked.has(offering.specId)) return
+      await lockBundleSpecs(this.em, scope, [offering.specId])
+      locked.add(offering.specId)
+    }
   }
 
   // ─── Bundle Resolution ────────────────────────────────────────
@@ -689,6 +805,9 @@ export class DefaultCpqBundleService {
     throw new CpqCatalogRuleError(
       'V-OFF-8',
       `A bundle offering can be active only when every required slot group has a component; missing: ${missing.join(', ')}`,
+      400,
+      undefined,
+      { reason: 'activation', groups: missing },
     )
   }
 
@@ -721,6 +840,9 @@ export class DefaultCpqBundleService {
     throw new CpqCatalogRuleError(
       'V-OFF-8',
       `The active bundle offering ${offering.name} needs a component in every required slot group; removing this component would leave ${quoteList(missing)} without one. Add another component to the group first, or set the offering to draft`,
+      400,
+      undefined,
+      { reason: 'component_removal', offeringName: offering.name, groups: missing },
     )
   }
 
@@ -771,7 +893,8 @@ export class DefaultCpqBundleService {
     }
     if (affected.length === 0) return
 
-    const groups = quoteList([...new Set(affected.flatMap((a) => a.missing))])
+    const missingGroups = [...new Set(affected.flatMap((a) => a.missing))]
+    const groups = quoteList(missingGroups)
     const names = affected.map((a) => a.name).join(', ')
     const message =
       change.kind === 'switch_off'
@@ -781,7 +904,14 @@ export class DefaultCpqBundleService {
       'V-OFF-8',
       message,
       400,
-      affected.map((a) => ({ rule: 'V-OFF-8', message: `${a.name}: no component for ${quoteList(a.missing)}` })),
+      affected.map((a) => ({
+        rule: 'V-OFF-8',
+        message: `${a.name}: no component for ${quoteList(a.missing)}`,
+        params: { offeringName: a.name, groups: a.missing },
+      })),
+      change.kind === 'switch_off'
+        ? { reason: 'slot_switch_off', slotName: change.slotName, groups: missingGroups, offerings: affected.map((a) => a.name) }
+        : { reason: 'slot_required', groups: missingGroups, offerings: affected.map((a) => a.name) },
     )
   }
 
@@ -841,7 +971,16 @@ export class DefaultCpqBundleService {
       'V-OFF-8',
       `Offering ${offering.name} is the last component of a required slot group of an active bundle offering: ${where}. Add another component to the group first, or set the bundle offering to draft, then delete it`,
       400,
-      affected.map((a) => ({ rule: 'V-OFF-8', message: `${a.name}: no component left for ${quoteList(a.missing)}` })),
+      affected.map((a) => ({
+        rule: 'V-OFF-8',
+        message: `${a.name}: no component left for ${quoteList(a.missing)}`,
+        params: { offeringName: a.name, groups: a.missing },
+      })),
+      {
+        reason: 'offering_removal',
+        offeringName: offering.name,
+        bundles: affected.map((a) => ({ name: a.name, groups: a.missing })),
+      },
     )
   }
 

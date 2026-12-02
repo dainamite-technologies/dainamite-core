@@ -8,6 +8,9 @@ import {
 import { CpqCatalogRuleError } from './catalogRuleError'
 import { conflictingRelationshipTypes } from './catalogRuleChecks'
 
+/** V-SPEC-5 names at most this many offerings, slots and bundles of each kind. */
+export const SPEC_IN_USE_NAME_LIMIT = 10
+
 /** The fields of a `CpqProductRelationship` the V-REL rules look at. */
 export type RelationshipShape = {
   sourceSpecId: string
@@ -35,12 +38,27 @@ export class DefaultCpqCatalogRulesService {
    * A `draft` specification is accepted (XD-187, decided 2026-12-01: the
    * catalog is built spec, then offerings, then activation).
    */
-  assertSpecificationAcceptsOfferings(spec: Pick<CpqProductSpecification, 'code' | 'isActive' | 'lifecycleStatus'>): void {
+  assertSpecificationAcceptsOfferings(
+    spec: Pick<CpqProductSpecification, 'code' | 'isActive' | 'lifecycleStatus'> & { name?: string },
+  ): void {
+    const params = { specCode: spec.code, specName: spec.name ?? spec.code }
     if (spec.isActive === false) {
-      throw new CpqCatalogRuleError('V-OFF-2', `Specification ${spec.code} is inactive; offerings need an active specification`)
+      throw new CpqCatalogRuleError(
+        'V-OFF-2',
+        `Specification ${spec.code} is inactive; offerings need an active specification`,
+        400,
+        undefined,
+        { ...params, reason: 'inactive' },
+      )
     }
     if (spec.lifecycleStatus === 'deprecated') {
-      throw new CpqCatalogRuleError('V-OFF-2', `Specification ${spec.code} is deprecated; offerings need an active specification`)
+      throw new CpqCatalogRuleError(
+        'V-OFF-2',
+        `Specification ${spec.code} is deprecated; offerings need an active specification`,
+        400,
+        undefined,
+        { ...params, reason: 'deprecated' },
+      )
     }
   }
 
@@ -76,6 +94,10 @@ export class DefaultCpqCatalogRulesService {
    * bundle (live rows, active or not). The last case was decided on
    * 2026-12-01: turning a slot target into a bundle would bypass the V-SLOT-7
    * cycle check, which only runs when the slot is created.
+   *
+   * The refusal names what blocks the change (at most
+   * `SPEC_IN_USE_NAME_LIMIT` names per kind, ordered by name) next to the
+   * counts, so the operator knows where to look.
    */
   async assertSpecTypeChangeAllowed(params: {
     specId: string
@@ -88,12 +110,37 @@ export class DefaultCpqCatalogRulesService {
       this.em.count(CpqBundleSlot, { specId: params.specId, ...scope }),
       this.em.count(CpqBundleSlot, { targetSpecId: params.specId, ...scope }),
     ])
-    if (offerings > 0 || slots > 0 || targetingSlots > 0) {
-      throw new CpqCatalogRuleError(
-        'V-SPEC-5',
-        `specType cannot be changed: the specification has ${offerings} offering(s) and ${slots} bundle slot(s), and ${targetingSlots} slot(s) of other bundles target it`,
-      )
-    }
+    if (offerings === 0 && slots === 0 && targetingSlots === 0) return
+
+    const byName = { orderBy: { name: 'asc' as const }, limit: SPEC_IN_USE_NAME_LIMIT }
+    const [offeringRows, slotRows, targetingRows] = await Promise.all([
+      offerings > 0 ? this.em.find(CpqProductOffering, { specId: params.specId, ...scope }, byName) : [],
+      slots > 0 ? this.em.find(CpqBundleSlot, { specId: params.specId, ...scope }, byName) : [],
+      targetingSlots > 0 ? this.em.find(CpqBundleSlot, { targetSpecId: params.specId, ...scope }) : [],
+    ])
+    const bundleSpecIds = [...new Set(targetingRows.map((slot) => slot.specId))]
+    const bundleSpecs = bundleSpecIds.length > 0
+      ? await this.em.find(CpqProductSpecification, { id: { $in: bundleSpecIds }, ...scope }, byName)
+      : []
+    const offeringNames = offeringRows.map((o) => o.name).slice(0, SPEC_IN_USE_NAME_LIMIT)
+    const slotNames = slotRows.map((s) => s.name).slice(0, SPEC_IN_USE_NAME_LIMIT)
+    const bundleNames = bundleSpecs.map((s) => s.name).slice(0, SPEC_IN_USE_NAME_LIMIT)
+
+    const named = (names: string[]) => (names.length > 0 ? ` (${names.join(', ')})` : '')
+    throw new CpqCatalogRuleError(
+      'V-SPEC-5',
+      `specType cannot be changed: the specification has ${offerings} offering(s)${named(offeringNames)} and ${slots} bundle slot(s)${named(slotNames)}, and ${targetingSlots} slot(s) of other bundles target it${named(bundleNames)}`,
+      400,
+      undefined,
+      {
+        offeringCount: offerings,
+        slotCount: slots,
+        targetingSlotCount: targetingSlots,
+        offerings: offeringNames,
+        slots: slotNames,
+        bundles: bundleNames,
+      },
+    )
   }
 
   /**
@@ -131,10 +178,15 @@ export class DefaultCpqCatalogRulesService {
       (previous.cardinalityMax ?? null) !== (next.cardinalityMax ?? null)
     if (cardinalityChanged) {
       if (next.cardinalityMin < 0) {
-        throw new CpqCatalogRuleError('V-REL-4', 'cardinalityMin must be >= 0')
+        throw new CpqCatalogRuleError('V-REL-4', 'cardinalityMin must be >= 0', 400, undefined, {
+          cardinalityMin: next.cardinalityMin,
+        })
       }
       if (next.cardinalityMax != null && next.cardinalityMax < next.cardinalityMin) {
-        throw new CpqCatalogRuleError('V-REL-5', 'cardinalityMax must be >= cardinalityMin')
+        throw new CpqCatalogRuleError('V-REL-5', 'cardinalityMax must be >= cardinalityMin', 400, undefined, {
+          cardinalityMin: next.cardinalityMin,
+          cardinalityMax: next.cardinalityMax,
+        })
       }
     }
 
@@ -153,13 +205,16 @@ export class DefaultCpqCatalogRulesService {
       id: { $in: [next.sourceSpecId, next.targetSpecId] },
       ...scope,
     })
-    const specIds = new Set(specs.map((s) => s.id))
-    if (!specIds.has(next.sourceSpecId)) {
-      throw new CpqCatalogRuleError('SPEC_NOT_FOUND', 'Source specification not found')
+    const specsById = new Map(specs.map((s) => [s.id, s]))
+    const source = specsById.get(next.sourceSpecId)
+    const target = specsById.get(next.targetSpecId)
+    if (!source) {
+      throw new CpqCatalogRuleError('SPEC_NOT_FOUND', 'Source specification not found', 400, undefined, { side: 'source' })
     }
-    if (!specIds.has(next.targetSpecId)) {
-      throw new CpqCatalogRuleError('SPEC_NOT_FOUND', 'Target specification not found')
+    if (!target) {
+      throw new CpqCatalogRuleError('SPEC_NOT_FOUND', 'Target specification not found', 400, undefined, { side: 'target' })
     }
+    const pair = { sourceSpec: source.name, targetSpec: target.name }
 
     const notSelf = previous ? { id: { $ne: previous.id } } : {}
     const pairRows = await this.em.find(CpqProductRelationship, {
@@ -177,6 +232,8 @@ export class DefaultCpqCatalogRulesService {
         'RELATIONSHIP_EXISTS',
         `A ${next.relationshipType} relationship from this source to this target already exists`,
         409,
+        undefined,
+        { ...pair, relationshipType: next.relationshipType },
       )
     }
 
@@ -188,6 +245,9 @@ export class DefaultCpqCatalogRulesService {
       throw new CpqCatalogRuleError(
         'V-REL-3',
         `A ${next.relationshipType} relationship conflicts with the existing ${conflict.relationshipType} relationship between these specifications`,
+        400,
+        undefined,
+        { ...pair, relationshipType: next.relationshipType, existingType: conflict.relationshipType },
       )
     }
 
@@ -197,6 +257,9 @@ export class DefaultCpqCatalogRulesService {
         throw new CpqCatalogRuleError(
           'V-REL-2',
           'This parent_child relationship would create a circular chain',
+          400,
+          undefined,
+          pair,
         )
       }
     }

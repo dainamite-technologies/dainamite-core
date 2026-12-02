@@ -171,7 +171,9 @@ describe('POST /api/cpq/product-offerings', () => {
       { specId: A, code: 'bandwidth', name: 'Bandwidth', attributeType: 'select', resolutionTime: 'design_time', isActive: true, isRequired: true, options: [{ value: '100mb', label: '100' }] },
     ])
     const body = await expectRule(await post({ specId: A, code: 'O', name: 'O', designTimeValues: {} }), 400, 'V-OFF-3')
-    expect(body.details).toEqual([{ rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required' }])
+    expect(body.details).toEqual([
+      { rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required', params: { check: 'required', attributeName: 'Bandwidth' } },
+    ])
   })
 
   it('V-OFF-3: an unchecked required boolean (no key, as the editors send it) is accepted as false', async () => {
@@ -358,6 +360,9 @@ describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', ()
       'V-OFF-8',
     )
     expect(body.error).toContain('Fiber Home')
-    expect(body.details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"' }])
+    expect(body.details).toEqual([
+      { rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"', params: { offeringName: 'Fiber Home', groups: ['cpe'] } },
+    ])
+    expect(body.params).toEqual({ reason: 'slot_required', groups: ['cpe'], offerings: ['Fiber Home'] })
   })
 })

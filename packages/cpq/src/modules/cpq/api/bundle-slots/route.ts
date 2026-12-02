@@ -4,7 +4,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqBundleSlotCreateSchema, cpqBundleSlotUpdateSchema } from '../../data/validators'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
-import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
@@ -145,7 +145,7 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqBundleSlotCreateSchema },
       responses: [{ status: 201, description: 'Created slot' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, details }` with one detail per affected active bundle offering'),
+        catalogRuleErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, params, details }`: `params.reason` is `slot_required` or `slot_switch_off` (with `slotName`), `params.groups` and `params.offerings` name the groups and active bundle offerings, and `details` has one entry per affected offering'),
         cpqErrorDoc(404, 'Specification not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],
@@ -156,7 +156,7 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqBundleSlotUpdateSchema },
       responses: [{ status: 200, description: 'Updated slot' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, details }` with one detail per affected active bundle offering'),
+        catalogRuleErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, params, details }`: `params.reason` is `slot_required` or `slot_switch_off` (with `slotName`), `params.groups` and `params.offerings` name the groups and active bundle offerings, and `details` has one entry per affected offering'),
         cpqErrorDoc(404, 'Slot not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],

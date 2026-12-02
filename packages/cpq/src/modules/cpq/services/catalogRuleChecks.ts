@@ -18,22 +18,39 @@ export function toNumber(value: unknown): number | null {
   return null
 }
 
-/** V-OFF-4 type check. Returns the error message, or null when the value fits the type. */
-export function checkValueType(attr: Pick<CpqProductAttribute, 'name' | 'attributeType'>, value: unknown): string | null {
+/**
+ * A failed V-OFF-4 value check: the English message plus the structured
+ * `params` behind it (`check` names the failed check; `attributeName` and
+ * `min` / `max` / `step` where they apply), so a client can translate it.
+ */
+export type ValueCheckFailure = {
+  message: string
+  params: { check: string; attributeName: string; min?: number; max?: number; step?: number }
+}
+
+function typeFailure(name: string, check: string, message: string): ValueCheckFailure {
+  return { message, params: { check, attributeName: name } }
+}
+
+/** V-OFF-4 type check. Returns the failure, or null when the value fits the type. */
+export function checkValueType(
+  attr: Pick<CpqProductAttribute, 'name' | 'attributeType'>,
+  value: unknown,
+): ValueCheckFailure | null {
   switch (attr.attributeType) {
     case 'number':
-      return toNumber(value) === null ? `${attr.name} must be a number` : null
+      return toNumber(value) === null ? typeFailure(attr.name, 'number', `${attr.name} must be a number`) : null
     case 'boolean':
-      return typeof value === 'boolean' ? null : `${attr.name} must be true or false`
+      return typeof value === 'boolean' ? null : typeFailure(attr.name, 'boolean', `${attr.name} must be true or false`)
     case 'multi-select':
       return typeof value === 'string' || (Array.isArray(value) && value.every((v) => typeof v === 'string'))
         ? null
-        : `${attr.name} must be a list of option values`
+        : typeFailure(attr.name, 'list', `${attr.name} must be a list of option values`)
     case 'text':
     case 'select':
     case 'enum':
     case 'reference':
-      return typeof value === 'string' ? null : `${attr.name} must be a text value`
+      return typeof value === 'string' ? null : typeFailure(attr.name, 'text', `${attr.name} must be a text value`)
     default:
       return null
   }
@@ -43,7 +60,7 @@ export function checkValueType(attr: Pick<CpqProductAttribute, 'name' | 'attribu
 export function checkNumberConstraints(
   attr: Pick<CpqProductAttribute, 'name' | 'attributeType' | 'constraints'>,
   value: unknown,
-): string | null {
+): ValueCheckFailure | null {
   if (attr.attributeType !== 'number') return null
   const num = toNumber(value)
   if (num === null) return null
@@ -51,11 +68,18 @@ export function checkNumberConstraints(
   const min = toNumber(constraints.min)
   const max = toNumber(constraints.max)
   const step = toNumber(constraints.step)
-  if (min !== null && num < min) return `${attr.name} must be at least ${min}`
-  if (max !== null && num > max) return `${attr.name} must be at most ${max}`
+  const attributeName = attr.name
+  if (min !== null && num < min) {
+    return { message: `${attr.name} must be at least ${min}`, params: { check: 'min', attributeName, min } }
+  }
+  if (max !== null && num > max) {
+    return { message: `${attr.name} must be at most ${max}`, params: { check: 'max', attributeName, max } }
+  }
   if (step !== null && step > 0) {
     const steps = (num - (min ?? 0)) / step
-    if (Math.abs(steps - Math.round(steps)) > 1e-9) return `${attr.name} must be in increments of ${step}`
+    if (Math.abs(steps - Math.round(steps)) > 1e-9) {
+      return { message: `${attr.name} must be in increments of ${step}`, params: { check: 'step', attributeName, step } }
+    }
   }
   return null
 }

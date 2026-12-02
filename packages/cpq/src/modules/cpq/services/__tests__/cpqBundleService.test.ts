@@ -17,17 +17,24 @@ interface MockEm {
   create: jest.MockedFunction<(entity: unknown, data: Record<string, unknown>) => unknown>
   assign: jest.MockedFunction<(entity: unknown, updates: Record<string, unknown>) => unknown>
   flush: jest.MockedFunction<() => Promise<void>>
+  execute: jest.MockedFunction<(sql: string, params?: unknown[]) => Promise<unknown[]>>
+  transactional: jest.MockedFunction<(cb: (em: unknown) => Promise<unknown>, options?: unknown) => Promise<unknown>>
 }
 
+/** A mock EM; `transactional` runs the callback on the same mock (one connection). */
 function createMockEm(): MockEm {
-  return {
+  const em: MockEm = {
     findOne: jest.fn(),
     find: jest.fn(),
     count: jest.fn().mockResolvedValue(0),
     create: jest.fn().mockImplementation((_e, data: Record<string, unknown>) => ({ id: 'new-id', ...data })),
     assign: jest.fn(),
     flush: jest.fn().mockResolvedValue(undefined),
+    execute: jest.fn().mockResolvedValue([]),
+    transactional: jest.fn(),
   }
+  em.transactional.mockImplementation(async (cb) => cb(em))
+  return em
 }
 
 const SCOPE = {
@@ -242,7 +249,8 @@ describe('DefaultCpqBundleService.updateSlot', () => {
 
   it('rejects negative cardinalityMin', async () => {
     const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 's1', cardinalityMin: 0, cardinalityMax: null })
+    const slot = { id: 's1', cardinalityMin: 0, cardinalityMax: null }
+    em.findOne.mockResolvedValueOnce(slot).mockResolvedValueOnce(slot) // before and after the V-OFF-8 lock
 
     await expect(
       service.updateSlot('s1', { cardinalityMin: -1 }, SCOPE),
@@ -251,7 +259,8 @@ describe('DefaultCpqBundleService.updateSlot', () => {
 
   it('rejects cardinalityMax < cardinalityMin (after merging incoming + existing values)', async () => {
     const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 's1', cardinalityMin: 5, cardinalityMax: null })
+    const slot = { id: 's1', cardinalityMin: 5, cardinalityMax: null }
+    em.findOne.mockResolvedValueOnce(slot).mockResolvedValueOnce(slot) // before and after the V-OFF-8 lock
 
     await expect(
       service.updateSlot('s1', { cardinalityMax: 2 }, SCOPE),
@@ -267,7 +276,7 @@ describe('DefaultCpqBundleService.updateSlot', () => {
       cardinalityMin: 0,
       cardinalityMax: null,
     }
-    em.findOne.mockResolvedValueOnce(slot)
+    em.findOne.mockResolvedValueOnce(slot).mockResolvedValueOnce(slot) // before and after the V-OFF-8 lock
     em.find.mockResolvedValueOnce([]) // V-OFF-8: no active bundle offerings on the spec
     const groupMate = { id: 's2', cardinalityMin: 0, cardinalityMax: null }
     em.find.mockResolvedValueOnce([groupMate])
@@ -296,13 +305,14 @@ describe('DefaultCpqBundleService.updateSlot', () => {
 
   it('does NOT requery group when cardinality is unchanged', async () => {
     const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({
+    const slot = {
       id: 's1',
       specId: 'spec-1',
       componentGroup: 'access',
       cardinalityMin: 0,
       cardinalityMax: null,
-    })
+    }
+    em.findOne.mockResolvedValueOnce(slot).mockResolvedValueOnce(slot) // before and after the V-OFF-8 lock
     em.findOne.mockResolvedValueOnce({
       id: 's1',
       specId: 'spec-1',
@@ -689,7 +699,7 @@ describe('DefaultCpqBundleService.getComponents', () => {
 describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () => {
   async function ruleError(promise: Promise<unknown>) {
     const err = await promise.then(() => null, (e: unknown) => e)
-    return isCpqCatalogRuleError(err) ? { code: err.code, status: err.status, message: err.message } : err
+    return isCpqCatalogRuleError(err) ? { code: err.code, status: err.status, message: err.message, params: err.params } : err
   }
 
   it('passes when every required slot group has a component', async () => {
@@ -714,6 +724,7 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
       code: 'V-OFF-8',
       status: 400,
       message: expect.stringContaining('missing: cpe'),
+      params: { reason: 'activation', groups: ['cpe'] },
     })
   })
 
@@ -806,7 +817,9 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
 
   async function ruleError(promise: Promise<unknown>) {
     const err = await promise.then(() => null, (e: unknown) => e)
-    return isCpqCatalogRuleError(err) ? { code: err.code, status: err.status, message: err.message, details: err.details } : err
+    return isCpqCatalogRuleError(err)
+      ? { code: err.code, status: err.status, message: err.message, details: err.details, params: err.params }
+      : err
   }
 
   const newSlot = (componentGroup: string, cardinalityMin: number) => ({
@@ -823,6 +836,7 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       const err = await ruleError(service.removeComponent('home-access', SCOPE))
       expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
       expect((err as { message: string }).message).toMatch(/^V-OFF-8: The active bundle offering Fiber Home .*"access"/)
+      expect((err as { params: unknown }).params).toEqual({ reason: 'component_removal', offeringName: 'Fiber Home', groups: ['access'] })
       expect(components.find((c) => c.id === 'home-access')?.deletedAt).toBeUndefined()
       expect(em.flush).not.toHaveBeenCalled()
     })
@@ -862,14 +876,19 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       const { em, service } = setup()
       const err = await ruleError(service.createSlot(newSlot('cpe', 1), SCOPE))
       expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
-      const { message, details } = err as { message: string; details: Array<{ rule: string; message: string }> }
+      const { message, details, params } = err as {
+        message: string
+        details: Array<{ rule: string; message: string }>
+        params: Record<string, unknown>
+      }
       expect(message).toContain('"cpe"')
       expect(message).toContain('Fiber Home, Fiber Pro')
       expect(message).not.toContain('Fiber Draft')
       expect(details).toEqual([
-        { rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"' },
-        { rule: 'V-OFF-8', message: 'Fiber Pro: no component for "cpe"' },
+        { rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"', params: { offeringName: 'Fiber Home', groups: ['cpe'] } },
+        { rule: 'V-OFF-8', message: 'Fiber Pro: no component for "cpe"', params: { offeringName: 'Fiber Pro', groups: ['cpe'] } },
       ])
+      expect(params).toEqual({ reason: 'slot_required', groups: ['cpe'], offerings: ['Fiber Home', 'Fiber Pro'] })
       expect(em.create).not.toHaveBeenCalled()
     })
 
@@ -928,11 +947,14 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       const { em, service, slots } = setup()
       const err = await ruleError(service.updateSlot('slot-access', { isActive: false }, SCOPE))
       expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
-      const { message, details } = err as { message: string; details: Array<{ message: string }> }
+      const { message, details, params } = err as { message: string; details: Array<{ message: string }>; params: unknown }
       expect(message).toBe(
         'V-OFF-8: Switching off slot Access would leave required slot group "access" without a component on these active bundle offerings: Fiber Home. Add a component in another active slot of the group first, or set those offerings to draft',
       )
-      expect(details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component for "access"' }])
+      expect(details).toEqual([
+        { rule: 'V-OFF-8', message: 'Fiber Home: no component for "access"', params: { offeringName: 'Fiber Home', groups: ['access'] } },
+      ])
+      expect(params).toEqual({ reason: 'slot_switch_off', slotName: 'Access', groups: ['access'], offerings: ['Fiber Home'] })
       expect(slots.find((s) => s.id === 'slot-access')?.isActive).toBe(true)
       expect(em.flush).not.toHaveBeenCalled()
     })
@@ -1000,11 +1022,18 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       const { service } = setup()
       const err = await ruleError(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'fiber', name: 'Fiber 1G' }, SCOPE))
       expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
-      const { message, details } = err as { message: string; details: Array<{ message: string }> }
+      const { message, details, params } = err as { message: string; details: Array<{ message: string }>; params: unknown }
       expect(message).toBe(
         'V-OFF-8: Offering Fiber 1G is the last component of a required slot group of an active bundle offering: "access" of Fiber Home. Add another component to the group first, or set the bundle offering to draft, then delete it',
       )
-      expect(details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component left for "access"' }])
+      expect(details).toEqual([
+        { rule: 'V-OFF-8', message: 'Fiber Home: no component left for "access"', params: { offeringName: 'Fiber Home', groups: ['access'] } },
+      ])
+      expect(params).toEqual({
+        reason: 'offering_removal',
+        offeringName: 'Fiber 1G',
+        bundles: [{ name: 'Fiber Home', groups: ['access'] }],
+      })
     })
 
     it('allows it when every group keeps a component, for optional groups, draft bundles and non-components', async () => {

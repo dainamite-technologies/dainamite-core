@@ -22,12 +22,17 @@ export function matchesWhere(row: Row, where: Row): boolean {
 
 export function fakeCatalogEm(tables: Map<unknown, Row[]>) {
   const rows = (entity: unknown) => tables.get(entity) ?? []
-  return {
+  const em = {
     find: jest.fn(async (entity: unknown, where: Row) => rows(entity).filter((r) => matchesWhere(r, where))),
     findOne: jest.fn(async (entity: unknown, where: Row) => rows(entity).find((r) => matchesWhere(r, where)) ?? null),
     count: jest.fn(async (entity: unknown, where: Row) => rows(entity).filter((r) => matchesWhere(r, where)).length),
     create: jest.fn((_entity: unknown, data: Row) => ({ id: 'new-id', ...data })),
     assign: jest.fn((entity: Row, data: Row) => Object.assign(entity, data)),
     flush: jest.fn(async () => undefined),
+    /** Raw SQL: only the V-OFF-8 advisory lock (`bundleSpecLock.ts`) runs through it here. */
+    execute: jest.fn(async (_sql: string, _params?: unknown[]) => [] as unknown[]),
+    /** Runs the callback on this same EM, as one connection would. */
+    transactional: jest.fn(async <T>(cb: (tx: unknown) => Promise<T>, _options?: unknown): Promise<T> => cb(em)),
   }
+  return em
 }

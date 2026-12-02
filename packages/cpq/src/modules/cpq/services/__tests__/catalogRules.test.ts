@@ -4,7 +4,7 @@
  * `DefaultCpqProductService` (XD-187 V-OFF-3..5).
  */
 import { DefaultCpqProductService } from '../cpqProductService'
-import { DefaultCpqCatalogRulesService } from '../cpqCatalogRulesService'
+import { DefaultCpqCatalogRulesService, SPEC_IN_USE_NAME_LIMIT } from '../cpqCatalogRulesService'
 import { isCpqCatalogRuleError } from '../catalogRuleError'
 import {
   CpqBundleSlot,
@@ -36,7 +36,7 @@ async function ruleCode(promise: Promise<unknown> | (() => unknown)): Promise<{ 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001'
 const B = 'aaaaaaaa-0000-4000-8000-000000000002'
 const C = 'aaaaaaaa-0000-4000-8000-000000000003'
-const SPECS: Row[] = [A, B, C].map((id) => ({ id, code: id.slice(-1) }))
+const SPECS: Row[] = [A, B, C].map((id) => ({ id, code: id.slice(-1), name: `Spec ${id.slice(-1)}` }))
 
 function relationshipService(relationships: Row[] = []) {
   const em = fakeEm(new Map<unknown, Row[]>([
@@ -245,7 +245,12 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
     it('still type-checks a value that is present', async () => {
       const service = designTimeService([managed])
       expect((await validate(service, { managed: 'yes' })).errors).toEqual([
-        { rule: 'V-OFF-4', attribute: 'managed', message: 'Managed must be true or false' },
+        {
+          rule: 'V-OFF-4',
+          attribute: 'managed',
+          message: 'Managed must be true or false',
+          params: { check: 'boolean', attributeName: 'Managed' },
+        },
       ])
     })
 
@@ -264,7 +269,12 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
         },
       ])
       expect((await validate(service, { tier: 'silver' })).errors).toEqual([
-        { rule: 'V-OFF-5', attribute: 'tier', message: 'Tier must be one of: gold when managed is true' },
+        {
+          rule: 'V-OFF-5',
+          attribute: 'tier',
+          message: 'Tier must be one of: gold when managed is true',
+          params: { check: 'dependency', attributeName: 'Tier', options: ['gold'], parentCode: 'managed', parentValue: 'true' },
+        },
       ])
     })
 
@@ -275,16 +285,18 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
   })
 
   it.each([
-    ['number', 'abc', 'must be a number'],
-    ['boolean', 'yes', 'must be true or false'],
-    ['text', 42, 'must be a text value'],
-    ['select', 1, 'must be a text value'],
-    ['reference', {}, 'must be a text value'],
-    ['multi-select', [1], 'must be a list of option values'],
-  ])('V-OFF-4: rejects a %s attribute given %p', async (attributeType, value, message) => {
+    ['number', 'abc', 'must be a number', 'number'],
+    ['boolean', 'yes', 'must be true or false', 'boolean'],
+    ['text', 42, 'must be a text value', 'text'],
+    ['select', 1, 'must be a text value', 'text'],
+    ['reference', {}, 'must be a text value', 'text'],
+    ['multi-select', [1], 'must be a list of option values', 'list'],
+  ])('V-OFF-4: rejects a %s attribute given %p', async (attributeType, value, message, check) => {
     const service = designTimeService([{ code: 'x', name: 'X', attributeType }])
     const result = await validate(service, { x: value })
-    expect(result.errors).toEqual([{ rule: 'V-OFF-4', attribute: 'x', message: `X ${message}` }])
+    expect(result.errors).toEqual([
+      { rule: 'V-OFF-4', attribute: 'x', message: `X ${message}`, params: { check, attributeName: 'X' } },
+    ])
   })
 
   it.each([
@@ -300,9 +312,21 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
 
   it('V-OFF-4: enforces number min / max / step', async () => {
     const service = designTimeService([{ code: 'vcpu', name: 'vCPU', attributeType: 'number', constraints: { min: 1, max: 32, step: 1 } }])
-    expect((await validate(service, { vcpu: 0 })).errors[0]).toMatchObject({ rule: 'V-OFF-4', message: 'vCPU must be at least 1' })
-    expect((await validate(service, { vcpu: 64 })).errors[0]).toMatchObject({ rule: 'V-OFF-4', message: 'vCPU must be at most 32' })
-    expect((await validate(service, { vcpu: 1.5 })).errors[0]).toMatchObject({ rule: 'V-OFF-4', message: 'vCPU must be in increments of 1' })
+    expect((await validate(service, { vcpu: 0 })).errors[0]).toMatchObject({
+      rule: 'V-OFF-4',
+      message: 'vCPU must be at least 1',
+      params: { check: 'min', attributeName: 'vCPU', min: 1 },
+    })
+    expect((await validate(service, { vcpu: 64 })).errors[0]).toMatchObject({
+      rule: 'V-OFF-4',
+      message: 'vCPU must be at most 32',
+      params: { check: 'max', attributeName: 'vCPU', max: 32 },
+    })
+    expect((await validate(service, { vcpu: 1.5 })).errors[0]).toMatchObject({
+      rule: 'V-OFF-4',
+      message: 'vCPU must be in increments of 1',
+      params: { check: 'step', attributeName: 'vCPU', step: 1 },
+    })
     expect((await validate(service, { vcpu: 8 })).valid).toBe(true)
   })
 
@@ -318,8 +342,18 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
     ])
     const result = await validate(service, { bandwidth: '1g', features: ['a', 'z'] })
     expect(result.errors).toEqual([
-      { rule: 'V-OFF-4', attribute: 'bandwidth', message: 'Bandwidth must be one of: 100mb, 300mb' },
-      { rule: 'V-OFF-4', attribute: 'features', message: 'Features must be one of: a, b' },
+      {
+        rule: 'V-OFF-4',
+        attribute: 'bandwidth',
+        message: 'Bandwidth must be one of: 100mb, 300mb',
+        params: { check: 'options', attributeName: 'Bandwidth', options: ['100mb', '300mb'] },
+      },
+      {
+        rule: 'V-OFF-4',
+        attribute: 'features',
+        message: 'Features must be one of: a, b',
+        params: { check: 'options', attributeName: 'Features', options: ['a', 'b'] },
+      },
     ])
   })
 
@@ -368,7 +402,18 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
       const service = designTimeService([provider, region])
       const result = await validate(service, { cloud_provider: 'gcp', region: 'us-east-1' })
       expect(result.errors).toEqual([
-        { rule: 'V-OFF-5', attribute: 'region', message: 'Region must be one of: europe-west1 when cloud_provider is gcp' },
+        {
+          rule: 'V-OFF-5',
+          attribute: 'region',
+          message: 'Region must be one of: europe-west1 when cloud_provider is gcp',
+          params: {
+            check: 'dependency',
+            attributeName: 'Region',
+            options: ['europe-west1'],
+            parentCode: 'cloud_provider',
+            parentValue: 'gcp',
+          },
+        },
       ])
     })
 
@@ -392,8 +437,8 @@ describe('validateDesignTimeValues / assertDesignTimeValues (XD-187 V-OFF-3..5)'
     expect(err.status).toBe(400)
     expect(err.message).toBe('V-OFF-3: Bandwidth is required; vCPU must be a number')
     expect(err.details).toEqual([
-      { rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required' },
-      { rule: 'V-OFF-4', attribute: 'vcpu', message: 'vCPU must be a number' },
+      { rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required', params: { check: 'required', attributeName: 'Bandwidth' } },
+      { rule: 'V-OFF-4', attribute: 'vcpu', message: 'vCPU must be a number', params: { check: 'number', attributeName: 'vCPU' } },
     ])
   })
 
@@ -483,5 +528,102 @@ describe('assertSpecTypeChangeAllowed (XD-223 V-SPEC-5)', () => {
 
   it('rejects the change once a bundle slot exists (inactive counts too)', async () => {
     expect(await ruleCode(serviceWith([], [{ specId: 'spec-1', isActive: false }]).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE }))).toEqual({ code: 'V-SPEC-5', status: 400 })
+  })
+})
+
+/** Thrown catalog rule error, or a failure when the call passes or throws something else. */
+async function ruleError(promise: Promise<unknown> | (() => unknown)) {
+  try {
+    if (typeof promise === 'function') promise()
+    else await promise
+  } catch (err) {
+    if (isCpqCatalogRuleError(err)) return err
+    throw err
+  }
+  throw new Error('expected a catalog rule error')
+}
+
+describe('structured params next to the English error (translated in the backoffice)', () => {
+  it('V-REL-2 / V-REL-3 / RELATIONSHIP_EXISTS name both specifications by name', async () => {
+    const cycle = relationshipService([
+      { id: 'r1', ...rel(A, B, 'parent_child') },
+      { id: 'r2', ...rel(B, C, 'parent_child') },
+    ]).service
+    expect((await ruleError(cycle.assertRelationshipValid({ ...SCOPE, next: rel(C, A, 'parent_child') }))).params).toEqual({
+      sourceSpec: 'Spec 3',
+      targetSpec: 'Spec 1',
+    })
+
+    const conflict = relationshipService([{ id: 'r1', ...rel(B, A, 'excludes') }]).service
+    expect((await ruleError(conflict.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'requires') }))).params).toEqual({
+      sourceSpec: 'Spec 1',
+      targetSpec: 'Spec 2',
+      relationshipType: 'requires',
+      existingType: 'excludes',
+    })
+
+    const duplicate = relationshipService([{ id: 'r1', ...rel(A, B, 'requires') }]).service
+    expect((await ruleError(duplicate.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'requires') }))).params).toEqual({
+      sourceSpec: 'Spec 1',
+      targetSpec: 'Spec 2',
+      relationshipType: 'requires',
+    })
+  })
+
+  it('V-REL-4 / V-REL-5 carry the cardinality, SPEC_NOT_FOUND the side', async () => {
+    const { service } = relationshipService()
+    expect((await ruleError(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'requires', { cardinalityMin: -1 }) }))).params)
+      .toEqual({ cardinalityMin: -1 })
+    expect((await ruleError(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'requires', { cardinalityMin: 3, cardinalityMax: 1 }) }))).params)
+      .toEqual({ cardinalityMin: 3, cardinalityMax: 1 })
+    const missing = 'aaaaaaaa-0000-4000-8000-00000000000f'
+    expect((await ruleError(service.assertRelationshipValid({ ...SCOPE, next: rel(missing, A, 'requires') }))).params).toEqual({ side: 'source' })
+    expect((await ruleError(service.assertRelationshipValid({ ...SCOPE, next: rel(A, missing, 'requires') }))).params).toEqual({ side: 'target' })
+  })
+
+  it('V-OFF-2 says which specification and why', async () => {
+    const service = new DefaultCpqCatalogRulesService(fakeEm(new Map()) as never)
+    const inactive = await ruleError(() =>
+      service.assertSpecificationAcceptsOfferings({ code: 'FIBER', name: 'Fiber', isActive: false, lifecycleStatus: 'active' }),
+    )
+    expect(inactive.params).toEqual({ specCode: 'FIBER', specName: 'Fiber', reason: 'inactive' })
+    const deprecated = await ruleError(() =>
+      service.assertSpecificationAcceptsOfferings({ code: 'FIBER', name: 'Fiber', isActive: true, lifecycleStatus: 'deprecated' }),
+    )
+    expect(deprecated.params).toEqual({ specCode: 'FIBER', specName: 'Fiber', reason: 'deprecated' })
+  })
+
+  it('V-SPEC-5 names the offerings, own slots and the bundles that target the spec, next to the counts', async () => {
+    const em = fakeEm(new Map<unknown, Row[]>([
+      [CpqProductOffering, [{ specId: 'spec-1', name: 'Fiber 1G' }, { specId: 'spec-1', name: 'Fiber 300' }, { specId: 'spec-2', name: 'Other' }]],
+      [CpqBundleSlot, [
+        { specId: 'spec-1', name: 'Router slot', targetSpecId: 'spec-9' },
+        { specId: 'bundle-a', name: 'Access', targetSpecId: 'spec-1' },
+        { specId: 'bundle-a', name: 'Backup access', targetSpecId: 'spec-1' },
+        { specId: 'bundle-b', name: 'Access', targetSpecId: 'spec-1' },
+      ]],
+      [CpqProductSpecification, [{ id: 'bundle-a', name: 'Business bundle' }, { id: 'bundle-b', name: 'Home bundle' }]],
+    ]))
+    const err = await ruleError(new DefaultCpqCatalogRulesService(em as never).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE }))
+    expect(err.code).toBe('V-SPEC-5')
+    expect(err.params).toEqual({
+      offeringCount: 2,
+      slotCount: 1,
+      targetingSlotCount: 3,
+      offerings: ['Fiber 1G', 'Fiber 300'],
+      slots: ['Router slot'],
+      bundles: ['Business bundle', 'Home bundle'],
+    })
+    expect(err.message).toBe(
+      'V-SPEC-5: specType cannot be changed: the specification has 2 offering(s) (Fiber 1G, Fiber 300) and 1 bundle slot(s) (Router slot), and 3 slot(s) of other bundles target it (Business bundle, Home bundle)',
+    )
+  })
+
+  it('V-SPEC-5 lists at most SPEC_IN_USE_NAME_LIMIT names per kind; the count stays exact', async () => {
+    const offerings = Array.from({ length: SPEC_IN_USE_NAME_LIMIT + 3 }, (_, i) => ({ specId: 'spec-1', name: `O${i}` }))
+    const em = fakeEm(new Map<unknown, Row[]>([[CpqProductOffering, offerings], [CpqBundleSlot, []]]))
+    const err = await ruleError(new DefaultCpqCatalogRulesService(em as never).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE }))
+    expect(err.params?.offeringCount).toBe(SPEC_IN_USE_NAME_LIMIT + 3)
+    expect(err.params?.offerings).toHaveLength(SPEC_IN_USE_NAME_LIMIT)
   })
 })

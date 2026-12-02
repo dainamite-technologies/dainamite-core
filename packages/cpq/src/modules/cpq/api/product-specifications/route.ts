@@ -5,7 +5,7 @@ import { CpqProductSpecification, CpqProductAttribute, CpqProductOffering, CpqPr
 import { cpqProductSpecificationCreateSchema, cpqProductSpecificationUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { buildCpqCommandContext, commandErrorResponse, resolveCommandBus } from '../_helpers/commandContext'
-import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
@@ -398,7 +398,7 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqProductSpecificationUpdateSchema },
       responses: [{ status: 200, description: 'Updated specification' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, missing id, or V-SPEC-5 (`specType` change on a specification in use); the body carries `code`'),
+        catalogRuleErrorDoc(400, 'Validation error, missing id, or V-SPEC-5 (`specType` change on a specification in use); the rule body carries `code` and `params` with the counts and the names (at most 10 each) of the offerings, own slots and bundles that block the change'),
         cpqErrorDoc(404, 'Record not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],

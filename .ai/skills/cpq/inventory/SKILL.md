@@ -87,7 +87,10 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 - **A delete ends billing.** `deleteSubscription` emits a whole-subscription
   `cpq.subscription.terminated` after its flush, `deleteSubscriptionItem` an
   item-level one, both effective today. The connector ends the Billing Items
-  as for a terminate (already ended items stay as they are). Before 2026-12-02
+  as for a terminate (already ended items stay as they are). An item already
+  terminated, expired or superseded emits nothing: after an ARC merge the
+  merged Billing Items still carry the superseded source item's id, so the
+  connector would end the live merged billing. Before 2026-12-02
   a delete emitted nothing and billing kept running.
 - **Cross-module ids are strings** (`customerId`, `sourceQuoteId`,
   `sourceOrderId`). The customer tab reads `api/inventory/customer/[customerId]/`.

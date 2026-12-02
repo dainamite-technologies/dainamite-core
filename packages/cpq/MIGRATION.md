@@ -270,8 +270,19 @@ and add `params` (names and numbers behind the message; schema
   items and assets (assets of the subscription and assets attached to one of
   its items), with the same `deleted_at`, in one flush. Before, they stayed
   live: they showed on the customer inventory tab, the assets list and the
-  add-on parent picker, and blocked `SPEC_IN_USE` for ever. Still no event:
-  billing is not changed by a subscription delete.
+  add-on parent picker, and blocked `SPEC_IN_USE` for ever.
+- **A delete ends billing** (later on 2026-12-02, `fix/cpq-delete-ends-billing`).
+  After the soft delete, `DELETE /inventory/subscriptions` emits
+  `cpq.subscription.terminated` for the whole subscription
+  (`wholeSubscription: true`, `reason: 'subscription_deleted'`), and
+  `DELETE /inventory/subscription-items` an item-level one
+  (`wholeSubscription: false`, `reason: 'subscription_item_deleted'`; none for
+  an item already terminated, expired or superseded). `effectiveDate` is
+  today. With `@dainamite/cpq-billing-connector` the Billing Items get
+  `bill_end_date` = yesterday and the Bill Run credits as for a cancel.
+  Consumer action: your own subscribers or workflows on
+  `cpq.subscription.terminated` now also fire on a delete; filter on `reason`
+  if they must not. Data cleanups through these DELETE routes now end billing.
 - `SPEC_IN_USE` counts subscription items and assets only under a live
   subscription; an asset with no subscription counts on its own.
 - `DELETE /bundle-slots` runs V-OFF-8 (`params.reason: 'slot_delete'`):

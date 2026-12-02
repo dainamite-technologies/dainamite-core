@@ -690,7 +690,7 @@ describe('DefaultCpqInventoryService — soft delete + 404s for missing resource
     const { em, service } = makeService()
     const emit = emitCpqEvent as jest.Mock
     emit.mockClear()
-    const item = { id: 'i1', subscriptionId: 's1', deletedAt: null as Date | null }
+    const item = { id: 'i1', subscriptionId: 's1', status: 'active', deletedAt: null as Date | null }
     em.findOne.mockResolvedValueOnce(item).mockResolvedValue(null)
 
     await service.deleteSubscriptionItem('i1', SCOPE)
@@ -703,6 +703,19 @@ describe('DefaultCpqInventoryService — soft delete + 404s for missing resource
       reason: 'subscription_item_deleted',
       wholeSubscription: false,
     }))
+  })
+
+  it.each(['terminated', 'expired', 'superseded'])('deleteSubscriptionItem emits nothing for a %s item (an ARC merge source item keeps the merged billing)', async (status) => {
+    const { em, service } = makeService()
+    const emit = emitCpqEvent as jest.Mock
+    emit.mockClear()
+    const item = { id: 'i1', subscriptionId: 's1', status, deletedAt: null as Date | null }
+    em.findOne.mockResolvedValueOnce(item).mockResolvedValue(null)
+
+    await service.deleteSubscriptionItem('i1', SCOPE)
+
+    expect(item.deletedAt).toBeInstanceOf(Date)
+    expect(emit).not.toHaveBeenCalled()
   })
 
   it('deleteSubscriptionItem emits nothing when the item is missing', async () => {

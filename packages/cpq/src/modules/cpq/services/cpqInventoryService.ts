@@ -1154,6 +1154,9 @@ export class DefaultCpqInventoryService {
    * Soft-deletes one subscription item. After the flush it emits an
    * item-level `cpq.subscription.terminated`, effective today, so the
    * connector ends the item's Billing Items (and its devices' ones).
+   * No event for an item already terminal (terminated / expired /
+   * superseded): its billing has ended, or moved with an ARC merge whose
+   * Billing Items still carry this source item id, and must not end there.
    */
   async deleteSubscriptionItem(id: string, scope: TenantScope) {
     const item = await this.em.findOne(CpqInventorySubscriptionItem, {
@@ -1167,7 +1170,9 @@ export class DefaultCpqInventoryService {
     item.deletedAt = new Date()
     await this.em.flush()
     await this.recomputeSubscriptionAggregates(item.subscriptionId, scope)
-    await emitCpqEvent('cpq.subscription.terminated' as never, deletionTerminatedPayload(scope, item.subscriptionId, [item.id], false) as never)
+    if (!isTerminalStatus(item.status)) {
+      await emitCpqEvent('cpq.subscription.terminated' as never, deletionTerminatedPayload(scope, item.subscriptionId, [item.id], false) as never)
+    }
 
     return { success: true }
   }

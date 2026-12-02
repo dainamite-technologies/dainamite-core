@@ -73,6 +73,12 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   events are emitted by `cpqOrderService.activateOrder` after commit; the
   billing connector consumes them (see [`../SKILL.md`](../SKILL.md)
   "Events and the billing connector").
+- **Deleting a subscription deletes its items and assets** (same
+  `deletedAt`, one flush; assets of the subscription or of one of its items).
+  A rule that counts items or assets must still only count those under a live
+  subscription (data from before 2026-12-02 was cleaned up by
+  `Migration20261202110000_cpq_orphaned_rows_cleanup`). Deleting one item
+  leaves its assets and child items alone.
 - **Cross-module ids are strings** (`customerId`, `sourceQuoteId`,
   `sourceOrderId`). The customer tab reads `api/inventory/customer/[customerId]/`.
 

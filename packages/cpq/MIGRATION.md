@@ -168,7 +168,22 @@ the `@dainamite/cpq` package, per
 
 ### 2026-12-02 - Catalog rule error params, V-OFF-8 lock, slot toggle, confirm dialogs (XD-187, XD-223)
 
-**No migration.**
+**Migrations.**
+
+- `Migration20261202100000_cpq_inventory_spec_indexes`: indexes
+  `cpq_inventory_subscription_items_spec_idx` and
+  `cpq_inventory_assets_spec_idx` on `(organization_id, tenant_id, spec_id)`
+  (`create index if not exists`), for the `SPEC_IN_USE` inventory counts. The
+  snapshot is updated. `down` drops them.
+- `Migration20261202110000_cpq_orphaned_rows_cleanup` (data only, idempotent,
+  same tenant only): soft-deletes the rows left live behind a deleted parent
+  before the delete took them along, with the parent's `deleted_at`: bundle
+  components whose child offering is deleted (they showed as "Unknown" rows
+  on the bundle page), and subscription items and assets of a deleted
+  subscription plus assets attached to one of its items (they showed on the
+  customer inventory tab and the assets list, offered themselves as add-on
+  parents and blocked deleting their specification). `down` is a no-op: the
+  rows cannot be told apart from rows deleted later by the API.
 
 **API (additive).** Catalog rule refusals keep `{ error, code, details? }`
 and add `params` (names and numbers behind the message; schema
@@ -207,7 +222,23 @@ and add `params` (names and numbers behind the message; schema
 - Deleting an offering (`DELETE /product-offerings`) also soft-deletes the
   bundle components that point at it as their child. Before, those rows
   stayed live behind the deleted child; a client that listed them must not
-  expect them any more.
+  expect them any more. A draft quote that still has a line for the deleted
+  offering under its bundle gets V-QBUN-3 saying so: `"V-QBUN-3: Offering
+  \"<name>\" was deleted from the catalog and is no longer a component of
+  bundle <bundle>"`.
+- Quote validation errors: V-QBUN-3 now carries `code: 'V-QBUN-3'` and
+  `params: { bundleName }`, plus `offeringName` and `offeringDeleted: true`
+  when the line's offering was deleted (`ValidationError.params` is now the
+  union `ValidationErrorParams`). The backoffice translates both texts.
+- **Deleting a subscription** (`DELETE /inventory/subscriptions`,
+  `DefaultCpqInventoryService.deleteSubscription`) now also soft-deletes its
+  items and assets (assets of the subscription and assets attached to one of
+  its items), with the same `deleted_at`, in one flush. Before, they stayed
+  live: they showed on the customer inventory tab, the assets list and the
+  add-on parent picker, and blocked `SPEC_IN_USE` for ever. Still no event:
+  billing is not changed by a subscription delete.
+- `SPEC_IN_USE` counts subscription items and assets only under a live
+  subscription; an asset with no subscription counts on its own.
 - `DELETE /bundle-slots` runs V-OFF-8 (`params.reason: 'slot_delete'`):
   deleting an optional first slot that makes its group required is refused
   while an active bundle has no component for the group.
@@ -261,8 +292,16 @@ and add `params` (names and numbers behind the message; schema
   `error` still does. The offering and specification detail headers show the
   stored name and lifecycle status, not the unsaved form (a refused
   activation no longer shows "Active").
+- Backoffice only: lifecycle badges (specification and offering lists,
+  detail headers, view mode, the offerings of a specification) and quote /
+  order status badges (quote list, quote and order widgets), the asset
+  detail status and the ARC subscription picker show translated labels
+  (`specificationLifecycleLabel`, `offeringLifecycleLabel`,
+  `quoteStatusLabel`, `orderStatusLabel` in `lib/viewText.ts`) instead of the
+  title-cased code. The specification delete confirmation says that a
+  specification in use cannot be deleted.
 
-**Upgrade.** Nothing to run.
+**Upgrade.** Run `yarn mercato db migrate` (two migrations above).
 
 ### 2026-12-01 - Catalog rule decisions: active bundles, slot targets, relationships, quote status (XD-187, XD-223)
 

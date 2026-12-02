@@ -155,9 +155,15 @@ The rules:
   `DELETE /api/cpq/product-specifications` refuses a spec in use with 400
   `SPEC_IN_USE` (`assertSpecificationCanBeDeleted`, decided 2026-12-02): the
   same live rows as V-SPEC-5 (shared `specUsage`) plus active inventory
-  (subscription items not terminal, live assets) built on it; `params` add
-  `inventoryCount`. Name caps come from `CATALOG_RULE_NAME_LIMIT`
-  (`services/catalogRuleError.ts`).
+  (subscription items not terminal, live assets) built on it, counted only
+  under a live subscription (`liveSubscriptionIds` subquery; an asset with no
+  subscription counts on its own); `params` add `inventoryCount`. Name caps
+  come from `CATALOG_RULE_NAME_LIMIT` (`services/catalogRuleError.ts`).
+- **Lifecycle labels**: show a specification or offering lifecycle status
+  with `specificationLifecycleLabel` / `offeringLifecycleLabel`
+  (`lib/viewText.ts`, the keys of the edit selects), quote and order statuses
+  with `quoteStatusLabel` / `orderStatusLabel`; never `formatStatusLabel` for
+  text the operator reads.
 - On `PUT` a rule runs only when a field it checks changes: the detail pages
   resend every field, and stored rows must stay editable.
 - Seeds write with the EntityManager and bypass these checks; keep seed data

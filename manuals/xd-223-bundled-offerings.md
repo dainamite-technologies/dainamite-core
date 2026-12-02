@@ -86,7 +86,7 @@ Each slot defines a "place" in the bundle filled by a child specification.
 
 **Specification type.** The type (simple / bundle) of a specification is fixed once it has offerings or bundle slots, or once a slot of another bundle points at it as the target (`V-SPEC-5`).
 
-**Deleting a specification.** A specification that is in use cannot be deleted (`SPEC_IN_USE`): while it has offerings, bundle slots of its own, slots of other bundles that point at it, or active customer inventory built on it. The refusal lists the offerings, slots and bundles by name and counts the inventory; delete the offerings and slots first (inventory blocks the delete until it ends).
+**Deleting a specification.** A specification that is in use cannot be deleted (`SPEC_IN_USE`): while it has offerings, bundle slots of its own, slots of other bundles that point at it, or active customer inventory built on it. The refusal lists the offerings, slots and bundles by name and counts the inventory; delete the offerings and slots first (inventory blocks the delete until it ends; items and assets of a deleted subscription do not count).
 
 > **Cardinality cheat sheet:**
 > - `1:1` = required, exactly one
@@ -141,7 +141,7 @@ Components link child offerings to the bundle's slots.
 
 **Confirmations.** Deleting a slot, an attribute, an offering, a charge or a relationship, and removing a component, opens a confirmation dialog: **Escape** or **Cancel** keeps the item, **Cmd/Ctrl+Enter** or the red button confirms. If the server refuses a delete (for example V-OFF-8), the reason appears above the tabs.
 
-**Deleting a component offering.** An offering that is the last component of a required slot group of an **active** bundle cannot be deleted: `V-OFF-8: Offering <name> is the last component of a required slot group of an active bundle offering: "<group>" of <bundle>. ...`. Add another component to the group, or set the bundle to draft, then delete it. A component whose child offering was already deleted does not count: deleting the two children of a required group one after another is refused at the second one. The same refusal shows on the **Offerings** list (row or bulk **Delete**).
+**Deleting a component offering.** An offering that is the last component of a required slot group of an **active** bundle cannot be deleted: `V-OFF-8: Offering <name> is the last component of a required slot group of an active bundle offering: "<group>" of <bundle>. ...`. Add another component to the group, or set the bundle to draft, then delete it. A component whose child offering was already deleted does not count: deleting the two children of a required group one after another is refused at the second one. The same refusal shows on the **Offerings** list (row or bulk **Delete**). A deleted offering leaves the bundles it was a component of: its component rows are deleted with it. A draft quote that still has a line for it under the bundle shows `V-QBUN-3: Offering "<name>" was deleted from the catalog and is no longer a component of bundle <bundle>`; remove that line.
 
 **Adding a component.** The child offering must exist and not be deleted; otherwise: `CHILD_OFFERING_NOT_FOUND: The child offering does not exist or was deleted`.
 

@@ -176,8 +176,9 @@ and add `params` (names and numbers behind the message; schema
 `details[]` entries of V-OFF-3..5 and V-OFF-8 also get `params`.
 `params.reason` tells the V-OFF-8 variants apart (`activation`,
 `component_removal`, `slot_required`, `slot_switch_off`, `slot_delete`,
-`offering_removal`). New codes: `CHILD_OFFERING_NOT_FOUND` (400) and
-`CATALOG_BUSY` (409, retry).
+`offering_removal`). New codes: `CHILD_OFFERING_NOT_FOUND` (400),
+`CATALOG_BUSY` (409, retry), `SLOT_HAS_COMPONENTS` (400) and `SPEC_IN_USE`
+(400).
 
 **Behaviour changes.**
 
@@ -209,8 +210,27 @@ and add `params` (names and numbers behind the message; schema
   expect them any more.
 - `DELETE /bundle-slots` runs V-OFF-8 (`params.reason: 'slot_delete'`):
   deleting an optional first slot that makes its group required is refused
-  while an active bundle has no component for the group. A slot with active
-  components keeps the plain 400.
+  while an active bundle has no component for the group.
+- `DELETE /bundle-slots` on a slot that still holds active components now
+  answers the catalog rule shape: 400 `{ error: 'SLOT_HAS_COMPONENTS: Cannot
+  delete slot <name>: it still holds <n> active offering component(s) (<child
+  names>) in bundle offering(s) <bundle names>. ...', code:
+  'SLOT_HAS_COMPONENTS', params: { slotName, componentCount,
+  childOfferingCount, offeringCount, components, offerings } }` (at most 10
+  names per kind). Before: plain 400 `{ error: 'Cannot delete slot with active
+  offering components' }`. Clients that matched that text must read `code`. A
+  component whose bundle offering or child offering is deleted no longer
+  blocks the delete.
+- **New 400 on `DELETE /product-specifications`** (XD-187): a specification
+  that is in use is refused with `{ code: 'SPEC_IN_USE', params: {
+  offeringCount, slotCount, targetingSlotCount, inventoryCount, offerings,
+  slots, bundles } }`: live offerings, its own live bundle slots, live slots of
+  other bundles that target it (active or not), or active inventory
+  (subscription items not `terminated` / `expired` / `superseded`, assets
+  `pending` / `delivered` / `active`). Before, the route soft-deleted it
+  unconditionally. Clients or scripts that delete a specification must delete
+  its offerings and slots first (cleanup in reverse creation order works).
+  `DefaultCpqCatalogRulesService.assertSpecificationCanBeDeleted` is new.
 - `POST /offering-components` with a missing or deleted child offering
   answers 400 `{ code: 'CHILD_OFFERING_NOT_FOUND' }` (was 404
   `Child offering not found`). Clients that matched the 404 must read the
@@ -236,6 +256,11 @@ and add `params` (names and numbers behind the message; schema
   `window.confirm` (Playwright tests click the dialog button instead of
   handling a `dialog` event), and the bundle slot edit form has an Active
   toggle.
+- Backoffice only: translated catalog errors (`lib/catalogErrorText.ts`,
+  keys `cpq.catalogErrors.*`) no longer start with the rule code; the API
+  `error` still does. The offering and specification detail headers show the
+  stored name and lifecycle status, not the unsaved form (a refused
+  activation no longer shows "Active").
 
 **Upgrade.** Nothing to run.
 

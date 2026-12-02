@@ -2,6 +2,8 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A refusal the backoffice must translate has to be a `CpqCatalogRuleError` with `code` and `params`; a plain `throw new Error(...)` reaches the operator in English.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
+  The slot delete answered `Cannot delete slot with active offering components` through a `message.includes(...)` branch in the route, so the Polish UI showed English (UI test). `catalogErrorText` can only translate a known `code`; give every new refusal a code, its `params` and a `cpq.catalogErrors.*` key. The translation is the plain sentence: the code stays in the API `error` only.
 - **A rule that counts rows pointing at another row must check that the target is live.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
   Deleting an offering soft-deletes only the offering; its bundle components stay `deletedAt: null, isActive: true`. V-OFF-8 counted them, so deleting the two children of a required group one by one passed twice (the API test caught it, sequentially and in parallel). `liveActiveComponents` now drops components whose child offering is deleted; any new coverage count must go through it.
 - **When the lock set is only known after locking, never wait for a key that sorts before one you hold.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)

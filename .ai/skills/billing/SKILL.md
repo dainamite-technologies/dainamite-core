@@ -62,7 +62,7 @@ meet, and it writes to billing only through billing's command bus
 9. **Prepaid ledger is append-only:** `balance == SUM(amount) == latest.balance_after` (`BL/lib/balanceLedger.ts`). `billing_mode` cannot change after create.
 10. **Prepaid statements attribute charges by `metadata.bill_date`, never `created_at`** (lessons, "Billing").
 11. **`tax_rate` is snapshotted** on the item at create and on every line. A default change never re-prices existing items.
-12. **Events fire after commit.** Declare every `(entity, action)` a command emits in `BL/events.ts`, or `BL/__tests__/events.test.ts` fails.
+12. **Events fire after commit.** Declare every `(entity, action)` a command emits in `BL/events.ts`, or `BL/__tests__/events.test.ts` fails. The same test fails when a declared lifecycle event has no emitter in the source (`billing.run.completed` had none until 2026-12-02).
 13. **The connector is idempotent** through deterministic `source_ref` keys `cpq-<subId>-<subItemId>-<chargeType>` (`CN/lib/chargeMapper.ts`).
 14. **During `mercato init`, persistent subscribers (the connector) do not run inline** (lessons, "CPQ"). Seeds call the handler inline.
 
@@ -136,6 +136,9 @@ has none on `main` today; CPQ does). Confirm with the user before
 payment allocate / import / assign / ignore, top-ups, statements generate,
 settings (deliberately: the scheduled Bill Run switch must not be agent-writable,
 see `manuals/billing-ai-agent.md`), export, transaction adjust.
+
+**Framework workarounds (keep until upstream is fixed):**
+- `schedulerService.register()` (`@open-mercato/scheduler` 0.9.0) skips the side effects of the scheduler's CRUD commands, so every billing registration clears the cached scheduled-jobs list pages itself (`invalidateScheduledJobListCache`, CRUD API cache) and pushes the row to the query index (`refreshScheduledJobIndex`), both in `BL/lib/billingSchedules.ts` (lessons, "framework"). The scheduler's own worker updates `last_run_at` / `next_run_at` without clearing the cache either, so with the CRUD API cache on those columns can lag in the list.
 
 **Docs that disagree with the code:**
 - Six `.ai/specs/2026-11-14-billing-*.md` specs and `SPEC-002-2026-06-17-prepaid-billing.md` say "Draft" in the header, but their Implementation Status tables (or the code) show them done.

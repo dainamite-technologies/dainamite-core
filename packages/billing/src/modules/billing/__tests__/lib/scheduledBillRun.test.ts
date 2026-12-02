@@ -37,7 +37,7 @@ function createWorld(): World {
   return { committed: [], lockHeld: false }
 }
 
-function createEm(world: World, opts: { enabled?: boolean } = {}) {
+function createEm(world: World, opts: { enabled?: boolean; orgDeleted?: boolean } = {}) {
   const settings = { id: 's-1', tenantId: TENANT, organizationId: ORG, scheduledRunEnabled: opts.enabled ?? true, scheduledRunTime: '02:00' }
   const em = {
     findOne: jest.fn(async (entity: unknown, where?: Record<string, unknown>) => {
@@ -52,7 +52,9 @@ function createEm(world: World, opts: { enabled?: boolean } = {}) {
           ) ?? null
         )
       }
-      return null
+      // The live-scope guard (directory Organization): the organization and its tenant exist.
+      if (opts.orgDeleted) return null
+      return { id: ORG }
     }),
     execute: jest.fn(),
     fork: jest.fn((): unknown => em),
@@ -105,6 +107,19 @@ describe('runScheduledBillRun', () => {
       runScheduledBillRun(createEm(world, { enabled: false }) as never, {} as never, scope, { runBillRun: run as never }),
     ).resolves.toEqual({ status: 'disabled' })
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('bills nothing when the organization or its tenant is deleted (a scheduler row left behind)', async () => {
+    const world = createWorld()
+    const run = fakeEngine(world)
+    const em = createEm(world, { orgDeleted: true })
+    await expect(runScheduledBillRun(em as never, {} as never, scope, { runBillRun: run as never })).resolves.toEqual({
+      status: 'scope_deleted',
+    })
+    expect(run).not.toHaveBeenCalled()
+    // The lookup requires a live organization of a live tenant.
+    const orgLookup = em.findOne.mock.calls.find(([, where]) => (where as Record<string, unknown> | undefined)?.id === ORG)
+    expect(orgLookup?.[1]).toEqual({ id: ORG, deletedAt: null, tenant: { id: TENANT, deletedAt: null } })
   })
 
   it('runs a real Bill Run with triggeredBy schedule as of today (UTC), with the precheck', async () => {

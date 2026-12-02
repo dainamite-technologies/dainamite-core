@@ -36,6 +36,9 @@ import { accountCycleSpec } from './accountCycle'
 import { processPrepaidAccount } from './prepaidPeriodClose'
 import type { DomainEvent } from './balanceEvents'
 import { emitBillingEvent, type BillingEventId } from '../events'
+import { createLogger } from '@open-mercato/shared/lib/logger'
+
+const logger = createLogger('billing')
 
 /**
  * Bill Run engine — orchestrates one execution of the billing cycle for
@@ -193,7 +196,51 @@ export async function runBillRun(
   for (const ev of output.pendingEvents) {
     await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
   }
+  if (params.mode === 'real') await emitRunCompleted(output.billRun)
   return { billRun: output.billRun, outcomes: output.outcomes }
+}
+
+/** Payload of `billing.run.completed` (see `events.ts`). */
+export type BillRunCompletedPayload = {
+  billRunId: string
+  tenantId: string
+  organizationId: string
+  status: BillingRun['status']
+  mode: 'real'
+  triggeredBy: BillingRun['triggeredBy']
+  asOfDate: string
+  parentRunId: string | null
+  summary: Record<string, unknown> | null
+}
+
+export function buildRunCompletedPayload(billRun: BillingRun): BillRunCompletedPayload {
+  return {
+    billRunId: billRun.id,
+    tenantId: billRun.tenantId,
+    organizationId: billRun.organizationId,
+    status: billRun.status,
+    mode: 'real',
+    triggeredBy: billRun.triggeredBy,
+    asOfDate: isoDate(billRun.asOfDate),
+    parentRunId: billRun.parentRunId ?? null,
+    summary: billRun.summary ?? null,
+  }
+}
+
+/**
+ * `billing.run.completed`, once per REAL run (manual, retry, scheduled, and
+ * the one-account run behind prepaid statement generation), after the run transaction
+ * committed (the run row and its drafts are visible to consumers). Test and
+ * dry runs emit nothing: they change no billing state, and alerts or
+ * workflows on "the run finished" must not fire for previews. A failure to
+ * emit is logged, never thrown: the run already committed.
+ */
+async function emitRunCompleted(billRun: BillingRun): Promise<void> {
+  try {
+    await emitBillingEvent('billing.run.completed', buildRunCompletedPayload(billRun), { persistent: true })
+  } catch (err) {
+    logger.error('Could not emit billing.run.completed', { billRunId: billRun.id, err })
+  }
 }
 
 async function executeRunWithinLock(

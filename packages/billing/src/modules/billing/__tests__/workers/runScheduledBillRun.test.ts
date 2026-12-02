@@ -21,7 +21,8 @@ function createEm(enabled: boolean, existingRun: { id: string } | null = null) {
     findOne: jest.fn(async (entity: unknown) => {
       if (entity === BillingSettings) return { id: 's-1', scheduledRunEnabled: enabled, scheduledRunTime: '02:00' }
       if (entity === BillingRun) return existingRun
-      return null
+      // The live-scope guard (directory Organization): the organization and its tenant exist.
+      return { id: ORG }
     }),
     execute: jest.fn(),
     fork: jest.fn((): unknown => em),

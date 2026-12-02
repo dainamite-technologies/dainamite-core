@@ -51,7 +51,7 @@ non-fiscal **statement**.
 ## Traps
 
 - Do not compute a historical balance from the cache row. Sum the ledger by bill date.
-- The reconciliation worker only logs drift, never fixes it. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule`); unit tests stay the real guard.
+- The reconciliation worker only logs drift, never fixes it. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule` for existing tenants; setup and the `directory.*.created` subscribers for new ones); unit tests stay the real guard.
 - `prepaidConfig.ts`, `topupTransition.ts`, `balanceEvents.ts`, `commands/statements.ts`, `commands/usage.ts` and the four `prepaid-topup-*` subscribers have no unit tests. There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
 
 ## Tests to run

@@ -256,7 +256,7 @@
   "cpq.inventory.subscriptions.detail.arc.cancel": "Cancel",
   "cpq.inventory.subscriptions.detail.arc.cancelHint": "Starts a cancellation quote: the subscription ends when its order is activated (an early termination fee may apply). To stop the service right away without a quote, use Terminate.",
   "cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress": "Subscription has another ARC quote in progress.",
-  "cpq.inventory.subscriptions.detail.arc.existingQuoteOpen": "Open the existing quote now?",
+  "cpq.inventory.subscriptions.detail.arc.existingQuoteInProgressNumber": "Subscription has another ARC quote in progress ({number}).",  "cpq.inventory.subscriptions.detail.arc.existingQuoteOpen": "Open the existing quote now?",
   "cpq.inventory.subscriptions.detail.arc.existingQuoteOpenAction": "Open quote",
   "cpq.inventory.subscriptions.detail.arc.renew": "Renew",
   "cpq.inventory.subscriptions.detail.arc.renewHint": "Starts a renewal quote for a new term.",

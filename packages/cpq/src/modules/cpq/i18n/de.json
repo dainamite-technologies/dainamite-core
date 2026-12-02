@@ -256,7 +256,7 @@
   "cpq.inventory.subscriptions.detail.arc.cancel": "Kündigen",
   "cpq.inventory.subscriptions.detail.arc.cancelHint": "Erstellt ein Kündigungsangebot: Das Abonnement endet, wenn sein Auftrag aktiviert wird (eine Gebühr für vorzeitige Kündigung ist möglich). Um den Dienst sofort ohne Angebot zu beenden, verwenden Sie Beenden.",
   "cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress": "Für dieses Abonnement ist bereits ein anderes ARC-Angebot in Bearbeitung.",
-  "cpq.inventory.subscriptions.detail.arc.existingQuoteOpen": "Das bestehende Angebot jetzt öffnen?",
+  "cpq.inventory.subscriptions.detail.arc.existingQuoteInProgressNumber": "Für dieses Abonnement ist bereits ein anderes ARC-Angebot in Bearbeitung ({number}).",  "cpq.inventory.subscriptions.detail.arc.existingQuoteOpen": "Das bestehende Angebot jetzt öffnen?",
   "cpq.inventory.subscriptions.detail.arc.existingQuoteOpenAction": "Angebot öffnen",
   "cpq.inventory.subscriptions.detail.arc.renew": "Verlängern",
   "cpq.inventory.subscriptions.detail.arc.renewHint": "Erstellt ein Verlängerungsangebot für eine neue Laufzeit.",

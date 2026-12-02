@@ -285,14 +285,16 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           body: JSON.stringify({ subscriptionId: sub.id, type }),
         })
         if (!res.ok) {
-          const body = await res.json().catch(() => ({})) as { error?: string; existingQuoteId?: string }
+          const body = await res.json().catch(() => ({})) as { error?: string; existingQuoteId?: string; existingQuoteNumber?: string | null }
           // XD-250 spec § UI: when the subscription already has a non-terminal
           // ARC quote attached, the server returns 409 with `existingQuoteId`.
           // Offer to navigate to that quote instead of showing a dead alert.
           if (body.existingQuoteId) {
             // Framework dialog, not window.confirm: Escape cancels, Cmd/Ctrl+Enter opens the quote.
             const ok = await confirm({
-              title: body.error ?? t('cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress', 'Subscription has another ARC quote in progress.'),
+              title: body.existingQuoteNumber
+                ? t('cpq.inventory.subscriptions.detail.arc.existingQuoteInProgressNumber', 'Subscription has another ARC quote in progress ({number}).', { number: body.existingQuoteNumber })
+                : t('cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress', 'Subscription has another ARC quote in progress.'),
               text: t('cpq.inventory.subscriptions.detail.arc.existingQuoteOpen', 'Open the existing quote now?'),
               confirmText: t('cpq.inventory.subscriptions.detail.arc.existingQuoteOpenAction', 'Open quote'),
               cancelText: t('cpq.common.cancel', 'Cancel'),

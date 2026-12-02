@@ -256,7 +256,7 @@
   "cpq.inventory.subscriptions.detail.arc.cancel": "Anuluj",
   "cpq.inventory.subscriptions.detail.arc.cancelHint": "Tworzy ofertę anulowania: subskrypcja kończy się po aktywacji jej zamówienia (może obowiązywać opłata za wcześniejsze rozwiązanie). Aby zakończyć usługę od razu, bez oferty, użyj Zakończ.",
   "cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress": "Dla tej subskrypcji trwa już inna oferta ARC.",
-  "cpq.inventory.subscriptions.detail.arc.existingQuoteOpen": "Otworzyć teraz istniejącą ofertę?",
+  "cpq.inventory.subscriptions.detail.arc.existingQuoteInProgressNumber": "Dla tej subskrypcji trwa już inna oferta ARC ({number}).",  "cpq.inventory.subscriptions.detail.arc.existingQuoteOpen": "Otworzyć teraz istniejącą ofertę?",
   "cpq.inventory.subscriptions.detail.arc.existingQuoteOpenAction": "Otwórz ofertę",
   "cpq.inventory.subscriptions.detail.arc.renew": "Odnów",
   "cpq.inventory.subscriptions.detail.arc.renewHint": "Tworzy ofertę odnowienia na nowy okres.",

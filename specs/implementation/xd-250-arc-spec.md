@@ -1369,7 +1369,7 @@ The following are **NOT** part of this rewrite (they appeared in the prior draft
 | `400 Bad Request` | Merge: customer/currency/billingCycle mismatch across targets | `{ "error": "Merge targets must share customer, currency, and billing cycle" }` |
 | `401 Unauthorized` | Missing session or required feature | `{ "error": "Unauthorized" }` |
 | `404 Not Found` | Quote / subscription / change-log row not found | `{ "error": "Not found" }` |
-| `409 Conflict` | Subscription already attached to another non-terminal ARC quote | `{ "error": "Subscription has another ARC quote in progress", "quoteId": "..." }` |
+| `409 Conflict` | Subscription already attached to another non-terminal ARC quote | `{ "error": "Subscription has another ARC quote in progress (<quote number>)", "existingQuoteId": "...", "existingQuoteNumber": "...", "existingQuoteStatus": "..." }` |
 | `409 Conflict` | Optimistic lock failure at activation | `{ "error": "Concurrent modification detected", "subscriptionId": "...", "expectedVersion": <n>, "actualVersion": <m> }` |
 | `409 Conflict` | Quote `type` change attempted after creation | `{ "error": "Quote type is immutable" }` |
 | `500 Internal Server Error` | Unexpected | `{ "error": "Internal error" }` |

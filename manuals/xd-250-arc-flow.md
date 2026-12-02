@@ -249,7 +249,7 @@ If you want a different start date or length:
 
 4. **Click `← Back`** in the top-left (back to subscription detail).
 5. **Click `Amend` again** on the same subscription.
-   - **Checkpoint**: a **confirmation dialog** (the backoffice dialog, not a browser popup) appears. Its title is the server's conflict message (`Subscription has another ARC quote in progress ...`), its text reads:
+   - **Checkpoint**: a **confirmation dialog** (the backoffice dialog, not a browser popup) appears. Its title names the conflicting quote by its number ("Subscription has another ARC quote in progress (Q-...)", translated), its text reads:
      ```
      Open the existing quote now?
      ```

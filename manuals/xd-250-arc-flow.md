@@ -249,18 +249,16 @@ If you want a different start date or length:
 
 4. **Click `← Back`** in the top-left (back to subscription detail).
 5. **Click `Amend` again** on the same subscription.
-   - **Checkpoint**: a **browser confirm dialog** appears with text:
+   - **Checkpoint**: a **confirmation dialog** (the backoffice dialog, not a browser popup) appears. Its title is the server's conflict message (`Subscription has another ARC quote in progress ...`), its text reads:
      ```
-     Subscription has another ARC quote in progress (quoteId=abcd1234-...)
-
      Open the existing quote now?
      ```
-     followed by `OK` and `Cancel` buttons.
+     followed by `Cancel` and `Open quote` buttons.
 
-6. **Click `OK`** in the confirm dialog.
+6. **Click `Open quote`** (or press **Cmd/Ctrl+Enter**).
    - **Checkpoint**: page navigates to **the same Quote 1 URL** you noted in step 3. No new quote was created.
 
-(Alternative: clicking `Cancel` in the dialog leaves you on subscription detail; no navigation, no error.)
+(Alternative: `Cancel` or **Escape** leaves you on subscription detail; no navigation, no error. Any other failure to start Amend / Renew / Cancel shows as an error message at the top of the page.)
 
 ✅ **Scenario 8 done.**
 

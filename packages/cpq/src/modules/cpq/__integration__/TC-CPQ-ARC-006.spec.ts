@@ -57,7 +57,7 @@ test.describe('TC-CPQ-ARC-006 — Concurrent ARC rejection + redirect (UI)', () 
       await hideFloatingOverlays(page)
       await page.getByRole('button', { name: /^Amend$/ }).click()
 
-      const dialog = page.getByRole('dialog')
+      const dialog = page.getByRole('alertdialog')
       await expect(dialog).toBeVisible({ timeout: 10_000 })
       await expect(dialog).toContainText(/in progress|already|existing/i)
       await expect(dialog).toContainText(/Open the existing quote/i)

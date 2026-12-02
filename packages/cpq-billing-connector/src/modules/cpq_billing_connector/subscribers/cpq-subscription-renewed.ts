@@ -1,4 +1,4 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import {
   billingItemCreateFields,
@@ -13,6 +13,8 @@ import { reportRefusedCharges } from '../lib/billingSyncProblems'
 import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveOrderReference } from '../lib/orderReference'
 import { toIsoDate } from '../lib/orderSetupResolution'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
+import { arcRetryStaleReason, SubscriptionNotInBillingError } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription.renewed` → extend term + add items.
@@ -43,6 +45,16 @@ import { toIsoDate } from '../lib/orderSetupResolution'
  * definition renewal happens at the cycle boundary (or it's an early
  * renewal, which the integrator should issue as `amend` + `renew`
  * via the spec's ARC flow rather than this single event).
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`); a renewal of a subscription with no billing
+ * account yet (activation not in billing) fails with
+ * `SubscriptionNotInBillingError` and is retried after it. Safe to re-run:
+ * an extended item no longer ends on the old term end, removals and
+ * re-rates never move an end later, added items dedupe on `source_ref`. A
+ * retry is skipped (error for the operator) once CPQ shows a newer ARC
+ * change or the subscription ended (`lib/arcRetry.ts`): extending end dates
+ * now could undo a later cancellation.
  */
 
 export const metadata = {
@@ -126,11 +138,11 @@ export function buildRenewalRemovedItemUpdates(
   })
 }
 
-export default async function handle(payload: RenewedPayload): Promise<void> {
+/** The billing work of `cpq.subscription.renewed`. Throws on failure. */
+export async function applySubscriptionRenewed(container: AwilixContainer, payload: RenewedPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId) return
   if (!payload.subscriptionId || !payload.newTermStart) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,
@@ -167,7 +179,14 @@ export default async function handle(payload: RenewedPayload): Promise<void> {
     existingItems[0]?.billAccountId ??
     (await billingApi.findAccountByCustomer(scope, payload.customerId))?.id ??
     null
-  if (!accountId) return
+  if (!accountId) {
+    // No account: the activation has not reached billing yet. A renewal that
+    // adds, drops or re-prices lines is retried after it; a plain one has
+    // nothing to do (activation sets no end dates).
+    const added = payload.addedItems ?? []
+    if (added.length > 0 || removed.length > 0 || changed.length > 0) throw new SubscriptionNotInBillingError(payload.subscriptionId)
+    return
+  }
 
   // Re-rate the items whose recurring price changed. Runs after the end-date
   // extension above, so a re-delivered event still ends the old price.
@@ -196,4 +215,17 @@ export default async function handle(payload: RenewedPayload): Promise<void> {
     currencyCode: account?.currencyCode ?? '',
     billingAccountId: accountId,
   })
+}
+
+export const subscriptionRenewedHandler: ConnectorEventHandler<RenewedPayload> = {
+  event: 'cpq.subscription.renewed',
+  apply: applySubscriptionRenewed,
+  staleReason: arcRetryStaleReason,
+  operatorFix:
+    'Compare the CPQ subscription with its Billing Items and apply the renewal by hand: ' +
+    'move end dates that stop at the old term end to the new term end, end the dropped lines, create the added ones, re-rate changed prices.',
+}
+
+export default async function handle(payload: RenewedPayload): Promise<void> {
+  await runConnectorEvent(subscriptionRenewedHandler, payload)
 }

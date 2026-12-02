@@ -1,4 +1,4 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
 import { BillingApiClient, type ItemCreatePayload, type Scope } from '../lib/billingApiClient'
 import {
   billingItemCreateFields,
@@ -12,6 +12,8 @@ import { arcItemEndDate, buildArcEndDateUpdates, type ArcEndDateItem } from '../
 import { resolveOrderReference } from '../lib/orderReference'
 import { applyRerates } from '../lib/arcRerate'
 import { reportRefusedCharges } from '../lib/billingSyncProblems'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
+import { arcRetryStaleReason, SubscriptionNotInBillingError } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription.amended` → mid-cycle add / remove.
@@ -38,6 +40,16 @@ import { reportRefusedCharges } from '../lib/billingSyncProblems'
  * doing both would double-charge the customer. A "no refund, end at period
  * end" policy is expressed by CPQ choosing an `effectiveDate` on the period
  * boundary.
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`). An amendment that arrives before its
+ * subscription's activation reached billing (no account yet, e.g. the
+ * activation is itself waiting for a retry) fails with
+ * `SubscriptionNotInBillingError` and is retried after it. Safe to re-run:
+ * added items dedupe on `source_ref`, end dates never move later, re-rated
+ * items carry the order id in their key. A retry is skipped (error for the
+ * operator) once CPQ shows a newer ARC change or the subscription ended
+ * (`lib/arcRetry.ts`).
  */
 
 export const metadata = {
@@ -103,7 +115,8 @@ export function buildRemovedItemUpdates(
   })
 }
 
-export default async function handle(payload: AmendedPayload): Promise<void> {
+/** The billing work of `cpq.subscription.amended`. Throws on failure. */
+export async function applySubscriptionAmended(container: AwilixContainer, payload: AmendedPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId) return
   if (!payload.subscriptionId || !payload.effectiveDate) return
 
@@ -112,7 +125,6 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
   const changed = payload.changedItems ?? []
   if (added.length === 0 && removed.length === 0 && changed.length === 0) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,
@@ -121,14 +133,15 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
 
   // The subscription's account is the one its existing items bill to (the
   // customer may have several accounts — order billing setup spec, D7).
-  // Activation runs first and creates the account; if nothing is found,
-  // there is nothing to amend — the queue will have retried activation.
+  // Activation runs first and creates the account. None yet means the
+  // activation has not reached billing (it may be waiting for a retry):
+  // fail, so this amendment is retried after it.
   const existingItems = await billingApi.findItemsBySubscription(scope, payload.subscriptionId)
   const accountId =
     existingItems[0]?.billAccountId ??
     (await billingApi.findAccountByCustomer(scope, payload.customerId))?.id ??
     null
-  if (!accountId) return
+  if (!accountId) throw new SubscriptionNotInBillingError(payload.subscriptionId)
 
   // 1. New Billing Items for every added charge (the engine prorates the stub).
   const setup = added.length > 0 ? await loadArcBillStartSetup(container, scope, payload.sourceOrderId) : null
@@ -165,4 +178,17 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
     code: 'subscription_amended',
     reference,
   }, metadata.event, (refused) => reportRefusedCharges(container, scope, metadata.event, refused, { rerate: true }))
+}
+
+export const subscriptionAmendedHandler: ConnectorEventHandler<AmendedPayload> = {
+  event: 'cpq.subscription.amended',
+  apply: applySubscriptionAmended,
+  staleReason: arcRetryStaleReason,
+  operatorFix:
+    'Compare the CPQ subscription with its Billing Items and apply the amendment by hand: ' +
+    'create the added lines, end the removed ones the day before the effective date, and re-rate changed prices.',
+}
+
+export default async function handle(payload: AmendedPayload): Promise<void> {
+  await runConnectorEvent(subscriptionAmendedHandler, payload)
 }

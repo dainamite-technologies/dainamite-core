@@ -1,7 +1,9 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveOrderReference } from '../lib/orderReference'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
+import { loadCpqSubscription } from '../lib/cpqSubscriptionState'
 
 /**
  * Subscriber: `cpq.subscription.superseded` → end-date items still
@@ -20,6 +22,17 @@ import { resolveOrderReference } from '../lib/orderReference'
  *
  * In the steady-state "no race" path, this subscriber finds zero
  * items and is a no-op — which is fine.
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`). Safe to re-run and to run late: an end date is
+ * only ever moved earlier.
+ *
+ * Ordering with `merged`: CPQ emits `merged` first. When the merge did not
+ * reach billing yet (its handler waits on the retry queue), the source still
+ * holds every item, and ending them would stop billing the merged
+ * subscription's lines once the merge re-links them. So while CPQ shows the
+ * source merged into another subscription and items are still on it, the
+ * handler fails with `MergeNotInBillingError` and is retried after the merge.
  */
 
 export const metadata = {
@@ -57,11 +70,19 @@ export function buildSupersededItemUpdates(
   })
 }
 
-export default async function handle(payload: SupersededPayload): Promise<void> {
+/** Items are still on a merge source: the merge has not reached billing yet. Retried after it. */
+export class MergeNotInBillingError extends Error {
+  constructor(readonly subscriptionId: string, readonly mergedIntoSubscriptionId: string) {
+    super(`Billing Items are still on subscription ${subscriptionId}, which CPQ merged into ${mergedIntoSubscriptionId}: the merge has not reached billing yet`)
+    this.name = 'MergeNotInBillingError'
+  }
+}
+
+/** The billing work of `cpq.subscription.superseded`. Throws on failure. */
+export async function applySubscriptionSuperseded(container: AwilixContainer, payload: SupersededPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId) return
   if (!payload.subscriptionId || !payload.effectiveDate) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,
@@ -73,8 +94,23 @@ export default async function handle(payload: SupersededPayload): Promise<void> 
 
   // Skip the order lookup when every item already ends early enough.
   if (buildSupersededItemUpdates(stragglers, payload).length === 0) return
+  const cpq = await loadCpqSubscription(container, scope, payload.subscriptionId)
+  const mergedInto = cpq.state === 'found' ? cpq.subscription.mergedIntoSubscriptionId : null
+  if (mergedInto) throw new MergeNotInBillingError(payload.subscriptionId, mergedInto)
   const reference = await resolveOrderReference(container, scope, payload.sourceOrderId)
   for (const update of buildSupersededItemUpdates(stragglers, payload, reference)) {
     await billingApi.updateItem(scope, update)
   }
+}
+
+export const subscriptionSupersededHandler: ConnectorEventHandler<SupersededPayload> = {
+  event: 'cpq.subscription.superseded',
+  apply: applySubscriptionSuperseded,
+  operatorFix:
+    'Check the Billing Items still on the superseded subscription: when it was merged, move them to the merged subscription ' +
+    '(edit each item\'s subscription); otherwise end them by hand the day before the supersession date.',
+}
+
+export default async function handle(payload: SupersededPayload): Promise<void> {
+  await runConnectorEvent(subscriptionSupersededHandler, payload)
 }

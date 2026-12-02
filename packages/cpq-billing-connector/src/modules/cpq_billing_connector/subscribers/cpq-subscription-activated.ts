@@ -1,4 +1,5 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillingApiClient, type Scope, type AccountSeed } from '../lib/billingApiClient'
 import { billingItemCreateFields, mapSubscriptionItemsToBillingItems, type RejectedCharge } from '../lib/chargeMapper'
 import { reportRefusedCharges } from '../lib/billingSyncProblems'
@@ -14,6 +15,10 @@ import {
 } from '../lib/orderSetupResolution'
 import type { AccountOverrides } from '../data/validators'
 import type { CpqBillingOrderSetupService } from '../services/orderSetupService'
+import { runConnectorEvent, type ConnectorEventHandler, type ConnectorRunContext } from '../lib/connectorRetry'
+import { endedReason, loadCpqSubscription } from '../lib/cpqSubscriptionState'
+
+const logger = createLogger('cpq_billing_connector')
 
 /**
  * Subscriber: `cpq.subscription.activated` → billing onboarding.
@@ -43,8 +48,16 @@ import type { CpqBillingOrderSetupService } from '../services/orderSetupService'
  *      charge billing cannot take (e.g. more than 12 phases) is refused and
  *      reported (`reportRefusedCharges`: log with names + notification), the item's other charges still bill.
  *
- * Errors propagate to the persistent queue worker, which retries
- * per the OM queue contract.
+ * Never throws: a failure is retried on the connector's own
+ * `cpq-billing-connector-retry` queue (`lib/connectorRetry.ts`), because a
+ * throw would re-run every persistent subscriber of the event (workflow
+ * triggers, business rules, webhooks). Safe to re-run after a partial
+ * failure: the account is recorded on the setup row before items are
+ * created, an account created by a failed run is reused by the retry
+ * (`reuseCreatedSince`), and items dedupe on `source_ref`. A retry is
+ * skipped (with an error for the operator) once CPQ shows the subscription
+ * terminated, expired or superseded: the cancel already ran against no
+ * items, so creating them now would bill an ended subscription.
  */
 
 export const metadata = {
@@ -124,8 +137,15 @@ export async function resolveBillingAccount(params: {
   scope: Scope
   payload: ActivatedPayload
   setup: AppliedSetup | null
+  /**
+   * Retry only: when the run that failed may already have created an
+   * account (the operator chose a new one, and the failure came before the
+   * setup row recorded it), reuse the customer's newest active account in
+   * the order currency created since this time instead of creating a second.
+   */
+  reuseCreatedSince?: Date | null
 }): Promise<{ id: string; accountMode: 'existing' | 'new' }> {
-  const { billing, scope, payload, setup } = params
+  const { billing, scope, payload, setup, reuseCreatedSince } = params
   const target = { customerId: payload.customerId, currencyCode: payload.currencyCode }
 
   // Re-fired event: reuse what the first run created or picked.
@@ -137,13 +157,19 @@ export async function resolveBillingAccount(params: {
   if (setup?.accountMode === 'existing' && setup.billingAccountId) {
     const chosen = await billing.findAccountById(scope, setup.billingAccountId)
     if (isUsableAccount(chosen, target)) return { id: chosen.id, accountMode: 'existing' }
-    console.warn(
-      '[cpq-billing-connector] chosen billing account is no longer usable; falling back to defaults',
-      { orderId: payload.sourceOrderId, billingAccountId: setup.billingAccountId },
-    )
+    logger.warn('Chosen billing account is no longer usable; falling back to defaults', {
+      orderId: payload.sourceOrderId,
+      billingAccountId: setup.billingAccountId,
+    })
   }
 
   const create = async (overrides: AccountOverrides | null) => {
+    if (reuseCreatedSince) {
+      const since = reuseCreatedSince.getTime()
+      const candidates = await billing.findCandidateAccounts(scope, payload.customerId, payload.currencyCode)
+      const earlier = candidates.find((account) => new Date(account.createdAt).getTime() >= since)
+      if (earlier) return { id: earlier.id, accountMode: 'new' as const }
+    }
     const created = await billing.createAccount(scope, buildAccountSeed(payload, { overrides }))
     if (!created.id) throw new Error('[cpq-billing-connector] billing.accounts.create returned no id')
     return { id: created.id, accountMode: 'new' as const }
@@ -157,7 +183,16 @@ export async function resolveBillingAccount(params: {
   return create(null)
 }
 
-export default async function handle(payload: ActivatedPayload): Promise<void> {
+/**
+ * The billing work of `cpq.subscription.activated`. Throws on failure (the
+ * subscriber and the retry worker catch it). Exported for the seeds, which
+ * run it inline during `mercato init`.
+ */
+export async function applySubscriptionActivated(
+  container: AwilixContainer,
+  payload: ActivatedPayload,
+  ctx: ConnectorRunContext = {},
+): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId || !payload.customerId) {
     return
   }
@@ -165,7 +200,6 @@ export default async function handle(payload: ActivatedPayload): Promise<void> {
     return
   }
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const setupService = container.resolve('cpqBillingOrderSetupService') as CpqBillingOrderSetupService
   const scope: Scope = {
@@ -193,6 +227,7 @@ export default async function handle(payload: ActivatedPayload): Promise<void> {
     scope,
     payload,
     setup,
+    reuseCreatedSince: ctx.retry?.firstAttemptAt ?? null,
   })
 
   if (payload.sourceOrderId) {
@@ -227,4 +262,24 @@ export default async function handle(payload: ActivatedPayload): Promise<void> {
       ...billingItemCreateFields(item),
     })),
   )
+}
+
+/** Retry stale check: the subscription ended in CPQ before its activation reached billing. */
+export async function activationStaleReason(container: AwilixContainer, payload: ActivatedPayload): Promise<string | null> {
+  if (!payload?.tenantId || !payload.organizationId || !payload.subscriptionId) return null
+  const loaded = await loadCpqSubscription(container, { tenantId: payload.tenantId, organizationId: payload.organizationId }, payload.subscriptionId)
+  return endedReason(loaded)
+}
+
+export const subscriptionActivatedHandler: ConnectorEventHandler<ActivatedPayload> = {
+  event: 'cpq.subscription.activated',
+  apply: applySubscriptionActivated,
+  staleReason: activationStaleReason,
+  operatorFix:
+    'Compare the CPQ subscription with the Billing Items on its billing account and create the missing items by hand, ' +
+    'with an end date if the subscription has ended.',
+}
+
+export default async function handle(payload: ActivatedPayload): Promise<void> {
+  await runConnectorEvent(subscriptionActivatedHandler, payload)
 }

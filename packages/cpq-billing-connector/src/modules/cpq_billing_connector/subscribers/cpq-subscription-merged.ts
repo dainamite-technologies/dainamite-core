@@ -1,5 +1,6 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
 
 /**
  * Subscriber: `cpq.subscription.merged` → re-link items to the
@@ -15,6 +16,10 @@ import { BillingApiClient, type Scope } from '../lib/billingApiClient'
  * status in CPQ; the `superseded` subscriber separately end-dates
  * any items still pointing at the source ids (defense in depth — if
  * a race left an item un-relinked, superseded catches it).
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`). Safe to re-run: an item already re-linked is no
+ * longer found under its source subscription.
  */
 
 export const metadata = {
@@ -23,7 +28,7 @@ export const metadata = {
   id: 'cpq-billing-connector:subscription-merged',
 }
 
-type MergedPayload = {
+export type MergedPayload = {
   tenantId: string
   organizationId: string
   /** The new merged subscription's id (the survivor). */
@@ -32,12 +37,12 @@ type MergedPayload = {
   sourceSubscriptionIds: string[]
 }
 
-export default async function handle(payload: MergedPayload): Promise<void> {
+/** The billing work of `cpq.subscription.merged`. Throws on failure. */
+export async function applySubscriptionMerged(container: AwilixContainer, payload: MergedPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId) return
   if (!payload.mergedSubscriptionId || !Array.isArray(payload.sourceSubscriptionIds)) return
   if (payload.sourceSubscriptionIds.length === 0) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,
@@ -53,4 +58,16 @@ export default async function handle(payload: MergedPayload): Promise<void> {
       })
     }
   }
+}
+
+export const subscriptionMergedHandler: ConnectorEventHandler<MergedPayload> = {
+  event: 'cpq.subscription.merged',
+  apply: applySubscriptionMerged,
+  subscriptionIdOf: (payload) => (typeof payload?.mergedSubscriptionId === 'string' ? payload.mergedSubscriptionId : null),
+  operatorFix:
+    'Move the Billing Items of the source subscriptions to the merged subscription by hand (edit each item\'s subscription).',
+}
+
+export default async function handle(payload: MergedPayload): Promise<void> {
+  await runConnectorEvent(subscriptionMergedHandler, payload)
 }

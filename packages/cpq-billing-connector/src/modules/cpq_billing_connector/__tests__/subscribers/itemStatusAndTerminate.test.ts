@@ -1,3 +1,4 @@
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { planStatusWrites, type ExistingStatusPeriod, type StatusTargetItem } from '../../lib/itemStatus'
 import {
   applyStatusChange,
@@ -241,7 +242,7 @@ describe('cpq.subscription_item.status_changed subscriber', () => {
 
   it('treats billing’s overlap answer on create as already applied, not a failure', async () => {
     const { api } = fakeBilling({ 'si-1': [{ id: 'bi-1', type: 'recurring' }] })
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const warn = jest.spyOn(createLogger('cpq_billing_connector'), 'warn').mockImplementation(() => undefined)
     api.createStatusPeriod.mockRejectedValueOnce(
       Object.assign(new Error('overlap'), { status: 422, body: { code: 'billing.item.status_period_overlap' } }),
     )
@@ -250,7 +251,7 @@ describe('cpq.subscription_item.status_changed subscriber', () => {
     warn.mockRestore()
   })
 
-  it('other billing errors propagate so the persistent queue retries', async () => {
+  it('other billing errors propagate so the connector retry queue retries', async () => {
     const { api } = fakeBilling({ 'si-1': [{ id: 'bi-1', type: 'recurring' }] })
     api.createStatusPeriod.mockRejectedValueOnce(new Error('db down'))
     await expect(applyStatusChange(api, scope, pause, ['si-1'])).rejects.toThrow('db down')

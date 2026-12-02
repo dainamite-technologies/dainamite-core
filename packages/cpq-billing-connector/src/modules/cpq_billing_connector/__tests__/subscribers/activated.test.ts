@@ -1,3 +1,4 @@
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import {
   itemBillStart,
   resolveBillingAccount,
@@ -79,7 +80,7 @@ describe('resolveBillingAccount', () => {
   })
 
   it('falls back to defaults when the chosen account was deactivated (R1)', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const warn = jest.spyOn(createLogger('cpq_billing_connector'), 'warn').mockImplementation(() => undefined)
     const { billing } = fakeBilling([acc('acc-chosen', { isActive: false }), acc('acc-other')])
     const setup: AppliedSetup = { accountMode: 'existing', billingAccountId: 'acc-chosen' }
     await expect(resolveBillingAccount({ billing, scope, payload, setup })).resolves.toEqual({

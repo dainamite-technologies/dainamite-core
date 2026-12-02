@@ -1,4 +1,5 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import {
   planCancelledPeriods,
@@ -11,6 +12,8 @@ import {
 } from '../lib/itemStatus'
 import { resolveBillingItemKeys } from '../lib/subscriptionItemTargets'
 import { billingSyncProblemDeps, reportBillingSyncProblems, type StatusNotAppliedProblem } from '../lib/billingSyncProblems'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
+import { itemsStillHoldStop, loadCpqSubscription } from '../lib/cpqSubscriptionState'
 
 /**
  * Subscriber: `cpq.subscription_item.status_changed` → billing line status
@@ -37,7 +40,16 @@ import { billingSyncProblemDeps, reportBillingSyncProblems, type StatusNotApplie
  * The Bill Run does the money: no-charge days not yet billed are skipped,
  * days already billed are credited on the next run (and re-charged when a
  * resume shortens a pause).
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`). Safe to re-run (see `lib/itemStatus.ts`: a
+ * replay finds its period, a resume never touches a later period). A late
+ * stop (pause / suspend / grace) retry acts only while CPQ still holds that
+ * stop on the items, current or scheduled (`statusRetryStaleReason`):
+ * otherwise a pause retried after its resume would leave billing paused.
  */
+
+const logger = createLogger('cpq_billing_connector')
 
 export const metadata = {
   event: 'cpq.subscription_item.status_changed',
@@ -122,7 +134,7 @@ export async function applyStatusChange(
 
   const conflictItemIds = new Set<string>()
   for (const conflict of plan.conflicts) {
-    console.error('[cpq-billing-connector] status period not created: another status already starts in that range', {
+    logger.error('Status period not created: another status already starts in that range', {
       event: metadata.event,
       subscriptionId: payload.subscriptionId,
       requestedStatus: payload.status,
@@ -143,7 +155,7 @@ export async function applyStatusChange(
         // A concurrent delivery got there first: billing's overlap check is
         // the backstop of the replay rule, not a failure of the event.
         if (!isOverlap(err)) throw err
-        console.warn('[cpq-billing-connector] status period already present (overlap), skipped', {
+        logger.warn('Status period already present (overlap), skipped', {
           billingItemId: write.billingItemId,
           status: write.status,
           fromDate: write.fromDate,
@@ -162,13 +174,13 @@ export async function applyStatusChange(
   }
 }
 
-export default async function handle(payload: StatusChangedPayload): Promise<void> {
+/** The billing work of `cpq.subscription_item.status_changed`. Throws on failure. */
+export async function applySubscriptionItemStatusChanged(container: AwilixContainer, payload: StatusChangedPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId || !payload.subscriptionId) return
   if (!STATUSES.has(payload.status) || !ISO_DAY.test(payload.fromDate ?? '')) return
   const itemIds = Array.isArray(payload.subscriptionItemIds) ? payload.subscriptionItemIds.filter(Boolean) : []
   if (itemIds.length === 0) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = { tenantId: payload.tenantId, organizationId: payload.organizationId }
   if (Array.isArray(payload.cancelledScheduled) && payload.cancelledScheduled.length > 0) {
@@ -178,4 +190,32 @@ export default async function handle(payload: StatusChangedPayload): Promise<voi
   const keys = await resolveBillingItemKeys(container, scope, payload.subscriptionId, itemIds)
   const problem = await applyStatusChange(billingApi, scope, payload, keys)
   if (problem) await reportBillingSyncProblems([problem], scope, metadata.event, await billingSyncProblemDeps(container, scope))
+}
+
+/**
+ * Retry stale check of a stop (pause / suspend / grace): CPQ no longer holds
+ * that stop on any of the event's items, as the current status or a
+ * scheduled one (a resume or another action replaced it since). A resume is
+ * never stale: it only closes the period in force on its date.
+ */
+export async function statusRetryStaleReason(container: AwilixContainer, payload: StatusChangedPayload): Promise<string | null> {
+  if (!payload?.tenantId || !payload.organizationId || !payload.subscriptionId) return null
+  if (payload.status === 'active' || !ISO_DAY.test(payload.fromDate ?? '')) return null
+  const itemIds = Array.isArray(payload.subscriptionItemIds) ? payload.subscriptionItemIds.filter(Boolean) : []
+  const loaded = await loadCpqSubscription(container, { tenantId: payload.tenantId, organizationId: payload.organizationId }, payload.subscriptionId)
+  if (loaded.state !== 'found') return null
+  const holds = itemsStillHoldStop(loaded.subscription, itemIds, payload.status, payload.fromDate)
+  return holds === false ? `CPQ no longer holds the ${payload.status} status from ${payload.fromDate} on these items (a later action replaced it).` : null
+}
+
+export const subscriptionItemStatusChangedHandler: ConnectorEventHandler<StatusChangedPayload> = {
+  event: 'cpq.subscription_item.status_changed',
+  apply: applySubscriptionItemStatusChanged,
+  staleReason: statusRetryStaleReason,
+  operatorFix:
+    'Compare the line statuses of the CPQ subscription with the status periods of its Billing Items and add or close the period by hand.',
+}
+
+export default async function handle(payload: StatusChangedPayload): Promise<void> {
+  await runConnectorEvent(subscriptionItemStatusChangedHandler, payload)
 }

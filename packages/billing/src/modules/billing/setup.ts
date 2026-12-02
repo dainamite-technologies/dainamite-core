@@ -21,10 +21,13 @@ import { registerBillingSchedules, type SchedulerContainer } from './lib/billing
  *     per tenant, created when missing and never re-enabled; plus the
  *     organization's scheduled Bill Run row only when it opted in. Skipped
  *     without the optional `scheduler` module. `seedDefaults` runs only
- *     from `mercato init`, `mercato seed:defaults` and the demo runner, not
- *     when an organization is created in the admin UI: those organizations
- *     are covered by the tenant rows, and their Bill Run row is created when
- *     the schedule is turned on in billing settings. Existing tenants run
+ *     from `mercato init`, `mercato seed:defaults` and the demo runner, and
+ *     `onTenantCreated` gets no container. Tenants and organizations created
+ *     in the admin UI get their tenant rows from the persistent
+ *     `directory.tenant.created` / `directory.organization.created`
+ *     subscribers (`subscribers/directory-*-created-schedules.ts`), and their
+ *     Bill Run row when the schedule is turned on in billing settings.
+ *     Tenants that existed before the scheduled jobs shipped run
  *     `mercato billing schedule` once.
  *
  * Default role-feature grants:

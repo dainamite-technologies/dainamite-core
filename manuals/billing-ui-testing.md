@@ -301,14 +301,38 @@ Organizacja może włączyć codzienny przebieg w trybie `real`. Domyślnie jest
 6. Bez modułu `scheduler` przełącznik jest nieaktywny (*Unavailable*), a
    próba włączenia przez API zwraca 422.
 
-Administrator po aktualizacji pakietu uruchamia raz
-`yarn mercato billing schedule` (rejestruje harmonogramy istniejących
-tenantów i organizacji; `--run` od razu wykonuje zaplanowany przebieg tam,
-gdzie jest włączony). Są też dwa zadania techniczne, po jednym na tenanta
-(obejmują wszystkie jego organizacje): sprzątanie zawieszonych przebiegów co
-15 minut i codzienne uzgadnianie sald prepaid. Można je wstrzymać w
-harmonogramie zadań; ponowne uruchomienie komendy, `mercato init` ani
-`seed:defaults` nie włączy ich z powrotem.
+Skąd biorą się wpisy w harmonogramie zadań (**Scheduled jobs**):
+
+- Są dwa zadania techniczne, po jednym na tenanta (obejmują wszystkie jego
+  organizacje): sprzątanie zawieszonych przebiegów co 15 minut i codzienne
+  uzgadnianie sald prepaid. Zaplanowany Bill Run to jeden wpis na
+  organizację, tylko gdy włączyła go w ustawieniach.
+- `mercato init`, `seed:defaults` i dane demo rejestrują je przy zakładaniu
+  tenanta.
+- Po aktualizacji pakietu administrator uruchamia raz
+  `yarn mercato billing schedule` (rejestruje wpisy istniejących tenantów i
+  organizacji, pomija usunięte; `--run` od razu wykonuje zaplanowany
+  przebieg tam, gdzie jest włączony; `--tenant` / `--org` zawęża zakres).
+- Zapis przełącznika lub godziny w **Billing settings** tworzy albo
+  aktualizuje wpis Bill Run organizacji.
+- Tenant albo organizacja założona w panelu (**Directory**) dostaje dwa
+  zadania techniczne tenanta od razu, bez komendy.
+- Usunięcie tenanta usuwa jego dwa zadania i wpisy Bill Run wszystkich jego
+  organizacji; usunięcie organizacji usuwa jej wpis Bill Run (zadania
+  tenanta zostają). Zaplanowany przebieg usuniętej organizacji lub tenanta
+  niczego nie rozlicza.
+- Jeśli harmonogram chwilowo odrzuci rejestrację albo usunięcie, billing
+  ponawia ją sam w kolejce `billing-schedule-sync` (po 1, 5, 15 i 60
+  minutach). Gdy to się nie uda, w logu workera jest błąd z nazwą tenanta lub
+  organizacji: wtedy uruchom `yarn mercato billing schedule` (brakujące
+  wpisy) albo usuń wpisy ręcznie w harmonogramie zadań. Utworzenie tenanta
+  czy organizacji nigdy przez to nie jest powtarzane.
+- Lista **Scheduled jobs** pokazuje zmiany od razu (także z włączonym
+  cache'em API).
+
+Zadania techniczne można wstrzymać w harmonogramie zadań; ponowne
+uruchomienie komendy, `mercato init`, `seed:defaults` ani nowa organizacja
+nie włączy ich z powrotem.
 
 ## 5. Szybki scenariusz end-to-end (~5 minut)
 

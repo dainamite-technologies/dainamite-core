@@ -127,8 +127,9 @@ const paymentsSample: ModuleCli = {
  * missing, an operator's enabled / disabled choice is kept) and each opted-in
  * organization's scheduled Bill Run row. Run it once after upgrading.
  * `setup.ts` covers organizations made by `mercato init` / the demo runner;
- * organizations created in the admin UI are covered by their tenant's rows,
- * and get their Bill Run row when the schedule is turned on in settings.
+ * tenants and organizations created in the admin UI get their tenant rows
+ * from the `directory.*.created` subscribers, and their Bill Run row when the
+ * schedule is turned on in settings.
  * `--run` also runs the scheduled Bill Run now for organizations that
  * opted in (at most once per day). Idempotent.
  */
@@ -154,14 +155,17 @@ const schedule: ModuleCli = {
   },
 }
 
-async function resolveAllScopes(
+export async function resolveAllScopes(
   em: EntityManager,
   args: Record<string, string | boolean>,
 ): Promise<Array<{ tenantId: string; organizationId: string }>> {
   const { Organization } = await import('@open-mercato/core/modules/directory/data/entities')
-  const where: Record<string, unknown> = { isActive: true, deletedAt: null }
+  // A deleted tenant keeps its organizations (the delete touches only the
+  // tenant), so filter on the tenant too, or this re-registers the rows the
+  // `directory.tenant.deleted` subscriber removed.
+  const where: Record<string, unknown> = { isActive: true, deletedAt: null, tenant: { deletedAt: null } }
   if (typeof args.org === 'string') where.id = args.org
-  if (typeof args.tenant === 'string') where.tenant = args.tenant
+  if (typeof args.tenant === 'string') where.tenant = { id: args.tenant, deletedAt: null }
   const orgs = await em.find(Organization, where as never, { orderBy: { createdAt: 'asc' } as never })
   return orgs.map((org) => ({ organizationId: org.id, tenantId: org.tenant.id }))
 }

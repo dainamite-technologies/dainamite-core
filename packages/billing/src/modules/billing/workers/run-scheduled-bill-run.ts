@@ -73,6 +73,12 @@ export async function handleScheduledBillRun(
   const result = await handleScheduledRunJob(em, container, job.payload, ports ?? (await defaultScheduledJobPorts(ctx)), deps)
   if (result.status === 'ran') {
     console.info('[billing/scheduled-run] Bill Run finished', result)
+  } else if (result.status === 'scope_deleted') {
+    // A row left behind for a deleted organization or tenant: nothing is billed, say so every day until removed.
+    console.warn(
+      '[billing/scheduled-run] organization or tenant is deleted, nothing billed; remove its "Billing: scheduled Bill Run" row on /backend/scheduler',
+      resolveJobScope(job.payload),
+    )
   }
 }
 

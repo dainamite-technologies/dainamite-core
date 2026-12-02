@@ -1,3 +1,10 @@
+jest.mock('../../events', () => {
+  const actual = jest.requireActual('../../events')
+  return { ...actual, emitBillingEvent: jest.fn(async () => undefined) }
+})
+
+import { emitBillingEvent } from '../../events'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
 import { BILL_RUN_LOCK_NAME, TenantLockBusyError, buildLockKey } from '../../lib/tenantLock'
@@ -887,5 +894,110 @@ describe('runBillRun - precheck under the lock (xd-249 scheduled-run idempotency
       runBillRun(em as never, container as never, params({ triggeredBy: 'schedule', precheck })),
     ).rejects.toBeInstanceOf(TenantLockBusyError)
     expect(precheck).not.toHaveBeenCalled()
+  })
+})
+
+describe('runBillRun - billing.run.completed (emitted after commit, real runs only)', () => {
+  const emitMock = emitBillingEvent as jest.MockedFunction<typeof emitBillingEvent>
+  const completedCalls = () => emitMock.mock.calls.filter(([id]) => id === 'billing.run.completed')
+
+  beforeEach(() => emitMock.mockClear())
+
+  /** Wraps em.transactional to record the transaction depth at each emit. */
+  function trackDepth(em: unknown): { depthAtEmit: number[] } {
+    const shape = em as { transactional: jest.Mock }
+    const inner = shape.transactional.getMockImplementation()!
+    let depth = 0
+    const seen = { depthAtEmit: [] as number[] }
+    shape.transactional.mockImplementation(async function (this: unknown, fn: (tem: unknown) => Promise<unknown>) {
+      depth += 1
+      try {
+        return await inner.call(this, fn)
+      } finally {
+        depth -= 1
+      }
+    })
+    emitMock.mockImplementation(async (id) => {
+      if (id === 'billing.run.completed') seen.depthAtEmit.push(depth)
+    })
+    return seen
+  }
+
+  it('fires once for a real run, outside the run transaction, with the run payload', async () => {
+    const account = makeAccount({})
+    const { em, container } = createEnvironment({
+      accounts: [account],
+      itemsByAccount: new Map([[account.id, [makeRecurringItem(account.id)]]]),
+    })
+    const seen = trackDepth(em)
+
+    const { billRun } = await runBillRun(em as never, container as never, params({ triggeredBy: 'schedule' }))
+
+    expect(completedCalls()).toHaveLength(1)
+    expect(seen.depthAtEmit).toEqual([0])
+    const [, payload, options] = completedCalls()[0]
+    expect(options).toEqual({ persistent: true })
+    expect(payload).toEqual({
+      billRunId: billRun.id,
+      tenantId: 'tenant-1',
+      organizationId: 'org-1',
+      status: 'completed',
+      mode: 'real',
+      triggeredBy: 'schedule',
+      asOfDate: '2026-06-01',
+      parentRunId: null,
+      summary: expect.objectContaining({ accounts_processed: 1, drafts_created: 1, accounts_failed: 0 }),
+    })
+  })
+
+  it('reports partial_failure when an account failed', async () => {
+    const a1 = makeAccount({ id: 'a1' })
+    const a2 = makeAccount({ id: 'a2' })
+    const { em, container } = createEnvironment({
+      accounts: [a1, a2],
+      itemsByAccount: new Map([
+        ['a1', [makeRecurringItem('a1')]],
+        ['a2', [makeRecurringItem('a2')]],
+      ]),
+      accountFails: new Set(['a2']),
+    })
+    await runBillRun(em as never, container as never, params({}))
+    expect(completedCalls()[0][1]).toMatchObject({ status: 'partial_failure', summary: expect.objectContaining({ accounts_failed: 1 }) })
+  })
+
+  it.each(['test', 'dry'] as const)('a %s run does not emit it', async (mode) => {
+    const account = makeAccount({})
+    const { em, container } = createEnvironment({
+      accounts: [account],
+      itemsByAccount: new Map([[account.id, [makeRecurringItem(account.id)]]]),
+    })
+    await runBillRun(em as never, container as never, params({ mode }))
+    expect(completedCalls()).toHaveLength(0)
+  })
+
+  it('a busy lock or a precheck skip emits nothing', async () => {
+    const busy = createEnvironment({ accounts: [], itemsByAccount: new Map(), lockAcquired: false })
+    await expect(runBillRun(busy.em as never, busy.container as never, params({}))).rejects.toBeInstanceOf(TenantLockBusyError)
+    const skipped = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    await expect(
+      runBillRun(skipped.em as never, skipped.container as never, params({
+        precheck: async () => {
+          throw new BillRunSkippedError('already_ran')
+        },
+      })),
+    ).rejects.toBeInstanceOf(BillRunSkippedError)
+    expect(completedCalls()).toHaveLength(0)
+  })
+
+  it('a failing emit is logged and never fails the committed run', async () => {
+    const error = jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)
+    emitMock.mockImplementation(async (id) => {
+      if (id === 'billing.run.completed') throw new Error('bus down')
+    })
+    const { em, container } = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    await expect(runBillRun(em as never, container as never, params({}))).resolves.toMatchObject({ billRun: { status: 'completed' } })
+    expect(error).toHaveBeenCalledWith('Could not emit billing.run.completed', expect.objectContaining({ billRunId: expect.any(String) }))
+    error.mockRestore()
+    emitMock.mockImplementation(async () => undefined)
   })
 })

@@ -1,9 +1,11 @@
 "use client"
 import * as React from 'react'
 import { Alert } from '@open-mercato/ui/primitives/alert'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { NumberInput as BaseNumberInput } from '../../../../../components/NumberInput'
 import { billingCycleText, inventoryStatusText } from '../../../../../lib/statusActionText'
+import { arcReasonLabel, arcReasonOptions, arcStepLabel, quoteTypeLabel } from '../../../../../lib/viewText'
 
 // XD-250 — ARC configurator drawer.
 //
@@ -61,33 +63,6 @@ export interface ArcQuoteConfiguratorProps {
   onChanged: () => void | Promise<void>
 }
 
-function buildReasonCodes(t: TranslateFn): Array<{ value: string; label: string }> {
-  return [
-    { value: 'upgrade', label: t('cpq.quotes.arc.drawer.reasons.upgrade', 'Upgrade') },
-    { value: 'downgrade', label: t('cpq.quotes.arc.drawer.reasons.downgrade', 'Downgrade') },
-    { value: 'config-change', label: t('cpq.quotes.arc.drawer.reasons.configChange', 'Configuration change') },
-    { value: 'price-adjustment', label: t('cpq.quotes.arc.drawer.reasons.priceAdjustment', 'Price adjustment') },
-    { value: 'term-extension', label: t('cpq.quotes.arc.drawer.reasons.termExtension', 'Term extension') },
-    { value: 'term-reduction', label: t('cpq.quotes.arc.drawer.reasons.termReduction', 'Term reduction') },
-    { value: 'consolidation', label: t('cpq.quotes.arc.drawer.reasons.consolidation', 'Consolidation') },
-    { value: 'customer-request', label: t('cpq.quotes.arc.drawer.reasons.customerRequest', 'Customer request') },
-    { value: 'non-payment', label: t('cpq.quotes.arc.drawer.reasons.nonPayment', 'Non-payment') },
-    { value: 'contract-breach', label: t('cpq.quotes.arc.drawer.reasons.contractBreach', 'Contract breach') },
-    { value: 'other', label: t('cpq.quotes.arc.drawer.reasons.other', 'Other') },
-  ]
-}
-
-function arcTypeLabel(t: TranslateFn, type: ArcType): string {
-  switch (type) {
-    case 'amend':
-      return t('cpq.quotes.type.amend', 'amend')
-    case 'renew':
-      return t('cpq.quotes.type.renew', 'renew')
-    case 'cancel':
-      return t('cpq.quotes.type.cancel', 'cancel')
-  }
-}
-
 export default function ArcQuoteConfigurator(
   props: ArcQuoteConfiguratorProps,
 ): React.ReactElement {
@@ -104,7 +79,10 @@ export default function ArcQuoteConfigurator(
   } = props
 
   const t = useT()
-  const reasonCodes = React.useMemo(() => buildReasonCodes(t), [t])
+  const locale = useLocale()
+  // A `YYYY-MM-DD` day (or a timestamp) in the UI locale; empty stays empty.
+  const fmtDay = (day: string | null | undefined) => (day ? formatDisplayDate(day, locale) ?? day : '')
+  const reasonCodes = React.useMemo(() => arcReasonOptions(t), [t])
   const [step, setStep] = React.useState<Step>(
     initialType === 'new' ? 'pick-action' : 'pick-targets',
   )
@@ -331,8 +309,8 @@ export default function ArcQuoteConfigurator(
         <div className="flex-1 px-5 py-4 space-y-4">
           {/* Step indicator */}
           <p className="text-xs text-muted-foreground">
-            {t('cpq.quotes.arc.drawer.stepLabel', 'Step:')} <span className="font-mono">{step}</span>
-            {type && <span> • {arcTypeLabel(t, type)}</span>}
+            {t('cpq.quotes.arc.drawer.stepLabel', 'Step:')} <span className="font-medium">{arcStepLabel(t, step)}</span>
+            {type && <span> • {quoteTypeLabel(t, type)}</span>}
             {pickedList.length > 0 && <span> • {t('cpq.quotes.arc.drawer.targetCount', '{count} target(s)', { count: pickedList.length })}</span>}
           </p>
 
@@ -348,7 +326,7 @@ export default function ArcQuoteConfigurator(
                   }}
                   className="block w-full text-left rounded-md border border-input px-4 py-3 hover:bg-muted"
                 >
-                  <span className="font-medium capitalize">{arcTypeLabel(t, opt)}</span>
+                  <span className="font-medium capitalize">{quoteTypeLabel(t, opt)}</span>
                   <span className="block text-xs text-muted-foreground mt-0.5">
                     {opt === 'amend' && t('cpq.quotes.arc.drawer.actions.amendHint', 'Add or remove items on existing subscriptions. Term untouched.')}
                     {opt === 'renew' && t('cpq.quotes.arc.drawer.actions.renewHint', 'Extend term. With 2+ targets, merges them into a new contract.')}
@@ -403,7 +381,7 @@ export default function ArcQuoteConfigurator(
                             {inventoryStatusText(t, s.status)} • {billingCycleText(t, s.billingCycle)} • {t('cpq.lines.mrc', 'MRC')} {s.mrcAmount.toFixed(2)} {s.currencyCode}
                             {s.currentTermEnd ? ' • ' : ''}
                             {s.currentTermEnd
-                              ? t('cpq.quotes.arc.drawer.termEnds', 'Term ends {date}', { date: new Date(s.currentTermEnd).toLocaleDateString() })
+                              ? t('cpq.quotes.arc.drawer.termEnds', 'Term ends {date}', { date: fmtDay(s.currentTermEnd) })
                               : ''}
                           </div>
                           {currencyMismatch && (
@@ -563,32 +541,32 @@ export default function ArcQuoteConfigurator(
             <div className="space-y-3">
               <p className="text-sm">{t('cpq.quotes.arc.drawer.review.title', 'Review and submit:')}</p>
               <ul className="text-sm space-y-1 list-disc pl-5">
-                <li>{t('cpq.quotes.arc.drawer.review.action', 'Action: {type}', { type: type ? arcTypeLabel(t, type) : '' })}</li>
+                <li>{t('cpq.quotes.arc.drawer.review.action', 'Action: {type}', { type: type ? quoteTypeLabel(t, type) : '' })}</li>
                 <li>{t('cpq.quotes.arc.drawer.review.targets', 'Targets: {count}', { count: pickedList.length })}</li>
                 {pickedList.map((s) => (
                   <li key={s.id} className="text-muted-foreground">
-                    {s.code} — {s.name}
+                    {s.name} ({s.code})
                   </li>
                 ))}
                 {type === 'renew' && !isMergeRenew && (
                   <li>
                     {singleTerm.months
-                      ? t('cpq.quotes.arc.drawer.review.termWithMonths', 'Term: {start} → {end} ({months}m)', { start: singleTerm.start, end: singleTerm.end, months: singleTerm.months })
-                      : t('cpq.quotes.arc.drawer.review.term', 'Term: {start} → {end}', { start: singleTerm.start, end: singleTerm.end })}
+                      ? t('cpq.quotes.arc.drawer.review.termWithMonths', 'Term: {start} → {end} ({months}m)', { start: fmtDay(singleTerm.start), end: fmtDay(singleTerm.end), months: singleTerm.months })
+                      : t('cpq.quotes.arc.drawer.review.term', 'Term: {start} → {end}', { start: fmtDay(singleTerm.start), end: fmtDay(singleTerm.end) })}
                   </li>
                 )}
                 {type === 'renew' && isMergeRenew && (
                   <li>
-                    {t('cpq.quotes.arc.drawer.review.mergeTerm', 'Merge term: {start} → {end}', { start: mergeTerm.start, end: mergeTerm.end })}
+                    {t('cpq.quotes.arc.drawer.review.mergeTerm', 'Merge term: {start} → {end}', { start: fmtDay(mergeTerm.start), end: fmtDay(mergeTerm.end) })}
                     {mergeTerm.code ? ' • ' : ''}
-                    {mergeTerm.code ? t('cpq.quotes.arc.drawer.review.mergeCode', 'code={code}', { code: mergeTerm.code }) : ''}
+                    {mergeTerm.code ? t('cpq.quotes.arc.drawer.review.mergeCode', 'code: {code}', { code: mergeTerm.code }) : ''}
                     {mergeTerm.name ? ' • ' : ''}
-                    {mergeTerm.name ? t('cpq.quotes.arc.drawer.review.mergeName', 'name={name}', { name: mergeTerm.name }) : ''}
+                    {mergeTerm.name ? t('cpq.quotes.arc.drawer.review.mergeName', 'name: {name}', { name: mergeTerm.name }) : ''}
                   </li>
                 )}
                 {type === 'cancel' && (
                   <li>
-                    {t('cpq.quotes.arc.drawer.review.reason', 'Reason: {reason}', { reason: cancelMeta.reasonCode })}
+                    {t('cpq.quotes.arc.drawer.review.reason', 'Reason: {reason}', { reason: arcReasonLabel(t, cancelMeta.reasonCode) })}
                     {cancelMeta.etfAmount ? ' • ' : ''}
                     {cancelMeta.etfAmount
                       ? t('cpq.quotes.arc.drawer.review.etf', 'ETF {amount} {currency}', { amount: cancelMeta.etfAmount, currency: cancelMeta.etfCurrency })

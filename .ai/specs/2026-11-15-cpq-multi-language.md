@@ -1,7 +1,7 @@
 # CPQ — Multi-language UI (EN, ES, DE, PL)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-02, fix/cpq-inventory-i18n
 
 **Date**: 2026-11-15
 **Package**: `@dainamite/cpq` (`packages/cpq/src/modules/cpq/`)
@@ -158,7 +158,7 @@ Each batch:
 | Refactor changes behavior (column defs moved, enum value accidentally translated and sent to the API) | High | Rule: values never pass through `t`. The existing unit and integration tests must stay green, and per-batch diff review | Low |
 | Integration tests select by English text and break | Medium | English fallbacks are byte-identical to the current literals. `en.json` values are copied from the literals, not reworded | — |
 | Missed strings leave a mixed-language UI | Medium | Scanner test with a shrinking baseline | Multi-line or template-built strings the regex can't see. Click-through check |
-| Injection-widget tab labels | Low | **Resolved for sales:** the sales document page translates `placement.groupLabel` as a key (`t(groupLabel, metadata.title)`), so the quote and order tabs use `cpq.widgets.*.tab` keys. **Not for customers:** legacy customer detail pages render `groupLabel` verbatim (v2 pages translate it) | The customer "Inventory" tab label and the widget `metadata` title/description stay English. Framework gap: v1 customer pages should translate `groupLabel` |
+| Injection-widget tab labels | Low | **Resolved:** the sales document page translates `placement.groupLabel` as a key (`t(groupLabel, metadata.title)`), and so do the customer detail pages that own the `detail:customers.company:tabs` / `detail:customers.person:tabs` spots (companies-v2 / people-v2, `t(groupLabel, groupLabel)`). The quote, order and customer-inventory tabs use `cpq.widgets.*.tab` keys. The legacy v1 customer pages use other spots and never show the inventory tab | Only the widget `metadata` title/description stay English (framework gap: no `titleKey` / `descriptionKey`) |
 | ES/PL "Oferta" ambiguity (quote vs offering) | Medium | Terminology table; the core term wins; recorded in notes | Native review later |
 | Dictionary drift in future CPQ work | Medium | The "every used key exists" test fails CI on any `t('cpq.x')` without an `en.json` entry | — |
 
@@ -208,3 +208,4 @@ Each batch:
 - Guardrail tests live in `packages/cpq/src/modules/cpq/__tests__/i18n/` (`dictionaries.test.ts`, `hardcodedStrings.test.ts`, shared `sourceScan.ts`). The hard-coded-string allowlist holds the same 6 widget-metadata strings (framework gap: widget metadata has no `titleKey` / `descriptionKey`).
 - The changeset `.changeset/cpq-multi-language.md` was consumed by the release in PR #101; the entry is in `packages/cpq/CHANGELOG.md`.
 - The Playwright CPQ suite run (Phase 4 step 2) is not recorded in the repo; the specs exist under `packages/cpq/src/modules/cpq/__integration__/` (TC-CPQ-001..013, TC-CPQ-ARC-001..014).
+- 2026-12-02 (`fix/cpq-inventory-i18n`): the customer "Inventory" tab label is now the key `cpq.widgets.customerInventory.tab` (the v2 customer pages translate `groupLabel`). Inventory and ARC screens read codes through `lib/viewText.ts` helpers (`assetTypeLabel`, `chargeTypeLabel`, `quoteTypeLabel`, `arcReasonLabel`, `arcStepLabel`, `configurationEntries`) and `inventoryStatusText`, so no raw enum value, step id or configuration key reaches the UI.

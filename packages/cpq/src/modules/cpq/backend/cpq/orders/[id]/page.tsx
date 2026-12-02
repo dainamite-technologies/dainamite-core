@@ -19,7 +19,7 @@ import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
 import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
-import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, orderStatusLabel } from '../../../../lib/viewText'
+import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, configurationEntries, orderStatusLabel, quoteTypeLabel, type ConfigurationAttribute } from '../../../../lib/viewText'
 import { apiErrorText } from '../../../../lib/quoteErrorText'
 import { inventoryStatusLabel } from '../../inventory/shared'
 
@@ -55,6 +55,9 @@ type ResolvedCharge = {
 }
 
 /** Order lines carry the quote's stored waterfall verbatim (no recalculation at conversion). */
+/** Specification attributes per spec id, so line configurations show attribute names and option labels. */
+const SpecAttributesContext = React.createContext<Record<string, ConfigurationAttribute[]>>({})
+
 function toChargeRow(c: ResolvedCharge): ChargeRowView {
   return { ...c, chargeName: c.chargeName ?? '—', chargeType: (c.chargeType ?? 'mrc') as 'nrc' | 'mrc' | 'usage', unitPrice: c.unitPrice ?? 0, totalPrice: c.totalPrice ?? null }
 }
@@ -103,19 +106,6 @@ const ARC_BADGE_VARIANTS: Record<string, 'brand' | 'success' | 'error'> = {
   cancel: 'error',
 }
 
-function quoteTypeLabel(t: TranslateFn, quoteType: string): string {
-  switch (quoteType) {
-    case 'amend':
-      return t('cpq.quotes.type.amend', 'amend')
-    case 'renew':
-      return t('cpq.quotes.type.renew', 'renew')
-    case 'cancel':
-      return t('cpq.quotes.type.cancel', 'cancel')
-    default:
-      return quoteType
-  }
-}
-
 
 // ─── Constants ───────────────────────────────────────────────────
 
@@ -147,6 +137,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
   const cpqOrderId = (props.params?.id ?? urlParams?.id) as string
 
   const [order, setOrder] = React.useState<OrderResult | null>(null)
+  const [specAttributes, setSpecAttributes] = React.useState<Record<string, ConfigurationAttribute[]>>({})
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [activating, setActivating] = React.useState(false)
@@ -214,6 +205,17 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
         const result = await apiJson<OrderResult>(t, `/api/cpq/orders/${cpqOrderId}`)
         if (!cancelled) {
           setOrder(result)
+          // One fetch per distinct specification (not per line), like the subscription page.
+          const specIds = new Set(result.lines.map((line) => line.specId).filter((id): id is string => !!id))
+          for (const specId of specIds) {
+            fetch(`/api/cpq/product-specifications?id=${specId}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((spec) => {
+                if (!spec || cancelled || !Array.isArray(spec.attributes)) return
+                setSpecAttributes((prev) => ({ ...prev, [specId]: spec.attributes }))
+              })
+              .catch(() => {})
+          }
           fetch(`/api/customers/companies?id=${result.customerId}&pageSize=1`)
             .then((r) => r.json())
             .then((data) => {
@@ -480,6 +482,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
             label: t('cpq.orders.detail.tabs.lines', 'Line items'),
             render: () => (
               <>
+                <SpecAttributesContext.Provider value={specAttributes}>
                 <OrderLineTree
                   lines={order.lines}
                   quoteType={order.quoteType}
@@ -489,6 +492,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                   onToggleLine={toggleLine}
                   onTogglePricingDetail={togglePricingDetail}
                 />
+                </SpecAttributesContext.Provider>
                 <OrderPriceAdjustmentsPanel orderId={order.id} adjustments={order.priceAdjustments ?? []} lines={order.lines} />
               </>
             ),
@@ -616,6 +620,7 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
   onTogglePricingDetail: (lineIdx: number, chargeIdx: number) => void
 }) {
   const t = useT()
+  const specAttributes = React.useContext(SpecAttributesContext)
   const paddingLeft = indent > 0 ? `${indent * 2 + 1}rem` : undefined
   // Same presentation as the quote page: an existing item removed on an
   // Amend / Renew quote reads as "remove", struck through.
@@ -672,10 +677,7 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
       </div>
 
       {isExpanded && (() => {
-        const internalKeys = new Set(['_arcMirroredName', '_arcMirroredFromItemId', '_arcMirroredFromAssetId', '_arcPriceFrozen', '_arcRepriced', 'offeringName'])
-        const visibleConfigEntries = Object.entries(line.configuration).filter(
-          ([key]) => !internalKeys.has(key),
-        )
+        const visibleConfigEntries = configurationEntries(t, line.configuration, line.specId ? specAttributes[line.specId] : undefined)
         const hasConfig = visibleConfigEntries.length > 0
         const hasCharges = line.charges.length > 0
         const hasTerm = !!(line.startDate || line.termMonths || line.endDate)
@@ -712,10 +714,10 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
                   <div>
                     <p className="text-xs font-medium text-muted-foreground mb-1">{t('cpq.lines.configuration', 'Configuration')}</p>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
-                      {visibleConfigEntries.map(([key, value]) => (
-                        <div key={key} className="text-xs">
-                          <span className="text-muted-foreground">{key}: </span>
-                          <span className="font-medium">{String(value)}</span>
+                      {visibleConfigEntries.map((entry) => (
+                        <div key={entry.key} className="text-xs">
+                          <span className="text-muted-foreground">{entry.label}: </span>
+                          <span className="font-medium">{entry.value}</span>
                         </div>
                       ))}
                     </div>

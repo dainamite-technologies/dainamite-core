@@ -1,10 +1,11 @@
 import type { ModuleInjectionTable } from '@open-mercato/shared/modules/widgets/injection'
 
-// Tab labels: the sales document page translates `groupLabel` as an i18n key
-// (`t(groupLabel, metadata.title)`), so the sales tabs use CPQ keys. The
-// customers detail pages (legacy v1) render `groupLabel` verbatim, so the
-// customer-inventory tab keeps plain English until the host translates it
-// (spec 2026-11-15-cpq-multi-language, Risks).
+// Tab labels are i18n keys: the sales document page translates `groupLabel`
+// (`t(groupLabel, metadata.title)`), and so do the customer detail pages that
+// own the `detail:customers.company:tabs` / `detail:customers.person:tabs`
+// spots (companies-v2 / people-v2: `t(groupLabel, groupLabel)`). The legacy v1
+// customer pages use other spots (`customers.company.detail:tabs`), so the
+// inventory tab never renders there.
 
 export const injectionTable: ModuleInjectionTable = {
   'sales.document.detail.quote:tabs': [
@@ -29,7 +30,7 @@ export const injectionTable: ModuleInjectionTable = {
     {
       widgetId: 'cpq.injection.customer-inventory',
       kind: 'tab',
-      groupLabel: 'Inventory',
+      groupLabel: 'cpq.widgets.customerInventory.tab',
       groupDescription: 'Products and services purchased by this customer',
       priority: 60,
     },
@@ -38,7 +39,7 @@ export const injectionTable: ModuleInjectionTable = {
     {
       widgetId: 'cpq.injection.customer-inventory',
       kind: 'tab',
-      groupLabel: 'Inventory',
+      groupLabel: 'cpq.widgets.customerInventory.tab',
       groupDescription: 'Products and services purchased by this customer',
       priority: 60,
     },

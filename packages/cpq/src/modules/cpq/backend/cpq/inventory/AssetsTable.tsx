@@ -9,6 +9,7 @@ import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar
 import { useCpqListData } from '../../../components/CpqListView'
 import { useCpqRowActions } from '../../../components/useCpqRowActions'
 import { StatusBadge, buildInventoryStatusOptions, formatCurrency } from './shared'
+import { ASSET_TYPES, assetTypeLabel } from '../../../lib/viewText'
 
 type Asset = {
   id: string
@@ -66,7 +67,8 @@ export function AssetsTable() {
       {
         id: 'assetType',
         label: t('cpq.inventory.filters.assetType', 'Asset Type'),
-        type: 'text',
+        type: 'select',
+        options: ASSET_TYPES.map((type) => ({ value: type, label: assetTypeLabel(t, type) })),
       },
     ],
     [t],
@@ -87,6 +89,7 @@ export function AssetsTable() {
       {
         accessorKey: 'assetType',
         header: t('cpq.inventory.assets.table.type', 'Type'),
+        cell: ({ row }) => <span>{assetTypeLabel(t, row.original.assetType)}</span>,
       },
       {
         accessorKey: 'status',

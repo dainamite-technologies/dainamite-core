@@ -111,6 +111,15 @@ describe('subscription detail labels (UI review round 2)', () => {
     expect(billingCycleText(t as never, 'weekly')).toBe('Other billing cycle')
   })
 
+  it('labels asset statuses too, and an unknown status without echoing it', () => {
+    const plT = translator(pl as Record<string, string>)
+    for (const status of ['pending', 'delivered', 'active', 'returned', 'cancelled', 'superseded']) {
+      expect(inventoryStatusText(plT as never, status)).not.toBe(status)
+    }
+    expect(inventoryStatusText(t as never, 'delivered')).toBe('Delivered')
+    expect(inventoryStatusText(t as never, 'brand_new')).toBe('Other status')
+  })
+
   it('hides the internal scheduling keys from the metadata panel', () => {
     const metadata = { scheduledStatuses: [{ action: 'pause', fromDate: '2026-12-20' }], nextScheduledStatusDate: '2026-12-20', site: 'Warsaw' }
     expect(visibleMetadataEntries(metadata)).toEqual([['site', 'Warsaw']])

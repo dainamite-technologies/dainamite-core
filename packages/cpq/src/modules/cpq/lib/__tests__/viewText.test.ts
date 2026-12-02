@@ -1,15 +1,24 @@
 import {
+  ASSET_TYPES,
   ORDER_PATH_STATUSES,
   ORDER_TERMINAL_STATUSES,
+  arcReasonLabel,
+  arcReasonOptions,
+  arcStepLabel,
+  assetTypeLabel,
   cancelledScheduledText,
+  chargeTypeLabel,
+  configurationEntries,
   customerText,
   englishText,
   offeringLifecycleLabel,
   orderStatusLabel,
+  quoteTypeLabel,
   specificationLifecycleLabel,
   statusChangeText,
   type Translate,
 } from '../viewText'
+import { ARC_REASON_CODES } from '../../services/types'
 import pl from '../../i18n/pl.json'
 
 const polish: Translate = (key, fallback, params) => {
@@ -108,5 +117,103 @@ describe('statusChangeText', () => {
       .toBe('[active] → [paused] from <2026-12-20> (scheduled)')
     expect(statusChangeText(englishText, { toStatus: 'paused', applied: true }, day, label))
       .toBe('[paused] (applied on its date)')
+  })
+})
+
+describe('assetTypeLabel', () => {
+  it('translates every asset type, never the raw code', () => {
+    for (const type of ASSET_TYPES) {
+      const text = assetTypeLabel(polish, type)
+      expect(text).not.toBe(type)
+      expect(text).not.toContain('_')
+    }
+    expect(assetTypeLabel(polish, 'one_time')).toBe('Jednorazowy')
+    expect(assetTypeLabel(englishText, 'one_time')).toBe('One-time')
+  })
+
+  it('reads "Other type" for an unknown or missing type', () => {
+    expect(assetTypeLabel(englishText, 'rental')).toBe('Other type')
+    expect(assetTypeLabel(polish, null)).toBe('Inny typ')
+  })
+})
+
+describe('chargeTypeLabel', () => {
+  it('labels mrc / nrc / usage and an unknown type', () => {
+    expect(chargeTypeLabel(englishText, 'mrc')).toBe('MRC')
+    expect(chargeTypeLabel(englishText, 'nrc')).toBe('NRC')
+    expect(chargeTypeLabel(polish, 'usage')).toBe('Wg zużycia')
+    expect(chargeTypeLabel(polish, 'setup')).toBe('Inna opłata')
+  })
+})
+
+describe('quoteTypeLabel', () => {
+  it('translates the ARC quote types and never echoes an unknown type', () => {
+    expect(quoteTypeLabel(polish, 'amend')).toBe('zmiana')
+    expect(quoteTypeLabel(polish, 'renew')).toBe('odnowienie')
+    expect(quoteTypeLabel(polish, 'cancel')).toBe('anulowanie')
+    expect(quoteTypeLabel(englishText, 'weird')).toBe('other change')
+  })
+})
+
+describe('arcReasonLabel / arcReasonOptions', () => {
+  it('labels every ARC reason code of the server enum, never the raw code', () => {
+    for (const code of ARC_REASON_CODES) {
+      expect(arcReasonLabel(polish, code)).not.toBe(code)
+      expect(arcReasonLabel(polish, code)).not.toBe('Nieznany powód')
+    }
+    expect(arcReasonLabel(polish, 'customer-request')).toBe('Prośba klienta')
+    expect(arcReasonLabel(englishText, 'fraud')).toBe('Unknown reason')
+  })
+
+  it('offers the reasons in the server order with their labels', () => {
+    const options = arcReasonOptions(englishText)
+    expect(options.map((o) => o.value)).toEqual([...ARC_REASON_CODES])
+    expect(options[0]).toEqual({ value: 'upgrade', label: 'Upgrade' })
+  })
+})
+
+describe('arcStepLabel', () => {
+  it('names each drawer step instead of its id', () => {
+    const steps = ['pick-action', 'pick-targets', 'config-renew', 'config-cancel', 'review', 'submitting', 'done']
+    for (const step of steps) {
+      const text = arcStepLabel(polish, step)
+      expect(text).not.toBe(step)
+      expect(text).not.toMatch(/-/)
+    }
+    expect(arcStepLabel(polish, 'pick-targets')).toBe('Wybór subskrypcji')
+    expect(arcStepLabel(englishText, 'pick-targets')).toBe('Choose subscriptions')
+    expect(arcStepLabel(englishText, 'later')).toBe('Next step')
+  })
+})
+
+describe('configurationEntries', () => {
+  const attributes = [
+    { code: 'bandwidth', name: 'Bandwidth', attributeType: 'select', options: [{ value: '100m', label: '100 Mbit/s' }] },
+    { code: 'addons', name: 'Add-ons', attributeType: 'multi-select', options: [{ value: 'ip', label: 'Static IP' }, { value: 'tv', label: 'TV' }] },
+  ]
+
+  it('leaves out the internal keys CPQ writes for itself', () => {
+    const entries = configurationEntries(englishText, {
+      offeringName: 'Fiber 100', offeringId: 'x', offeringCode: 'FIB', _arcMirroredName: 'Old', _arcPriceFrozen: true, bandwidth: '100m',
+    }, attributes)
+    expect(entries.map((e) => e.key)).toEqual(['bandwidth'])
+  })
+
+  it('names keys by their attribute and values by their option labels', () => {
+    expect(configurationEntries(polish, { bandwidth: '100m', addons: ['ip', 'tv'] }, attributes)).toEqual([
+      { key: 'bandwidth', label: 'Bandwidth', value: '100 Mbit/s' },
+      { key: 'addons', label: 'Add-ons', value: 'Static IP, TV' },
+    ])
+  })
+
+  it('puts an unnamed key into words and booleans as Yes / No, skipping empty values', () => {
+    expect(configurationEntries(polish, { accessType: 'gpon', static_ip: true, note: '', extra: null })).toEqual([
+      { key: 'accessType', label: 'Access type', value: 'gpon' },
+      { key: 'static_ip', label: 'Static ip', value: 'Tak' },
+    ])
+  })
+
+  it('is empty for a missing configuration', () => {
+    expect(configurationEntries(englishText, null)).toEqual([])
   })
 })

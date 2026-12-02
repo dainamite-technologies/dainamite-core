@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Running specs by hand against `yarn mercato test:ephemeral`: pass `OM_TEST_EMAIL_CAPTURE_PATH=$PWD/.ai/qa/email-capture.jsonl`, or TC-BILL-008 fails on a stale capture file.** (2026-12-02, `fix/arc-renewal-billing-end`)
+  The ephemeral app writes captured mail to `.ai/qa/email-capture.jsonl`; a plain `npx playwright test` process falls back to `$TMPDIR/open-mercato-email-capture.jsonl`, and when an older run left that file behind the spec reads it and misses the new invoice. `yarn test:integration:ephemeral` sets both sides; a hand-run spec does not. Also: the ephemeral env turns `ENABLE_CRUD_API_CACHE` on while CI's `yarn start` does not, so a stale-list bug shows up only there (lessons, "framework").
+
 - **`yarn mercato test:ephemeral` reuses an app that already listens on its port, even when the code changed.** (2026-12-01, pre-pr-verify of fix/cpq-pricing-table-soft-delete)
   After a rebuild it printed "ready" on :5001 while the old next-server (started before the commit) kept serving, so API checks ran against stale code. Before restarting, kill the worktree's app (`lsof -a -p <pid> -d cwd` to find the process whose cwd is the worktree), remove its test DB container and `.ai/qa/ephemeral-env.json`; and restart with `yarn mercato test:ephemeral --force-rebuild`: its Next build cache (`.ai/qa/ephemeral-build-cache.json`) can miss a rebuilt `packages/*/dist`, so a fresh process still served a 4-minute-old build. Confirm the new code is live (grep a new symbol in `.mercato/next/server/chunks/`, or one request only the new code answers).
 

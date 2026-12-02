@@ -80,6 +80,8 @@ Each slot defines a "place" in the bundle filled by a child specification.
 
 **Switching a slot off** (clearing **Active** in the slot edit form) drops its requirement and the components in it. It is refused only when another active required slot keeps the group required and an active bundle offering has its only component of the group in the slot being switched off: `V-OFF-8: Switching off slot <name> would leave required slot group "<group>" without a component on these active bundle offerings: <names>. ...`. Add a component in another slot of the group first, or set those offerings to draft.
 
+**Deleting a slot.** A slot that still has active components cannot be deleted (`Cannot delete slot with active offering components`); remove the components first. A group's minimum comes from its first slot, so deleting an optional first slot can make the group required: that is refused while an active bundle offering has no component for the group: `V-OFF-8: Deleting slot <name> would leave required slot group "<group>" without a component on these active bundle offerings: <names>. ...`. Add the components first, or set those offerings to draft.
+
 > A group's *Min* is read from its first slot (lowest *Sort Order*, then oldest). Keep *Min* and *Max* the same on every slot of a group: the API enforces it (V-SLOT-3), seeded data may not.
 
 **Specification type.** The type (simple / bundle) of a specification is fixed once it has offerings or bundle slots, or once a slot of another bundle points at it as the target (`V-SPEC-5`).
@@ -137,7 +139,11 @@ Components link child offerings to the bundle's slots.
 
 **Confirmations.** Deleting a slot, an attribute, an offering, a charge or a relationship, and removing a component, opens a confirmation dialog: **Escape** or **Cancel** keeps the item, **Cmd/Ctrl+Enter** or the red button confirms. If the server refuses a delete (for example V-OFF-8), the reason appears above the tabs.
 
-**Deleting a component offering.** An offering that is the last component of a required slot group of an **active** bundle cannot be deleted: `V-OFF-8: Offering <name> is the last component of a required slot group of an active bundle offering: "<group>" of <bundle>. ...`. Add another component to the group, or set the bundle to draft, then delete it.
+**Deleting a component offering.** An offering that is the last component of a required slot group of an **active** bundle cannot be deleted: `V-OFF-8: Offering <name> is the last component of a required slot group of an active bundle offering: "<group>" of <bundle>. ...`. Add another component to the group, or set the bundle to draft, then delete it. A component whose child offering was already deleted does not count: deleting the two children of a required group one after another is refused at the second one. The same refusal shows on the **Offerings** list (row or bulk **Delete**).
+
+**Adding a component.** The child offering must exist and not be deleted; otherwise: `CHILD_OFFERING_NOT_FOUND: The child offering does not exist or was deleted`.
+
+> Two operators changing the same bundle specification at the same time (removing components, deleting offerings, changing slots, activating a bundle) are handled one after the other, so the rules above hold even then. In the rare case the specification keeps changing while a change waits, it answers `CATALOG_BUSY: ... try again`; nothing was saved, retry it.
 
 > **Default? = Yes** means the component is added automatically when the bundle is added to a quote (Step 2.2). A component you removed can be added again. Only child offerings that are active with lifecycle status **Active** are added as defaults.
 

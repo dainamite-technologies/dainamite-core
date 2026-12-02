@@ -106,21 +106,40 @@ The rules:
     requirement and its components; refused ("Switching off slot ...") only
     when another active required slot keeps the group required and an active
     bundle loses its only component of the group.
+  - `DELETE /api/cpq/bundle-slots` refuses (`reason: slot_delete`) a delete
+    that makes a group required and uncovered (an optional first slot whose
+    next slot requires a component); a slot with active components keeps the
+    plain 400.
   - `DELETE /api/cpq/product-offerings` refuses an offering that is the last
     component of a required group of an active bundle (names bundle and group).
+  - A component whose child offering is soft-deleted covers no slot
+    (`liveActiveComponents`): deleting a group's children one by one is
+    refused at the last one, and such a component does not count for
+    activation. `POST /api/cpq/offering-components` with a missing or deleted
+    child answers 400 `CHILD_OFFERING_NOT_FOUND`.
   - Only groups the write newly leaves empty count
     (`newlyMissingRequiredSlotGroups`, `lib/bundleSlotGroups.ts`). A group's
     minimum is read from its first slot in canonical order (`sortOrder`,
     `createdAt`, `id`: `compareSlotOrder`, `SLOT_ORDER_BY`), here and in
     V-QBUN-1; never derive it from an unordered query.
   - **Serialized per bundle specification**: every V-OFF-8 write (component
-    delete / switch-off, slot create / update, `softDeleteOffering`, bundle
-    activation through `withBundleSpecLock` in the offering routes) runs check
-    and write in one transaction that first takes the advisory lock
-    `lockBundleSpecs` (`services/bundleSpecLock.ts`). Read through the `em` /
-    bundle service the transaction callback gets, never `this.em` / `ctx.em`.
-    A new V-OFF-8 write path must take the lock before its first check read
-    (test it like `services/__tests__/bundleSpecLock.test.ts`).
+    add / delete / switch-off, slot create / update / delete,
+    `softDeleteOffering`, bundle activation through `withBundleSpecLock` in
+    the offering routes) runs check and write in one transaction that first
+    takes the advisory lock of the bundle specification
+    (`services/bundleSpecLock.ts`). Read through the `em` / bundle service the
+    transaction callback gets, never `this.em` / `ctx.em`. A new V-OFF-8 write
+    path must take the lock before its first check read (test it like
+    `services/__tests__/bundleSpecLock.test.ts`).
+  - **Lock order**: only wait for a key that sorts after every held key. A
+    known set: `lockBundleSpecs` (sorted). A set read before the lock (a
+    component's bundle spec, a deleted offering's parent specs): the private
+    `lockSpecsUntilStable` re-reads it after locking and extends it with
+    `extendBundleSpecLocks` (earlier keys only tried; busy means
+    `BundleSpecLockRestart`, the transaction runs again, at most 3 times, then
+    409 `CATALOG_BUSY`). Offering row locks come before spec locks:
+    `softDeleteOffering` locks its row `FOR UPDATE`, `addComponent` the child
+    row `FOR SHARE`. Never write before the locks: a restart re-runs the work.
 - **Specifications**: V-SPEC-5 `specType` is fixed once the spec has
   offerings, its own bundle slots, or is the target of a slot of another
   bundle (live rows, active or not). The refusal names them (at most
@@ -182,7 +201,7 @@ negative test in `services/__tests__/cpqBundleService.test.ts`.
 | `api/__tests__/createOfferingType.test.ts`, `offeringAndAttributeRouteGuards.test.ts` | route behaviour and guards |
 | `lib/__tests__/bundleDefaults.test.ts`, `offeringSellability.test.ts`, `bundleSlotGroups.test.ts` | helpers |
 | `services/__tests__/catalogRules.test.ts`, `api/__tests__/catalogRuleRoutes.test.ts` | catalog write rules in the service and through the routes, with their `params` |
-| `services/__tests__/bundleSpecLock.test.ts` | V-OFF-8 lock taken before the check, two-removal race |
+| `services/__tests__/bundleSpecLock.test.ts` | V-OFF-8 lock taken before the check, two-removal and two-child-delete races, lock order when the set grows, restart, `CATALOG_BUSY` |
 | `lib/__tests__/catalogErrorText.test.ts` | catalog error translation: mapping, fallback, real `pl.json` |
 
 ## Self-review checklist

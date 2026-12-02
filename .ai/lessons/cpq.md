@@ -2,6 +2,10 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A rule that counts rows pointing at another row must check that the target is live.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
+  Deleting an offering soft-deletes only the offering; its bundle components stay `deletedAt: null, isActive: true`. V-OFF-8 counted them, so deleting the two children of a required group one by one passed twice (the API test caught it, sequentially and in parallel). `liveActiveComponents` now drops components whose child offering is deleted; any new coverage count must go through it.
+- **When the lock set is only known after locking, never wait for a key that sorts before one you hold.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
+  "Lock, re-read, lock the new spec too" deadlocks against a writer that locks the same pair in sorted order. Re-read after locking and extend with `extendBundleSpecLocks` (`services/bundleSpecLock.ts`): later keys are waited for, earlier ones only tried; a busy one restarts the transaction (so do no write before the locks). Row locks (`FOR UPDATE` / `FOR SHARE` on an offering) come before spec locks in every writer.
 - **A check-then-write rule over several rows needs a lock taken before the check's first read, on a key every racing writer shares.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
   V-OFF-8 reads slots and components, then writes; two removals of a required group's last two components each saw the other one and both passed (`services/__tests__/bundleSpecLock.test.ts` reproduces it without the lock). Locking the rows the check reads is not enough: a slot change races with a bundle offering created `active` in the same moment, which has no row yet. Lock the parent all those writers share (the bundle specification, `services/bundleSpecLock.ts`) inside the write transaction, read and write through the transaction's `em`, and lock several keys in sorted order.
 - **"A group's minimum comes from its first slot" is only deterministic with an explicit slot order.** (2026-12-01, fix/cpq-catalog-decisions)

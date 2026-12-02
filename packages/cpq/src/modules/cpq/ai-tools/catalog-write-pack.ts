@@ -155,7 +155,7 @@ addBundleComponentTool = defineCpqApiTool<AddBundleComponentInput, Record<string
   name: 'cpq.add_bundle_component',
   displayName: 'Add bundle component',
   description:
-    'Add a child offering to a slot of a bundle offering. The server checks the bundle rules (V-COMP codes). Goes through the operator approval card before anything is saved. Returns { component }.',
+    'Add a child offering to a slot of a bundle offering. The server checks the bundle rules (V-COMP codes; CHILD_OFFERING_NOT_FOUND when the child offering is missing or deleted). Goes through the operator approval card before anything is saved. Returns { component }.',
   inputSchema: addBundleComponentInput,
   requiredFeatures: ['cpq.offerings.manage', 'cpq.offerings.view', 'cpq.specifications.view'],
   isMutation: true,

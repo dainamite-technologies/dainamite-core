@@ -4,6 +4,7 @@ import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useParams, useRouter } from 'next/navigation'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Download, Trash2, Upload } from 'lucide-react'
@@ -52,6 +53,7 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
   const [entries, setEntries] = React.useState<Entry[]>([])
   const [loading, setLoading] = React.useState(!isNew)
   const [error, setError] = React.useState<string | null>(null)
+  const { confirm, ConfirmDialogElement } = useConfirmDialog()
   const [mode, setMode] = React.useState<'view' | 'edit'>(isNew ? 'edit' : 'view')
   const [draft, setDraft] = React.useState<PricingTable>(EMPTY_TABLE)
   const [saving, setSaving] = React.useState(false)
@@ -254,7 +256,13 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
   }
 
   const deleteTable = async () => {
-    if (!window.confirm(t('cpq.pricing.confirmDelete', 'Delete this pricing table and all its entries?'))) return
+    const confirmed = await confirm({
+      title: t('cpq.pricing.confirmDelete', 'Delete this pricing table and all its entries?'),
+      variant: 'destructive',
+      confirmText: t('cpq.common.delete', 'Delete'),
+      cancelText: t('cpq.common.cancel', 'Cancel'),
+    })
+    if (!confirmed) return
     try {
       const res = await fetch('/api/cpq/pricing-tables', {
         method: 'DELETE',
@@ -297,6 +305,7 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
 
   return (
     <div className="space-y-6">
+      {ConfirmDialogElement}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">

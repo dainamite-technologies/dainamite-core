@@ -9,10 +9,10 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { CpqListView, useCpqListData } from '../../../components/CpqListView'
 import {
-  formatStatusLabel,
   specificationLifecycleStatusMap,
   type SpecificationLifecycleStatus,
 } from '../../../components/statusMaps'
+import { specificationLifecycleLabel } from '../../../lib/viewText'
 
 type Specification = {
   id: string
@@ -135,7 +135,7 @@ export default function SpecificationsListPage() {
         header: t('cpq.specifications.lifecycleStatus', 'Lifecycle Status'),
         cell: ({ row }) => (
           <Tag variant={specificationLifecycleStatusMap[row.original.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
-            {formatStatusLabel(row.original.lifecycleStatus)}
+            {specificationLifecycleLabel(t, row.original.lifecycleStatus)}
           </Tag>
         ),
       },

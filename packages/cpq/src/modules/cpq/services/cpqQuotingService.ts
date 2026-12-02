@@ -1474,7 +1474,7 @@ export class DefaultCpqQuotingService {
 
     if (item.offeringId) {
       const offering = await em.findOne(CpqProductOffering, { id: item.offeringId, ...dbScope })
-      if (!offering) throw new QuotingError(404, `Offering ${item.offeringId} not found`)
+      if (!offering) throw new QuotingError(404, 'Offering not found')
       const spec = await em.findOne(CpqProductSpecification, { id: offering.specId, ...dbScope })
       return { offering, spec }
     }
@@ -2800,7 +2800,7 @@ async function loadLines(
   })
 }
 
-async function ensureNoConcurrentArcQuote(
+export async function ensureNoConcurrentArcQuote(
   em: EntityManager,
   subscriptionId: string,
   scope: TenantScope,
@@ -2823,9 +2823,18 @@ async function ensureNoConcurrentArcQuote(
   for (const cfg of cfgs) {
     if (excludeQuoteConfigId && cfg.id === excludeQuoteConfigId) continue
     if (!TERMINAL_STATUSES.includes(cfg.cpqStatus as CpqStatus)) {
+      // Name the quote by its number, never its id (display rule).
+      const existingQuote = await em.findOne(
+        SalesQuote,
+        { id: cfg.quoteId, organizationId: scope.organizationId, tenantId: scope.tenantId },
+        { fields: ['id', 'quoteNumber'] },
+      )
+      const existingQuoteNumber = existingQuote?.quoteNumber ?? null
       throw new QuotingError(
         409,
-        `Subscription has another ARC quote in progress (quoteId=${cfg.quoteId})`,
+        existingQuoteNumber
+          ? `Subscription has another ARC quote in progress (${existingQuoteNumber})`
+          : 'Subscription has another ARC quote in progress',
         undefined,
         // Surface the conflicting quote id so the UI can offer "Open the
         // existing quote" instead of just showing a dead-end alert. Use
@@ -2834,7 +2843,7 @@ async function ensureNoConcurrentArcQuote(
         // so the redirect URL matches the URL the operator would see on a
         // fresh first-time create, and so the test assertion can compare
         // the two with `toContain`.
-        { existingQuoteId: cfg.quoteId, existingQuoteStatus: cfg.cpqStatus },
+        { existingQuoteId: cfg.quoteId, existingQuoteNumber, existingQuoteStatus: cfg.cpqStatus },
       )
     }
   }

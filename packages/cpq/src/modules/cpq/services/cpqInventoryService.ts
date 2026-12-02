@@ -575,6 +575,15 @@ export class DefaultCpqInventoryService {
     return sub
   }
 
+  /**
+   * Soft-deletes a subscription together with its items and assets (those
+   * with its `subscriptionId`, and those attached to one of its items), with
+   * one `deletedAt`, in one flush. Children left live behind a deleted
+   * subscription showed on the customer inventory tab and the assets list,
+   * offered themselves as add-on parents, and blocked deleting their
+   * specification (`SPEC_IN_USE`) forever. No event: billing is not told
+   * about a delete (it never was), and the change log rows stay as history.
+   */
   async deleteSubscription(id: string, scope: TenantScope) {
     const sub = await this.em.findOne(CpqInventorySubscription, {
       id,
@@ -584,7 +593,27 @@ export class DefaultCpqInventoryService {
     })
     if (!sub) throw { status: 404, error: 'Subscription not found' }
 
-    sub.deletedAt = new Date()
+    const tenant = { organizationId: scope.organizationId, tenantId: scope.tenantId, deletedAt: null }
+    const items = (await this.em.find(CpqInventorySubscriptionItem, { subscriptionId: sub.id, ...tenant })) ?? []
+    const itemIds = items.map((item) => item.id)
+    const assets = (await this.em.find(CpqInventoryAsset, {
+      ...tenant,
+      $or: itemIds.length > 0
+        ? [
+            { subscriptionId: sub.id },
+            // An asset on an item but without a subscription goes too. An asset
+            // moved to another subscription (ARC merge) can keep the id of a
+            // source item: it is not taken. (No `null` inside `$in`: SQL
+            // `IN (..., NULL)` never matches NULL.)
+            { subscriptionId: null, subscriptionItemId: { $in: itemIds } },
+          ]
+        : [{ subscriptionId: sub.id }],
+    })) ?? []
+
+    const deletedAt = new Date()
+    sub.deletedAt = deletedAt
+    for (const item of items) item.deletedAt = deletedAt
+    for (const asset of assets) asset.deletedAt = deletedAt
     await this.em.flush()
     return { success: true }
   }

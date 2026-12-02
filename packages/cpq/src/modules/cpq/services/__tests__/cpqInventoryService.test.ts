@@ -611,7 +611,42 @@ describe('DefaultCpqInventoryService — soft delete + 404s for missing resource
 
     expect(sub.deletedAt).toBeInstanceOf(Date)
     expect(result).toEqual({ success: true })
-    expect(em.flush).toHaveBeenCalled()
+    expect(em.flush).toHaveBeenCalledTimes(1)
+  })
+
+  it('deleteSubscription takes its live items and assets along, with the same deletedAt, tenant scoped', async () => {
+    const { em, service } = makeService()
+    const sub: { id: string; deletedAt: Date | null } = { id: 's1', deletedAt: null }
+    const items: Array<{ id: string; deletedAt: Date | null }> = [{ id: 'i1', deletedAt: null }, { id: 'i2', deletedAt: null }]
+    const assets: Array<{ id: string; deletedAt: Date | null }> = [{ id: 'a1', deletedAt: null }, { id: 'a2', deletedAt: null }]
+    em.findOne.mockResolvedValueOnce(sub)
+    em.find.mockResolvedValueOnce(items).mockResolvedValueOnce(assets)
+
+    await service.deleteSubscription('s1', SCOPE)
+
+    const tenant = { organizationId: SCOPE.organizationId, tenantId: SCOPE.tenantId, deletedAt: null }
+    expect(em.find).toHaveBeenNthCalledWith(1, expect.anything(), { subscriptionId: 's1', ...tenant })
+    expect(em.find).toHaveBeenNthCalledWith(2, expect.anything(), {
+      ...tenant,
+      // Assets of the subscription, plus assets on one of its items without a subscription. An asset that
+      // kept a source item id but moved to another subscription (ARC merge) is not taken.
+      $or: [{ subscriptionId: 's1' }, { subscriptionId: null, subscriptionItemId: { $in: ['i1', 'i2'] } }],
+    })
+    // SQL `IN (..., NULL)` never matches NULL: the filter must not put null inside an `$in`.
+    const where = JSON.stringify(em.find.mock.calls[1][1])
+    expect(where).not.toMatch(/"\$in":\[[^\]]*null/)
+    expect(sub.deletedAt).toBeInstanceOf(Date)
+    for (const row of [...items, ...assets]) expect(row.deletedAt).toBe(sub.deletedAt)
+    expect(em.flush).toHaveBeenCalledTimes(1)
+  })
+
+  it('deleteSubscription with no items looks for assets by subscription only', async () => {
+    const { em, service } = makeService()
+    em.findOne.mockResolvedValueOnce({ id: 's1', deletedAt: null })
+
+    await service.deleteSubscription('s1', SCOPE)
+
+    expect(em.find.mock.calls[1][1]).toMatchObject({ $or: [{ subscriptionId: 's1' }] })
   })
 
   it('deleteAsset throws 404 when missing', async () => {

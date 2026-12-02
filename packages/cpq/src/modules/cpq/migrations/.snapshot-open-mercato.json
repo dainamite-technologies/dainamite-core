@@ -878,6 +878,18 @@
           "columnNames": [
             "organization_id",
             "tenant_id",
+            "spec_id"
+          ],
+          "composite": true,
+          "constraint": false,
+          "keyName": "cpq_inventory_assets_spec_idx",
+          "primary": false,
+          "unique": false
+        },
+        {
+          "columnNames": [
+            "organization_id",
+            "tenant_id",
             "status"
           ],
           "composite": true,
@@ -1463,6 +1475,18 @@
           "composite": true,
           "constraint": false,
           "keyName": "cpq_inventory_subscription_items_scope_idx",
+          "primary": false,
+          "unique": false
+        },
+        {
+          "columnNames": [
+            "organization_id",
+            "tenant_id",
+            "spec_id"
+          ],
+          "composite": true,
+          "constraint": false,
+          "keyName": "cpq_inventory_subscription_items_spec_idx",
           "primary": false,
           "unique": false
         },

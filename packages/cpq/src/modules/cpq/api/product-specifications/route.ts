@@ -5,9 +5,9 @@ import { CpqProductSpecification, CpqProductAttribute, CpqProductOffering, CpqPr
 import { cpqProductSpecificationCreateSchema, cpqProductSpecificationUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { buildCpqCommandContext, commandErrorResponse, resolveCommandBus } from '../_helpers/commandContext'
-import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
-import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
 
 export const metadata = {
@@ -345,17 +345,23 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId, deletedAt: null }
     const entity = await ctx.em.findOne(CpqProductSpecification, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+    // XD-187: a specification in use (offerings, own or targeting bundle slots, active inventory) stays.
+    const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
+    await catalogRules.assertSpecificationCanBeDeleted({ specId: entity.id, organizationId: ctx.organizationId, tenantId: ctx.tenantId })
 
     entity.deletedAt = new Date()
     await ctx.em.flush()
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/product-specifications.DELETE]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -398,16 +404,22 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqProductSpecificationUpdateSchema },
       responses: [{ status: 200, description: 'Updated specification' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, missing id, or V-SPEC-5 (`specType` change on a specification in use); the body carries `code`'),
+        catalogRuleErrorDoc(400, 'Validation error, missing id, or V-SPEC-5 (`specType` change on a specification in use); the rule body carries `code` and `params` with the counts and the names (at most 10 each) of the offerings, own slots and bundles that block the change'),
         cpqErrorDoc(404, 'Record not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
     DELETE: {
       summary: 'Soft-delete a CPQ product specification',
+      description:
+        'Refused with 400 `SPEC_IN_USE` (XD-187) while the specification has live offerings, live bundle slots of its own, live slots of other bundles that target it (active or not), or active inventory (subscription items that have not ended, live assets) built on it. Remove the offerings and slots first.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: [
+        catalogRuleErrorDoc(400, 'Missing or invalid id, or `SPEC_IN_USE` with `params`: `offeringCount`, `slotCount`, `targetingSlotCount`, `inventoryCount` and the names (at most 10 each, by name) of the offerings, own slots and bundles that target it'),
+        cpqErrorDoc(404, 'Record not found'),
+        cpqErrorDoc(500, 'Internal error'),
+      ],
     },
   },
 }

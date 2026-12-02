@@ -15,9 +15,10 @@ import {
  * Operator opens Amend on subscription S → quote Q1 created. While Q1 is
  * still in non-terminal status, the operator returns to S and clicks "Amend"
  * again. The second attempt is rejected server-side (409); the UI surfaces
- * the conflict via a window.confirm() carrying the 409 message and offers
- * to navigate to the existing quote. Spec § UI Integration "Existing-quote
- * redirect": clicking OK navigates to the conflicting Q1.
+ * the conflict in the framework confirm dialog (useConfirmDialog, not a
+ * native window.confirm) carrying the 409 message and offers to navigate to
+ * the existing quote. Spec § UI Integration "Existing-quote redirect":
+ * clicking "Open quote" navigates to the conflicting Q1.
  */
 test.describe('TC-CPQ-ARC-006 — Concurrent ARC rejection + redirect (UI)', () => {
   test('second Amend on a subscription already on a non-terminal ARC quote prompts and redirects to it', async ({
@@ -47,29 +48,23 @@ test.describe('TC-CPQ-ARC-006 — Concurrent ARC rejection + redirect (UI)', () 
       const firstQuoteId = firstQuoteUrl.pathname.split('/').pop()
       expect(firstQuoteId).toBeTruthy()
 
-      // 2nd Amend on the same sub — should trigger window.confirm() with
-      // the conflict message + an offer to open the existing quote.
-      // Accept the dialog → page should navigate back to the first quote.
-      let confirmMessage: string | null = null
-      page.once('dialog', async (dialog) => {
-        confirmMessage = dialog.message()
-        // Click OK → component should router.push(/backend/cpq/quotes/<existingId>).
-        await dialog.accept()
-      })
-
+      // 2nd Amend on the same sub: the confirm dialog shows the conflict
+      // message and offers to open the existing quote. Confirming it should
+      // navigate back to the first quote.
       await page.goto(`/backend/cpq/inventory/subscriptions/${sub.id}`, {
         waitUntil: 'domcontentloaded',
       })
       await hideFloatingOverlays(page)
       await page.getByRole('button', { name: /^Amend$/ }).click()
 
-      // Wait for the confirm to have surfaced.
-      await expect.poll(() => confirmMessage, { timeout: 10_000 }).not.toBeNull()
-      expect(confirmMessage).toMatch(/in progress|already|existing/i)
-      // And the message should include an "Open the existing quote" prompt.
-      expect(confirmMessage).toMatch(/Open the existing quote/i)
+      const dialog = page.getByRole('alertdialog')
+      await expect(dialog).toBeVisible({ timeout: 10_000 })
+      await expect(dialog).toContainText(/in progress|already|existing/i)
+      await expect(dialog).toContainText(/Open the existing quote/i)
+      // Confirm → the page should router.push(/backend/cpq/quotes/<existingId>).
+      await dialog.getByRole('button', { name: /^Open quote$/ }).click()
 
-      // After accepting the confirm, the page should land on the first quote.
+      // After confirming, the page should land on the first quote.
       await expect.poll(() => page.url(), { timeout: 10_000 }).toContain(firstQuoteId!)
     } finally {
       await deleteSubscription(request, token, sub.id).catch(() => undefined)

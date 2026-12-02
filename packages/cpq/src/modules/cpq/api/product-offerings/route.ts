@@ -1,16 +1,29 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import type { EntityManager } from '@mikro-orm/postgresql'
 import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { CpqProductOffering, CpqProductCharge, CpqProductSpecification, CpqOfferingComponent, CpqBundleSlot } from '../../data/entities'
 import { cpqProductOfferingCreateSchema, cpqProductOfferingUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
-import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogBusyErrorDoc, catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { CpqCatalogRuleError } from '../../services/catalogRuleError'
 import { isSameJsonValue } from '../../lib/jsonEquality'
 import type { DefaultCpqProductService } from '../../services/cpqProductService'
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { readTargetId } from '../_helpers/requestId'
+
+/** V-OFF-7: the offering type must match the specification type. */
+function offeringTypeMismatch(offeringType: string, specType: string): CpqCatalogRuleError {
+  return new CpqCatalogRuleError(
+    'V-OFF-7',
+    `offeringType '${offeringType}' must match specification's specType '${specType}'`,
+    400,
+    undefined,
+    { offeringType, specType },
+  )
+}
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.offerings.view'] },
@@ -250,12 +263,7 @@ export async function POST(req: Request) {
     // V-OFF-7: offeringType must match spec's specType. When the caller omits
     // it, the offering takes the specification's type.
     const offeringType = body.offeringType ?? (spec.specType === 'bundle' ? 'bundle' : 'simple')
-    if (offeringType !== spec.specType) {
-      return NextResponse.json(
-        { error: `V-OFF-7: offeringType '${offeringType}' must match specification's specType '${spec.specType}'` },
-        { status: 400 },
-      )
-    }
+    if (offeringType !== spec.specType) throw offeringTypeMismatch(offeringType, spec.specType)
 
     const productService = ctx.container.resolve('cpqProductService') as DefaultCpqProductService
     const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
@@ -267,17 +275,25 @@ export async function POST(req: Request) {
     if (body.catalogOfferId) {
       await catalogRules.assertCatalogOfferForSpecification({ catalogOfferId: body.catalogOfferId, productId: spec.productId, ...scope })
     }
-    // V-OFF-8: a new bundle offering has no components yet, so it can start
-    // `active` only when its specification has no required slot group.
-    if (offeringType === 'bundle' && body.lifecycleStatus === 'active') {
-      const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
-      await bundleService.assertBundleCanBeActive(spec.id, null, scope)
-    }
-
     // #133: when the caller omits `isSellable`, the spec's default pre-fills it.
     const isSellable = body.isSellable ?? spec.defaultOfferingSellable ?? true
-    const entity = ctx.em.create(CpqProductOffering, { ...body, offeringType, isSellable, ...scope })
-    await ctx.em.flush()
+    const create = async (em: EntityManager) => {
+      const created = em.create(CpqProductOffering, { ...body, offeringType, isSellable, ...scope })
+      await em.flush()
+      return created
+    }
+    // V-OFF-8: a new bundle offering has no components yet, so it can start
+    // `active` only when its specification has no required slot group. Check
+    // and insert hold the specification's V-OFF-8 lock, so a concurrent slot
+    // change cannot make a group required in between.
+    const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
+    const entity =
+      offeringType === 'bundle' && body.lifecycleStatus === 'active'
+        ? await bundleService.withBundleSpecLock([spec.id], scope, async (em, bundles) => {
+            await bundles.assertBundleCanBeActive(spec.id, null, scope)
+            return create(em)
+          })
+        : await create(ctx.em)
 
     return NextResponse.json(
       {
@@ -347,12 +363,7 @@ export async function PUT(req: Request) {
       // V-OFF-7: the resulting offeringType must still match the spec's specType.
       if (specChanged || typeChanged) {
         const offeringType = updates.offeringType ?? entity.offeringType ?? 'simple'
-        if (offeringType !== spec.specType) {
-          return NextResponse.json(
-            { error: `V-OFF-7: offeringType '${offeringType}' must match specification's specType '${spec.specType}'` },
-            { status: 400 },
-          )
-        }
+        if (offeringType !== spec.specType) throw offeringTypeMismatch(offeringType, spec.specType)
       }
       // V-OFF-2: moving to another specification needs one in use.
       if (specChanged) catalogRules.assertSpecificationAcceptsOfferings(spec)
@@ -372,35 +383,53 @@ export async function PUT(req: Request) {
     }
 
     // V-OFF-8: a bundle offering becomes `active` only with a component in
-    // every required slot group.
+    // every required slot group. Check and write hold the V-OFF-8 lock of the
+    // specification(s), so a concurrent component removal or slot change
+    // cannot slip in between.
     const nextType = updates.offeringType ?? entity.offeringType
     const nextLifecycle = updates.lifecycleStatus ?? entity.lifecycleStatus
     const becomesActive = nextLifecycle === 'active' && (entity.lifecycleStatus !== 'active' || specChanged || typeChanged)
+    const write = async (em: EntityManager) => {
+      const target = em === ctx.em ? entity : await em.findOne(CpqProductOffering, { id, ...scope })
+      if (!target) return null
+      em.assign(target, updates)
+      await em.flush()
+      return target
+    }
+    let saved: CpqProductOffering | null
     if (nextType === 'bundle' && becomesActive) {
       const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
-      await bundleService.assertBundleCanBeActive(nextSpecId, entity.id, tenantScope)
+      saved = await bundleService.withBundleSpecLock(
+        [entity.specId, nextSpecId],
+        tenantScope,
+        async (em, bundles) => {
+          await bundles.assertBundleCanBeActive(nextSpecId, entity.id, tenantScope)
+          return write(em)
+        },
+        { lockOfferingId: entity.id },
+      )
+    } else {
+      saved = await write(ctx.em)
     }
-
-    ctx.em.assign(entity, updates)
-    await ctx.em.flush()
+    if (!saved) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
     return NextResponse.json({
-      id: entity.id,
-      specId: entity.specId,
-      catalogOfferId: entity.catalogOfferId,
-      code: entity.code,
-      name: entity.name,
-      description: entity.description,
-      offeringType: entity.offeringType,
-      designTimeValues: entity.designTimeValues,
-      lifecycleStatus: entity.lifecycleStatus,
-      isSellable: entity.isSellable,
-      effectiveFrom: entity.effectiveFrom,
-      effectiveTo: entity.effectiveTo,
-      metadata: entity.metadata,
-      isActive: entity.isActive,
-      createdAt: entity.createdAt,
-      updatedAt: entity.updatedAt,
+      id: saved.id,
+      specId: saved.specId,
+      catalogOfferId: saved.catalogOfferId,
+      code: saved.code,
+      name: saved.name,
+      description: saved.description,
+      offeringType: saved.offeringType,
+      designTimeValues: saved.designTimeValues,
+      lifecycleStatus: saved.lifecycleStatus,
+      isSellable: saved.isSellable,
+      effectiveFrom: saved.effectiveFrom,
+      effectiveTo: saved.effectiveTo,
+      metadata: saved.metadata,
+      isActive: saved.isActive,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
     })
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -420,21 +449,17 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
-    const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId, deletedAt: null }
-    const entity = await ctx.em.findOne(CpqProductOffering, { id, ...scope })
-    if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-
-    // XD-223 V-OFF-8: not the last component of a required group of an active bundle.
+    // XD-223 V-OFF-8: not the last component of a required group of an
+    // active bundle. Check and soft delete run under the V-OFF-8 lock of each
+    // bundle specification that uses the offering.
     const bundleService = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
-    await bundleService.assertOfferingRemovalKeepsBundlesComplete(entity, {
+    const deleted = await bundleService.softDeleteOffering(id, {
       organizationId: ctx.organizationId,
       tenantId: ctx.tenantId,
     })
-
-    entity.deletedAt = new Date()
-    await ctx.em.flush()
+    if (!deleted) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
     return NextResponse.json({ success: true })
   } catch (err) {
@@ -477,7 +502,7 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqProductOfferingCreateSchema },
       responses: [{ status: 201, description: 'Created offering' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, specification not found, or a V-OFF-2..8 rule violation; the body carries `code` and, for design-time values, `details` per attribute'),
+        catalogRuleErrorDoc(400, 'Validation error, specification not found, or a V-OFF-2..8 rule violation; a rule refusal carries `code`, `params` and, for design-time values (V-OFF-3..5), `details` per attribute with their own `params`'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
@@ -487,7 +512,7 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqProductOfferingUpdateSchema },
       responses: [{ status: 200, description: 'Updated offering' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, missing id, specification not found, or a V-OFF-2..8 rule violation; the body carries `code` and, for design-time values, `details` per attribute'),
+        catalogRuleErrorDoc(400, 'Validation error, missing id, specification not found, or a V-OFF-2..8 rule violation; a rule refusal carries `code`, `params` and, for design-time values (V-OFF-3..5), `details` per attribute with their own `params`'),
         cpqErrorDoc(404, 'Record not found'),
         cpqErrorDoc(500, 'Internal error'),
       ],
@@ -495,12 +520,13 @@ export const openApi: OpenApiRouteDoc = {
     DELETE: {
       summary: 'Soft-delete a CPQ product offering',
       description:
-        'V-OFF-8 (XD-223): an offering that is the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be deleted; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\', details }` naming the bundle offering and the group. Add another component to the group first, or set the bundle offering to draft. Draft bundles are not checked.',
+        'Soft-deletes the offering together with the bundle components that point at it (`childOfferingId`): a component behind a deleted offering covers no slot and cannot be quoted. Components of the offering itself (when it is a bundle) are kept. V-OFF-8 (XD-223): an offering that is the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be deleted; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\', details }` naming the bundle offering and the group. Add another component to the group first, or set the bundle offering to draft. Draft bundles are not checked.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [
-        cpqErrorDoc(400, 'Missing id, or `V-OFF-8` (the offering is the last component of a required slot group of an active bundle); the rule body carries `code`'),
+        catalogRuleErrorDoc(400, 'Missing or invalid id, or `V-OFF-8` (the offering is the last component of a required slot group of an active bundle); the rule body carries `code`, `params` (`reason: offering_removal`, `offeringName`, `bundles: [{ name, groups }]`) and one `details` entry per bundle'),
         cpqErrorDoc(404, 'Record not found'),
+        catalogBusyErrorDoc,
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

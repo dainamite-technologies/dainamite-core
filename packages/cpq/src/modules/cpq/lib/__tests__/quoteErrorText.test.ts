@@ -66,6 +66,49 @@ describe('validationErrorText', () => {
     expect(validationErrorText(dictionaryT('en'), vLine2)).toBe(vLine2.message)
   })
 
+  it('maps V-QBUN-3 to its key, and to the deleted-offering key when the offering was deleted', () => {
+    const { t, calls } = recordingT()
+    validationErrorText(t, { code: 'V-QBUN-3', params: { bundleName: 'Fiber Home' }, message: 'x' })
+    validationErrorText(t, {
+      code: 'V-QBUN-3',
+      params: { bundleName: 'Fiber Home', offeringName: 'Fiber 2G', offeringDeleted: true },
+      message: 'x',
+    })
+    expect(calls).toEqual([
+      expect.objectContaining({ key: 'cpq.quotes.errors.vQbun3', params: { bundleName: 'Fiber Home' } }),
+      expect.objectContaining({
+        key: 'cpq.quotes.errors.vQbun3OfferingDeleted',
+        params: { bundleName: 'Fiber Home', offeringName: 'Fiber 2G' },
+      }),
+    ])
+    // Stored before the code had params: the server text.
+    expect(validationErrorText(t, { code: 'V-QBUN-3', message: 'V-QBUN-3: stored' })).toBe('V-QBUN-3: stored')
+  })
+
+  it('V-QBUN-3: the English dictionary and fallbacks equal the server messages', () => {
+    const plain = { code: 'V-QBUN-3', params: { bundleName: 'Fiber Home' }, message: 'V-QBUN-3: This item is not a component of bundle Fiber Home' }
+    const deleted = {
+      code: 'V-QBUN-3',
+      params: { bundleName: 'Fiber Home', offeringName: 'Fiber 2G', offeringDeleted: true },
+      message: 'V-QBUN-3: Offering "Fiber 2G" was deleted from the catalog and is no longer a component of bundle Fiber Home',
+    }
+    for (const error of [plain, deleted]) {
+      expect(validationErrorText(englishText, error)).toBe(error.message)
+      expect(validationErrorText(dictionaryT('en'), error)).toBe(error.message)
+    }
+    expect(validationErrorText(dictionaryT('pl'), deleted)).toBe(
+      'V-QBUN-3: Produkt handlowy „Fiber 2G” został usunięty z katalogu i nie jest już komponentem pakietu „Fiber Home”',
+    )
+  })
+
+  it('OFFERING_DELETED names the offering; the English dictionary equals the server message', () => {
+    const error = { code: 'OFFERING_DELETED', params: { offeringName: 'Fiber 2G' }, message: 'Offering "Fiber 2G" was deleted from the catalog' }
+    expect(validationErrorText(englishText, error)).toBe(error.message)
+    expect(validationErrorText(dictionaryT('en'), error)).toBe(error.message)
+    expect(validationErrorText(dictionaryT('pl'), error)).toBe('Produkt handlowy „Fiber 2G” został usunięty z katalogu')
+    expect(validationErrorText(englishText, { code: 'OFFERING_DELETED', message: 'stored' })).toBe('stored')
+  })
+
   it('reads naturally in Polish and keeps the code prefix', () => {
     expect(validationErrorText(dictionaryT('pl'), { code: 'V-LINE-2', params: portCharge, message: 'x' })).toBe(
       'V-LINE-2: Nie można wycenić opłaty „Port MRC” (port-mrc): jej tabela cen nie istnieje, jest nieaktywna lub została usunięta',

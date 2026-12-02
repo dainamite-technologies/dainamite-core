@@ -1,6 +1,6 @@
 /**
  * Translated text for coded CPQ errors shown in the backoffice: quote line
- * validation errors (`V-LINE-1`, `V-LINE-2`) and the 422 `PRICING_UNAVAILABLE`
+ * validation errors (`V-LINE-1`, `V-LINE-2`, `V-QBUN-3`) and the 422 `PRICING_UNAVAILABLE`
  * refusal of a status change, conversion or activation.
  *
  * The server keeps its English `message` for API and AI consumers and adds a
@@ -41,6 +41,14 @@ function chargeParams(error: CodedErrorLike): { chargeName: string; chargeCode: 
   return { chargeName: text(source.chargeName) ?? chargeCode, chargeCode }
 }
 
+/** The bundle (and deleted offering) a V-QBUN-3 error names, from `params`. */
+function bundleParams(error: CodedErrorLike): { bundleName: string; offeringName: string | null; offeringDeleted: boolean } | null {
+  if (!isRecord(error.params)) return null
+  const bundleName = text(error.params.bundleName)
+  if (!bundleName) return null
+  return { bundleName, offeringName: text(error.params.offeringName), offeringDeleted: error.params.offeringDeleted === true }
+}
+
 /** One validation error in the UI language; the server `message` for codes this helper does not know. */
 export function validationErrorText(t: TranslateText, error: CodedErrorLike): string {
   const message = text(error.message) ?? ''
@@ -55,6 +63,27 @@ export function validationErrorText(t: TranslateText, error: CodedErrorLike): st
         'V-LINE-2: Charge "{chargeName}" ({chargeCode}) cannot be priced: its pricing table is missing, inactive or deleted',
         charge,
       )
+    }
+    case 'V-QBUN-3': {
+      const bundle = bundleParams(error)
+      if (!bundle) return message
+      if (bundle.offeringDeleted && bundle.offeringName) {
+        return t(
+          'cpq.quotes.errors.vQbun3OfferingDeleted',
+          'V-QBUN-3: Offering "{offeringName}" was deleted from the catalog and is no longer a component of bundle {bundleName}',
+          { offeringName: bundle.offeringName, bundleName: bundle.bundleName },
+        )
+      }
+      return t('cpq.quotes.errors.vQbun3', 'V-QBUN-3: This item is not a component of bundle {bundleName}', {
+        bundleName: bundle.bundleName,
+      })
+    }
+    case 'OFFERING_DELETED': {
+      const params = error.params as { offeringName?: unknown } | undefined
+      if (typeof params?.offeringName !== 'string') return message
+      return t('cpq.quotes.errors.offeringDeleted', 'Offering "{offeringName}" was deleted from the catalog', {
+        offeringName: params.offeringName,
+      })
     }
     default:
       return message

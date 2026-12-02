@@ -126,7 +126,7 @@ This page lets you create, edit, and delete price rules through the UI. You can 
 ### Test 5 — Delete a rule via UI
 
 1. Click **Delete** next to `$5 Setup Fee Discount`
-2. Confirm the browser dialog
+2. Confirm in the confirmation dialog (the red button, or Cmd/Ctrl+Enter)
 
 **Expected**: Rule removed from the list. Only `10% NRC Discount` remains.
 

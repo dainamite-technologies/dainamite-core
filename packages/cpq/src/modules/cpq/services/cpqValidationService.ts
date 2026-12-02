@@ -43,7 +43,20 @@ export class DefaultCpqValidationService {
 
     const offering = await this.em.findOne(CpqProductOffering, { id: offeringId, ...dbScope })
     if (!offering) {
-      return { valid: false, errors: [{ type: 'attribute', message: `Offering ${offeringId} not found` }] }
+      // Name the offering, never its id (display rule): a line can outlive its deleted offering.
+      const deleted = await this.em.findOne(CpqProductOffering, { id: offeringId, ...scope })
+      if (deleted?.deletedAt) {
+        return {
+          valid: false,
+          errors: [{
+            type: 'attribute',
+            code: 'OFFERING_DELETED',
+            params: { offeringName: deleted.name },
+            message: `Offering "${deleted.name}" was deleted from the catalog`,
+          }],
+        }
+      }
+      return { valid: false, errors: [{ type: 'attribute', message: 'Offering not found' }] }
     }
 
     // Merge design-time values into evaluation context
@@ -193,7 +206,11 @@ export class DefaultCpqValidationService {
    * - V-QBUN-1 (on the bundle line) — a slot group has fewer than `cardinalityMin`
    * - V-QBUN-2 (on the bundle line) — a slot group has more than `cardinalityMax`
    * - V-QBUN-3 (on the child line)  — the child is not a component of the bundle
-   *   and no `parent_child` relationship from the bundle's spec allows it
+   *   and no `parent_child` relationship from the bundle's spec allows it.
+   *   Coded (`code: 'V-QBUN-3'`, `params.bundleName`); when the child's
+   *   offering was deleted (which also deletes the components pointing at it)
+   *   the error says so and names it (`params.offeringName`,
+   *   `params.offeringDeleted: true`)
    * - V-QBUN-4 — nested bundles are bundle lines too, so they are checked the same way
    *
    * Child lines marked for removal by ARC are not counted, and mirrored
@@ -252,6 +269,8 @@ export class DefaultCpqValidationService {
     ])
 
     const errors: ValidationError[] = []
+    // V-QBUN-3 errors, completed below once deleted child offerings are known.
+    const notComponents: Array<{ error: ValidationError; offeringId: string | null; bundleName: string }> = []
     for (const bundleLine of lines) {
       const bundle = bundleLine.offeringId ? bundleById.get(bundleLine.offeringId) : undefined
       if (!bundle || bundleLine.isArcCancelled) continue
@@ -295,11 +314,15 @@ export class DefaultCpqValidationService {
           hasLegacyChild = true
           continue
         }
-        errors.push({
+        const error: ValidationError = {
           lineId: child.lineId,
           type: 'bundle_slot',
+          code: 'V-QBUN-3',
+          params: { bundleName: bundle.name },
           message: `V-QBUN-3: This item is not a component of bundle ${bundle.name}`,
-        })
+        }
+        errors.push(error)
+        notComponents.push({ error, offeringId: child.offeringId, bundleName: bundle.name })
       }
 
       const groups = new Map<string, { min: number; max: number | null; names: string[] }>()
@@ -331,7 +354,31 @@ export class DefaultCpqValidationService {
         }
       }
     }
+    await this.nameDeletedChildOfferings(notComponents, scope)
     return errors
+  }
+
+  /**
+   * V-QBUN-3 on a line whose offering was deleted: deleting an offering
+   * deletes the components pointing at it, so its line on a draft quote is no
+   * longer a component. Say that and name the offering, instead of the bare
+   * "not a component". One lookup for all of them.
+   */
+  private async nameDeletedChildOfferings(
+    notComponents: Array<{ error: ValidationError; offeringId: string | null; bundleName: string }>,
+    scope: TenantScope,
+  ): Promise<void> {
+    const offeringIds = [...new Set(notComponents.map((entry) => entry.offeringId).filter((id): id is string => !!id))]
+    if (offeringIds.length === 0) return
+    const deleted = await this.em.find(CpqProductOffering, { id: { $in: offeringIds }, ...scope, deletedAt: { $ne: null } })
+    if (deleted.length === 0) return
+    const nameById = new Map(deleted.map((offering) => [offering.id, offering.name]))
+    for (const { error, offeringId, bundleName } of notComponents) {
+      const offeringName = offeringId ? nameById.get(offeringId) : undefined
+      if (offeringName === undefined) continue
+      error.params = { bundleName, offeringName, offeringDeleted: true }
+      error.message = `V-QBUN-3: Offering "${offeringName}" was deleted from the catalog and is no longer a component of bundle ${bundleName}`
+    }
   }
 
   /**

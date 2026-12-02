@@ -81,7 +81,10 @@ describe('POST /api/cpq/product-offerings offering type', () => {
     mockSpec('bundle')
     const response = await POST(post({ specId: SPEC_ID, code: 'B', name: 'Bundle', offeringType: 'simple' }))
     expect(response.status).toBe(400)
-    expect((await response.json()).error).toMatch(/^V-OFF-7/)
+    const body = await response.json()
+    expect(body.error).toMatch(/^V-OFF-7/)
+    expect(body.code).toBe('V-OFF-7')
+    expect(body.params).toEqual({ offeringType: 'simple', specType: 'bundle' })
     expect(em.flush).not.toHaveBeenCalled()
   })
 

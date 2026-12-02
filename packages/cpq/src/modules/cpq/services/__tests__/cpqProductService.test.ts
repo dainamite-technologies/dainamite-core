@@ -576,7 +576,9 @@ describe('DefaultCpqProductService.validateDesignTimeValues', () => {
     })
 
     expect(result.valid).toBe(false)
-    expect(result.errors).toEqual([{ rule: 'V-OFF-3', attribute: 'region', message: 'Region is required' }])
+    expect(result.errors).toEqual([
+      { rule: 'V-OFF-3', attribute: 'region', message: 'Region is required', params: { check: 'required', attributeName: 'Region' } },
+    ])
   })
 
   it('flags empty string as missing', async () => {

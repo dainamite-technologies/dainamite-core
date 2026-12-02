@@ -5,17 +5,20 @@ import { useParams, useRouter } from 'next/navigation'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { NumberInput } from '../../../../components/NumberInput'
 import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
 import { activeDesignTimeAttributes, formatDesignTimeValue, toValueList } from '../../../../lib/designTimeAttributes'
 import {
-  formatStatusLabel,
   lifecycleStatusMap,
   specificationLifecycleStatusMap,
   type LifecycleStatus,
   type SpecificationLifecycleStatus,
 } from '../../../../components/statusMaps'
+import { offeringLifecycleLabel, specificationLifecycleLabel } from '../../../../lib/viewText'
 import { DependsOnRulesEditor } from './DependsOnRulesEditor'
+import { catalogResponseErrorText } from '../../../../lib/catalogErrorText'
+import { detailHeaderFromRecord, detailHeaderToShow, type DetailHeader } from '../../../../lib/detailHeader'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -116,6 +119,8 @@ type EditingSlot = {
   cardinalityMin: number
   cardinalityMax: number | null
   sortOrder: number
+  /** Edit only: a new slot always starts active (the create API takes no `isActive`). */
+  isActive: boolean
 }
 
 type Relationship = {
@@ -177,6 +182,7 @@ const EMPTY_SLOT: EditingSlot = {
   cardinalityMin: 0,
   cardinalityMax: null,
   sortOrder: 0,
+  isActive: true,
 }
 
 const EMPTY_ATTRIBUTE: EditingAttribute = {
@@ -246,6 +252,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
 
   const [tab, setTab] = React.useState<'general' | 'attributes' | 'offerings' | 'relationships' | 'slots'>('general')
   const [form, setForm] = React.useState(EMPTY_SPEC)
+  // Header name and status as stored; the form may hold a refused edit.
+  const [savedHeader, setSavedHeader] = React.useState<DetailHeader | null>(null)
   const [attributes, setAttributes] = React.useState<Attribute[]>([])
   const [offerings, setOfferings] = React.useState<Offering[]>([])
   const [relationships, setRelationships] = React.useState<Relationship[]>([])
@@ -255,6 +263,16 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   const [loading, setLoading] = React.useState(!isNew)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const { confirm: confirmDialog, ConfirmDialogElement } = useConfirmDialog()
+  // Every delete on this page asks through the framework dialog (Escape
+  // cancels, Cmd/Ctrl+Enter confirms), never the native window.confirm.
+  const confirmDelete = (title: string) =>
+    confirmDialog({
+      title,
+      variant: 'destructive',
+      confirmText: t('cpq.common.delete', 'Delete'),
+      cancelText: t('cpq.common.cancel', 'Cancel'),
+    })
 
   const [editingAttr, setEditingAttr] = React.useState<EditingAttribute | null>(null)
   const [editingOffering, setEditingOffering] = React.useState<EditingOffering | null>(null)
@@ -325,6 +343,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
             effectiveTo: spec.effectiveTo,
             isActive: spec.isActive,
           })
+          setSavedHeader(detailHeaderFromRecord(spec))
           setAttributes(spec.attributes ?? [])
           setOfferings(spec.offerings ?? [])
           setRelationships(spec.relationships ?? [])
@@ -360,8 +379,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
       })
 
       if (!res.ok) {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.specifications.detail.error.save', 'Failed to save'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.detail.error.save', 'Failed to save')))
         return
       }
 
@@ -382,6 +400,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
           effectiveTo: saved.effectiveTo,
           isActive: saved.isActive,
         })
+        setSavedHeader(detailHeaderFromRecord(saved))
         // Save succeeded — drop the snapshot and flip back to read-only.
         setFormSnapshot(null)
         setGeneralMode('view')
@@ -394,7 +413,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const deleteSpec = async () => {
-    if (!confirm(t('cpq.specifications.confirmDelete', 'Delete this specification and all its offerings, attributes and relationships?'))) return
+    if (!(await confirmDelete(t('cpq.specifications.confirmDelete', 'Delete this specification? A specification that still has offerings or bundle slots, is the target of a slot of another bundle, or has active inventory items cannot be deleted: remove or end those first.')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-specifications', {
         method: 'DELETE',
@@ -404,8 +424,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
       if (res.ok) {
         router.push('/backend/cpq/specifications')
       } else {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.specifications.detail.error.delete', 'Failed to delete'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.detail.error.delete', 'Failed to delete')))
       }
     } catch {
       setError(t('cpq.specifications.detail.error.delete', 'Failed to delete'))
@@ -445,8 +464,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.specifications.attributes.error.save', 'Failed to save attribute'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.attributes.error.save', 'Failed to save attribute')))
         return
       }
       const saved = await res.json()
@@ -464,7 +482,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const deleteAttribute = async (attrId: string) => {
-    if (!confirm(t('cpq.specifications.attributes.confirmDelete', 'Delete this attribute?'))) return
+    if (!(await confirmDelete(t('cpq.specifications.attributes.confirmDelete', 'Delete this attribute?')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-attributes', {
         method: 'DELETE',
@@ -472,6 +491,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
         body: JSON.stringify({ id: attrId }),
       })
       if (res.ok) setAttributes((prev) => prev.filter((a) => a.id !== attrId))
+      else setError(await catalogResponseErrorText(t, res, t('cpq.specifications.attributes.error.delete', 'Failed to delete attribute')))
     } catch {
       setError(t('cpq.specifications.attributes.error.delete', 'Failed to delete attribute'))
     }
@@ -512,8 +532,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.specifications.offerings.error.save', 'Failed to save offering'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.offerings.error.save', 'Failed to save offering')))
         return
       }
       const saved = await res.json()
@@ -531,7 +550,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const deleteOffering = async (offeringId: string) => {
-    if (!confirm(t('cpq.specifications.offerings.confirmDelete', 'Delete this offering?'))) return
+    if (!(await confirmDelete(t('cpq.specifications.offerings.confirmDelete', 'Delete this offering?')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-offerings', {
         method: 'DELETE',
@@ -539,6 +559,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
         body: JSON.stringify({ id: offeringId }),
       })
       if (res.ok) setOfferings((prev) => prev.filter((o) => o.id !== offeringId))
+      else setError(await catalogResponseErrorText(t, res, t('cpq.specifications.offerings.error.delete', 'Failed to delete offering')))
     } catch {
       setError(t('cpq.specifications.offerings.error.delete', 'Failed to delete offering'))
     }
@@ -640,8 +661,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
           body: JSON.stringify(payload),
         })
         if (!res.ok) {
-          const d = await res.json()
-          setError(d.error ?? t('cpq.specifications.charges.error.saveFor', 'Failed to save charge for {name}', { name: offering.name }))
+          setError(await catalogResponseErrorText(t, res, t('cpq.specifications.charges.error.saveFor', 'Failed to save charge for {name}', { name: offering.name })))
           break
         }
       }
@@ -655,7 +675,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const deleteCharge = async (offeringId: string, chargeId: string) => {
-    if (!confirm(t('cpq.specifications.charges.confirmDelete', 'Delete this charge?'))) return
+    if (!(await confirmDelete(t('cpq.specifications.charges.confirmDelete', 'Delete this charge?')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-charges', {
         method: 'DELETE',
@@ -667,6 +688,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
           ...prev,
           [offeringId]: (prev[offeringId] ?? []).filter((c) => c.id !== chargeId),
         }))
+      } else {
+        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.charges.error.delete', 'Failed to delete charge')))
       }
     } catch {
       setError(t('cpq.specifications.charges.error.delete', 'Failed to delete charge'))
@@ -699,8 +722,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.specifications.relationships.error.save', 'Failed to save relationship'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.relationships.error.save', 'Failed to save relationship')))
         return
       }
       const saved = await res.json()
@@ -718,7 +740,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const deleteRelationship = async (relId: string) => {
-    if (!confirm(t('cpq.specifications.relationships.confirmDelete', 'Delete this relationship?'))) return
+    if (!(await confirmDelete(t('cpq.specifications.relationships.confirmDelete', 'Delete this relationship?')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-relationships', {
         method: 'DELETE',
@@ -726,6 +749,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
         body: JSON.stringify({ id: relId }),
       })
       if (res.ok) setRelationships((prev) => prev.filter((r) => r.id !== relId))
+      else setError(await catalogResponseErrorText(t, res, t('cpq.specifications.relationships.error.delete', 'Failed to delete relationship')))
     } catch {
       setError(t('cpq.specifications.relationships.error.delete', 'Failed to delete relationship'))
     }
@@ -747,11 +771,14 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
     return <div className="text-sm text-muted-foreground">{t('cpq.common.loading', 'Loading...')}</div>
   }
 
+  const header = detailHeaderToShow(savedHeader, form)
+
   const designTimeAttrs = activeDesignTimeAttributes(attributes)
   const yesNoLabels = { yes: t('cpq.common.yes', 'Yes'), no: t('cpq.common.no', 'No') }
 
   return (
     <div className="space-y-6">
+      {ConfirmDialogElement}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -762,11 +789,11 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
             ← {t('cpq.common.back', 'Back')}
           </button>
           <h1 className="text-2xl font-bold">
-            {isNew ? t('cpq.specifications.new', 'New Specification') : form.name}
+            {isNew ? t('cpq.specifications.new', 'New Specification') : header.name}
           </h1>
-          {!isNew && (
-            <Tag variant={specificationLifecycleStatusMap[form.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(form.lifecycleStatus)}
+          {!isNew && header.lifecycleStatus && (
+            <Tag variant={specificationLifecycleStatusMap[header.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
+              {specificationLifecycleLabel(t, header.lifecycleStatus)}
             </Tag>
           )}
         </div>
@@ -866,7 +893,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
               {isViewing ? (
                 <div className="py-2">
                   <Tag variant={specificationLifecycleStatusMap[form.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
-                    {formatStatusLabel(form.lifecycleStatus)}
+                    {specificationLifecycleLabel(t, form.lifecycleStatus)}
                   </Tag>
                 </div>
               ) : (
@@ -1436,7 +1463,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                       <td className="px-3 py-3 font-medium">{o.name}</td>
                       <td className="px-3 py-3">
                         <Tag variant={lifecycleStatusMap[o.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
-                          {formatStatusLabel(o.lifecycleStatus)}
+                          {offeringLifecycleLabel(t, o.lifecycleStatus)}
                         </Tag>
                       </td>
                       <td className="px-3 py-3 text-muted-foreground text-xs">
@@ -1668,6 +1695,22 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                   className="w-full rounded-md border px-3 py-2 text-sm"
                 />
               </div>
+              {editingSlot.id && (
+                <div>
+                  <label className="flex items-center gap-1.5 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={editingSlot.isActive}
+                      onChange={(e) => setEditingSlot({ ...editingSlot, isActive: e.target.checked })}
+                      className="rounded border"
+                    />
+                    {t('cpq.specifications.slots.fields.isActive', 'Active')}
+                  </label>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t('cpq.specifications.slots.fields.isActiveHelp', 'A switched-off slot takes no components and does not count for bundle completeness')}
+                  </p>
+                </div>
+              )}
               <div className="flex gap-3">
                 <button
                   onClick={async () => {
@@ -1675,17 +1718,17 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                     setError(null)
                     try {
                       const isEdit = !!editingSlot.id
+                      const { isActive: slotActive, ...slotFields } = editingSlot
                       const payload = isEdit
-                        ? { id: editingSlot.id, ...editingSlot, description: editingSlot.description || null }
-                        : { specId, ...editingSlot, description: editingSlot.description || null }
+                        ? { id: editingSlot.id, ...slotFields, isActive: slotActive, description: editingSlot.description || null }
+                        : { specId, ...slotFields, description: editingSlot.description || null }
                       const res = await fetch('/api/cpq/bundle-slots', {
                         method: isEdit ? 'PUT' : 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(payload),
                       })
                       if (!res.ok) {
-                        const d = await res.json()
-                        setError(d.error ?? t('cpq.specifications.slots.error.save', 'Failed to save slot'))
+                        setError(await catalogResponseErrorText(t, res, t('cpq.specifications.slots.error.save', 'Failed to save slot')))
                         return
                       }
                       setEditingSlot(null)
@@ -1735,7 +1778,12 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                 <tbody>
                   {bundleSlots.map((slot) => (
                     <tr key={slot.id} className="border-b">
-                      <td className="px-4 py-3 font-medium">{slot.name}</td>
+                      <td className="px-4 py-3 font-medium">
+                        {slot.name}
+                        {!slot.isActive && (
+                          <Tag variant="neutral" className="ml-2">{t('cpq.common.inactive', 'Inactive')}</Tag>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <Tag variant="info">{slot.componentGroup}</Tag>
                       </td>
@@ -1764,6 +1812,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                             cardinalityMin: slot.cardinalityMin,
                             cardinalityMax: slot.cardinalityMax,
                             sortOrder: slot.sortOrder,
+                            isActive: slot.isActive,
                           })}
                           className="text-xs text-primary hover:underline mr-2"
                         >
@@ -1771,7 +1820,8 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                         </button>
                         <button
                           onClick={async () => {
-                            if (!confirm(t('cpq.specifications.slots.confirmDelete', 'Delete this bundle slot?'))) return
+                            if (!(await confirmDelete(t('cpq.specifications.slots.confirmDelete', 'Delete this bundle slot?')))) return
+                            setError(null)
                             try {
                               const res = await fetch('/api/cpq/bundle-slots', {
                                 method: 'DELETE',
@@ -1781,8 +1831,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                               if (res.ok) {
                                 setBundleSlots((prev) => prev.filter((s) => s.id !== slot.id))
                               } else {
-                                const d = await res.json()
-                                setError(d.error ?? t('cpq.specifications.slots.error.delete', 'Failed to delete slot'))
+                                setError(await catalogResponseErrorText(t, res, t('cpq.specifications.slots.error.delete', 'Failed to delete slot')))
                               }
                             } catch {
                               setError(t('cpq.specifications.slots.error.delete', 'Failed to delete slot'))

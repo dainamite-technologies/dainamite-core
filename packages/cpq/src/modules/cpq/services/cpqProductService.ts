@@ -229,20 +229,19 @@ export class DefaultCpqProductService {
 
       if (isEmptyValue(value)) {
         if (attr.isRequired) {
-          errors.push({ rule: 'V-OFF-3', attribute: attr.code, message: `${attr.name} is required` })
+          errors.push({
+            rule: 'V-OFF-3',
+            attribute: attr.code,
+            message: `${attr.name} is required`,
+            params: { check: 'required', attributeName: attr.name },
+          })
         }
         continue
       }
 
-      const typeError = checkValueType(attr, value)
-      if (typeError) {
-        errors.push({ rule: 'V-OFF-4', attribute: attr.code, message: typeError })
-        continue
-      }
-
-      const constraintError = checkNumberConstraints(attr, value)
-      if (constraintError) {
-        errors.push({ rule: 'V-OFF-4', attribute: attr.code, message: constraintError })
+      const valueFailure = checkValueType(attr, value) ?? checkNumberConstraints(attr, value)
+      if (valueFailure) {
+        errors.push({ rule: 'V-OFF-4', attribute: attr.code, message: valueFailure.message, params: valueFailure.params })
         continue
       }
 
@@ -252,6 +251,7 @@ export class DefaultCpqProductService {
           rule: 'V-OFF-4',
           attribute: attr.code,
           message: `${attr.name} must be one of: ${options.join(', ')}`,
+          params: { check: 'options', attributeName: attr.name, options },
         })
         continue
       }
@@ -262,6 +262,13 @@ export class DefaultCpqProductService {
           rule: 'V-OFF-5',
           attribute: attr.code,
           message: `${attr.name} must be one of: ${allowedByDependency.options.join(', ')} when ${allowedByDependency.parentCode} is ${String(values[allowedByDependency.parentCode])}`,
+          params: {
+            check: 'dependency',
+            attributeName: attr.name,
+            options: allowedByDependency.options,
+            parentCode: allowedByDependency.parentCode,
+            parentValue: String(values[allowedByDependency.parentCode]),
+          },
         })
       }
     }

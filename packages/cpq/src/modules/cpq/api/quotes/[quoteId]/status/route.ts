@@ -53,7 +53,7 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqTransitionStatusSchema },
       responses: [{ status: 200, description: 'Quote with its new status' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error'),
+        cpqErrorDoc(400, 'Validation error: `targetStatus` is not a known CPQ quote status (`new`, `incomplete`, `ready`, `in_approval`, `pre_approved`, `approved`, `with_customer`, `accepted`, `rejected`, `cancelled`); checked before any transition logic'),
         cpqErrorDoc(404, 'Quote not found'),
         cpqErrorDoc(409, 'Transition not allowed'),
         cpqErrorDoc(422, 'ARC validation failed, a line carries a charge that could not be priced (`PRICING_UNAVAILABLE` on `with_customer` / `accepted`, with the next step as English `message` and code `hint: restore_and_recalculate`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`), or blocked by a mutation guard'),

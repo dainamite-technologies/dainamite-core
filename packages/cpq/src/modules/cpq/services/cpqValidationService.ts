@@ -10,6 +10,7 @@ import {
   CpqPricingTableEntry,
 } from '../data/entities'
 import type { ValidationError, TenantScope } from './types'
+import { orderSlots, SLOT_ORDER_BY } from '../lib/bundleSlotGroups'
 
 export interface ValidationResult {
   valid: boolean
@@ -235,7 +236,11 @@ export class DefaultCpqValidationService {
     const bundleSpecIds = [...new Set(bundles.map((b) => b.specId))]
 
     const [slots, components, relationships] = await Promise.all([
-      this.em.find(CpqBundleSlot, { specId: { $in: bundleSpecIds }, ...scope, deletedAt: null, isActive: true }),
+      this.em.find(
+        CpqBundleSlot,
+        { specId: { $in: bundleSpecIds }, ...scope, deletedAt: null, isActive: true },
+        { orderBy: SLOT_ORDER_BY },
+      ),
       this.em.find(CpqOfferingComponent, { offeringId: { $in: bundles.map((b) => b.id) }, ...scope, deletedAt: null, isActive: true }),
       this.em.find(CpqProductRelationship, {
         sourceSpecId: { $in: bundleSpecIds },
@@ -251,7 +256,9 @@ export class DefaultCpqValidationService {
       const bundle = bundleLine.offeringId ? bundleById.get(bundleLine.offeringId) : undefined
       if (!bundle || bundleLine.isArcCancelled) continue
 
-      const bundleSlots = slots.filter((slot) => slot.specId === bundle.specId)
+      // Canonical order: a group's minimum is read from its first slot, the
+      // same slot V-OFF-8 reads (`lib/bundleSlotGroups.ts`).
+      const bundleSlots = orderSlots(slots.filter((slot) => slot.specId === bundle.specId))
       const slotById = new Map(bundleSlots.map((slot) => [slot.id, slot]))
       const slotIdByChildOffering = new Map(
         components

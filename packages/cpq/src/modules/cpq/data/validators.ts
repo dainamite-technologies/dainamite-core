@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { normalizeChargePricing } from './charge-pricing'
 import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, CHARGE_BILLING_PERIOD_UNITS, isSupportedBillingPeriod } from '../lib/chargeBillingPeriod'
 import { MAX_PHASE_MONTH } from '../lib/priceSchedule'
-import { INVENTORY_SUBSCRIPTION_STATUSES, STATUS_CHARGE_BEHAVIORS, SUBSCRIPTION_STATUS_ACTIONS } from '../services/types'
+import { CPQ_STATUSES, INVENTORY_SUBSCRIPTION_STATUSES, STATUS_CHARGE_BEHAVIORS, SUBSCRIPTION_STATUS_ACTIONS } from '../services/types'
 
 /**
  * Update schemas must not inject defaults. `.partial()` keeps `.default()`
@@ -593,8 +593,13 @@ export const cpqRecalculateSchema = z.object({
   save: z.boolean(),
 })
 
+/**
+ * `targetStatus` must be a known CPQ quote status (`CPQ_STATUSES`), so an
+ * unknown value answers 400 Validation error before any transition logic
+ * (it used to reach the service and answer 409).
+ */
 export const cpqTransitionStatusSchema = z.object({
-  targetStatus: z.string().min(1),
+  targetStatus: z.enum(CPQ_STATUSES),
 })
 
 export const cpqValidateRelationshipsSchema = z.object({

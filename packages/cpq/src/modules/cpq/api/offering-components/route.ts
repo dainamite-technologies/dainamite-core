@@ -4,8 +4,9 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqOfferingComponentCreateSchema, cpqOfferingComponentUpdateSchema } from '../../data/validators'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
+import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
-import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
+import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
 
 export const metadata = {
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
-    const mapped = bundleErrorResponse(err)
+    const mapped = catalogRuleErrorResponse(err) ?? bundleErrorResponse(err)
     if (mapped) return mapped
     console.error('[cpq/offering-components.POST]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
@@ -82,6 +83,8 @@ export async function PUT(req: Request) {
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/offering-components.PUT]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -104,10 +107,21 @@ export async function DELETE(req: Request) {
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     console.error('[cpq/offering-components.DELETE]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
 }
+
+const V_OFF_8_COMPONENT_DESCRIPTION =
+  'V-OFF-8 (XD-223): the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be removed; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\' }` naming the slot group. Add another component to the group first, or set the offering to draft. Draft bundles are not checked.'
+
+const COMPONENT_LOSS_ERRORS = [
+  cpqErrorDoc(400, 'Validation error, missing id, or `V-OFF-8` (the last component of a required slot group of an active bundle); the rule body carries `code`'),
+  cpqErrorDoc(404, 'Record not found'),
+  cpqErrorDoc(500, 'Internal error'),
+]
 
 export const openApi: OpenApiRouteDoc = {
   tag: 'CPQ Bundles',
@@ -134,15 +148,17 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a bundle offering component',
+      description: `${V_OFF_8_COMPONENT_DESCRIPTION} Switching a component off (\`isActive: false\`) counts as removing it.`,
       requestBody: { schema: cpqOfferingComponentUpdateSchema },
       responses: [{ status: 200, description: 'Updated component' }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: COMPONENT_LOSS_ERRORS,
     },
     DELETE: {
       summary: 'Remove a component from a bundle offering',
+      description: V_OFF_8_COMPONENT_DESCRIPTION,
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Removed', schema: cpqSuccessResponseSchema }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: COMPONENT_LOSS_ERRORS,
     },
   },
 }

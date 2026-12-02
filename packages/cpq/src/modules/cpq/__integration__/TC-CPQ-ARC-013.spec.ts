@@ -83,11 +83,12 @@ test.describe('TC-CPQ-ARC-013: devices (assets) on ARC quotes (API)', () => {
     const bundleSpec = await spec('bundle', 'bundle')
     cleanup.push(del('/api/cpq/product-specifications', internetSpec), del('/api/cpq/product-specifications', ontSpec), del('/api/cpq/product-specifications', bundleSpec))
 
-    const offering = (specId: string, code: string) =>
-      created(request, token, '/api/cpq/product-offerings', { specId, code: `ARC13-OFF-${code}-${tag}`, name: `ARC13 ${code}`, lifecycleStatus: 'active' })
+    const offering = (specId: string, code: string, lifecycleStatus: 'draft' | 'active' = 'active') =>
+      created(request, token, '/api/cpq/product-offerings', { specId, code: `ARC13-OFF-${code}-${tag}`, name: `ARC13 ${code}`, lifecycleStatus })
     const internet = await offering(internetSpec, 'internet')
     const ont = await offering(ontSpec, 'ont')
-    const bundle = await offering(bundleSpec, 'bundle')
+    // V-OFF-8: a bundle is draft until every required slot group has a component.
+    const bundle = await offering(bundleSpec, 'bundle', 'draft')
     cleanup.push(del('/api/cpq/product-offerings', internet), del('/api/cpq/product-offerings', ont), del('/api/cpq/product-offerings', bundle))
 
     await created(request, token, '/api/cpq/product-charges', {
@@ -101,6 +102,8 @@ test.describe('TC-CPQ-ARC-013: devices (assets) on ARC quotes (API)', () => {
     const cpeSlot = await created(request, token, '/api/cpq/bundle-slots', { specId: bundleSpec, targetSpecId: ontSpec, componentGroup: 'cpe', name: 'CPE', cardinalityMin: 1, cardinalityMax: 1 })
     await created(request, token, '/api/cpq/offering-components', { offeringId: bundle, slotId: accessSlot, childOfferingId: internet, isDefault: true })
     await created(request, token, '/api/cpq/offering-components', { offeringId: bundle, slotId: cpeSlot, childOfferingId: ont, isDefault: true })
+    const bundleActivated = await call(request, token, 'PUT', '/api/cpq/product-offerings', { id: bundle, lifecycleStatus: 'active' })
+    expect(bundleActivated.status, JSON.stringify(bundleActivated.body)).toBe(200)
 
     // ── 1. Sell and activate ────────────────────────────────────────────
     const customerId = await seedCustomer(request, token, `ARC13-Co-${tag}`)

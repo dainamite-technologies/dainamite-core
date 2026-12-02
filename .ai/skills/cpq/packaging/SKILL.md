@@ -58,7 +58,14 @@ modules** (it only reports `@app` modules). For any entity change:
   without one.
 - Bump type: patch for fixes, minor for additive API / event / tool
   changes, **major for breaking changes** (removed or renamed field, changed
-  response shape, stricter validation of existing input).
+  response shape, removed route or event).
+- **Stricter validation of existing input ships as minor** (decided
+  2026-12-01 by Kamil): a rule that starts refusing input which used to pass
+  (e.g. a catalog rule, an enum on a status field) is a minor bump plus a
+  `MIGRATION.md` entry under "Behaviour changes (consumers must act)". A
+  major would force every sibling package's peer range to move, and the
+  packages have no consumers outside this repo yet. Revisit this rule when
+  an external customer repo depends on `@dainamite/*`.
 - On merge to `main` the release workflow (`.github/workflows/release.yml`)
   builds all packages and runs changesets: it opens or updates the
   "Version Packages" PR (`yarn version-packages` = `changeset version` +

@@ -17,17 +17,17 @@ export function catalogRuleErrorResponse(err: unknown): NextResponse | null {
 }
 
 /**
- * `cpq_product_relationships_unique` covers `(source, target, type)` for
- * every row, soft-deleted ones included. The route checks live duplicates
- * first; this answers the rest (a concurrent create, or a removed relationship
- * with the same key) with 409 instead of a 500.
+ * `cpq_product_relationships_unique` is a partial unique index over live rows
+ * `(source, target, type)`, so a removed relationship can be created again.
+ * The route checks live duplicates first; this answers the rest (a concurrent
+ * create of the same relationship) with 409 instead of a 500.
  */
 export function relationshipUniqueViolationResponse(err: unknown): NextResponse | null {
   if (!isUniqueViolation(err)) return null
   return NextResponse.json(
     {
       error:
-        'RELATIONSHIP_EXISTS: A relationship of this type between these specifications already exists (a removed one with the same source, target and type also blocks it)',
+        'RELATIONSHIP_EXISTS: A relationship of this type between these specifications already exists',
       code: 'RELATIONSHIP_EXISTS',
     },
     { status: 409 },

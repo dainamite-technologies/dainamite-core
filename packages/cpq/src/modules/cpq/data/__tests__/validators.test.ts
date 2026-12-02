@@ -22,6 +22,7 @@ import {
   cpqConvertQuoteToOrderSchema,
   cpqOrderStatusTransitionSchema,
 } from '../validators'
+import { CPQ_STATUSES } from '../../services/types'
 
 const VALID_UUID = '11111111-1111-4111-8111-111111111111'
 const VALID_UUID_2 = '22222222-2222-4222-8222-222222222222'
@@ -665,6 +666,14 @@ describe('cpqTransitionStatusSchema', () => {
     expect(cpqTransitionStatusSchema.safeParse({ targetStatus: 'ready' }).success).toBe(true)
     expect(cpqTransitionStatusSchema.safeParse({ targetStatus: '' }).success).toBe(false)
     expect(cpqTransitionStatusSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('accepts every known CPQ quote status and rejects an unknown one', () => {
+    for (const targetStatus of CPQ_STATUSES) {
+      expect(cpqTransitionStatusSchema.safeParse({ targetStatus }).success).toBe(true)
+    }
+    expect(cpqTransitionStatusSchema.safeParse({ targetStatus: 'bogus' }).success).toBe(false)
+    expect(cpqTransitionStatusSchema.safeParse({ targetStatus: 'READY' }).success).toBe(false)
   })
 })
 

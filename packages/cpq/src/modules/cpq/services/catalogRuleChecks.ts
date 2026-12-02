@@ -66,9 +66,14 @@ export function valuesWithin(value: unknown, options: string[]): boolean {
   return values.every((v) => options.includes(String(v)))
 }
 
-/** V-REL-3: the relationship type that cannot coexist with `type` for the same pair. */
-export function conflictingRelationshipType(type: string): string | null {
-  if (type === 'requires') return 'excludes'
-  if (type === 'excludes') return 'requires'
-  return null
+/**
+ * V-REL-3: the relationship types that cannot coexist with `type` for the same
+ * pair of specifications, in either direction. `excludes` conflicts with
+ * `requires` and with `parent_child` (decided 2026-12-01): a spec cannot need,
+ * or contain, a spec it excludes.
+ */
+export function conflictingRelationshipTypes(type: string): string[] {
+  if (type === 'requires' || type === 'parent_child') return ['excludes']
+  if (type === 'excludes') return ['requires', 'parent_child']
+  return []
 }

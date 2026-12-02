@@ -109,6 +109,28 @@ describe('assertRelationshipValid (XD-187 V-REL-1..5)', () => {
     expect(await ruleCode(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'excludes') }))).toEqual({ code: 'V-REL-3', status: 400 })
   })
 
+  it.each([
+    ['parent_child next to an existing excludes', rel(A, B, 'excludes'), rel(A, B, 'parent_child')],
+    ['parent_child next to an excludes in the other direction', rel(B, A, 'excludes'), rel(A, B, 'parent_child')],
+    ['excludes next to an existing parent_child', rel(A, B, 'parent_child'), rel(A, B, 'excludes')],
+    ['excludes next to a parent_child in the other direction', rel(B, A, 'parent_child'), rel(A, B, 'excludes')],
+  ])('V-REL-3: rejects %s (decided 2026-12-01)', async (_label, stored, next) => {
+    const { service } = relationshipService([{ id: 'r1', ...stored }])
+    expect(await ruleCode(service.assertRelationshipValid({ ...SCOPE, next }))).toEqual({ code: 'V-REL-3', status: 400 })
+  })
+
+  it('V-REL-3: names the conflicting relationship type in the message', async () => {
+    const { service } = relationshipService([{ id: 'r1', ...rel(B, A, 'parent_child') }])
+    await expect(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'excludes') })).rejects.toThrow(
+      'V-REL-3: A excludes relationship conflicts with the existing parent_child relationship between these specifications',
+    )
+  })
+
+  it('V-REL-3: a soft-deleted excludes does not block parent_child', async () => {
+    const { service } = relationshipService([{ id: 'r1', ...rel(A, B, 'excludes'), deletedAt: new Date() }])
+    await expect(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'parent_child') })).resolves.toBeUndefined()
+  })
+
   it('V-REL-3: allows parent_child next to requires (the XD-187 GIX port / peering example)', async () => {
     const { service } = relationshipService([{ id: 'r1', ...rel(B, A, 'requires') }])
     await expect(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'parent_child') })).resolves.toBeUndefined()
@@ -137,7 +159,7 @@ describe('assertRelationshipValid (XD-187 V-REL-1..5)', () => {
     expect(await ruleCode(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'requires') }))).toEqual({ code: 'RELATIONSHIP_EXISTS', status: 409 })
   })
 
-  it('does not count a soft-deleted twin as a live duplicate (the route maps the index error)', async () => {
+  it('a soft-deleted twin is not a duplicate: a removed relationship can be created again (partial unique index)', async () => {
     const { service } = relationshipService([{ id: 'r1', ...rel(A, B, 'requires'), deletedAt: new Date() }])
     await expect(service.assertRelationshipValid({ ...SCOPE, next: rel(A, B, 'requires') })).resolves.toBeUndefined()
   })
@@ -446,6 +468,17 @@ describe('assertSpecTypeChangeAllowed (XD-223 V-SPEC-5)', () => {
 
   it('rejects the change once an offering exists', async () => {
     expect(await ruleCode(serviceWith([{ specId: 'spec-1' }], []).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE }))).toEqual({ code: 'V-SPEC-5', status: 400 })
+  })
+
+  it('rejects the change while a slot of another bundle targets the spec (decided 2026-12-01)', async () => {
+    expect(
+      await ruleCode(serviceWith([], [{ specId: 'bundle-spec', targetSpecId: 'spec-1', isActive: false }]).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE })),
+    ).toEqual({ code: 'V-SPEC-5', status: 400 })
+  })
+
+  it('ignores a soft-deleted slot that targets the spec', async () => {
+    const service = serviceWith([], [{ specId: 'bundle-spec', targetSpecId: 'spec-1', deletedAt: new Date() }])
+    await expect(service.assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE })).resolves.toBeUndefined()
   })
 
   it('rejects the change once a bundle slot exists (inactive counts too)', async () => {

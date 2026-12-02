@@ -2,6 +2,12 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **"A group's minimum comes from its first slot" is only deterministic with an explicit slot order.** (2026-12-01, fix/cpq-catalog-decisions)
+  The V-OFF-8 and V-QBUN-1 slot queries had no `orderBy`, and the Puffin business office bundle mixes minimums within a group (seeds bypass V-SLOT-3), so the same data could be complete or incomplete depending on row order. Use `SLOT_ORDER_BY` / `orderSlots` from `lib/bundleSlotGroups.ts` (`sortOrder`, `createdAt`, `id`) wherever a group minimum is derived.
+- **On the bundle routes, map `CpqCatalogRuleError` with `catalogRuleErrorResponse` before `bundleErrorResponse`.** (2026-12-01, fix/cpq-catalog-decisions)
+  `bundleErrorResponse` answers any `Error` whose message starts with `V-` as `{ error }` with 400, so a catalog rule error thrown from `cpqBundleService` (V-OFF-8) silently loses its `code` and `details`. `api/bundle-slots` and `api/offering-components` now try `catalogRuleErrorResponse(err) ?? bundleErrorResponse(err)`.
+- **A rule that guards "a required group keeps a component" must treat switching a row off like deleting it.** (2026-12-01, fix/cpq-catalog-decisions)
+  V-OFF-8, `validateBundleCompleteness` and V-QBUN-1 count only `isActive: true` components and slots, so `PUT ... { isActive: false }` on a component, or `isActive: true` / a group move on a slot, changes completeness as much as a delete or a new slot. Compare missing groups before and after the write (`newlyMissingRequiredSlotGroups`) so stored gaps from seeds do not block unrelated edits.
 - **Catalog seeds write with `em.create`, so the route rules (V-SLOT-*, V-OFF-*, V-REL-*) never run on them.** (2026-12-01, fix/cpq-catalog-validation)
   The Puffin bundle seeds already break V-SLOT-3 (one component group, different cardinalities). Check new seed data against the XD-187 / XD-223 rule tables by hand; a passing seed proves nothing about the rules.
 - **On `PUT`, run a catalog rule only when a field it checks changes.** (2026-12-01, fix/cpq-catalog-validation)

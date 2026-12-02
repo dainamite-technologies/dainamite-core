@@ -6,7 +6,7 @@ import {
   CpqProductSpecification,
 } from '../data/entities'
 import { CpqCatalogRuleError } from './catalogRuleError'
-import { conflictingRelationshipType } from './catalogRuleChecks'
+import { conflictingRelationshipTypes } from './catalogRuleChecks'
 
 /** The fields of a `CpqProductRelationship` the V-REL rules look at. */
 export type RelationshipShape = {
@@ -32,8 +32,8 @@ export class DefaultCpqCatalogRulesService {
   /**
    * V-OFF-2: an offering can only be built on a specification that is in use.
    * Refuses a specification switched off (`isActive: false`) or `deprecated`.
-   * A `draft` specification is accepted (see the As-built notes of XD-187:
-   * whether draft specs may get offerings is an open question).
+   * A `draft` specification is accepted (XD-187, decided 2026-12-01: the
+   * catalog is built spec, then offerings, then activation).
    */
   assertSpecificationAcceptsOfferings(spec: Pick<CpqProductSpecification, 'code' | 'isActive' | 'lifecycleStatus'>): void {
     if (spec.isActive === false) {
@@ -72,7 +72,10 @@ export class DefaultCpqCatalogRulesService {
 
   /**
    * XD-223 V-SPEC-5: `specType` cannot change once the specification has
-   * offerings or bundle slots (live rows, active or not).
+   * offerings, bundle slots of its own, or is the target of a slot of another
+   * bundle (live rows, active or not). The last case was decided on
+   * 2026-12-01: turning a slot target into a bundle would bypass the V-SLOT-7
+   * cycle check, which only runs when the slot is created.
    */
   async assertSpecTypeChangeAllowed(params: {
     specId: string
@@ -80,14 +83,15 @@ export class DefaultCpqCatalogRulesService {
     tenantId: string
   }): Promise<void> {
     const scope = { organizationId: params.organizationId, tenantId: params.tenantId, deletedAt: null }
-    const [offerings, slots] = await Promise.all([
+    const [offerings, slots, targetingSlots] = await Promise.all([
       this.em.count(CpqProductOffering, { specId: params.specId, ...scope }),
       this.em.count(CpqBundleSlot, { specId: params.specId, ...scope }),
+      this.em.count(CpqBundleSlot, { targetSpecId: params.specId, ...scope }),
     ])
-    if (offerings > 0 || slots > 0) {
+    if (offerings > 0 || slots > 0 || targetingSlots > 0) {
       throw new CpqCatalogRuleError(
         'V-SPEC-5',
-        `specType cannot be changed: the specification has ${offerings} offering(s) and ${slots} bundle slot(s)`,
+        `specType cannot be changed: the specification has ${offerings} offering(s) and ${slots} bundle slot(s), and ${targetingSlots} slot(s) of other bundles target it`,
       )
     }
   }
@@ -102,8 +106,9 @@ export class DefaultCpqCatalogRulesService {
    *
    * - V-REL-1 source and target differ
    * - V-REL-2 no `parent_child` cycle (A -> B -> C -> A)
-   * - V-REL-3 no `requires` together with `excludes` for the same pair;
-   *   `excludes` is bidirectional, so `B excludes A` conflicts with `A requires B`
+   * - V-REL-3 no `excludes` together with `requires` or `parent_child` for
+   *   the same pair; `excludes` is bidirectional, so `B excludes A` conflicts
+   *   with `A requires B` and with `A parent_child B` (and the other way round)
    * - V-REL-4 `cardinalityMin >= 0`
    * - V-REL-5 `cardinalityMax >= cardinalityMin` when set
    * - `RELATIONSHIP_EXISTS` (409) the same relationship already exists
@@ -175,20 +180,15 @@ export class DefaultCpqCatalogRulesService {
       )
     }
 
-    const conflictingType = conflictingRelationshipType(next.relationshipType)
-    if (conflictingType) {
-      // `requires` is directional; `excludes` is bidirectional, so it conflicts
-      // from either side of the pair.
-      const conflict =
-        next.relationshipType === 'requires'
-          ? pairRows.some((r) => r.relationshipType === 'excludes')
-          : pairRows.some((r) => r.relationshipType === 'requires')
-      if (conflict) {
-        throw new CpqCatalogRuleError(
-          'V-REL-3',
-          `A ${next.relationshipType} relationship conflicts with the existing ${conflictingType} relationship between these specifications`,
-        )
-      }
+    // `excludes` is bidirectional, so it conflicts with `requires` and
+    // `parent_child` from either side of the pair.
+    const conflictingTypes = conflictingRelationshipTypes(next.relationshipType)
+    const conflict = pairRows.find((r) => conflictingTypes.includes(r.relationshipType))
+    if (conflict) {
+      throw new CpqCatalogRuleError(
+        'V-REL-3',
+        `A ${next.relationshipType} relationship conflicts with the existing ${conflict.relationshipType} relationship between these specifications`,
+      )
     }
 
     if (next.relationshipType === 'parent_child') {

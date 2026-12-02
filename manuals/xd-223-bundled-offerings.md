@@ -72,6 +72,14 @@ Each slot defines a "place" in the bundle filled by a child specification.
 
 **To add a new slot manually:** click **"+ Add Slot"**, fill in the fields, save.
 
+**Required slots and active bundles.** While the specification has **active** bundle offerings, a slot change that makes a component group required (a new group with *Min* 1 or more, raising *Min* from 0, switching a required slot back on, moving it to another group, or changing *Sort Order* so it becomes the group's first slot) is refused when one of those offerings has no component for the group: `V-OFF-8: Required slot group "<group>" would have no component on these active bundle offerings: <names>. ...`. Add the components to those offerings first (or set them to draft), or add the slot with *Min* 0, add the components, then raise *Min*. Draft bundles are not checked.
+
+**Switching a slot off** drops its requirement and the components in it. It is refused only when another active required slot keeps the group required and an active bundle offering has its only component of the group in the slot being switched off: `V-OFF-8: Switching off slot <name> would leave required slot group "<group>" without a component on these active bundle offerings: <names>. ...`. Add a component in another slot of the group first, or set those offerings to draft.
+
+> A group's *Min* is read from its first slot (lowest *Sort Order*, then oldest). Keep *Min* and *Max* the same on every slot of a group: the API enforces it (V-SLOT-3), seeded data may not.
+
+**Specification type.** The type (simple / bundle) of a specification is fixed once it has offerings or bundle slots, or once a slot of another bundle points at it as the target (`V-SPEC-5`).
+
 > **Cardinality cheat sheet:**
 > - `1:1` = required, exactly one
 > - `0:1` = optional, at most one
@@ -120,6 +128,10 @@ Components link child offerings to the bundle's slots.
 **To add components manually:** click **"+ Add"** in the relevant slot section, select the child offering, save.
 
 **Activate the bundle.** A new bundle offering starts as **draft**. Once every required slot group (a slot with *Min* 1 or more) has at least one component, edit the offering and set **Lifecycle Status** to **active**. Saving it as active earlier, or creating it as active while the specification has a required group, is refused with `V-OFF-8: A bundle offering can be active only when every required slot group has a component; missing: <groups>`.
+
+**Removing components from an active bundle.** The last component of a required slot group cannot be removed (or switched off) while the bundle offering is **active**: `V-OFF-8: The active bundle offering <name> needs a component in every required slot group; removing this component would leave "<group>" without one. ...`. Add another component to the group first, or set the offering to draft. Draft bundles are not checked.
+
+**Deleting a component offering.** An offering that is the last component of a required slot group of an **active** bundle cannot be deleted: `V-OFF-8: Offering <name> is the last component of a required slot group of an active bundle offering: "<group>" of <bundle>. ...`. Add another component to the group, or set the bundle to draft, then delete it.
 
 > **Default? = Yes** means the component is added automatically when the bundle is added to a quote (Step 2.2). A component you removed can be added again. Only child offerings that are active with lifecycle status **Active** are added as defaults.
 
@@ -248,11 +260,11 @@ POST   /api/cpq/quotes                        { customerId }
 POST   /api/cpq/quotes/<id>/items              { offeringId, configuration, quantity, expandBundleDefaults: true }
 POST   /api/cpq/quotes/<id>/items              { offeringId, configuration, parentLineId }
 POST   /api/cpq/quotes/<id>/recalculate        { save: true }
-PUT    /api/cpq/quotes/<id>/status             { status: "ready" }
-PUT    /api/cpq/quotes/<id>/status             { status: "with_customer" }
-PUT    /api/cpq/quotes/<id>/status             { status: "accepted" }
+POST   /api/cpq/quotes/<id>/status            { targetStatus: "ready" }
+POST   /api/cpq/quotes/<id>/status            { targetStatus: "with_customer" }
+POST   /api/cpq/quotes/<id>/status            { targetStatus: "accepted" }
 POST   /api/cpq/orders                         { quoteId: "<cpq-config-id>" }
-PUT    /api/cpq/orders/<id>/status             { status: "active" }
+POST   /api/cpq/orders/<id>/activate           {}
 ```
 
 ---

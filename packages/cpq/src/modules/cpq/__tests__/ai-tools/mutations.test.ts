@@ -452,6 +452,14 @@ describe('catalog write tools (#128)', () => {
     expect(preview).toMatchObject({ before: { slot: null, childOffering: null }, after: { bundle: 'Fiber Home (FH)', slot: 'CPE', isDefault: false } })
   })
 
+  it('surfaces V-OFF-8 when the last component of a required group of an active bundle is removed', async () => {
+    const message = 'V-OFF-8: The active bundle offering Fiber Home needs a component in every required slot group; removing this component would leave "cpe" without one.'
+    api.on('DELETE', '/cpq/offering-components', message, 400).on('GET', '/cpq/product-offerings', offeringDetail)
+    const tool = getTool('cpq.remove_bundle_component')
+    expect(tool.description).toMatch(/V-OFF-8/)
+    await expect(tool.handler(tool.inputSchema.parse({ offeringId: OFFERING_ID, componentId: LINE_ID }), approvedCtx())).rejects.toThrow(/V-OFF-8/)
+  })
+
   it('previews and runs a removal, and refuses a component of another bundle', async () => {
     api.on('GET', '/cpq/product-offerings', offeringDetail).on('DELETE', '/cpq/offering-components', { success: true })
     const tool = getTool('cpq.remove_bundle_component')

@@ -299,7 +299,7 @@ export async function PUT(req: Request) {
     const entity = await ctx.em.findOne(CpqProductSpecification, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-    // XD-223 V-SPEC-5: specType is fixed once offerings or slots exist. The
+    // XD-223 V-SPEC-5: specType is fixed once offerings or slots (own or targeting it) exist. The
     // detail page resends the stored type, so only a different value counts.
     if (updates.specType !== undefined && updates.specType !== entity.specType) {
       const catalogRules = ctx.container.resolve('cpqCatalogRulesService') as DefaultCpqCatalogRulesService
@@ -394,7 +394,7 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update a CPQ product specification',
-      description: '`specType` cannot change once the specification has offerings or bundle slots (V-SPEC-5, XD-223). Sending the stored `specType` again is not a change.',
+      description: '`specType` cannot change once the specification has offerings or bundle slots, or is the target of a slot of another bundle (V-SPEC-5, XD-223). Sending the stored `specType` again is not a change.',
       requestBody: { schema: cpqProductSpecificationUpdateSchema },
       responses: [{ status: 200, description: 'Updated specification' }],
       errors: [

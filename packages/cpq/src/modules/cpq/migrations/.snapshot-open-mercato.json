@@ -5726,18 +5726,13 @@
           "unique": false
         },
         {
-          "columnNames": [
-            "organization_id",
-            "tenant_id",
-            "source_spec_id",
-            "target_spec_id",
-            "relationship_type"
-          ],
-          "composite": true,
-          "constraint": true,
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
           "keyName": "cpq_product_relationships_unique",
           "primary": false,
-          "unique": true
+          "unique": false,
+          "expression": "CREATE UNIQUE INDEX \"cpq_product_relationships_unique\" ON \"cpq_product_relationships\" (\"organization_id\", \"tenant_id\", \"source_spec_id\", \"target_spec_id\", \"relationship_type\") WHERE \"deleted_at\" IS NULL"
         }
       ],
       "checks": [],

@@ -321,7 +321,9 @@ const CATALOG_RULES = [
   '  once every required group has a component (V-OFF-8). Create such a bundle as draft, add its components,',
   '  then tell the operator to set it active at /backend/cpq/offerings/<id>: you cannot change an offering\'s',
   '  lifecycle status, specification fields or relationships yourself.',
-  '- Removing a component does not change quotes already priced; say so when asked.',
+  '- Removing a component does not change quotes already priced; say so when asked. The last component of a',
+  '  required slot group of an active bundle cannot be removed (V-OFF-8): add another component to the group',
+  '  first, or have the operator set the offering to draft.',
   ONE_WRITE_AT_A_TIME,
 ].join('\n')
 

@@ -95,6 +95,22 @@ Tests: `__tests__/lib/chargeMapperPeriodPhases.test.ts`, `__tests__/lib/arcRerat
 engine: spec P Example A, spec L yearly mobile plan, pause / resume / terminate).
 API test against a running app: `__integration__/TC-CONN-001.spec.ts`.
 
+## Failures and retries
+
+The subscribers are persistent but **never throw**: a throw would make the
+events worker re-run every persistent subscriber of the CPQ event (workflow
+triggers, business rules, webhooks). Each subscriber runs its handler inline;
+on any failure it queues the event on the connector's own queue
+`cpq-billing-connector-retry` (worker `cpq_billing_connector:retry-event`,
+concurrency 1), which re-runs the same handler after 1, 5, 15 and 60 minutes
+and then logs an error naming the subscription and what to fix by hand
+(`lib/connectorRetry.ts`, `workers/connector-retry.ts`). A retry CPQ has since
+overtaken (activation of an ended subscription, an amend or renew after a newer
+ARC change, a stop CPQ no longer holds) is skipped with an error. Run
+`yarn mercato queue worker cpq-billing-connector-retry` when queue workers run
+as separate processes. Seeds and scripts call the handler functions
+(`applySubscriptionActivated` and the other `apply*` exports), which throw.
+
 ## Order billing setup (Billing tab)
 
 Spec: [`.ai/specs/2026-11-15-cpq-billing-connector-order-billing-setup.md`](../../.ai/specs/2026-11-15-cpq-billing-connector-order-billing-setup.md).

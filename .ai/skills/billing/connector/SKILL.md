@@ -1,6 +1,6 @@
 ---
 name: billing-connector
-description: "The CPQ to billing glue, `@dainamite/cpq-billing-connector` (module `cpq_billing_connector`). Load when a task touches how CPQ subscription lifecycle events reach billing: `cpq.subscription.activated` (account resolve or create, Billing Items per charge), `amended`, `renewed`, `cancelled`, `merged`, `superseded`; ARC end dates, re-rating on price change, bill start per line, earliest activation guard, the deterministic `source_ref` keys, the order billing setup (Billing tab on the CPQ order page, `cpq_billing_connector_order_setups`), or the `cpq_billing_connector.get_order_setup` AI tool."
+description: "The CPQ to billing glue, `@dainamite/cpq-billing-connector` (module `cpq_billing_connector`). Load when a task touches how CPQ subscription lifecycle events reach billing: `cpq.subscription.activated` (account resolve or create, Billing Items per charge), `amended`, `renewed`, `cancelled`, `terminated`, `merged`, `superseded`, item status changes; the connector retry queue (`cpq-billing-connector-retry`, never-throw subscribers, stale retries); ARC end dates, re-rating on price change, bill start per line, earliest activation guard, the deterministic `source_ref` keys, the order billing setup (Billing tab on the CPQ order page, `cpq_billing_connector_order_setups`), or the `cpq_billing_connector.get_order_setup` AI tool."
 ---
 
 # Billing: CPQ to Billing Connector
@@ -31,7 +31,11 @@ connector only sets dates and prices.
 | Order billing setup: resolution and form | `CN/lib/orderSetupResolution.ts`, `CN/lib/orderSetupForm.ts`, `CN/services/orderSetupService.ts`, `CN/commands/orderSetup.ts` |
 | Mutation guard `activation-before-billing-start` | `CN/data/guards.ts` |
 | Entity and validators | `CN/data/entities.ts`, `CN/data/validators.ts`, migration `CN/migrations/Migration20261115000000_cpq_billing_connector_order_setups.ts` |
-| Subscribers (all `persistent: true`) | `CN/subscribers/cpq-subscription-{activated,amended,renewed,cancelled,merged,superseded}.ts` |
+| Subscribers (all `persistent: true`, never throw) | `CN/subscribers/cpq-subscription-{activated,amended,renewed,cancelled,terminated,merged,superseded,item-status-changed}.ts`. Each exports its handler object (`subscription<Event>Handler`: `apply`, optional `staleReason`, `operatorFix`) and an `apply<Event>` function that throws; the default export only calls `runConnectorEvent` |
+| Retry queue (own retries, never throw): guard, job, worker side | `CN/lib/connectorRetry.ts` (queue `cpq-billing-connector-retry`, delays 1, 5, 15, 60 min) |
+| Event name to handler map (one map, no duplicated logic) | `CN/lib/connectorEventHandlers.ts` |
+| Retry worker | `CN/workers/connector-retry.ts` (id `cpq_billing_connector:retry-event`, concurrency 1, not `schedulerSafe`) |
+| CPQ state for stale checks and the subscription label (code and name) in logs | `CN/lib/cpqSubscriptionState.ts`, `CN/lib/arcRetry.ts` |
 | Route | `CN/api/order-setups/[orderId]/route.ts` (GET, PUT) |
 | Billing tab widget | `CN/widgets/injection-table.ts`, `CN/widgets/injection/order-billing-setup/`, `CN/components/orderSetup/` |
 | AI tool and agent extension | `CN/ai-tools.ts` (`cpq_billing_connector.get_order_setup`), `CN/ai-agents.ts` |
@@ -46,7 +50,9 @@ connector only sets dates and prices.
 | `renewed` | Extend `bill_end_date` on items running to the old term end, end removed lines the day before the new term, create added lines, re-rate changed lines. |
 | `cancelled` | Set `bill_end_date` on the subscription's items from `effectiveDate`. CPQ owns the cancellation policy. |
 | `merged` | Re-link items from the source subscriptions to the merged subscription. |
-| `superseded` | End items still open on the superseded subscription (usually finds none). |
+| `superseded` | End items still open on the superseded subscription (usually finds none). While CPQ shows the source merged into another subscription and items are still on it, fail (`MergeNotInBillingError`) so the event is retried after the merge. |
+| `terminated` | End the listed items (or all, `wholeSubscription`) like a cancel. |
+| `subscription_item.status_changed` | Status periods on the items (pause, suspend, grace, resume), `lib/itemStatus.ts`. |
 
 ## Invariants
 
@@ -55,15 +61,19 @@ connector only sets dates and prices.
 - **End dates** are the day before the change takes effect, but never more than one day before the item's own bill start (`arcEndDate.ts`).
 - **One-time charges are never re-billed** on re-rating.
 - **Writes go only through billing commands**, never direct entity writes.
-- **Errors propagate** to the persistent queue worker, which retries.
+- **Never throw from a subscriber; the connector owns its retries.** A persistent subscriber that throws makes the events worker re-run every persistent subscriber of the event (workflow triggers, business rules, webhooks: lessons, "framework"). `runConnectorEvent` runs the handler inline in a guard (container build included); on failure it enqueues `{ event, payload, attempt: 1, firstAttemptAt }` on `cpq-billing-connector-retry`. The worker re-runs the same handler by event name, re-queues after 5, 15, 60 minutes, then logs an error naming the subscription (`SUB-0042 (name)`) and the handler's `operatorFix`, and returns. An enqueue failure is logged the same way. Separate worker processes need `yarn mercato queue worker cpq-billing-connector-retry`.
+- **Idempotent after a partial failure, not only on redelivery.** Activation records the account on the setup row before items; a retry in "new account" mode reuses an account created since the failed run started (`reuseCreatedSince`), so a failure between `billing.accounts.create` and `markApplied` never makes a second account. Amend / renew without any billing account (activation not in billing yet) throw `SubscriptionNotInBillingError` and are retried after it, instead of being dropped.
+- **A late retry never overrides a newer state.** Before a retry the worker runs the handler's `staleReason`; a stale retry is skipped with an error for the operator: activation once CPQ shows the subscription `terminated` / `expired` / `superseded` (or gone); amend / renew after a newer ARC change from another order (`listChangeLog`) or the end; a stop status (pause, suspend, grace) CPQ no longer holds on the items, current or scheduled. Cancel, terminate, superseded and merge need no check: end dates only move earlier and a re-link finds nothing left. A resume never touches a later period. Unreadable CPQ means "go ahead".
 - **Package rules:** peers only (`@dainamite/billing`, `@dainamite/cpq`), FK strings only, register after `cpq` and `billing` in `src/modules.ts`. Release the connector together with any billing contract change (`packages/billing/MIGRATION.md`, Spec A: an older connector next to newer billing double-charged).
-- **Seeds:** during `mercato init` the persistent subscribers do not run inline. Call the idempotent handler inline (lessons, "CPQ").
+- **Seeds:** during `mercato init` the persistent subscribers do not run inline. Call the handler itself inline, `applySubscriptionActivated(container, payload)` (it throws), not the subscriber default export (which would queue a retry and hide the failure) (lessons, "CPQ").
 
 ## Traps
 
 - `packages/cpq-billing-connector/README.md` still says proration lives in the connector via `cycleContaining`. It does not. The amended subscriber's comment is right: billing prorates.
 - Rebuild with `yarn build:packages` after changing billing exports. The connector compiles against billing's `dist`.
-- `cpq-subscription-merged.ts` has no unit test. The connector has no `__integration__` spec. The order billing setup spec still lists its Playwright scenario as pending.
+- The connector has no `__integration__` spec. The order billing setup spec still lists its Playwright scenario as pending.
+- Inline subscribers and the retry worker are separate processes: a retry and a newer inline event of the same subscription can run at the same time. The stale checks cover a retry that runs after the newer event, not one racing it.
+- An amendment that adds items while the customer already has another billing account, and this subscription's activation is still waiting on the retry queue, goes to that other account (the `findAccountByCustomer` fallback). Pre-existing; rare.
 
 ## Tests to run
 
@@ -71,7 +81,7 @@ connector only sets dates and prices.
 yarn test packages/cpq-billing-connector
 ```
 
-Main files: `CN/__tests__/subscribers/{activated,amended,accountSeed,arcBillStart,arcEndDates,renewedRemovals}.test.ts`,
+Main files: `CN/__tests__/subscribers/{activated,amended,accountSeed,arcBillStart,arcEndDates,renewedRemovals,retryQueue}.test.ts`, `CN/__tests__/lib/connectorRetry.test.ts`,
 `CN/__tests__/lib/{chargeMapper,arcEndDate,arcRerate,earliestActivation,orderSetupForm,orderSetupResolution}.test.ts`,
 `CN/__tests__/services/`, `CN/__tests__/data/guards.test.ts`, `CN/__tests__/ai-tools/order-setup-ai-tool.test.ts`,
 `CN/__tests__/package-isolation.test.ts`.

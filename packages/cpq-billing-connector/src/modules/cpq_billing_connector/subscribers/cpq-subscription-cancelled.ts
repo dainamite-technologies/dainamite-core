@@ -1,7 +1,8 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveOrderReference } from '../lib/orderReference'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
 
 /**
  * Subscriber: `cpq.subscription.cancelled` → set bill_end_date on
@@ -22,6 +23,10 @@ import { resolveOrderReference } from '../lib/orderReference'
  * period boundary — then no credit arises. The connector never invents
  * credits itself (billing does), so CPQ must NOT also post a negative
  * `one_time` item for the same days.
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`). Safe to re-run and to run late: an end date is
+ * only ever moved earlier, so a retry never undoes a newer change.
  */
 
 export const metadata = {
@@ -58,11 +63,11 @@ export function buildCancelledItemUpdates(
   })
 }
 
-export default async function handle(payload: CancelledPayload): Promise<void> {
+/** The billing work of `cpq.subscription.cancelled`. Throws on failure. */
+export async function applySubscriptionCancelled(container: AwilixContainer, payload: CancelledPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId) return
   if (!payload.subscriptionId || !payload.effectiveDate) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,
@@ -78,4 +83,16 @@ export default async function handle(payload: CancelledPayload): Promise<void> {
   for (const update of buildCancelledItemUpdates(items, payload, reference)) {
     await billingApi.updateItem(scope, update)
   }
+}
+
+export const subscriptionCancelledHandler: ConnectorEventHandler<CancelledPayload> = {
+  event: 'cpq.subscription.cancelled',
+  apply: applySubscriptionCancelled,
+  operatorFix:
+    'End the Billing Items of the subscription by hand: bill end date the day before the cancellation date, ' +
+    'reason "subscription cancelled".',
+}
+
+export default async function handle(payload: CancelledPayload): Promise<void> {
+  await runConnectorEvent(subscriptionCancelledHandler, payload)
 }

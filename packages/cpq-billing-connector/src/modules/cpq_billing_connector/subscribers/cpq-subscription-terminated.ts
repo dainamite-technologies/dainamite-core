@@ -1,7 +1,9 @@
-import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import type { AwilixContainer } from 'awilix'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveBillingItemKeys } from '../lib/subscriptionItemTargets'
+import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
+import { waitForActivation } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription.terminated` → end the Billing Items, exactly
@@ -24,6 +26,12 @@ import { resolveBillingItemKeys } from '../lib/subscriptionItemTargets'
  * devices, which are all that is still running). The subscriber never reads CPQ's current subscription status: a
  * replayed or late item-level terminate must not end the other items once the
  * subscription was terminated later.
+ *
+ * Never throws: a failure is retried on the connector's own retry queue
+ * (`lib/connectorRetry.ts`). Safe to re-run and to run late: an end date is
+ * only ever moved earlier. A line-level terminate for a subscription with no
+ * Billing Items whose activation has not reached billing yet fails with
+ * `SubscriptionNotInBillingError` and is retried after the activation.
  */
 
 export const metadata = {
@@ -78,17 +86,37 @@ export async function applyTermination(
   }
 }
 
-export default async function handle(payload: TerminatedPayload): Promise<void> {
+/** The billing work of `cpq.subscription.terminated`. Throws on failure. */
+export async function applySubscriptionTerminated(container: AwilixContainer, payload: TerminatedPayload): Promise<void> {
   if (!payload?.tenantId || !payload.organizationId) return
   if (!payload.subscriptionId || !payload.effectiveDate) return
 
-  const container = await createRequestContainer()
   const billingApi = new BillingApiClient(container)
   const scope: Scope = { tenantId: payload.tenantId, organizationId: payload.organizationId }
   const itemIds = Array.isArray(payload.subscriptionItemIds) ? payload.subscriptionItemIds.filter(Boolean) : []
 
   const whole = payload.wholeSubscription === true
   if (!whole && itemIds.length === 0) return
+  // A line-level terminate with no Billing Items yet waits while the
+  // activation has not reached billing, so the late activation does not
+  // create the terminated line without an end date. A whole-subscription
+  // terminate does not wait: the activation retry is skipped anyway (the
+  // subscription is terminated in CPQ).
+  if (!whole && (await billingApi.findItemsBySubscription(scope, payload.subscriptionId)).length === 0) {
+    await waitForActivation(container, billingApi, scope, payload.subscriptionId)
+  }
   const keys = whole ? [] : await resolveBillingItemKeys(container, scope, payload.subscriptionId, itemIds)
   await applyTermination(billingApi, scope, payload, { wholeSubscription: whole, keys })
+}
+
+export const subscriptionTerminatedHandler: ConnectorEventHandler<TerminatedPayload> = {
+  event: 'cpq.subscription.terminated',
+  apply: applySubscriptionTerminated,
+  operatorFix:
+    'End the Billing Items of the terminated lines (or of the whole subscription) by hand: ' +
+    'bill end date the day before the termination date.',
+}
+
+export default async function handle(payload: TerminatedPayload): Promise<void> {
+  await runConnectorEvent(subscriptionTerminatedHandler, payload)
 }

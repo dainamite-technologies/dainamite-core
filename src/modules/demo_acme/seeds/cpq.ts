@@ -14,7 +14,8 @@ import {
 import type { DefaultCpqQuotingService } from '@dainamite/cpq/modules/cpq/services/cpqQuotingService'
 import type { DefaultCpqOrderService } from '@dainamite/cpq/modules/cpq/services/cpqOrderService'
 import type { DefaultCpqInventoryService } from '@dainamite/cpq/modules/cpq/services/cpqInventoryService'
-import handleSubscriptionActivated, {
+import {
+  applySubscriptionActivated,
   type ActivatedPayload,
 } from '@dainamite/cpq-billing-connector/modules/cpq_billing_connector/subscribers/cpq-subscription-activated'
 import { ORDER_SETUP_SAVE_COMMAND_ID } from '@dainamite/cpq-billing-connector/modules/cpq_billing_connector/commands/orderSetup'
@@ -280,7 +281,8 @@ export async function seedAcmeCpq(
 
   const payload = activated as ActivatedPayload | null
   if (payload) {
-    await handleSubscriptionActivated(payload)
+    // The handler itself (throws), not the subscriber (which queues a retry): a seed failure must surface.
+    await applySubscriptionActivated(container, payload)
     await inventory.transitionSubscriptionStatus(payload.subscriptionId, 'active', scope)
     result.subscriptionId = payload.subscriptionId
     const setupService = container.resolve('cpqBillingOrderSetupService') as CpqBillingOrderSetupService

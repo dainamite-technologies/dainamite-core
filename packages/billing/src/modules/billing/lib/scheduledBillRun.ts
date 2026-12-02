@@ -55,7 +55,13 @@ export type ScheduledRunDeps = {
   isScopeLive?: (em: EntityManager, scope: ScheduledRunScope) => Promise<boolean>
 }
 
-/** The organization exists, is not deleted, and belongs to the tenant, which is not deleted. */
+/**
+ * The organization exists, is not deleted, and belongs to the tenant, which
+ * is not deleted. `isActive` is deliberately not checked: deactivating an
+ * organization is not deleting it, and its opted-in run keeps billing its
+ * live subscriptions. (`mercato billing schedule` registers rows only for
+ * active organizations, so a deactivated one gets no NEW row.)
+ */
 export async function scheduledScopeIsLive(em: EntityManager, scope: ScheduledRunScope): Promise<boolean> {
   const { Organization } = await import('@open-mercato/core/modules/directory/data/entities')
   const org = await em.findOne(Organization, {

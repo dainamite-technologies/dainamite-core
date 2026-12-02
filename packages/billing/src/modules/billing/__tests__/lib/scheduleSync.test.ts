@@ -10,6 +10,7 @@ import { billRunScheduleId, tenantScheduleId } from '../../lib/billingSchedules'
 import {
   SCHEDULE_SYNC_RETRY_DELAYS_MS,
   directoryRecordDeleted,
+  handleDirectoryScheduleEvent,
   handleScheduleSyncJob,
   readScheduleSyncJob,
   syncDirectorySchedulesOrQueueRetry,
@@ -250,6 +251,24 @@ describe('directoryRecordDeleted', () => {
     await expect(directoryRecordDeleted(deletedOrg as never, 'organization', orgPayload)).resolves.toBe(true)
     await expect(directoryRecordDeleted(deletedTenant as never, 'organization', orgPayload)).resolves.toBe(true)
     await expect(directoryRecordDeleted(gone as never, 'tenant', tenantPayload)).resolves.toBe(true)
+  })
+})
+
+describe('handleDirectoryScheduleEvent (subscriber entry point)', () => {
+  it('a request container that cannot be built queues a retry instead of throwing', async () => {
+    const enqueue = jest.fn(async () => undefined)
+    const warn = jest.spyOn(createLogger('billing'), 'warn').mockImplementation(() => undefined)
+    const createContainer = async () => {
+      throw new Error('DI not ready')
+    }
+    await expect(
+      handleDirectoryScheduleEvent('register', 'tenant', { id: 'tenant-1' }, createContainer as never, enqueue),
+    ).resolves.toBe('retry_queued')
+    expect(enqueue).toHaveBeenCalledWith(
+      { action: 'register', source: 'tenant', payload: { id: 'tenant-1', tenantId: null }, attempt: 1 },
+      SCHEDULE_SYNC_RETRY_DELAYS_MS[0],
+    )
+    warn.mockRestore()
   })
 })
 

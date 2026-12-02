@@ -1,6 +1,6 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import type { SchedulerContainer } from '../lib/billingSchedules'
-import { syncDirectorySchedulesOrQueueRetry } from '../lib/scheduleSync'
+import { handleDirectoryScheduleEvent } from '../lib/scheduleSync'
 
 /**
  * `directory.tenant.created` → register the new tenant's billing maintenance
@@ -24,6 +24,6 @@ export const metadata = {
 }
 
 export default async function handle(payload: { id?: string; tenantId?: string | null }): Promise<void> {
-  const container = await createRequestContainer()
-  await syncDirectorySchedulesOrQueueRetry(container as unknown as SchedulerContainer, 'register', 'tenant', payload)
+  // The container is built inside the never-throw guard too (a failure queues a billing retry).
+  await handleDirectoryScheduleEvent('register', 'tenant', payload, async () => (await createRequestContainer()) as unknown as SchedulerContainer)
 }

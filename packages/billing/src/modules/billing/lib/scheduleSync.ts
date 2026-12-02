@@ -104,31 +104,63 @@ export async function syncDirectorySchedulesOrQueueRetry(
     await runScheduleSync(container, action, source, payload)
     return 'synced'
   } catch (err) {
-    const id = typeof payload?.id === 'string' ? payload.id.trim() : ''
-    const tenantId = typeof payload?.tenantId === 'string' && payload.tenantId.trim() ? payload.tenantId.trim() : null
-    const job: ScheduleSyncJob = { action, source, payload: { id, tenantId }, attempt: 1 }
-    const delayMs = SCHEDULE_SYNC_RETRY_DELAYS_MS[0]
-    try {
-      await enqueue(job, delayMs)
-      logger.warn('Billing schedule sync failed; retry queued on the billing schedule-sync queue', {
-        action,
-        source,
-        ...scopeOf(job),
-        delayMs,
-        error: errorMessage(err),
-      })
-      return 'retry_queued'
-    } catch (enqueueErr) {
-      logger.error(`Billing schedule sync failed and its retry could not be queued. ${giveUpHint(job)}`, {
-        action,
-        source,
-        ...scopeOf(job),
-        error: errorMessage(err),
-        enqueueError: errorMessage(enqueueErr),
-      })
-      return 'retry_enqueue_failed'
-    }
+    return queueSyncRetry(action, source, payload, err, enqueue)
   }
+}
+
+/** Hands a failed sync to the billing retry queue (attempt 1). Never throws. */
+async function queueSyncRetry(
+  action: ScheduleSyncAction,
+  source: DirectoryCreatedSource,
+  payload: DirectoryEventPayload,
+  err: unknown,
+  enqueue: EnqueueScheduleSync,
+): Promise<'retry_queued' | 'retry_enqueue_failed'> {
+  const id = typeof payload?.id === 'string' ? payload.id.trim() : ''
+  const tenantId = typeof payload?.tenantId === 'string' && payload.tenantId.trim() ? payload.tenantId.trim() : null
+  const job: ScheduleSyncJob = { action, source, payload: { id, tenantId }, attempt: 1 }
+  const delayMs = SCHEDULE_SYNC_RETRY_DELAYS_MS[0]
+  try {
+    await enqueue(job, delayMs)
+    logger.warn('Billing schedule sync failed; retry queued on the billing schedule-sync queue', {
+      action,
+      source,
+      ...scopeOf(job),
+      delayMs,
+      error: errorMessage(err),
+    })
+    return 'retry_queued'
+  } catch (enqueueErr) {
+    logger.error(`Billing schedule sync failed and its retry could not be queued. ${giveUpHint(job)}`, {
+      action,
+      source,
+      ...scopeOf(job),
+      error: errorMessage(err),
+      enqueueError: errorMessage(enqueueErr),
+    })
+    return 'retry_enqueue_failed'
+  }
+}
+
+/**
+ * Subscriber entry point: builds the request container inside the never-throw
+ * guard too. A container that cannot be built counts as a failed sync: the
+ * retry job is queued (the worker builds its own container later).
+ */
+export async function handleDirectoryScheduleEvent(
+  action: ScheduleSyncAction,
+  source: DirectoryCreatedSource,
+  payload: DirectoryEventPayload,
+  createContainer: () => Promise<SchedulerContainer>,
+  enqueue: EnqueueScheduleSync = enqueueScheduleSync,
+): Promise<'synced' | 'retry_queued' | 'retry_enqueue_failed'> {
+  let container: SchedulerContainer
+  try {
+    container = await createContainer()
+  } catch (err) {
+    return queueSyncRetry(action, source, payload, err, enqueue)
+  }
+  return syncDirectorySchedulesOrQueueRetry(container, action, source, payload, enqueue)
 }
 
 /** Reads a schedule-sync job payload; `null` when it is not one. */

@@ -1,6 +1,6 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import type { SchedulerContainer } from '../lib/billingSchedules'
-import { syncDirectorySchedulesOrQueueRetry } from '../lib/scheduleSync'
+import { handleDirectoryScheduleEvent } from '../lib/scheduleSync'
 
 /**
  * `directory.tenant.deleted` → remove the tenant's billing maintenance rows
@@ -11,7 +11,10 @@ import { syncDirectorySchedulesOrQueueRetry } from '../lib/scheduleSync'
  * removal (or organization lookup) is retried on billing's own
  * `billing-schedule-sync` queue (`lib/scheduleSync.ts`), because a throw
  * would re-run every persistent subscriber of the event. No-op without the
- * `scheduler` module.
+ * `scheduler` module. Undoing a tenant delete emits `updated`, not `created`:
+ * the restored tenant gets its rows back with
+ * `yarn mercato billing schedule --tenant <id>` (or a schedule settings save
+ * of each organization).
  */
 
 export const metadata = {
@@ -21,6 +24,6 @@ export const metadata = {
 }
 
 export default async function handle(payload: { id?: string; tenantId?: string | null }): Promise<void> {
-  const container = await createRequestContainer()
-  await syncDirectorySchedulesOrQueueRetry(container as unknown as SchedulerContainer, 'unregister', 'tenant', payload)
+  // The container is built inside the never-throw guard too (a failure queues a billing retry).
+  await handleDirectoryScheduleEvent('unregister', 'tenant', payload, async () => (await createRequestContainer()) as unknown as SchedulerContainer)
 }

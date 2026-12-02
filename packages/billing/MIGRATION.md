@@ -24,6 +24,10 @@ billing data.
   prepaid reconciliation rows when a tenant or organization is created in the
   admin UI (those never run `seedDefaults`). Same registration as setup and
   the CLI: idempotent, and an existing row's enabled flag is never changed.
+  A failed registration makes the subscriber throw, so the event is retried.
+  Deleting a tenant removes its two rows, and deleting an organization removes
+  its scheduled Bill Run row (new subscribers on `directory.tenant.deleted` /
+  `directory.organization.deleted`).
   The scheduled Bill Run row stays opt-in per organization. Tenants created
   before this release still need `yarn mercato billing schedule` once (see the
   2026-12-01 section), if that was not run yet.
@@ -37,7 +41,8 @@ billing data.
   next registration (`yarn mercato billing schedule`, a schedule settings
   save) or when the cache is purged.
 - **`billing.run.completed` is now emitted** (it was declared but never
-  fired). Once per **real** Bill Run (manual, retry-failed, scheduled), after
+  fired). Once per **real** Bill Run (manual, retry-failed, scheduled, and the
+  one-account run behind prepaid statement generation), after
   the run transaction commits, persistent, broadcast to the browser. Payload:
   `{ billRunId, tenantId, organizationId, status, mode: 'real', triggeredBy,
   asOfDate (YYYY-MM-DD), parentRunId, summary }`; `status` is `completed` or

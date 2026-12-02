@@ -9,7 +9,9 @@ import { registerSchedulesForCreatedDirectoryRecord, type SchedulerContainer } f
  * `onTenantCreated` gets no container, so without this the tenant had no
  * rows until someone saved a schedule setting or ran `mercato billing
  * schedule`. Persistent and idempotent (stable row ids, upsert); the rows'
- * enabled flag is never changed. No-op without the `scheduler` module.
+ * enabled flag is never changed. A failed registration throws after all
+ * rows were attempted, so the event bus retries it. No-op without the
+ * `scheduler` module.
  */
 
 export const metadata = {

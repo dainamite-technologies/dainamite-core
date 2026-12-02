@@ -12,8 +12,9 @@ import { createModuleEvents } from '@open-mercato/shared/modules/events'
  *     email delivery attempt (Spec B), manual or automatic.
  *   - `billing.invoice.line_posted` fires once per line on a posted invoice
  *     so analytics can aggregate without scanning invoice lines directly.
- *   - `billing.run.completed` fires once per REAL Bill Run (manual, retry or
- *     scheduled) AFTER the run transaction commits (`lib/billRunEngine.ts`).
+ *   - `billing.run.completed` fires once per REAL Bill Run (manual, retry,
+ *     scheduled, and the one-account run behind prepaid statement generation,
+ *     `commands/statements.ts`, which reports `triggeredBy: 'manual'`) AFTER the run transaction commits (`lib/billRunEngine.ts`).
  *     Payload `{ billRunId, tenantId, organizationId, status, mode: 'real',
  *     triggeredBy, asOfDate (YYYY-MM-DD), parentRunId, summary }`; `status` is
  *     `completed` or `partial_failure` (also when every account failed), and

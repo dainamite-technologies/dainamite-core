@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AwilixContainer } from 'awilix'
 import { invalidateCrudCache, isCrudCacheEnabled } from '@open-mercato/shared/lib/crud/cache'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { SCHEDULED_RUN_TIME_PATTERN } from '../data/validators'
 
 /**
@@ -41,6 +42,8 @@ import { SCHEDULED_RUN_TIME_PATTERN } from '../data/validators'
  * Without `schedulerService` in the container nothing is registered and
  * manual runs keep working.
  */
+
+const logger = createLogger('billing')
 
 export const BILL_RUN_SCHEDULE_QUEUE = 'billing-scheduled-bill-run'
 export const REAP_STALE_RUNS_QUEUE = 'billing-reap-stale-runs'
@@ -87,6 +90,8 @@ export type TenantScheduleRegistration = BaseRegistration & {
 type SchedulerLike = {
   register: (registration: Record<string, unknown>) => Promise<void>
   exists?: (scheduleId: string) => Promise<boolean>
+  /** Deletes the row (no-op when missing) and its BullMQ job. */
+  unregister?: (scheduleId: string) => Promise<void>
 }
 export type SchedulerContainer = {
   resolve: (name: string) => unknown
@@ -241,10 +246,7 @@ export async function refreshScheduledJobIndex(
       ...(crudAction ? { crudAction } : {}),
     })
   } catch (err) {
-    console.warn('[billing] could not refresh the scheduler query index', {
-      scheduleId: row.id,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    logger.warn('Could not refresh the scheduler query index', { scheduleId: row.id, err })
   }
 }
 
@@ -288,10 +290,7 @@ export async function invalidateScheduledJobListCache(
       )
     }
   } catch (err) {
-    console.warn('[billing] could not clear the cached scheduler list', {
-      scheduleId: row.id,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    logger.warn('Could not clear the cached scheduler list', { scheduleId: row.id, err })
   }
 }
 
@@ -339,7 +338,7 @@ async function registerEach(
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err)
       result.failed.push({ kind, error })
-      console.warn(`[billing] could not register the ${kind} schedule`, { ...logScope, error })
+      logger.warn('Could not register a billing schedule', { ...logScope, kind, err })
     }
   }
 }
@@ -430,13 +429,33 @@ export function tenantIdFromDirectoryEvent(
 }
 
 /**
+ * Thrown by the directory subscribers when a row could not be registered or
+ * removed, after every row was attempted, so the persistent event is retried.
+ */
+export class ScheduleSyncError extends Error {
+  readonly failed: Array<{ kind: BillingScheduleKind; error: string }>
+
+  constructor(action: 'register' | 'unregister', scope: string, failed: Array<{ kind: BillingScheduleKind; error: string }>) {
+    super(
+      `[internal] Billing could not ${action} ${failed.length} schedule(s) for ${scope}: ` +
+        failed.map((f) => `${f.kind} (${f.error})`).join(', '),
+    )
+    this.name = 'ScheduleSyncError'
+    this.failed = failed
+  }
+}
+
+/**
  * Subscriber side of `directory.tenant.created` / `directory.organization.created`:
  * registers the tenant's reaper and reconciliation rows, so a tenant or
  * organization created in the admin UI (no `seedDefaults`, and
  * `onTenantCreated` gets no container) is covered right away. Same code
  * path as setup and the CLI: idempotent, `isEnabled` omitted (an operator's
  * pause is kept). No Bill Run row: that one is opt-in per organization.
- * Best effort, never throws.
+ * Every row is attempted; if any failed, one `ScheduleSyncError`
+ * is thrown afterwards so the persistent event bus retries the subscriber
+ * (re-registering is safe). Setup, the CLI and settings keep the
+ * log-and-continue behaviour of `registerTenantSchedules`.
  */
 export async function registerSchedulesForCreatedDirectoryRecord(
   container: SchedulerContainer | undefined | null,
@@ -445,5 +464,103 @@ export async function registerSchedulesForCreatedDirectoryRecord(
 ): Promise<RegisterSchedulesResult | null> {
   const tenantId = tenantIdFromDirectoryEvent(source, payload)
   if (!tenantId) return null
-  return registerTenantSchedules(container, tenantId)
+  const result = await registerTenantSchedules(container, tenantId)
+  if (result.failed.length > 0) throw new ScheduleSyncError('register', `tenant ${tenantId}`, result.failed)
+  return result
+}
+
+export type UnregisterSchedulesResult = {
+  schedulerAvailable: boolean
+  removed: BillingScheduleKind[]
+  failed: Array<{ kind: BillingScheduleKind; error: string }>
+}
+
+/**
+ * Removes the query index entry of a row billing just unregistered, as the
+ * jobs route's CRUD indexer does on delete. Best effort.
+ */
+export async function removeScheduledJobFromIndex(
+  container: SchedulerContainer | undefined | null,
+  row: ScheduledJobRow,
+): Promise<void> {
+  const bus = resolveEventBus(container)
+  if (!bus) return
+  try {
+    await bus.emitEvent('query_index.delete_one', {
+      entityType: SCHEDULED_JOB_INDEX_ENTITY,
+      recordId: row.id,
+      tenantId: row.tenantId,
+      organizationId: row.organizationId ?? null,
+    })
+  } catch (err) {
+    logger.warn('Could not remove a scheduler row from the query index', { scheduleId: row.id, err })
+  }
+}
+
+/**
+ * Unregisters each row (a missing row is fine: `unregister` is a no-op
+ * then), then clears the cached scheduled-jobs list pages and the index
+ * entry, like after a register. Every row is attempted; failures are
+ * collected, not thrown.
+ */
+async function unregisterRows(
+  container: SchedulerContainer | undefined | null,
+  rows: Array<{ kind: BillingScheduleKind; row: ScheduledJobRow }>,
+): Promise<UnregisterSchedulesResult> {
+  const scheduler = resolveScheduler(container)
+  if (!scheduler || typeof scheduler.unregister !== 'function') {
+    return { schedulerAvailable: false, removed: [], failed: [] }
+  }
+  const result: UnregisterSchedulesResult = { schedulerAvailable: true, removed: [], failed: [] }
+  for (const { kind, row } of rows) {
+    try {
+      await scheduler.unregister(row.id)
+      result.removed.push(kind)
+    } catch (err) {
+      result.failed.push({ kind, error: err instanceof Error ? err.message : String(err) })
+      logger.warn('Could not unregister a billing schedule', { scheduleId: row.id, kind, err })
+      continue
+    }
+    await invalidateScheduledJobListCache(container, row)
+    await removeScheduledJobFromIndex(container, row)
+  }
+  return result
+}
+
+/**
+ * Subscriber side of `directory.tenant.deleted` / `directory.organization.deleted`
+ * (both soft deletes in the directory module):
+ *   - tenant (`{ id: <tenant id>, tenantId: null }`): removes the tenant's
+ *     reaper and reconciliation rows;
+ *   - organization (`{ id, tenantId, organizationId }`): removes the
+ *     organization's scheduled Bill Run row. The tenant rows stay, they
+ *     cover the tenant's other organizations.
+ * Idempotent (missing rows are fine). Every row is attempted; if any failed,
+ * one `ScheduleSyncError` is thrown so the persistent event is retried.
+ * Returns `null` for a payload without the needed id.
+ */
+export async function unregisterSchedulesForDeletedDirectoryRecord(
+  container: SchedulerContainer | undefined | null,
+  source: DirectoryCreatedSource,
+  payload: { id?: unknown; tenantId?: unknown } | null | undefined,
+): Promise<UnregisterSchedulesResult | null> {
+  if (source === 'tenant') {
+    const tenantId = tenantIdFromDirectoryEvent('tenant', payload)
+    if (!tenantId) return null
+    const rows = (['reap-stale-runs', 'reconcile-prepaid'] as const).map((kind) => ({
+      kind,
+      row: { id: tenantScheduleId(kind, tenantId), tenantId, organizationId: null },
+    }))
+    const result = await unregisterRows(container, rows)
+    if (result.failed.length > 0) throw new ScheduleSyncError('unregister', `tenant ${tenantId}`, result.failed)
+    return result
+  }
+  const organizationId = typeof payload?.id === 'string' && payload.id.trim() ? payload.id.trim() : null
+  const tenantId = tenantIdFromDirectoryEvent('organization', payload)
+  if (!organizationId || !tenantId) return null
+  const result = await unregisterRows(container, [
+    { kind: 'bill-run', row: { id: billRunScheduleId(organizationId), tenantId, organizationId } },
+  ])
+  if (result.failed.length > 0) throw new ScheduleSyncError('unregister', `organization ${organizationId}`, result.failed)
+  return result
 }

@@ -10,7 +10,8 @@ import { registerSchedulesForCreatedDirectoryRecord, type SchedulerContainer } f
  * exist; it matters for tenants created before this subscriber shipped.
  * Persistent and idempotent; the rows' enabled flag is never changed. The
  * organization's scheduled Bill Run row stays opt-in (billing settings).
- * No-op without the `scheduler` module.
+ * A failed registration throws after all rows were attempted, so the event
+ * bus retries it. No-op without the `scheduler` module.
  */
 
 export const metadata = {

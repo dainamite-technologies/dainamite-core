@@ -10,6 +10,7 @@ jest.mock('@open-mercato/shared/lib/crud/cache', () => ({
 }))
 
 import { invalidateCrudCache } from '@open-mercato/shared/lib/crud/cache'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import {
   BILL_RUN_SCHEDULE_QUEUE,
   RECONCILE_PREPAID_QUEUE,
@@ -24,12 +25,17 @@ import {
   refreshScheduledJobIndex,
   registerBillingSchedules,
   registerSchedulesForCreatedDirectoryRecord,
+  unregisterSchedulesForDeletedDirectoryRecord,
+  ScheduleSyncError,
   registerTenantSchedules,
   syncBillRunSchedule,
   tenantIdFromDirectoryEvent,
   tenantScheduleId,
   tenantScheduleRegistrations,
 } from '../../lib/billingSchedules'
+
+// createLogger caches one instance per namespace: the same logger billingSchedules.ts uses.
+const billingLogger = createLogger('billing')
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const TENANT_B = '44444444-4444-4444-8444-444444444444'
@@ -185,13 +191,14 @@ describe('registerBillingSchedules', () => {
   })
 
   it('reports a failing entry and keeps registering the others', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
     const register = jest.fn(async (reg: Reg) => {
       if (reg.targetQueue === REAP_STALE_RUNS_QUEUE) throw new Error('limit reached')
     })
     const result = await registerBillingSchedules(containerWith(register), scope, ON)
     expect(result.registered).toEqual(['reconcile-prepaid', 'bill-run'])
     expect(result.failed).toEqual([{ kind: 'reap-stale-runs', error: 'limit reached' }])
+    expect(warn).toHaveBeenCalledWith('Could not register a billing schedule', expect.objectContaining({ kind: 'reap-stale-runs' }))
     warn.mockRestore()
   })
 })
@@ -291,7 +298,7 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
   })
 
   it('no upsert for a row the scheduler refused', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
     const register = jest.fn(async (reg: Reg) => {
       if (reg.targetQueue === REAP_STALE_RUNS_QUEUE) throw new Error('limit reached')
     })
@@ -302,7 +309,7 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
   })
 
   it('a failing index refresh is logged and never fails the registration', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
     const emitEvent: Emit = jest.fn(async (_event: string, _payload: Record<string, unknown>) => {
       throw new Error('bus down')
     })
@@ -348,6 +355,33 @@ describe('directory.tenant.created / directory.organization.created (UI-created 
       tenantScheduleId('reap-stale-runs', TENANT),
       tenantScheduleId('reconcile-prepaid', TENANT),
     ])
+  })
+
+  it('attempts every row, then throws one aggregated error so the persistent event is retried', async () => {
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
+    const register = jest.fn(async (reg: Reg) => {
+      if (reg.targetQueue === REAP_STALE_RUNS_QUEUE) throw new Error('connection reset')
+    })
+    const attempt = registerSchedulesForCreatedDirectoryRecord(containerWith(register), 'tenant', { id: TENANT })
+    await expect(attempt).rejects.toBeInstanceOf(ScheduleSyncError)
+    await expect(attempt).rejects.toMatchObject({ failed: [{ kind: 'reap-stale-runs', error: 'connection reset' }] })
+    // The reconciliation row was still registered before the throw.
+    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE])
+    warn.mockRestore()
+  })
+
+  it('setup / CLI path (registerTenantSchedules) keeps logging and never throws', async () => {
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
+    const register = jest.fn(async () => {
+      throw new Error('connection reset')
+    })
+    await expect(registerTenantSchedules(containerWith(register), TENANT)).resolves.toMatchObject({
+      failed: [
+        { kind: 'reap-stale-runs', error: 'connection reset' },
+        { kind: 'reconcile-prepaid', error: 'connection reset' },
+      ],
+    })
+    warn.mockRestore()
   })
 
   it('skips a payload without a tenant and a container without the scheduler', async () => {
@@ -421,12 +455,91 @@ describe('scheduled-jobs list cache (CRUD API cache) after register', () => {
     expect(invalidate).not.toHaveBeenCalled()
 
     mockCrudCache.enabled = true
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
     invalidate.mockRejectedValueOnce(new Error('cache down'))
     await expect(
       invalidateScheduledJobListCache(containerWith(okRegister()), { id: 'row-1', tenantId: TENANT, organizationId: ORG }),
     ).resolves.toBeUndefined()
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('directory.tenant.deleted / directory.organization.deleted (unregister)', () => {
+  const invalidate = invalidateCrudCache as jest.MockedFunction<typeof invalidateCrudCache>
+  type Emit = jest.Mock<Promise<void>, [string, Record<string, unknown>]>
+
+  function containerWithUnregister(unregister: jest.Mock, emitEvent?: Emit) {
+    const scheduler = { register: okRegister(), unregister }
+    return {
+      hasRegistration: jest.fn((name: string) => name === 'schedulerService' || (name === 'eventBus' && Boolean(emitEvent))),
+      resolve: jest.fn((name: string) => (name === 'eventBus' ? { emitEvent } : scheduler)),
+    }
+  }
+  const okUnregister = () => jest.fn(async (_id: string): Promise<void> => undefined)
+
+  beforeEach(() => {
+    invalidate.mockClear()
+    mockCrudCache.enabled = true
+  })
+  afterAll(() => {
+    mockCrudCache.enabled = false
+  })
+
+  it('a deleted tenant loses its reaper and reconciliation rows, and they leave the index and list cache', async () => {
+    const unregister = okUnregister()
+    const emitEvent: Emit = jest.fn(async (_event: string, _payload: Record<string, unknown>) => undefined)
+    const container = containerWithUnregister(unregister, emitEvent)
+    const result = await unregisterSchedulesForDeletedDirectoryRecord(container, 'tenant', { id: TENANT, tenantId: null } as never)
+    expect(result).toEqual({ schedulerAvailable: true, removed: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
+    expect(unregister.mock.calls.map((call) => call[0])).toEqual([
+      tenantScheduleId('reap-stale-runs', TENANT),
+      tenantScheduleId('reconcile-prepaid', TENANT),
+    ])
+    expect(emitEvent.mock.calls).toEqual([
+      ['query_index.delete_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reap-stale-runs', TENANT), tenantId: TENANT, organizationId: null }],
+      ['query_index.delete_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reconcile-prepaid', TENANT), tenantId: TENANT, organizationId: null }],
+    ])
+    expect(invalidate).toHaveBeenCalled()
+  })
+
+  it("a deleted organization loses only its scheduled Bill Run row; the tenant rows stay", async () => {
+    const unregister = okUnregister()
+    const container = containerWithUnregister(unregister)
+    const result = await unregisterSchedulesForDeletedDirectoryRecord(container, 'organization', { id: ORG, tenantId: TENANT })
+    expect(result).toMatchObject({ removed: ['bill-run'] })
+    expect(unregister.mock.calls).toEqual([[billRunScheduleId(ORG)]])
+    expect(invalidate).toHaveBeenCalledWith(
+      container,
+      SCHEDULED_JOB_CACHE_RESOURCE,
+      { id: billRunScheduleId(ORG), organizationId: ORG, tenantId: TENANT },
+      TENANT,
+      expect.any(String),
+    )
+  })
+
+  it('attempts every row, then throws one aggregated error so the event is retried; nothing is cleared for the failed row', async () => {
+    const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
+    const unregister = jest.fn(async (id: string) => {
+      if (id === tenantScheduleId('reap-stale-runs', TENANT)) throw new Error('connection reset')
+    })
+    const attempt = unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: TENANT })
+    await expect(attempt).rejects.toBeInstanceOf(ScheduleSyncError)
+    await expect(attempt).rejects.toMatchObject({ failed: [{ kind: 'reap-stale-runs', error: 'connection reset' }] })
+    expect(unregister).toHaveBeenCalledTimes(2)
+    expect(invalidate.mock.calls.map((call) => (call[2] as { id: string }).id)).not.toContain(tenantScheduleId('reap-stale-runs', TENANT))
+    warn.mockRestore()
+  })
+
+  it('skips payloads without the needed ids and a container without the scheduler', async () => {
+    const unregister = okUnregister()
+    await expect(unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'organization', { id: ORG })).resolves.toBeNull()
+    await expect(unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: '' })).resolves.toBeNull()
+    expect(unregister).not.toHaveBeenCalled()
+    await expect(unregisterSchedulesForDeletedDirectoryRecord(containerWith(null), 'tenant', { id: TENANT })).resolves.toEqual({
+      schedulerAvailable: false,
+      removed: [],
+      failed: [],
+    })
   })
 })

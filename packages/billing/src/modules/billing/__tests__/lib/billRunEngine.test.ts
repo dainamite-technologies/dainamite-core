@@ -4,6 +4,7 @@ jest.mock('../../events', () => {
 })
 
 import { emitBillingEvent } from '../../events'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
 import { BILL_RUN_LOCK_NAME, TenantLockBusyError, buildLockKey } from '../../lib/tenantLock'
@@ -989,13 +990,13 @@ describe('runBillRun - billing.run.completed (emitted after commit, real runs on
   })
 
   it('a failing emit is logged and never fails the committed run', async () => {
-    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    const error = jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)
     emitMock.mockImplementation(async (id) => {
       if (id === 'billing.run.completed') throw new Error('bus down')
     })
     const { em, container } = createEnvironment({ accounts: [], itemsByAccount: new Map() })
     await expect(runBillRun(em as never, container as never, params({}))).resolves.toMatchObject({ billRun: { status: 'completed' } })
-    expect(error).toHaveBeenCalled()
+    expect(error).toHaveBeenCalledWith('Could not emit billing.run.completed', expect.objectContaining({ billRunId: expect.any(String) }))
     error.mockRestore()
     emitMock.mockImplementation(async () => undefined)
   })

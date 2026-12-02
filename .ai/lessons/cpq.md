@@ -2,6 +2,8 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A check-then-write rule over several rows needs a lock taken before the check's first read, on a key every racing writer shares.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
+  V-OFF-8 reads slots and components, then writes; two removals of a required group's last two components each saw the other one and both passed (`services/__tests__/bundleSpecLock.test.ts` reproduces it without the lock). Locking the rows the check reads is not enough: a slot change races with a bundle offering created `active` in the same moment, which has no row yet. Lock the parent all those writers share (the bundle specification, `services/bundleSpecLock.ts`) inside the write transaction, read and write through the transaction's `em`, and lock several keys in sorted order.
 - **"A group's minimum comes from its first slot" is only deterministic with an explicit slot order.** (2026-12-01, fix/cpq-catalog-decisions)
   The V-OFF-8 and V-QBUN-1 slot queries had no `orderBy`, and the Puffin business office bundle mixes minimums within a group (seeds bypass V-SLOT-3), so the same data could be complete or incomplete depending on row order. Use `SLOT_ORDER_BY` / `orderSlots` from `lib/bundleSlotGroups.ts` (`sortOrder`, `createdAt`, `id`) wherever a group minimum is derived.
 - **On the bundle routes, map `CpqCatalogRuleError` with `catalogRuleErrorResponse` before `bundleErrorResponse`.** (2026-12-01, fix/cpq-catalog-decisions)

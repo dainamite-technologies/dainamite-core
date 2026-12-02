@@ -166,6 +166,42 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-02 - Catalog rule error params, V-OFF-8 lock, slot toggle, confirm dialogs (XD-187, XD-223)
+
+**No migration.**
+
+**API (additive).** Catalog rule refusals keep `{ error, code, details? }`
+and add `params` (names and numbers behind the message; schema
+`catalogRuleErrorResponseSchema` in `api/_helpers/catalogRuleErrors.ts`).
+`details[]` entries of V-OFF-3..5 and V-OFF-8 also get `params`.
+`params.reason` tells the V-OFF-8 variants apart (`activation`,
+`component_removal`, `slot_required`, `slot_switch_off`, `offering_removal`).
+
+**Behaviour changes.**
+
+- `POST` / `PUT /product-offerings`: an offering type that does not match the
+  specification (V-OFF-7) now answers the catalog rule shape with
+  `code: 'V-OFF-7'` and `params: { offeringType, specType }`; the `error` text
+  is unchanged.
+- `PUT /product-specifications`: the V-SPEC-5 message now names the
+  offerings, own slots and bundle specifications that block the change (at
+  most 10 per kind) after each count. Clients that match the message text
+  exactly must accept the names.
+- V-OFF-8 writes (`DELETE` / `PUT /offering-components`, `POST` /
+  `PUT /bundle-slots`, `DELETE /product-offerings`, bundle activation on
+  `POST` / `PUT /product-offerings`) run in a database transaction holding a
+  Postgres advisory lock on the bundle specification
+  (`services/bundleSpecLock.ts`). Concurrent writes on one bundle
+  specification wait for each other; the second one checks the committed
+  result. `DefaultCpqBundleService.softDeleteOffering` and
+  `withBundleSpecLock` are new; the offering `DELETE` route uses the first.
+- Backoffice only: confirmations use the framework dialog instead of
+  `window.confirm` (Playwright tests click the dialog button instead of
+  handling a `dialog` event), and the bundle slot edit form has an Active
+  toggle.
+
+**Upgrade.** Nothing to run.
+
 ### 2026-12-01 - Catalog rule decisions: active bundles, slot targets, relationships, quote status (XD-187, XD-223)
 
 **Migration.** `Migration20261201100000_cpq_product_relationships_partial_unique`:

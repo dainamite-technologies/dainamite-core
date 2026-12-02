@@ -10,6 +10,12 @@
  * The scan below reads every `emitCrudSideEffects` / `emitCrudUndoSideEffects`
  * call in commands/ and requires the declared `crud` events to match exactly:
  * nothing emitted is undeclared, nothing declared is never emitted.
+ *
+ * Lifecycle events are emitted with `emitBillingEvent(id, ...)` or built as
+ * `{ id, payload }` domain events, so the second check is looser: every
+ * declared lifecycle id must appear as a string literal in the module's
+ * source (tests and events.ts excluded). `billing.run.completed` was
+ * declared and documented for months with no emitter; this catches that.
  */
 
 import fs from 'node:fs'
@@ -138,5 +144,45 @@ describe('billing CRUD events', () => {
     const byId = new Map(eventsConfig.events.map((event) => [event.id, event]))
     expect(byId.get('billing.usage.created')?.excludeFromTriggers).toBe(true)
     expect(byId.get('billing.usage.rated')?.excludeFromTriggers).toBe(true)
+  })
+})
+
+const MODULE_DIR = path.resolve(__dirname, '..')
+const SKIPPED_DIRS = new Set(['__tests__', '__integration__', 'i18n', 'migrations'])
+
+function sourceFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) return SKIPPED_DIRS.has(entry.name) ? [] : sourceFiles(full)
+    return /\.(ts|tsx)$/.test(entry.name) && full !== path.join(MODULE_DIR, 'events.ts') ? [full] : []
+  })
+}
+
+/** Every string literal in code (comments and JSX text are not literals). */
+function stringLiterals(file: string): string[] {
+  const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sourceFile = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true, kind)
+  const found: string[] = []
+  const visit = (node: ts.Node) => {
+    if (ts.isStringLiteralLike(node)) found.push(node.text)
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return found
+}
+
+const literalsInSource = new Set(sourceFiles(MODULE_DIR).flatMap(stringLiterals))
+const declaredLifecycleIds = eventsConfig.events
+  .filter((event) => event.category !== 'crud')
+  .map((event) => event.id)
+  .sort()
+
+describe('billing lifecycle events', () => {
+  it('finds lifecycle ids in the source', () => {
+    expect(literalsInSource.has('billing.invoice.posted')).toBe(true)
+  })
+
+  it.each(declaredLifecycleIds)('%s is emitted somewhere in the module', (eventId) => {
+    expect(literalsInSource.has(eventId)).toBe(true)
   })
 })

@@ -12,9 +12,17 @@ import { createModuleEvents } from '@open-mercato/shared/modules/events'
  *     email delivery attempt (Spec B), manual or automatic.
  *   - `billing.invoice.line_posted` fires once per line on a posted invoice
  *     so analytics can aggregate without scanning invoice lines directly.
- *   - `billing.run.completed` fires once per Bill Run after all per-account
- *     transactions finished (status is one of `completed` / `partial_failure`
- *     / `failed`). Useful for "did the nightly run go OK?" alerts.
+ *   - `billing.run.completed` fires once per REAL Bill Run (manual, retry or
+ *     scheduled) AFTER the run transaction commits (`lib/billRunEngine.ts`).
+ *     Payload `{ billRunId, tenantId, organizationId, status, mode: 'real',
+ *     triggeredBy, asOfDate (YYYY-MM-DD), parentRunId, summary }`; `status` is
+ *     `completed` or `partial_failure` (also when every account failed), and
+ *     `summary` is the run's summary (`accounts_processed`, `drafts_created`,
+ *     `accounts_failed`, ...). Test and dry runs do not emit it (they change
+ *     no billing state); a run whose transaction fails, or one skipped by its
+ *     precheck, leaves no run row and emits nothing; the stale-run reaper
+ *     marks rows `failed` without emitting it. Useful for "did the
+ *     nightly run go OK?" alerts.
  *
  * CRUD events (`billing.<entity>.<action>`) are emitted by the data engine
  * from the commands' `emitCrudSideEffects({ events: { module: 'billing',

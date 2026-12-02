@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingTopup } from '../data/entities'
 import { applyBalanceMovement } from './balanceLedger'
 import { createTopupReceipt } from './topupReceipt'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer } from './crudListCache'
 
 /**
  * Idempotent top-up capture (SPEC-002 P2).
@@ -46,6 +47,8 @@ export type CaptureTopupResult = {
 export async function captureTopup(
   em: EntityManager,
   params: CaptureTopupParams,
+  /** Clears the cached Top-ups and Transactions lists after the commit (`lib/crudListCache.ts`). */
+  container?: CacheContainer | null,
 ): Promise<CaptureTopupResult> {
   const { topup, account } = params
 
@@ -53,6 +56,20 @@ export async function captureTopup(
     return { status: 'already_captured' }
   }
 
+  const result = await captureInTransaction(em, params)
+  if (result.status === 'captured') {
+    await invalidateBillingListCache(
+      container,
+      [BILLING_CACHE_RESOURCES.topup, BILLING_CACHE_RESOURCES.transaction],
+      [{ id: topup.id, tenantId: account.tenantId, organizationId: account.organizationId }],
+      'topup.captured',
+    )
+  }
+  return result
+}
+
+function captureInTransaction(em: EntityManager, params: CaptureTopupParams): Promise<CaptureTopupResult> {
+  const { topup, account } = params
   return em.transactional(async (tem) => {
     // 1. Atomic credit + paired transaction (idempotent on source_ref).
     const movement = await applyBalanceMovement(tem as EntityManager, {

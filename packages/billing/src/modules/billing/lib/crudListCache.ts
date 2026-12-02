@@ -33,9 +33,33 @@ export const BILLING_CACHE_RESOURCES = {
   run: 'billing.run',
   /** `/api/billing/run-outcomes` (entity `BillingRunOutcome`). */
   runOutcome: 'billing.run.outcome',
-  /** `/api/billing/transactions` (entity `BillingAccountTransaction`). */
+  /**
+   * `/api/billing/transactions` (entity `BillingAccountTransaction`). Not
+   * `billing.transaction`: that is the key of `POST /transactions/adjust`.
+   */
   transaction: 'billing.account.transaction',
+  /** `/api/billing/usage` (`billing.usage.create`). */
+  usage: 'billing.usage',
+  /** `/api/billing/statements` (entity `BillingStatement`). */
+  statement: 'billing.statement',
+  /** `/api/billing/topups` (`billing.topups.create`). */
+  topup: 'billing.topup',
 } as const
+
+/**
+ * Lists a Bill Run writes to: items (`billed_to_date`), accounts (next bill
+ * date), the prepaid ledger, its run row and outcomes, usage
+ * (`rated_in_bill_run_id`) and prepaid statements.
+ */
+export const BILL_RUN_CACHE_RESOURCES = [
+  BILLING_CACHE_RESOURCES.item,
+  BILLING_CACHE_RESOURCES.account,
+  BILLING_CACHE_RESOURCES.run,
+  BILLING_CACHE_RESOURCES.runOutcome,
+  BILLING_CACHE_RESOURCES.transaction,
+  BILLING_CACHE_RESOURCES.usage,
+  BILLING_CACHE_RESOURCES.statement,
+] as const
 
 export type BillingCacheResource = (typeof BILLING_CACHE_RESOURCES)[keyof typeof BILLING_CACHE_RESOURCES]
 
@@ -50,14 +74,17 @@ export type CachedRowRef = {
   organizationId: string | null
 }
 
+/** Anything that resolves `cache` (a request container, a worker's `ctx`). */
+export type CacheContainer = Pick<AwilixContainer, 'resolve'>
+
 export async function invalidateBillingListCache(
-  container: AwilixContainer | null | undefined,
-  resources: BillingCacheResource | BillingCacheResource[],
+  container: CacheContainer | null | undefined,
+  resources: BillingCacheResource | readonly BillingCacheResource[],
   rows: CachedRowRef[],
   reason: string,
 ): Promise<void> {
   if (!container || rows.length === 0 || !isCrudCacheEnabled()) return
-  const targets = Array.isArray(resources) ? resources : [resources]
+  const targets: readonly BillingCacheResource[] = typeof resources === 'string' ? [resources] : resources
   const seen = new Set<string>()
   for (const resource of targets) {
     for (const row of rows) {
@@ -66,7 +93,7 @@ export async function invalidateBillingListCache(
       seen.add(key)
       try {
         await invalidateCrudCache(
-          container,
+          container as AwilixContainer,
           resource,
           { id: row.id ?? null, tenantId: row.tenantId, organizationId: row.organizationId },
           row.tenantId,

@@ -393,7 +393,7 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
       account: { id: account.id, organizationId: account.organizationId, tenantId: account.tenantId, currencyCode: account.currencyCode },
       taxRate: receiptTaxRate(settings),
       gatewayTransactionId: payment.reference ?? null,
-    })
+    }, ctx.container)
     await em.execute(
       `UPDATE billing_payments
           SET status = 'converted_to_topup', bill_account_id = ?, topup_id = ?, unallocated_amount = 0, updated_at = now()

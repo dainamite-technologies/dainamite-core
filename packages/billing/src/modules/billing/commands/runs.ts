@@ -23,6 +23,7 @@ import {
 import { emitBillingEvent } from '../events'
 import { runBillRun } from '../lib/billRunEngine'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { TenantLockBusyError } from '../lib/tenantLock'
 
 /**
@@ -229,6 +230,14 @@ const deleteRunCommand: CommandHandler<BillingRunDeleteInput, DeleteRunResult> =
       return { mode, invoicesRemoved }
     })
 
+    // After commit: the run and its outcomes leave the cached Runs / outcome
+    // lists (raw SQL delete, no CRUD route side effects; `lib/crudListCache.ts`).
+    await invalidateBillingListCache(
+      getContainer(ctx),
+      [BILLING_CACHE_RESOURCES.run, BILLING_CACHE_RESOURCES.runOutcome],
+      [{ id: parsed.billRunId, tenantId: parsed.tenantId, organizationId: parsed.organizationId }],
+      'runs.delete',
+    )
     // After commit: subscribers never see a phantom delete.
     await emitBillingEvent(
       'billing.run.deleted',

@@ -1013,7 +1013,7 @@ describe('runBillRun - cached billing lists are cleared after commit', () => {
 
   beforeEach(() => clear.mockClear())
 
-  it('clears the item, account, run, outcome and transaction lists of the organization, outside the run transaction', async () => {
+  it('clears every list the run writes to (items, accounts, runs, outcomes, ledger, usage, statements), outside the run transaction', async () => {
     const account = makeAccount({})
     const { em, container } = createEnvironment({
       accounts: [account],
@@ -1041,7 +1041,7 @@ describe('runBillRun - cached billing lists are cleared after commit', () => {
     expect(depthAtClear).toEqual([0])
     expect(clear).toHaveBeenCalledWith(
       container,
-      ['billing.item', 'billing.account', 'billing.run', 'billing.run.outcome', 'billing.account.transaction'],
+      ['billing.item', 'billing.account', 'billing.run', 'billing.run.outcome', 'billing.account.transaction', 'billing.usage', 'billing.statement'],
       [{ tenantId: 'tenant-1', organizationId: 'org-1' }],
       'bill_run',
     )

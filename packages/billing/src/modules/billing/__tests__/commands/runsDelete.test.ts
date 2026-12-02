@@ -4,8 +4,13 @@
 
 jest.mock('../../events', () => ({ emitBillingEvent: jest.fn(async () => undefined) }))
 jest.mock('../../lib/billRunEngine', () => ({ runBillRun: jest.fn() }))
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
 
 import { emitBillingEvent } from '../../events'
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { deleteRunCommand, runMode } from '../../commands/runs'
 import { deleteTestRunArtifacts } from '../../lib/testRunCleanup'
 
@@ -84,6 +89,24 @@ describe('deleteRunCommand', () => {
   it('returns 404 when the run is missing or belongs to another organization', async () => {
     const env = createEnv({ run: null })
     await expect(deleteRunCommand.execute(input, env.ctx as never)).rejects.toMatchObject({ status: 404 })
+  })
+
+  it('clears the cached Runs and outcome lists after the delete commits, and only then', async () => {
+    const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+    clear.mockClear()
+    const refused = createEnv({ run: { id: RUN_ID, dryRun: false, testMode: false, status: 'completed' } })
+    await expect(deleteRunCommand.execute(input, refused.ctx as never)).rejects.toMatchObject({ status: 422 })
+    expect(clear).not.toHaveBeenCalled()
+
+    const env = createEnv({ run: { id: RUN_ID, dryRun: true, testMode: false, status: 'completed' } })
+    await deleteRunCommand.execute(input, env.ctx as never)
+    expect(clear).toHaveBeenCalledWith(
+      env.ctx.container,
+      ['billing.run', 'billing.run.outcome'],
+      [{ id: RUN_ID, tenantId: TENANT, organizationId: ORG }],
+      'runs.delete',
+    )
+    expect(env.em.transactional.mock.invocationCallOrder[0]).toBeLessThan(clear.mock.invocationCallOrder[0])
   })
 
   it('deletes a test run: invoices (edits, lines, headers), parent links, outcomes, then the run', async () => {

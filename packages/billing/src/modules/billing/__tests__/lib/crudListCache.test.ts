@@ -12,7 +12,7 @@ jest.mock('@open-mercato/shared/lib/crud/cache', () => ({
 import type { AwilixContainer } from 'awilix'
 import { invalidateCrudCache } from '@open-mercato/shared/lib/crud/cache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
-import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../../lib/crudListCache'
+import { BILLING_CACHE_RESOURCES, BILL_RUN_CACHE_RESOURCES, invalidateBillingListCache } from '../../lib/crudListCache'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -59,14 +59,45 @@ describe('invalidateBillingListCache', () => {
   })
 
   it('clears every resource given', async () => {
-    await invalidateBillingListCache(container, Object.values(BILLING_CACHE_RESOURCES), [{ tenantId: TENANT, organizationId: ORG }], 'bill_run')
+    await invalidateBillingListCache(container, BILL_RUN_CACHE_RESOURCES, [{ tenantId: TENANT, organizationId: ORG }], 'bill_run')
     expect(invalidate.mock.calls.map((call) => call[1])).toEqual([
       'billing.item',
       'billing.account',
       'billing.run',
       'billing.run.outcome',
       'billing.account.transaction',
+      'billing.usage',
+      'billing.statement',
     ])
+  })
+
+  it('uses the list keys makeCrudRoute derives for each billing route', () => {
+    expect(BILLING_CACHE_RESOURCES).toEqual({
+      item: 'billing.item',
+      account: 'billing.account',
+      run: 'billing.run',
+      runOutcome: 'billing.run.outcome',
+      transaction: 'billing.account.transaction',
+      usage: 'billing.usage',
+      statement: 'billing.statement',
+      topup: 'billing.topup',
+    })
+    // The keys makeCrudRoute derives: from the route's create command id, else the entity class name.
+    const actual = jest.requireActual('@open-mercato/shared/lib/crud/cache') as {
+      deriveResourceFromCommandId: (id: string) => string | null
+      canonicalizeResourceTag: (value: string) => string | null
+    }
+    expect(actual.deriveResourceFromCommandId('billing.items.create')).toBe(BILLING_CACHE_RESOURCES.item)
+    expect(actual.deriveResourceFromCommandId('billing.items.status_periods.create')).toBe(BILLING_CACHE_RESOURCES.item)
+    expect(actual.deriveResourceFromCommandId('billing.accounts.create')).toBe(BILLING_CACHE_RESOURCES.account)
+    expect(actual.deriveResourceFromCommandId('billing.runs.trigger')).toBe(BILLING_CACHE_RESOURCES.run)
+    expect(actual.canonicalizeResourceTag('BillingRunOutcome')).toBe(BILLING_CACHE_RESOURCES.runOutcome)
+    expect(actual.canonicalizeResourceTag('BillingAccountTransaction')).toBe(BILLING_CACHE_RESOURCES.transaction)
+    expect(actual.deriveResourceFromCommandId('billing.usage.create')).toBe(BILLING_CACHE_RESOURCES.usage)
+    expect(actual.canonicalizeResourceTag('BillingStatement')).toBe(BILLING_CACHE_RESOURCES.statement)
+    expect(actual.deriveResourceFromCommandId('billing.topups.create')).toBe(BILLING_CACHE_RESOURCES.topup)
+    // The adjust route's own key is NOT the transactions list key.
+    expect(actual.deriveResourceFromCommandId('billing.transactions.adjust')).not.toBe(BILLING_CACHE_RESOURCES.transaction)
   })
 
   it('does nothing when the cache is off, without a container, or without rows', async () => {

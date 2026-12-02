@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingTopup } from '../data/entities'
 import type { TopupStatus } from '../data/validators'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer } from './crudListCache'
 
 /**
  * Transition a registered top-up to a terminal non-captured status
@@ -15,6 +16,8 @@ export async function transitionTopupByPaymentId(
   em: EntityManager,
   scope: { paymentId: string; tenantId: string; organizationId: string },
   toStatus: Extract<TopupStatus, 'failed' | 'cancelled' | 'expired'>,
+  /** Clears the cached Top-ups list after the change (`lib/crudListCache.ts`). */
+  container?: CacheContainer | null,
 ): Promise<BillingTopup | null> {
   const topup = await em.findOne(BillingTopup, {
     paymentId: scope.paymentId,
@@ -27,5 +30,11 @@ export async function transitionTopupByPaymentId(
   topup.status = toStatus
   topup.updatedAt = new Date()
   await em.flush()
+  await invalidateBillingListCache(
+    container,
+    BILLING_CACHE_RESOURCES.topup,
+    [{ id: topup.id, tenantId: topup.tenantId, organizationId: topup.organizationId }],
+    `topup.${toStatus}`,
+  )
   return topup
 }

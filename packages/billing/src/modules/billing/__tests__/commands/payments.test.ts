@@ -182,7 +182,8 @@ describe('payment commands', () => {
     const e = env({ payment: payment(), account: account({ billingMode: 'prepaid' }) })
     const result = await convertToTopupCommand.execute({ ...base, paymentId: PAY, billAccountId: ACC }, e.ctx as never)
     expect(e.created[0]).toMatchObject({ providerKey: 'bank_transfer', paymentId: PAY, sourceRef: `topup-${PAY}`, amount: '100.0000' })
-    expect(captureTopup).toHaveBeenCalledWith(e.em, expect.objectContaining({ taxRate: 23 }))
+    // The container lets the capture clear the cached Top-ups / Transactions lists.
+    expect(captureTopup).toHaveBeenCalledWith(e.em, expect.objectContaining({ taxRate: 23 }), e.ctx.container)
     expect(e.executed.some((x) => x.sql.includes("status = 'converted_to_topup'"))).toBe(true)
     expect(result.topupId).toBe('new-1')
     expect(emitBillingEvent).toHaveBeenCalledWith('billing.payment.converted_to_topup', expect.anything())

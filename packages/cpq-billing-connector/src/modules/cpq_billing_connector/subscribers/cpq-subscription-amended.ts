@@ -1,4 +1,5 @@
 import type { AwilixContainer } from 'awilix'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillingApiClient, type ItemCreatePayload, type Scope } from '../lib/billingApiClient'
 import {
   billingItemCreateFields,
@@ -13,7 +14,7 @@ import { resolveOrderReference } from '../lib/orderReference'
 import { applyRerates } from '../lib/arcRerate'
 import { reportRefusedCharges } from '../lib/billingSyncProblems'
 import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
-import { arcRetryStaleReason, SubscriptionNotInBillingError } from '../lib/arcRetry'
+import { arcRetryStaleReason, resolveArcAccountId } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription.amended` → mid-cycle add / remove.
@@ -42,15 +43,18 @@ import { arcRetryStaleReason, SubscriptionNotInBillingError } from '../lib/arcRe
  * boundary.
  *
  * Never throws: a failure is retried on the connector's own retry queue
- * (`lib/connectorRetry.ts`). An amendment that arrives before its
- * subscription's activation reached billing (no account yet, e.g. the
- * activation is itself waiting for a retry) fails with
- * `SubscriptionNotInBillingError` and is retried after it. Safe to re-run:
+ * (`lib/connectorRetry.ts`). An amendment of a subscription with no items
+ * of its own whose activation has not reached billing yet (it may be waiting
+ * for a retry) fails with `SubscriptionNotInBillingError` and is retried
+ * after it; one CPQ did not create from an order (no activation will come)
+ * falls back to the customer's account, else is skipped quietly. Safe to re-run:
  * added items dedupe on `source_ref`, end dates never move later, re-rated
  * items carry the order id in their key. A retry is skipped (error for the
  * operator) once CPQ shows a newer ARC change or the subscription ended
  * (`lib/arcRetry.ts`).
  */
+
+const logger = createLogger('cpq_billing_connector')
 
 export const metadata = {
   event: 'cpq.subscription.amended',
@@ -132,16 +136,19 @@ export async function applySubscriptionAmended(container: AwilixContainer, paylo
   }
 
   // The subscription's account is the one its existing items bill to (the
-  // customer may have several accounts — order billing setup spec, D7).
-  // Activation runs first and creates the account. None yet means the
-  // activation has not reached billing (it may be waiting for a retry):
-  // fail, so this amendment is retried after it.
+  // customer may have several accounts: order billing setup spec, D7), else
+  // the one its activation recorded. An activation that has not reached
+  // billing yet throws `SubscriptionNotInBillingError`, so this amendment is
+  // retried after it (`resolveArcAccountId`).
   const existingItems = await billingApi.findItemsBySubscription(scope, payload.subscriptionId)
-  const accountId =
-    existingItems[0]?.billAccountId ??
-    (await billingApi.findAccountByCustomer(scope, payload.customerId))?.id ??
-    null
-  if (!accountId) throw new SubscriptionNotInBillingError(payload.subscriptionId)
+  const accountId = await resolveArcAccountId(container, billingApi, scope, payload, existingItems)
+  if (!accountId) {
+    logger.info('Amendment not applied to billing: the subscription has no billing account and no activation is coming', {
+      subscriptionId: payload.subscriptionId,
+      sourceOrderId: payload.sourceOrderId,
+    })
+    return
+  }
 
   // 1. New Billing Items for every added charge (the engine prorates the stub).
   const setup = added.length > 0 ? await loadArcBillStartSetup(container, scope, payload.sourceOrderId) : null

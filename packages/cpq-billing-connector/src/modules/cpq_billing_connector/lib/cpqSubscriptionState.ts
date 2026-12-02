@@ -26,6 +26,8 @@ export type CpqSubscriptionView = {
   code?: string | null
   name?: string | null
   status?: string | null
+  /** The order that created the subscription (its activation's `sourceOrderId`). */
+  sourceOrderId?: string | null
   /** Set on a merge source: the merged subscription its items move to. */
   mergedIntoSubscriptionId?: string | null
   items?: CpqItemView[] | null
@@ -104,10 +106,17 @@ export function endedReason(loaded: CpqSubscriptionState): string | null {
   return ENDED_SUBSCRIPTION_STATUSES.has(status) ? `the subscription is ${status} in CPQ since the event.` : null
 }
 
+/** Change-log pages read to find the newest ARC row (status rows carry no order). */
+const CHANGE_LOG_PAGES = 5
+const CHANGE_LOG_PAGE_SIZE = 50
+
 /**
  * Whether CPQ recorded an ARC change (amend, renew, cancel, merge) on the
  * subscription after the one from `sourceOrderId`: the newest change-log row
- * comes from another order. `null` when unknown (no order id, no reader).
+ * that carries an order comes from another order. Status actions and the
+ * daily status job write rows without an order; they are skipped, so a pause
+ * logged after an amendment does not hide it. `null` when unknown (no order
+ * id, no reader, no ARC row in the pages read).
  */
 export async function hasNewerArcChange(
   container: Pick<AwilixContainer, 'resolve'>,
@@ -119,10 +128,13 @@ export async function hasNewerArcChange(
   const cpq = reader(container)
   if (!cpq?.listChangeLog) return null
   try {
-    const { items } = await cpq.listChangeLog(subscriptionId, { page: 1, pageSize: 1 }, scope)
-    const newest = items?.[0]
-    if (!newest) return null
-    return Boolean(newest.sourceOrderId) && newest.sourceOrderId !== sourceOrderId
+    for (let page = 1; page <= CHANGE_LOG_PAGES; page += 1) {
+      const { items } = await cpq.listChangeLog(subscriptionId, { page, pageSize: CHANGE_LOG_PAGE_SIZE }, scope)
+      const newestArc = (items ?? []).find((row) => typeof row?.sourceOrderId === 'string' && row.sourceOrderId)
+      if (newestArc) return newestArc.sourceOrderId !== sourceOrderId
+      if (!items || items.length < CHANGE_LOG_PAGE_SIZE) return null
+    }
+    return null
   } catch {
     return null
   }

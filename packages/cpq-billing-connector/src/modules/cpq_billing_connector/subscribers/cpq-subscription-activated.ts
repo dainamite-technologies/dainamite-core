@@ -16,9 +16,12 @@ import {
 import type { AccountOverrides } from '../data/validators'
 import type { CpqBillingOrderSetupService } from '../services/orderSetupService'
 import { runConnectorEvent, type ConnectorEventHandler, type ConnectorRunContext } from '../lib/connectorRetry'
-import { endedReason, loadCpqSubscription } from '../lib/cpqSubscriptionState'
+import { endedReason, hasNewerArcChange, loadCpqSubscription } from '../lib/cpqSubscriptionState'
 
 const logger = createLogger('cpq_billing_connector')
+
+/** Retry state key: the billing account an attempt of this activation created. */
+export const CREATED_ACCOUNT_STATE_KEY = 'createdBillingAccountId'
 
 /**
  * Subscriber: `cpq.subscription.activated` → billing onboarding.
@@ -53,11 +56,12 @@ const logger = createLogger('cpq_billing_connector')
  * throw would re-run every persistent subscriber of the event (workflow
  * triggers, business rules, webhooks). Safe to re-run after a partial
  * failure: the account is recorded on the setup row before items are
- * created, an account created by a failed run is reused by the retry
- * (`reuseCreatedSince`), and items dedupe on `source_ref`. A retry is
+ * created, an account a failed attempt created is carried in the retry job
+ * and reused by id (`createdAccountId`), and items dedupe on `source_ref`. A retry is
  * skipped (with an error for the operator) once CPQ shows the subscription
- * terminated, expired or superseded: the cancel already ran against no
- * items, so creating them now would bill an ended subscription.
+ * terminated, expired or superseded (the cancel already ran against no
+ * items, so creating them now would bill an ended subscription), or an ARC
+ * change after the activation (the payload's lines are out of date).
  */
 
 export const metadata = {
@@ -138,20 +142,28 @@ export async function resolveBillingAccount(params: {
   payload: ActivatedPayload
   setup: AppliedSetup | null
   /**
-   * Retry only: when the run that failed may already have created an
-   * account (the operator chose a new one, and the failure came before the
-   * setup row recorded it), reuse the customer's newest active account in
-   * the order currency created since this time instead of creating a second.
+   * Retry only: the account an earlier attempt of this event created
+   * (carried in the retry job). Billing accounts have no stable key, so a
+   * failure between `billing.accounts.create` and recording the account on
+   * the order setup would otherwise create a second account on retry.
    */
-  reuseCreatedSince?: Date | null
+  createdAccountId?: string | null
+  /** Called with the id of an account this run creates, before anything else can fail. */
+  onAccountCreated?: (accountId: string) => void
 }): Promise<{ id: string; accountMode: 'existing' | 'new' }> {
-  const { billing, scope, payload, setup, reuseCreatedSince } = params
+  const { billing, scope, payload, setup, createdAccountId, onAccountCreated } = params
   const target = { customerId: payload.customerId, currencyCode: payload.currencyCode }
 
   // Re-fired event: reuse what the first run created or picked.
   if (setup?.appliedBillingAccountId) {
     const applied = await billing.findAccountById(scope, setup.appliedBillingAccountId)
     if (applied) return { id: applied.id, accountMode: setup.accountMode }
+  }
+
+  // Retry: the account the failed attempt created itself, never another one.
+  if (createdAccountId) {
+    const own = await billing.findAccountById(scope, createdAccountId)
+    if (own) return { id: own.id, accountMode: 'new' }
   }
 
   if (setup?.accountMode === 'existing' && setup.billingAccountId) {
@@ -164,14 +176,9 @@ export async function resolveBillingAccount(params: {
   }
 
   const create = async (overrides: AccountOverrides | null) => {
-    if (reuseCreatedSince) {
-      const since = reuseCreatedSince.getTime()
-      const candidates = await billing.findCandidateAccounts(scope, payload.customerId, payload.currencyCode)
-      const earlier = candidates.find((account) => new Date(account.createdAt).getTime() >= since)
-      if (earlier) return { id: earlier.id, accountMode: 'new' as const }
-    }
     const created = await billing.createAccount(scope, buildAccountSeed(payload, { overrides }))
     if (!created.id) throw new Error('[cpq-billing-connector] billing.accounts.create returned no id')
+    onAccountCreated?.(created.id)
     return { id: created.id, accountMode: 'new' as const }
   }
 
@@ -227,7 +234,10 @@ export async function applySubscriptionActivated(
     scope,
     payload,
     setup,
-    reuseCreatedSince: ctx.retry?.firstAttemptAt ?? null,
+    createdAccountId: ctx.state?.[CREATED_ACCOUNT_STATE_KEY] ?? null,
+    onAccountCreated: (accountId) => {
+      if (ctx.state) ctx.state[CREATED_ACCOUNT_STATE_KEY] = accountId
+    },
   })
 
   if (payload.sourceOrderId) {
@@ -264,11 +274,19 @@ export async function applySubscriptionActivated(
   )
 }
 
-/** Retry stale check: the subscription ended in CPQ before its activation reached billing. */
+/**
+ * Retry stale check: the subscription ended in CPQ, or CPQ recorded an ARC
+ * change (amend, renew, cancel, merge) after the activation. The activation
+ * payload lists the lines as they were at activation, so creating them now
+ * could bill a line a later amendment removed.
+ */
 export async function activationStaleReason(container: AwilixContainer, payload: ActivatedPayload): Promise<string | null> {
   if (!payload?.tenantId || !payload.organizationId || !payload.subscriptionId) return null
-  const loaded = await loadCpqSubscription(container, { tenantId: payload.tenantId, organizationId: payload.organizationId }, payload.subscriptionId)
-  return endedReason(loaded)
+  const scope = { tenantId: payload.tenantId, organizationId: payload.organizationId }
+  const ended = endedReason(await loadCpqSubscription(container, scope, payload.subscriptionId))
+  if (ended) return ended
+  const newer = await hasNewerArcChange(container, scope, payload.subscriptionId, payload.sourceOrderId)
+  return newer ? 'CPQ recorded an ARC change (amend, renew, cancel or merge) on the subscription after the activation.' : null
 }
 
 export const subscriptionActivatedHandler: ConnectorEventHandler<ActivatedPayload> = {
@@ -276,8 +294,8 @@ export const subscriptionActivatedHandler: ConnectorEventHandler<ActivatedPayloa
   apply: applySubscriptionActivated,
   staleReason: activationStaleReason,
   operatorFix:
-    'Compare the CPQ subscription with the Billing Items on its billing account and create the missing items by hand, ' +
-    'with an end date if the subscription has ended.',
+    'Compare the CPQ subscription (lines, ARC changes) with the Billing Items on its billing account and create the missing items by hand, ' +
+    'with the end dates of lines removed or ended since. Amendments and renewals waiting for this activation give up too and log their own errors.',
 }
 
 export default async function handle(payload: ActivatedPayload): Promise<void> {

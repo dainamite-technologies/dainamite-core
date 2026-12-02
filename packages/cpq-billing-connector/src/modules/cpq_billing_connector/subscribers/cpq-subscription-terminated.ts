@@ -3,6 +3,7 @@ import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveBillingItemKeys } from '../lib/subscriptionItemTargets'
 import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
+import { waitForActivation } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription.terminated` → end the Billing Items, exactly
@@ -28,7 +29,9 @@ import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorR
  *
  * Never throws: a failure is retried on the connector's own retry queue
  * (`lib/connectorRetry.ts`). Safe to re-run and to run late: an end date is
- * only ever moved earlier.
+ * only ever moved earlier. A line-level terminate for a subscription with no
+ * Billing Items whose activation has not reached billing yet fails with
+ * `SubscriptionNotInBillingError` and is retried after the activation.
  */
 
 export const metadata = {
@@ -94,6 +97,14 @@ export async function applySubscriptionTerminated(container: AwilixContainer, pa
 
   const whole = payload.wholeSubscription === true
   if (!whole && itemIds.length === 0) return
+  // A line-level terminate with no Billing Items yet waits while the
+  // activation has not reached billing, so the late activation does not
+  // create the terminated line without an end date. A whole-subscription
+  // terminate does not wait: the activation retry is skipped anyway (the
+  // subscription is terminated in CPQ).
+  if (!whole && (await billingApi.findItemsBySubscription(scope, payload.subscriptionId)).length === 0) {
+    await waitForActivation(container, billingApi, scope, payload.subscriptionId)
+  }
   const keys = whole ? [] : await resolveBillingItemKeys(container, scope, payload.subscriptionId, itemIds)
   await applyTermination(billingApi, scope, payload, { wholeSubscription: whole, keys })
 }

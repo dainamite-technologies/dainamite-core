@@ -1,4 +1,5 @@
 import type { AwilixContainer } from 'awilix'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import {
   billingItemCreateFields,
@@ -14,7 +15,7 @@ import { buildArcEndDateUpdates, type ArcEndDateItem } from '../lib/arcEndDate'
 import { resolveOrderReference } from '../lib/orderReference'
 import { toIsoDate } from '../lib/orderSetupResolution'
 import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
-import { arcRetryStaleReason, SubscriptionNotInBillingError } from '../lib/arcRetry'
+import { arcRetryStaleReason, resolveArcAccountId } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription.renewed` → extend term + add items.
@@ -47,15 +48,19 @@ import { arcRetryStaleReason, SubscriptionNotInBillingError } from '../lib/arcRe
  * via the spec's ARC flow rather than this single event).
  *
  * Never throws: a failure is retried on the connector's own retry queue
- * (`lib/connectorRetry.ts`); a renewal of a subscription with no billing
- * account yet (activation not in billing) fails with
- * `SubscriptionNotInBillingError` and is retried after it. Safe to re-run:
+ * (`lib/connectorRetry.ts`); a renewal that adds, drops or re-prices lines
+ * of a subscription whose activation has not reached billing yet fails with
+ * `SubscriptionNotInBillingError` and is retried after it (one CPQ did not
+ * create from an order falls back to the customer's account, else is skipped
+ * quietly). Safe to re-run:
  * an extended item no longer ends on the old term end, removals and
  * re-rates never move an end later, added items dedupe on `source_ref`. A
  * retry is skipped (error for the operator) once CPQ shows a newer ARC
  * change or the subscription ended (`lib/arcRetry.ts`): extending end dates
  * now could undo a later cancellation.
  */
+
+const logger = createLogger('cpq_billing_connector')
 
 export const metadata = {
   event: 'cpq.subscription.renewed',
@@ -174,17 +179,19 @@ export async function applySubscriptionRenewed(container: AwilixContainer, paylo
     }
   }
 
-  // Add new items at the renewal boundary.
-  const accountId =
-    existingItems[0]?.billAccountId ??
-    (await billingApi.findAccountByCustomer(scope, payload.customerId))?.id ??
-    null
+  // Add new items at the renewal boundary. A plain renewal of a subscription
+  // with no items has nothing left to do (activation sets no end dates).
+  const added = payload.addedItems ?? []
+  if (existingItems.length === 0 && added.length === 0 && removed.length === 0 && changed.length === 0) return
+  // The account of its own items, else the one its activation recorded; an
+  // activation not in billing yet throws `SubscriptionNotInBillingError`, so
+  // this renewal is retried after it (`resolveArcAccountId`).
+  const accountId = await resolveArcAccountId(container, billingApi, scope, payload, existingItems)
   if (!accountId) {
-    // No account: the activation has not reached billing yet. A renewal that
-    // adds, drops or re-prices lines is retried after it; a plain one has
-    // nothing to do (activation sets no end dates).
-    const added = payload.addedItems ?? []
-    if (added.length > 0 || removed.length > 0 || changed.length > 0) throw new SubscriptionNotInBillingError(payload.subscriptionId)
+    logger.info('Renewal not applied to billing: the subscription has no billing account and no activation is coming', {
+      subscriptionId: payload.subscriptionId,
+      sourceOrderId: payload.sourceOrderId,
+    })
     return
   }
 
@@ -200,7 +207,6 @@ export async function applySubscriptionRenewed(container: AwilixContainer, paylo
     }, 'cpq.subscription.renewed', (refused) => reportRefusedCharges(container, scope, 'cpq.subscription.renewed', refused, { rerate: true }))
   }
 
-  const added = payload.addedItems ?? []
   if (added.length === 0) return
   const setup = await loadArcBillStartSetup(container, scope, payload.sourceOrderId)
   const rejected: RejectedCharge[] = []

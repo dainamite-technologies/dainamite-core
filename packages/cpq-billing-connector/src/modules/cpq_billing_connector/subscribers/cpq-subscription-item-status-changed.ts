@@ -14,6 +14,7 @@ import { resolveBillingItemKeys } from '../lib/subscriptionItemTargets'
 import { billingSyncProblemDeps, reportBillingSyncProblems, type StatusNotAppliedProblem } from '../lib/billingSyncProblems'
 import { runConnectorEvent, type ConnectorEventHandler } from '../lib/connectorRetry'
 import { itemsStillHoldStop, loadCpqSubscription } from '../lib/cpqSubscriptionState'
+import { waitForActivation } from '../lib/arcRetry'
 
 /**
  * Subscriber: `cpq.subscription_item.status_changed` → billing line status
@@ -47,6 +48,9 @@ import { itemsStillHoldStop, loadCpqSubscription } from '../lib/cpqSubscriptionS
  * stop (pause / suspend / grace) retry acts only while CPQ still holds that
  * stop on the items, current or scheduled (`statusRetryStaleReason`):
  * otherwise a pause retried after its resume would leave billing paused.
+ * A change for a subscription with no Billing Items whose activation has not
+ * reached billing yet fails with `SubscriptionNotInBillingError` and is
+ * retried after the activation (`waitForActivation`).
  */
 
 const logger = createLogger('cpq_billing_connector')
@@ -183,6 +187,12 @@ export async function applySubscriptionItemStatusChanged(container: AwilixContai
 
   const billingApi = new BillingApiClient(container)
   const scope: Scope = { tenantId: payload.tenantId, organizationId: payload.organizationId }
+  // No Billing Items yet: wait while the activation has not reached billing
+  // (it may be on the retry queue), so the status lands on the items it
+  // creates instead of being lost.
+  if ((await billingApi.findItemsBySubscription(scope, payload.subscriptionId)).length === 0) {
+    await waitForActivation(container, billingApi, scope, payload.subscriptionId)
+  }
   if (Array.isArray(payload.cancelledScheduled) && payload.cancelledScheduled.length > 0) {
     await applyCancelledScheduled(billingApi, scope, payload.cancelledScheduled, (itemId) =>
       resolveBillingItemKeys(container, scope, payload.subscriptionId, [itemId]))

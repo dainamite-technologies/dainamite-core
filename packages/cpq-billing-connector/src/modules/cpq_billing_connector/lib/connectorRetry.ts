@@ -63,12 +63,28 @@ export type ConnectorRetryJob = {
   attempt: number
   /** ISO time the inline run started (before the first failure). */
   firstAttemptAt: string
+  /**
+   * What earlier attempts already wrote and the next attempt must reuse
+   * (`ConnectorRunContext.state`), e.g. the id of a billing account the
+   * failed run created. Carried from attempt to attempt.
+   */
+  state?: ConnectorRunState
 }
+
+/** Ids written by an attempt that a later attempt must reuse. String values only. */
+export type ConnectorRunState = Record<string, string>
 
 /** What a handler knows about the run it is in. */
 export type ConnectorRunContext = {
   /** Set on a retry from the connector queue; absent on the inline run. */
   retry?: { attempt: number; firstAttemptAt: Date }
+  /**
+   * Shared across the attempts of one event: a handler records here what it
+   * created before a later step can fail (e.g. `createdBillingAccountId`),
+   * and a retry reads it back to reuse that row instead of creating another.
+   * A key without a stable lookup in billing has no other way back.
+   */
+  state?: ConnectorRunState
 }
 
 export type ConnectorEventHandler<P> = {
@@ -171,14 +187,21 @@ export async function runConnectorEvent<P>(
   runtime: ConnectorRuntime = defaultConnectorRuntime,
 ): Promise<ConnectorEventOutcome> {
   const startedAt = runtime.now()
+  const state: ConnectorRunState = {}
   try {
     const container = await runtime.createContainer()
-    await handler.apply(container, payload, {})
+    await handler.apply(container, payload, { state })
     return 'applied'
   } catch (err) {
     const record = asRecord(payload)
     const subscriptionId = subscriptionIdOf(handler as unknown as AnyConnectorEventHandler, record)
-    const job: ConnectorRetryJob = { event: handler.event, payload: record, attempt: 1, firstAttemptAt: startedAt.toISOString() }
+    const job: ConnectorRetryJob = {
+      event: handler.event,
+      payload: record,
+      attempt: 1,
+      firstAttemptAt: startedAt.toISOString(),
+      ...(Object.keys(state).length > 0 ? { state: { ...state } } : {}),
+    }
     const delayMs = CONNECTOR_RETRY_DELAYS_MS[0]
     try {
       await runtime.enqueue(job, delayMs)
@@ -202,6 +225,12 @@ export async function runConnectorEvent<P>(
   }
 }
 
+function readState(value: unknown): ConnectorRunState | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const entries = Object.entries(value as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  return entries.length > 0 ? Object.fromEntries(entries) : null
+}
+
 /** Reads a connector retry job; `null` when it is not one. */
 export function readConnectorRetryJob(value: unknown): ConnectorRetryJob | null {
   if (!value || typeof value !== 'object') return null
@@ -211,7 +240,8 @@ export function readConnectorRetryJob(value: unknown): ConnectorRetryJob | null 
   const attempt = typeof record.attempt === 'number' && Number.isInteger(record.attempt) && record.attempt > 0 ? record.attempt : null
   const firstAttemptAt = typeof record.firstAttemptAt === 'string' && !Number.isNaN(Date.parse(record.firstAttemptAt)) ? record.firstAttemptAt : null
   if (!event || !payload || !attempt || !firstAttemptAt) return null
-  return { event, payload, attempt, firstAttemptAt }
+  const state = readState(record.state)
+  return { event, payload, attempt, firstAttemptAt, ...(state ? { state } : {}) }
 }
 
 export type ConnectorRetryResult =
@@ -254,6 +284,7 @@ export async function handleConnectorRetryJob(
   const fields = eventFields(job.event, job.payload, subscriptionId)
   let container: AwilixContainer | null = null
   let failure: string
+  const state: ConnectorRunState = { ...(job.state ?? {}) }
   try {
     container = await runtime.createContainer()
     const stale = handler.staleReason ? await handler.staleReason(container, job.payload as never) : null
@@ -268,6 +299,7 @@ export async function handleConnectorRetryJob(
     }
     await handler.apply(container, job.payload as never, {
       retry: { attempt: job.attempt, firstAttemptAt: new Date(job.firstAttemptAt) },
+      state,
     })
     logger.info('CPQ event applied to billing on retry', { ...fields, attempt: job.attempt })
     return { status: 'applied', attempt: job.attempt }
@@ -278,7 +310,9 @@ export async function handleConnectorRetryJob(
   const nextDelay = CONNECTOR_RETRY_DELAYS_MS[job.attempt]
   if (nextDelay !== undefined) {
     try {
-      await runtime.enqueue({ ...job, attempt: job.attempt + 1 }, nextDelay)
+      // `state` starts as a copy of the job's and only grows.
+      const hasState = Object.keys(state).length > 0
+      await runtime.enqueue({ ...job, attempt: job.attempt + 1, ...(hasState ? { state } : {}) }, nextDelay)
       logger.warn('CPQ event failed again on retry; re-queued', { ...fields, attempt: job.attempt, delayMs: nextDelay, error: failure })
       return { status: 'requeued', attempt: job.attempt + 1, delayMs: nextDelay }
     } catch (enqueueErr) {
@@ -289,7 +323,7 @@ export async function handleConnectorRetryJob(
   const label = await subscriptionLabel(container, job.payload, subscriptionId)
   logger.error(
     `Connector gave up applying ${job.event} to billing for ${label} after ${job.attempt + 1} attempts. ${handler.operatorFix}`,
-    { ...fields, subscription: label, error: failure },
+    { ...fields, subscription: label, error: failure, ...(Object.keys(state).length > 0 ? { written: state } : {}) },
   )
   return { status: 'gave_up', attempts: job.attempt + 1 }
 }

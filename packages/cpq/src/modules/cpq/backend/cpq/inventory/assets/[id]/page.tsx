@@ -12,6 +12,7 @@ import {
 } from '../../../../../components/statusMaps'
 import { StatusPath } from '../../../../../components/StatusPath'
 import { buildInventoryStatusLabels, inventoryStatusLabel } from '../../shared'
+import { assetTypeLabel, chargeTypeLabel, configurationEntries, type ConfigurationAttribute } from '../../../../../lib/viewText'
 
 type AssetDetail = {
   id: string
@@ -70,6 +71,8 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const [productName, setProductName] = React.useState<string | null>(null)
   const [offeringName, setOfferingName] = React.useState<string | null>(null)
   const [specName, setSpecName] = React.useState<string | null>(null)
+  // The specification's attributes name the configuration keys and options.
+  const [specAttributes, setSpecAttributes] = React.useState<ConfigurationAttribute[]>([])
   const [sourceQuoteNumber, setSourceQuoteNumber] = React.useState<string | null>(null)
   const [sourceOrderNumber, setSourceOrderNumber] = React.useState<string | null>(null)
   const [transitioning, setTransitioning] = React.useState(false)
@@ -137,7 +140,9 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             fetch(`/api/cpq/product-specifications?id=${data.specId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((s) => {
-                if (s?.name && !cancelled) setSpecName(s.name)
+                if (!s || cancelled) return
+                if (s.name) setSpecName(s.name)
+                if (Array.isArray(s.attributes)) setSpecAttributes(s.attributes)
               })
               .catch(() => {})
           }
@@ -201,6 +206,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const currency = asset.currencyCode || 'USD'
   const statusTransitions = ALLOWED_TRANSITIONS[asset.status] ?? []
   const statusLabels = buildInventoryStatusLabels(t, ASSET_STATUSES)
+  const configuration = configurationEntries(t, asset.configuration, specAttributes)
 
   return (
     <div className="space-y-6">
@@ -219,7 +225,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <Tag variant={assetStatusMap[asset.status as AssetStatus] ?? 'neutral'} dot>
               {inventoryStatusLabel(t, asset.status)}
             </Tag>
-            <Tag variant="brand" className="capitalize">{asset.assetType.replace(/_/g, ' ')}</Tag>
+            <Tag variant="brand">{assetTypeLabel(t, asset.assetType)}</Tag>
             {transitioning && <Spinner />}
           </div>
         }
@@ -251,7 +257,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
           <div className="grid grid-cols-2 gap-x-4 gap-y-2">
             <Field label={t('cpq.inventory.assets.detail.fields.code', 'Code')} value={asset.code} mono />
             <Field label={t('cpq.inventory.assets.detail.fields.status', 'Status')} value={inventoryStatusLabel(t, asset.status)} />
-            <Field label={t('cpq.inventory.assets.detail.fields.assetType', 'Asset Type')} value={asset.assetType.replace(/_/g, ' ')} />
+            <Field label={t('cpq.inventory.assets.detail.fields.assetType', 'Asset Type')} value={assetTypeLabel(t, asset.assetType)} />
             <Field label={t('cpq.inventory.assets.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.assets.detail.fields.quantity', 'Quantity')} value={String(asset.quantity)} />
             {asset.purchaseDate && <Field label={t('cpq.inventory.assets.detail.fields.purchaseDate', 'Purchase Date')} value={new Date(asset.purchaseDate).toLocaleDateString()} />}
@@ -327,14 +333,14 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
       </div>
 
       {/* Configuration */}
-      {asset.configuration && Object.keys(asset.configuration).length > 0 && (
+      {configuration.length > 0 && (
         <div className="rounded-lg border bg-card p-4">
           <h3 className="text-sm font-medium mb-2">{t('cpq.inventory.assets.detail.sections.configuration', 'Configuration')}</h3>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
-            {Object.entries(asset.configuration).map(([key, value]) => (
-              <div key={key} className="text-xs">
-                <span className="text-muted-foreground">{key}: </span>
-                <span className="font-medium">{String(value)}</span>
+            {configuration.map((entry) => (
+              <div key={entry.key} className="text-xs">
+                <span className="text-muted-foreground">{entry.label}: </span>
+                <span className="font-medium">{entry.value}</span>
               </div>
             ))}
           </div>
@@ -359,7 +365,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
               {asset.charges.map((c, i) => (
                 <tr key={i} className="border-b">
                   <td className="px-3 py-2">{(c as any).chargeName ?? '—'}</td>
-                  <td className="px-3 py-2 uppercase">{(c as any).chargeType ?? '—'}</td>
+                  <td className="px-3 py-2">{chargeTypeLabel(t, typeof c.chargeType === 'string' ? c.chargeType : null)}</td>
                   <td className="px-3 py-2 text-right font-mono">{(c as any).unitPrice != null ? fmt((c as any).unitPrice, currency) : '—'}</td>
                   <td className="px-3 py-2 text-right font-mono">{(c as any).quantity ?? '—'}</td>
                   <td className="px-3 py-2 text-right font-mono">{(c as any).totalPrice != null ? fmt((c as any).totalPrice, currency) : '—'}</td>

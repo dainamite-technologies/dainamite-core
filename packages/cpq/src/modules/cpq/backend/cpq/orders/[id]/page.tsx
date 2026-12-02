@@ -19,7 +19,7 @@ import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
 import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
-import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, orderStatusLabel } from '../../../../lib/viewText'
+import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, configurationEntries, orderStatusLabel, quoteTypeLabel } from '../../../../lib/viewText'
 import { apiErrorText } from '../../../../lib/quoteErrorText'
 import { inventoryStatusLabel } from '../../inventory/shared'
 
@@ -101,19 +101,6 @@ const ARC_BADGE_VARIANTS: Record<string, 'brand' | 'success' | 'error'> = {
   amend: 'brand',
   renew: 'success',
   cancel: 'error',
-}
-
-function quoteTypeLabel(t: TranslateFn, quoteType: string): string {
-  switch (quoteType) {
-    case 'amend':
-      return t('cpq.quotes.type.amend', 'amend')
-    case 'renew':
-      return t('cpq.quotes.type.renew', 'renew')
-    case 'cancel':
-      return t('cpq.quotes.type.cancel', 'cancel')
-    default:
-      return quoteType
-  }
 }
 
 
@@ -672,10 +659,7 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
       </div>
 
       {isExpanded && (() => {
-        const internalKeys = new Set(['_arcMirroredName', '_arcMirroredFromItemId', '_arcMirroredFromAssetId', '_arcPriceFrozen', '_arcRepriced', 'offeringName'])
-        const visibleConfigEntries = Object.entries(line.configuration).filter(
-          ([key]) => !internalKeys.has(key),
-        )
+        const visibleConfigEntries = configurationEntries(t, line.configuration)
         const hasConfig = visibleConfigEntries.length > 0
         const hasCharges = line.charges.length > 0
         const hasTerm = !!(line.startDate || line.termMonths || line.endDate)
@@ -712,10 +696,10 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
                   <div>
                     <p className="text-xs font-medium text-muted-foreground mb-1">{t('cpq.lines.configuration', 'Configuration')}</p>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
-                      {visibleConfigEntries.map(([key, value]) => (
-                        <div key={key} className="text-xs">
-                          <span className="text-muted-foreground">{key}: </span>
-                          <span className="font-medium">{String(value)}</span>
+                      {visibleConfigEntries.map((entry) => (
+                        <div key={entry.key} className="text-xs">
+                          <span className="text-muted-foreground">{entry.label}: </span>
+                          <span className="font-medium">{entry.value}</span>
                         </div>
                       ))}
                     </div>

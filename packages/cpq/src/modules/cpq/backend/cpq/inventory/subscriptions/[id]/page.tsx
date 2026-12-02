@@ -25,7 +25,17 @@ import {
   type SubscriptionStatusAction,
 } from '../../../../../lib/subscriptionStatusActions'
 import { buildInventoryStatusLabels, inventoryStatusLabel } from '../../shared'
-import { customerText, statusChangeText, type CancelledScheduledView } from '../../../../../lib/viewText'
+import {
+  arcReasonLabel,
+  assetTypeLabel,
+  chargeTypeLabel,
+  configurationEntries,
+  customerText,
+  quoteTypeLabel,
+  statusChangeText,
+  type CancelledScheduledView,
+  type ConfigurationAttribute,
+} from '../../../../../lib/viewText'
 import {
   alsoResumedItemNames,
   billingCycleText,
@@ -104,7 +114,7 @@ function changeTypeLabel(t: TranslateFn, changeType: string): string {
     case 'merge-result': return t('cpq.inventory.subscriptions.detail.changeType.mergeResult', 'Created from merging contracts')
     case 'merge-source': return t('cpq.inventory.subscriptions.detail.changeType.mergeSource', 'Merged into a new contract')
     case 'status': return t('cpq.inventory.subscriptions.detail.changeType.status', 'Status changed')
-    default: return changeType
+    default: return t('cpq.inventory.subscriptions.detail.changeType.other', 'Changed')
   }
 }
 
@@ -264,9 +274,13 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const [productNames, setProductNames] = React.useState<Record<string, string>>({})
   const [offeringNames, setOfferingNames] = React.useState<Record<string, string>>({})
   const [specNames, setSpecNames] = React.useState<Record<string, string>>({})
+  // Each specification's attributes name the configuration keys and options of its items.
+  const [specAttributes, setSpecAttributes] = React.useState<Record<string, ConfigurationAttribute[]>>({})
   // Resolved quote / order numbers per change log row (id → number).
   const [logQuoteNumbers, setLogQuoteNumbers] = React.useState<Record<string, string>>({})
   const [logOrderNumbers, setLogOrderNumbers] = React.useState<Record<string, string>>({})
+  // Names of the subscriptions a merge moved this one into (id → name).
+  const [logSubscriptionNames, setLogSubscriptionNames] = React.useState<Record<string, string>>({})
   // XD-250 ARC state
   const [arcInFlight, setArcInFlight] = React.useState<'amend' | 'renew' | 'cancel' | null>(null)
   const [changeLog, setChangeLog] = React.useState<ChangeLogRow[]>([])
@@ -304,7 +318,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             }
             return
           }
-          flash(t('cpq.inventory.subscriptions.detail.arc.startFailed', 'Failed to start {type} quote: {error}', { type, error: body.error ?? res.statusText }), 'error')
+          flash(t('cpq.inventory.subscriptions.detail.arc.startFailed', 'Failed to start {type} quote: {error}', { type: quoteTypeLabel(t, type), error: body.error ?? res.statusText }), 'error')
           return
         }
         const data = await res.json()
@@ -399,6 +413,16 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           // "Quote 270b8e08…".
           const qIds = new Set(rows.map((r2) => r2.sourceQuoteId).filter((x): x is string => !!x))
           const oIds = new Set(rows.map((r2) => r2.sourceOrderId).filter((x): x is string => !!x))
+          const mergedIds = new Set(rows.map((r2) => r2.mergedIntoSubscriptionId).filter((x): x is string => !!x))
+          for (const mergedId of mergedIds) {
+            fetch(`/api/cpq/inventory/subscriptions?id=${mergedId}`)
+              .then((r2) => (r2.ok ? r2.json() : null))
+              .then((merged) => {
+                const name = merged?.name || merged?.code
+                if (name && !cancelled) setLogSubscriptionNames((prev) => ({ ...prev, [mergedId]: name }))
+              })
+              .catch(() => {})
+          }
           for (const qId of qIds) {
             fetch(`/api/cpq/quotes/${qId}`)
               .then((r2) => (r2.ok ? r2.json() : null))
@@ -486,7 +510,9 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             fetch(`/api/cpq/product-specifications?id=${specId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((s) => {
-                if (s?.name && !cancelled) setSpecNames((prev) => ({ ...prev, [specId]: s.name }))
+                if (!s || cancelled) return
+                if (s.name) setSpecNames((prev) => ({ ...prev, [specId]: s.name }))
+                if (Array.isArray(s.attributes)) setSpecAttributes((prev) => ({ ...prev, [specId]: s.attributes }))
               })
               .catch(() => {})
           }
@@ -752,6 +778,9 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             {flatItems.map((item) => {
               const isExpanded = expandedItems.has(item.id)
               const indent = item._depth ?? 0
+              const configuration = isExpanded
+                ? configurationEntries(t, item.configuration, item.specId ? specAttributes[item.specId] : undefined)
+                : []
               return (
                 <div key={item.id}>
                   <div
@@ -834,14 +863,14 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                         {item.capacityTotal && <Field label={t('cpq.inventory.subscriptions.detail.fields.capacity', 'Capacity')} value={`${item.capacityUsed ?? '0'} / ${item.capacityTotal} ${item.capacityUnit ?? ''}`} />}
                       </div>
 
-                      {item.configuration && Object.keys(item.configuration).length > 0 && (
+                      {configuration.length > 0 && (
                         <div>
                           <p className="text-xs font-medium text-muted-foreground mb-1">{t('cpq.inventory.subscriptions.detail.items.configuration', 'Configuration')}</p>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
-                            {Object.entries(item.configuration).map(([key, value]) => (
-                              <div key={key} className="text-xs">
-                                <span className="text-muted-foreground">{key}: </span>
-                                <span className="font-medium">{String(value)}</span>
+                            {configuration.map((entry) => (
+                              <div key={entry.key} className="text-xs">
+                                <span className="text-muted-foreground">{entry.label}: </span>
+                                <span className="font-medium">{entry.value}</span>
                               </div>
                             ))}
                           </div>
@@ -870,7 +899,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                                   <React.Fragment key={i}>
                                     <tr className="border-t border-dashed border-border/50">
                                       <td className="py-1">{c.chargeName}</td>
-                                      <td className="py-1 uppercase">{c.chargeType}</td>
+                                      <td className="py-1">{chargeTypeLabel(t, c.chargeType)}</td>
                                       <td className="py-1 text-right font-mono text-muted-foreground">{fmt(c.listUnitPrice ?? c.unitPrice, currency)}</td>
                                       <td className="py-1 text-right font-mono">
                                         <span className="inline-flex items-center gap-1">
@@ -970,8 +999,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                 {row.termChange && (
                   <div className="text-xs text-muted-foreground">
                     {t('cpq.inventory.subscriptions.detail.changeLog.term', 'Term: {from} → {to}', {
-                      from: String(row.termChange.oldTermEnd ?? '—'),
-                      to: String(row.termChange.newTermEnd ?? '—'),
+                      from: termDayText(row.termChange.oldTermEnd, fmtDay),
+                      to: termDayText(row.termChange.newTermEnd, fmtDay),
                     })}
                   </div>
                 )}
@@ -988,8 +1017,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                 {row.changeType !== 'status' && row.reasonCode && (
                   <div className="text-xs text-muted-foreground">
                     {row.reasonText
-                      ? t('cpq.inventory.subscriptions.detail.changeLog.reasonWithText', 'Reason: {code} — {text}', { code: row.reasonCode, text: row.reasonText })
-                      : t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: row.reasonCode })}
+                      ? t('cpq.inventory.subscriptions.detail.changeLog.reasonWithText', 'Reason: {code} ({text})', { code: arcReasonLabel(t, row.reasonCode), text: row.reasonText })
+                      : t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: arcReasonLabel(t, row.reasonCode) })}
                   </div>
                 )}
                 {row.etfAmount && (
@@ -1006,7 +1035,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                       }
                       className="text-primary hover:underline"
                     >
-                      {t('cpq.inventory.subscriptions.detail.changeLog.mergedIntoSubscription', 'subscription {id}…', { id: row.mergedIntoSubscriptionId.slice(0, 8) })}
+                      {logSubscriptionNames[row.mergedIntoSubscriptionId] ?? t('cpq.inventory.subscriptions.detail.changeLog.mergedIntoSubscription', 'the new subscription')}
                     </button>
                   </div>
                 )}
@@ -1044,7 +1073,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                   <tr key={a.id} onClick={() => router.push(`/backend/cpq/inventory/assets/${a.id}`)} className="border-b cursor-pointer hover:bg-muted/30 transition-colors">
                     <td className="px-4 py-3 text-muted-foreground">{a.code}</td>
                     <td className="px-4 py-3 font-medium text-primary">{a.name}</td>
-                    <td className="px-4 py-3">{a.assetType.replace(/_/g, ' ')}</td>
+                    <td className="px-4 py-3">{assetTypeLabel(t, a.assetType)}</td>
                     <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
                     <td className="px-4 py-3 text-right font-mono">{fmt(a.purchasePrice, a.currencyCode || currency)}</td>
                     <td className="px-4 py-3 text-right font-mono">{a.quantity}</td>
@@ -1060,6 +1089,11 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
 }
 
 type FlatItem = SubscriptionItem & { _depth: number }
+
+/** A term end of the change log (`YYYY-MM-DD` or a timestamp) in the UI locale; "-" when missing. */
+function termDayText(value: unknown, fmtDay: (day: string) => string): string {
+  return typeof value === 'string' && value ? fmtDay(value) : '-'
+}
 
 function flattenItems(items: SubscriptionItem[], depth = 0): FlatItem[] {
   const result: FlatItem[] = []

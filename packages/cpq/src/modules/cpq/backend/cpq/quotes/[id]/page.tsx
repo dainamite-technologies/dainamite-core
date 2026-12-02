@@ -25,7 +25,7 @@ import { ArcLineRemovalProvider, useArcLineRemoval, useArcLineRemovalUi } from '
 import { AdjustPriceAction, ManualAdjustmentActions, PriceAdjustmentProvider, usePriceAdjustmentUi } from './_components/priceAdjustmentContext'
 import { useGrantedFeatures } from '../../../../components/useGrantedFeatures'
 import { canRecalculateQuote, QUOTE_MANAGE_FEATURE } from '../../../../lib/quotePermissions'
-import { quoteStatusLabel } from '../../../../lib/viewText'
+import { quoteStatusLabel, quoteTypeLabel } from '../../../../lib/viewText'
 import { apiErrorText, validationErrorText } from '../../../../lib/quoteErrorText'
 import {
   quoteCpqStatusMap,
@@ -183,19 +183,6 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
     throw new Error(apiErrorText(t, json, res.status))
   }
   return json as T
-}
-
-function quoteTypeLabel(t: TranslateFn, quoteType: string): string {
-  switch (quoteType) {
-    case 'amend':
-      return t('cpq.quotes.type.amend', 'amend')
-    case 'renew':
-      return t('cpq.quotes.type.renew', 'renew')
-    case 'cancel':
-      return t('cpq.quotes.type.cancel', 'cancel')
-    default:
-      return quoteType
-  }
 }
 
 // ─── Header sub-components ─────────────────────────────────────

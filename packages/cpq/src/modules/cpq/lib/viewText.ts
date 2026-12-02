@@ -10,6 +10,7 @@
  * a translated label, never to the code it was given.
  */
 import { formatMoney } from './formatMoney'
+import { ARC_REASON_CODES } from '../services/types'
 
 export type TranslateParams = Record<string, string | number>
 /** A translate function; `locale` (when set) picks plural forms (`countText`). */
@@ -317,4 +318,133 @@ export function reasonText(t: Translate, code: string | null | undefined, dictio
 /** Author of an adjustment: name, else email, else "Unknown user" (never the user id). */
 export function authorText(t: Translate, row: { createdByName?: string | null; createdByEmail?: string | null }): string {
   return row.createdByName?.trim() || row.createdByEmail?.trim() || t('cpq.priceAdjustments.panel.unknownAuthor', 'Unknown user')
+}
+
+// ─── Inventory and ARC labels ────────────────────────────────────────
+
+/** Asset types (`CpqInventoryAsset.assetType`, the validators' enum). */
+export const ASSET_TYPES = ['one_time', 'license', 'physical', 'logical'] as const
+
+/** Asset type as a translated label (asset list, detail tag, customer tab). */
+export function assetTypeLabel(t: Translate, type: string | null | undefined): string {
+  switch (type) {
+    case 'one_time': return t('cpq.inventory.assetType.one_time', 'One-time')
+    case 'license': return t('cpq.inventory.assetType.license', 'License')
+    case 'physical': return t('cpq.inventory.assetType.physical', 'Physical')
+    case 'logical': return t('cpq.inventory.assetType.logical', 'Logical')
+    default: return t('cpq.inventory.assetType.other', 'Other type')
+  }
+}
+
+/** Charge type of a stored charge (mrc / nrc / usage) as a translated label. */
+export function chargeTypeLabel(t: Translate, type: string | null | undefined): string {
+  switch (type) {
+    case 'mrc': return t('cpq.charges.chargeType.mrc', 'MRC')
+    case 'nrc': return t('cpq.charges.chargeType.nrc', 'NRC')
+    case 'usage': return t('cpq.charges.chargeType.usage', 'Usage')
+    default: return t('cpq.charges.chargeType.other', 'Other charge')
+  }
+}
+
+/** ARC quote type (amend / renew / cancel) as a translated label. */
+export function quoteTypeLabel(t: Translate, type: string | null | undefined): string {
+  switch (type) {
+    case 'amend': return t('cpq.quotes.type.amend', 'amend')
+    case 'renew': return t('cpq.quotes.type.renew', 'renew')
+    case 'cancel': return t('cpq.quotes.type.cancel', 'cancel')
+    default: return t('cpq.quotes.type.other', 'other change')
+  }
+}
+
+/** ARC cancellation reason (`ARC_REASON_CODES`) as a translated label. */
+export function arcReasonLabel(t: Translate, code: string | null | undefined): string {
+  switch (code) {
+    case 'upgrade': return t('cpq.quotes.arc.drawer.reasons.upgrade', 'Upgrade')
+    case 'downgrade': return t('cpq.quotes.arc.drawer.reasons.downgrade', 'Downgrade')
+    case 'config-change': return t('cpq.quotes.arc.drawer.reasons.configChange', 'Configuration change')
+    case 'price-adjustment': return t('cpq.quotes.arc.drawer.reasons.priceAdjustment', 'Price adjustment')
+    case 'term-extension': return t('cpq.quotes.arc.drawer.reasons.termExtension', 'Term extension')
+    case 'term-reduction': return t('cpq.quotes.arc.drawer.reasons.termReduction', 'Term reduction')
+    case 'consolidation': return t('cpq.quotes.arc.drawer.reasons.consolidation', 'Consolidation')
+    case 'customer-request': return t('cpq.quotes.arc.drawer.reasons.customerRequest', 'Customer request')
+    case 'non-payment': return t('cpq.quotes.arc.drawer.reasons.nonPayment', 'Non-payment')
+    case 'contract-breach': return t('cpq.quotes.arc.drawer.reasons.contractBreach', 'Contract breach')
+    case 'other': return t('cpq.quotes.arc.drawer.reasons.other', 'Other')
+    default: return t('cpq.quotes.arc.drawer.reasons.unknown', 'Unknown reason')
+  }
+}
+
+/** Select options of the ARC cancellation reasons, in the server's order. */
+export function arcReasonOptions(t: Translate): Array<{ value: string; label: string }> {
+  return ARC_REASON_CODES.map((value) => ({ value, label: arcReasonLabel(t, value) }))
+}
+
+/** A step of the ARC drawer (`ArcQuoteConfigurator`) as a translated name. */
+export function arcStepLabel(t: Translate, step: string | null | undefined): string {
+  switch (step) {
+    case 'pick-action': return t('cpq.quotes.arc.drawer.steps.pickAction', 'Choose the change')
+    case 'pick-targets': return t('cpq.quotes.arc.drawer.steps.pickTargets', 'Choose subscriptions')
+    case 'config-renew': return t('cpq.quotes.arc.drawer.steps.configRenew', 'New term')
+    case 'config-cancel': return t('cpq.quotes.arc.drawer.steps.configCancel', 'Cancellation details')
+    case 'review': return t('cpq.quotes.arc.drawer.steps.review', 'Review')
+    case 'submitting': return t('cpq.quotes.arc.drawer.steps.submitting', 'Submitting')
+    case 'done': return t('cpq.quotes.arc.drawer.steps.done', 'Done')
+    default: return t('cpq.quotes.arc.drawer.steps.other', 'Next step')
+  }
+}
+
+// ─── Configuration of a line, subscription item or asset ─────────────
+
+/**
+ * Keys CPQ writes into a line's `configuration` for itself (the order line
+ * stamps `offeringName`): never shown as configuration. Any key that starts
+ * with `_` (the ARC markers `_arcMirroredName`, `_arcPriceFrozen`, ...) is
+ * internal too.
+ */
+export const INTERNAL_CONFIGURATION_KEYS: readonly string[] = ['offeringCode', 'offeringId', 'offeringName']
+
+/** The attribute of a specification that names a configuration key. */
+export type ConfigurationAttribute = {
+  code: string
+  name: string
+  attributeType?: string | null
+  options?: ReadonlyArray<{ value: string; label: string }> | null
+}
+
+export type ConfigurationEntry = { key: string; label: string; value: string }
+
+/** `bandwidthMbps` / `access_type` read as "Bandwidth mbps" / "Access type" when no attribute names them. */
+function humanizeKey(key: string): string {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase()
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : key
+}
+
+function configurationValueText(t: Translate, value: unknown, attribute: ConfigurationAttribute | undefined): string {
+  const optionText = (raw: unknown) => {
+    const text = String(raw)
+    return attribute?.options?.find((option) => option.value === text)?.label ?? text
+  }
+  if (typeof value === 'boolean') return value ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')
+  if (Array.isArray(value)) return value.map(optionText).join(', ')
+  if (typeof value === 'object' && value !== null) return JSON.stringify(value)
+  return optionText(value)
+}
+
+/**
+ * The configuration a person reads: internal keys left out, each key named
+ * by its specification attribute (else the key in words), option values as
+ * their labels, booleans as Yes / No. Empty values are left out.
+ */
+export function configurationEntries(
+  t: Translate,
+  configuration: Record<string, unknown> | null | undefined,
+  attributes: ReadonlyArray<ConfigurationAttribute> = [],
+): ConfigurationEntry[] {
+  const byCode = new Map(attributes.map((attribute) => [attribute.code, attribute]))
+  return Object.entries(configuration ?? {})
+    .filter(([key, value]) => !key.startsWith('_') && !INTERNAL_CONFIGURATION_KEYS.includes(key) && value !== null && value !== undefined && value !== '')
+    .map(([key, value]) => {
+      const attribute = byCode.get(key)
+      return { key, label: attribute?.name?.trim() || humanizeKey(key), value: configurationValueText(t, value, attribute) }
+    })
 }

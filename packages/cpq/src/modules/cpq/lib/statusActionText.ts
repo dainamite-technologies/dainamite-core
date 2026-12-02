@@ -17,11 +17,17 @@ export function isStatusAction(value: unknown): value is SubscriptionStatusActio
   return typeof value === 'string' && ACTIONS.includes(value)
 }
 
-/** Status label without React (server code, AI tools); same keys as the inventory pages. */
+/**
+ * Status label of a subscription, subscription item or asset, without React
+ * (server code, AI tools, the inventory pages). Never the raw code.
+ */
 export function inventoryStatusText(t: TranslateFn, status: string): string {
   switch (status) {
     case 'pending': return t('cpq.inventory.status.pending', 'Pending')
     case 'active': return t('cpq.inventory.status.active', 'Active')
+    case 'delivered': return t('cpq.inventory.status.delivered', 'Delivered')
+    case 'returned': return t('cpq.inventory.status.returned', 'Returned')
+    case 'cancelled': return t('cpq.inventory.status.cancelled', 'Cancelled')
     case 'suspended': return t('cpq.inventory.status.suspended', 'Suspended')
     case 'paused': return t('cpq.inventory.status.paused', 'Paused')
     case 'grace': return t('cpq.inventory.status.grace', 'Grace period')

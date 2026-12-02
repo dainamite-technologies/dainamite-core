@@ -11,6 +11,8 @@ import {
   type SubscriptionStatus,
 } from '../../../components/statusMaps'
 import { inventoryStatusLabel } from '../../../backend/cpq/inventory/shared'
+import { billingCycleText } from '../../../lib/statusActionText'
+import { assetTypeLabel } from '../../../lib/viewText'
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -187,7 +189,7 @@ export default function CustomerInventoryWidget({ data, context }: InjectionWidg
       {/* Tab Content */}
       {activeTab === 'subscriptions' && <SubscriptionsTable items={inventory.subscriptions} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
       {activeTab === 'items' && <SubscriptionItemsTable items={inventory.subscriptionItems} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
-      {activeTab === 'assets' && <AssetsTable items={inventory.assets} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/assets/${id}`)} />}
+      {activeTab === 'assets' && <AssetsTable items={inventory.assets} subscriptions={inventory.subscriptions} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/assets/${id}`)} />}
 
       {/* Link to full page */}
       <div className="pt-2 text-right">
@@ -238,7 +240,7 @@ function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]
               <td className="px-4 py-3 font-medium">{s.name}</td>
               <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
               <td className="px-4 py-3 text-right font-mono">{fmt(s.mrcAmount, s.currencyCode || currency)}</td>
-              <td className="px-4 py-3 capitalize">{s.billingCycle}</td>
+              <td className="px-4 py-3">{billingCycleText(t, s.billingCycle)}</td>
               <td className="px-4 py-3 text-muted-foreground">{s.startDate ? new Date(s.startDate).toLocaleDateString() : '—'}</td>
               <td className="px-4 py-3 text-muted-foreground">{s.currentTermEnd ? new Date(s.currentTermEnd).toLocaleDateString() : '—'}</td>
             </tr>
@@ -288,9 +290,11 @@ function SubscriptionItemsTable({ items, currency, onOpen }: { items: Subscripti
 
 // ─── Assets Table ────────────────────────────────────────────────
 
-function AssetsTable({ items, currency, onOpen }: { items: Asset[]; currency: string; onOpen: (id: string) => void }) {
+function AssetsTable({ items, subscriptions, currency, onOpen }: { items: Asset[]; subscriptions: Subscription[]; currency: string; onOpen: (id: string) => void }) {
   const t = useT()
   if (items.length === 0) return <EmptyTab />
+  // The linked subscription by name (the inventory response carries this customer's subscriptions).
+  const subscriptionNames = new Map(subscriptions.map((s) => [s.id, s.name]))
   return (
     <div className="rounded-lg border bg-card overflow-hidden">
       <table className="w-full text-sm">
@@ -311,11 +315,13 @@ function AssetsTable({ items, currency, onOpen }: { items: Asset[]; currency: st
               className="border-b border-border last:border-0 cursor-pointer hover:bg-accent/40 transition-colors"
             >
               <td className="px-4 py-3 font-medium">{a.name}</td>
-              <td className="px-4 py-3 capitalize">{a.assetType.replace(/_/g, ' ')}</td>
+              <td className="px-4 py-3">{assetTypeLabel(t, a.assetType)}</td>
               <td className="px-4 py-3"><StatusBadge status={a.status} /></td>
               <td className="px-4 py-3 text-right font-mono">{fmt(a.purchasePrice, a.currencyCode || currency)}</td>
               <td className="px-4 py-3 text-muted-foreground">
-                {a.subscriptionId ? t('cpq.widgets.customerInventory.table.linkedSubscription', 'Sub {id}…', { id: a.subscriptionId.slice(0, 8) }) : '—'}
+                {a.subscriptionId
+                  ? subscriptionNames.get(a.subscriptionId) ?? t('cpq.widgets.customerInventory.table.linkedSubscription', 'Linked subscription')
+                  : '-'}
               </td>
             </tr>
           ))}

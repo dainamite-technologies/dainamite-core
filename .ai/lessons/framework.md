@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Injected tab labels (`placement.groupLabel`) are translated as i18n keys by the hosts that own the `detail:customers.*:tabs` and sales document tab spots; the legacy v1 customer pages use other spots.** (2026-12-02, fix/cpq-inventory-i18n)
+  companies-v2 / people-v2 render `t(groupLabel, groupLabel)` and the sales document page `t(groupLabel, metadata.title)`, so put a module key in `groupLabel` (and in every dictionary; the CPQ source scan counts `groupLabel` as a used key). The v1 pages (`customers/companies/[id]`, `customers/people/[id]`) listen on `customers.company.detail:tabs` / `customers.person.detail:tabs` and render `groupLabel` verbatim, but a widget on the v2 spots never shows there. Check which spot the host page passes to `useInjectionWidgets` before deciding a label stays English.
+
 - **The request `em` from DI joins an open `em.transactional` on its own; a mock EM does not.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
   `createRequestContainer` registers `baseEm.fork({ clear: true, useContext: true })` (`@open-mercato/shared/src/lib/di/container.ts`), and with `useContext` MikroORM's `getContext()` returns the transaction fork from `TransactionContext` while a `transactional` callback runs. So a service that keeps using `this.em` inside the callback still hits the transaction in the app, but a unit test's mock EM (whose `transactional` just calls the callback) cannot tell the difference, and a fork made with `useContext: false` (as `withQuotePricingWrite` does) would not join at all. Pass the callback's `em` explicitly (CPQ: a new `DefaultCpqBundleService(em)` per transaction) so the code is right whatever EM it gets.
 

@@ -10,9 +10,9 @@ import { runScheduledBillRun, type ScheduledRunDeps, type ScheduledRunOutcome } 
  * active organization: the tenant's reaper and reconciliation rows (once per
  * tenant; created when missing, enabled flag never changed) and the
  * organization's scheduled Bill Run row when it opted in (or already has a
- * row, kept in sync with the setting). Needed once after upgrading, and for
- * organizations created in the admin UI before anyone saved their schedule
- * setting. With `--run` it also runs the scheduled Bill Run right away, with
+ * row, kept in sync with the setting). Needed once after upgrading (tenants
+ * and organizations created later in the admin UI are registered by the
+ * `directory.*.created` subscribers). With `--run` it also runs the scheduled Bill Run right away, with
  * the same guards as the job (only when the organization opted in, at most
  * once per day).
  */

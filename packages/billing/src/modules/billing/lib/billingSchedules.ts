@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import type { AwilixContainer } from 'awilix'
+import { invalidateCrudCache, isCrudCacheEnabled } from '@open-mercato/shared/lib/crud/cache'
 import { SCHEDULED_RUN_TIME_PATTERN } from '../data/validators'
 
 /**
@@ -14,15 +16,27 @@ import { SCHEDULED_RUN_TIME_PATTERN } from '../data/validators'
  *   - Stale Bill Run reaper (every 15 minutes) and prepaid balance
  *     reconciliation (daily 03:30 UTC): ONE row per TENANT each
  *     (`scopeType: 'tenant'`); the job covers every organization of the
- *     tenant. Per-tenant rows keep organizations created later (admin UI,
- *     no `seedDefaults`) covered and keep the tenant far below the
- *     scheduler's active-row limit.
+ *     tenant. Per-tenant rows keep organizations created later covered and
+ *     keep the tenant far below the scheduler's active-row limit.
  *
  * Re-registration (init, `seed:defaults`, the CLI, a settings save) creates
  * missing rows and refreshes cron / target / payload of existing ones, but
  * never touches the enabled flag of the tenant rows (`isEnabled` omitted:
  * the scheduler keeps the stored flag, new rows start enabled), so an
  * operator who paused them in the scheduler UI keeps that choice.
+ *
+ * Registered by `setup.ts` (init, `seed:defaults`, demo runner), the CLI
+ * `mercato billing schedule`, a schedule change in billing settings and,
+ * for tenants and organizations created later in the admin UI, the
+ * `directory.tenant.created` / `directory.organization.created`
+ * subscribers (tenant rows only; `seedDefaults` never runs for them).
+ *
+ * After every register billing refreshes what the scheduler's own CRUD
+ * commands would (@open-mercato/scheduler 0.9.0: `schedulerService.register()`
+ * writes the row with the EM only): it drops the cached
+ * `GET /api/scheduler/jobs` list pages (CRUD API cache, when enabled), so the
+ * scheduled-jobs page shows the row as it is, and it pushes the row to the
+ * query index (`query_index.upsert_one`, search tokens and coverage).
  *
  * Without `schedulerService` in the container nothing is registered and
  * manual runs keep working.
@@ -78,6 +92,17 @@ export type SchedulerContainer = {
   resolve: (name: string) => unknown
   hasRegistration?: (name: string) => boolean
 }
+
+type EventBusLike = {
+  emitEvent: (event: string, payload: unknown, options?: Record<string, unknown>) => Promise<unknown>
+}
+
+/** Query index entity id of `scheduler_jobs` (`indexer` / `list.entityId` of the jobs route). */
+export const SCHEDULED_JOB_INDEX_ENTITY = 'scheduler:scheduled_job'
+/** CRUD API cache resource of the jobs route (derived from its `scheduler.jobs.*` command ids). */
+export const SCHEDULED_JOB_CACHE_RESOURCE = 'scheduler.job'
+
+type ScheduledJobRow = { id: string; tenantId: string; organizationId?: string | null }
 
 function uuidFromSeed(seed: string): string {
   const hex = createHash('sha256').update(seed).digest('hex')
@@ -183,16 +208,133 @@ const KIND_BY_QUEUE: Record<string, BillingScheduleKind> = {
   [RECONCILE_PREPAID_QUEUE]: 'reconcile-prepaid',
 }
 
+function resolveEventBus(container: SchedulerContainer | undefined | null): EventBusLike | null {
+  if (!container || typeof container.hasRegistration !== 'function') return null
+  if (!container.hasRegistration('eventBus')) return null
+  try {
+    const bus = container.resolve('eventBus') as EventBusLike | undefined
+    return bus && typeof bus.emitEvent === 'function' ? bus : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Pushes a scheduler row billing just registered into the query index, as
+ * the jobs route's CRUD indexer does for rows created in the scheduler UI
+ * (`register()` never does). Same payload as the CRUD factory sends;
+ * `crudAction` only feeds the index coverage counters. Best effort.
+ */
+export async function refreshScheduledJobIndex(
+  container: SchedulerContainer | undefined | null,
+  row: ScheduledJobRow,
+  crudAction?: 'created' | 'updated',
+): Promise<void> {
+  const bus = resolveEventBus(container)
+  if (!bus) return
+  try {
+    await bus.emitEvent('query_index.upsert_one', {
+      entityType: SCHEDULED_JOB_INDEX_ENTITY,
+      recordId: row.id,
+      tenantId: row.tenantId,
+      organizationId: row.organizationId ?? null,
+      ...(crudAction ? { crudAction } : {}),
+    })
+  } catch (err) {
+    console.warn('[billing] could not refresh the scheduler query index', {
+      scheduleId: row.id,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
+type OrganizationLookup = (container: SchedulerContainer, tenantId: string) => Promise<string[]>
+
+async function organizationIdsOfTenant(container: SchedulerContainer, tenantId: string): Promise<string[]> {
+  const { Organization } = await import('@open-mercato/core/modules/directory/data/entities')
+  const em = (container.resolve('em') as { fork: () => { find: (...args: unknown[]) => Promise<Array<{ id: string }>> } }).fork()
+  const rows = await em.find(Organization, { tenant: tenantId, deletedAt: null }, { fields: ['id'] })
+  return rows.map((row) => String(row.id))
+}
+
+/**
+ * Drops the cached scheduled-jobs list pages that can show this row. With
+ * `ENABLE_CRUD_API_CACHE` on, `GET /api/scheduler/jobs` pages are cached
+ * until a `scheduler.jobs.*` command invalidates them, which `register()`
+ * never does, so the page kept showing the old row (or none). A list page is
+ * tagged per viewer organization; a tenant row is listed for every
+ * organization of the tenant, so its tags are cleared for each of them.
+ * Best effort; a no-op when the cache is off.
+ */
+export async function invalidateScheduledJobListCache(
+  container: SchedulerContainer | undefined | null,
+  row: ScheduledJobRow,
+  lookupOrganizations: OrganizationLookup = organizationIdsOfTenant,
+): Promise<void> {
+  if (!container || !isCrudCacheEnabled()) return
+  try {
+    const organizationIds = row.organizationId
+      ? [row.organizationId]
+      : await lookupOrganizations(container, row.tenantId).catch(() => [] as string[])
+    // invalidateCrudCache always clears the `org:null` collection tag and the row's record tag too.
+    const scopes = organizationIds.length ? organizationIds : [null]
+    for (const organizationId of scopes) {
+      await invalidateCrudCache(
+        container as unknown as AwilixContainer,
+        SCHEDULED_JOB_CACHE_RESOURCE,
+        { id: row.id, organizationId, tenantId: row.tenantId },
+        row.tenantId,
+        'billing:scheduler-register',
+      )
+    }
+  } catch (err) {
+    console.warn('[billing] could not clear the cached scheduler list', {
+      scheduleId: row.id,
+      error: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
+/** `undefined` when the scheduler cannot tell (no `exists`, or it failed). */
+async function rowExists(scheduler: SchedulerLike, scheduleId: string): Promise<boolean | undefined> {
+  if (typeof scheduler.exists !== 'function') return undefined
+  try {
+    return await scheduler.exists(scheduleId)
+  } catch {
+    return undefined
+  }
+}
+
+/** Upserts one row, then refreshes the list cache and the query index. Throws when the scheduler refuses it. */
+async function registerRow(
+  scheduler: SchedulerLike,
+  container: SchedulerContainer | undefined | null,
+  registration: BillRunScheduleRegistration | TenantScheduleRegistration,
+  existed?: boolean,
+): Promise<void> {
+  const known = existed ?? (await rowExists(scheduler, registration.id))
+  await scheduler.register(registration)
+  const row: ScheduledJobRow = {
+    id: registration.id,
+    tenantId: registration.tenantId,
+    organizationId: 'organizationId' in registration ? registration.organizationId : null,
+  }
+  await invalidateScheduledJobListCache(container, row)
+  await refreshScheduledJobIndex(container, row, known === undefined ? undefined : known ? 'updated' : 'created')
+}
+
 async function registerEach(
   scheduler: SchedulerLike,
+  container: SchedulerContainer | undefined | null,
   registrations: Array<BillRunScheduleRegistration | TenantScheduleRegistration>,
   result: RegisterSchedulesResult,
   logScope: Record<string, string>,
+  existed?: boolean,
 ): Promise<void> {
   for (const registration of registrations) {
     const kind = KIND_BY_QUEUE[registration.targetQueue]
     try {
-      await scheduler.register(registration)
+      await registerRow(scheduler, container, registration, existed)
       result.registered.push(kind)
     } catch (err) {
       const error = err instanceof Error ? err.message : String(err)
@@ -218,7 +360,7 @@ export async function registerTenantSchedules(
   const scheduler = resolveScheduler(container)
   if (!scheduler) return emptyResult(false)
   const result = emptyResult(true)
-  await registerEach(scheduler, tenantScheduleRegistrations(tenantId), result, { tenantId })
+  await registerEach(scheduler, container, tenantScheduleRegistrations(tenantId), result, { tenantId })
   return result
 }
 
@@ -239,20 +381,16 @@ export async function registerBillingSchedules(
   if (!scheduler) return emptyResult(false)
   const result = emptyResult(true)
   if (options.tenantRows !== false) {
-    await registerEach(scheduler, tenantScheduleRegistrations(scope.tenantId), result, { tenantId: scope.tenantId })
+    await registerEach(scheduler, container, tenantScheduleRegistrations(scope.tenantId), result, { tenantId: scope.tenantId })
   }
 
   const billRun = billRunScheduleRegistration(scope, settings)
-  let needed = billRun.isEnabled
-  if (!needed && typeof scheduler.exists === 'function') {
-    try {
-      needed = await scheduler.exists(billRun.id)
-    } catch {
-      needed = false
-    }
+  const existed = await rowExists(scheduler, billRun.id)
+  if (billRun.isEnabled || existed === true) {
+    await registerEach(scheduler, container, [billRun], result, scope, existed)
+  } else {
+    result.skipped.push('bill-run')
   }
-  if (needed) await registerEach(scheduler, [billRun], result, scope)
-  else result.skipped.push('bill-run')
   return result
 }
 
@@ -269,10 +407,43 @@ export async function syncBillRunSchedule(
   const scheduler = resolveScheduler(container)
   if (!scheduler) return { schedulerAvailable: false }
   const registration = billRunScheduleRegistration(scope, settings)
+  const existed = await rowExists(scheduler, registration.id)
   // Turned off and never turned on: no row to keep in sync.
-  if (!registration.isEnabled && typeof scheduler.exists === 'function' && !(await scheduler.exists(registration.id))) {
-    return { schedulerAvailable: true }
-  }
-  await scheduler.register(registration)
+  if (!registration.isEnabled && existed === false) return { schedulerAvailable: true }
+  await registerRow(scheduler, container, registration, existed)
   return { schedulerAvailable: true }
+}
+
+export type DirectoryCreatedSource = 'tenant' | 'organization'
+
+/**
+ * Tenant id carried by a `directory.tenant.created` (`{ id, tenantId: null }`,
+ * the tenant is `id`) or `directory.organization.created`
+ * (`{ id, tenantId, organizationId }`) payload. `null` when missing.
+ */
+export function tenantIdFromDirectoryEvent(
+  source: DirectoryCreatedSource,
+  payload: { id?: unknown; tenantId?: unknown } | null | undefined,
+): string | null {
+  const value = source === 'tenant' ? payload?.id : payload?.tenantId
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+/**
+ * Subscriber side of `directory.tenant.created` / `directory.organization.created`:
+ * registers the tenant's reaper and reconciliation rows, so a tenant or
+ * organization created in the admin UI (no `seedDefaults`, and
+ * `onTenantCreated` gets no container) is covered right away. Same code
+ * path as setup and the CLI: idempotent, `isEnabled` omitted (an operator's
+ * pause is kept). No Bill Run row: that one is opt-in per organization.
+ * Best effort, never throws.
+ */
+export async function registerSchedulesForCreatedDirectoryRecord(
+  container: SchedulerContainer | undefined | null,
+  source: DirectoryCreatedSource,
+  payload: { id?: unknown; tenantId?: unknown } | null | undefined,
+): Promise<RegisterSchedulesResult | null> {
+  const tenantId = tenantIdFromDirectoryEvent(source, payload)
+  if (!tenantId) return null
+  return registerTenantSchedules(container, tenantId)
 }

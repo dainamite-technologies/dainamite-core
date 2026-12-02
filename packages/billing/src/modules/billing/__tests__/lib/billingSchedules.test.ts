@@ -3,17 +3,30 @@
  * opted-in organization, one reaper and one reconciliation row per tenant.
  */
 
+const mockCrudCache = { enabled: false }
+jest.mock('@open-mercato/shared/lib/crud/cache', () => ({
+  isCrudCacheEnabled: () => mockCrudCache.enabled,
+  invalidateCrudCache: jest.fn(async () => undefined),
+}))
+
+import { invalidateCrudCache } from '@open-mercato/shared/lib/crud/cache'
 import {
   BILL_RUN_SCHEDULE_QUEUE,
   RECONCILE_PREPAID_QUEUE,
   REAP_STALE_RUNS_QUEUE,
+  SCHEDULED_JOB_CACHE_RESOURCE,
+  SCHEDULED_JOB_INDEX_ENTITY,
   billRunScheduleId,
   billRunScheduleRegistration,
   dailyCronAt,
+  invalidateScheduledJobListCache,
   isSchedulerAvailable,
+  refreshScheduledJobIndex,
   registerBillingSchedules,
+  registerSchedulesForCreatedDirectoryRecord,
   registerTenantSchedules,
   syncBillRunSchedule,
+  tenantIdFromDirectoryEvent,
   tenantScheduleId,
   tenantScheduleRegistrations,
 } from '../../lib/billingSchedules'
@@ -213,5 +226,207 @@ describe('syncBillRunSchedule', () => {
       throw new Error('nope')
     })
     await expect(syncBillRunSchedule(containerWith(register), scope, ON)).rejects.toThrow('nope')
+  })
+})
+
+describe('scheduler list index refresh (query_index.upsert_one after register)', () => {
+  type Emit = jest.Mock<Promise<void>, [string, Record<string, unknown>]>
+  const newEmit = (): Emit => jest.fn(async (_event: string, _payload: Record<string, unknown>) => undefined)
+
+  function containerWithBus(register: jest.Mock, exists?: jest.Mock, emitEvent: Emit = newEmit()) {
+    const scheduler = { register, ...(exists ? { exists } : {}) }
+    const container = {
+      hasRegistration: jest.fn((name: string) => name === 'schedulerService' || name === 'eventBus'),
+      resolve: jest.fn((name: string) => (name === 'eventBus' ? { emitEvent } : scheduler)),
+    }
+    return { container, emitEvent }
+  }
+
+  it('emits one upsert per registered row, after the register, with the row scope', async () => {
+    const order: string[] = []
+    const register = jest.fn(async (reg: Reg) => {
+      order.push(`register:${reg.targetQueue}`)
+    })
+    const exists = jest.fn(async () => true)
+    const emitEvent: Emit = jest.fn(async (_event: string, payload: Record<string, unknown>) => {
+      order.push(`index:${String(payload.recordId)}`)
+    })
+    const { container } = containerWithBus(register, exists, emitEvent)
+
+    await registerBillingSchedules(container, scope, ON)
+
+    expect(emitEvent.mock.calls).toEqual([
+      ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reap-stale-runs', TENANT), tenantId: TENANT, organizationId: null, crudAction: 'updated' }],
+      ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reconcile-prepaid', TENANT), tenantId: TENANT, organizationId: null, crudAction: 'updated' }],
+      ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: billRunScheduleId(ORG), tenantId: TENANT, organizationId: ORG, crudAction: 'updated' }],
+    ])
+    expect(order).toEqual([
+      `register:${REAP_STALE_RUNS_QUEUE}`,
+      `index:${tenantScheduleId('reap-stale-runs', TENANT)}`,
+      `register:${RECONCILE_PREPAID_QUEUE}`,
+      `index:${tenantScheduleId('reconcile-prepaid', TENANT)}`,
+      `register:${BILL_RUN_SCHEDULE_QUEUE}`,
+      `index:${billRunScheduleId(ORG)}`,
+    ])
+  })
+
+  it('marks a new row as created, and omits crudAction when the scheduler cannot tell', async () => {
+    const created = containerWithBus(okRegister(), jest.fn(async () => false))
+    await registerTenantSchedules(created.container, TENANT)
+    expect(created.emitEvent.mock.calls.map((call) => call[1].crudAction)).toEqual(['created', 'created'])
+
+    const unknown = containerWithBus(okRegister())
+    await registerTenantSchedules(unknown.container, TENANT)
+    expect(unknown.emitEvent.mock.calls[0][1]).not.toHaveProperty('crudAction')
+  })
+
+  it('syncBillRunSchedule refreshes the index for the Bill Run row, and not when no row is written', async () => {
+    const on = containerWithBus(okRegister(), jest.fn(async () => false))
+    await syncBillRunSchedule(on.container, scope, ON)
+    expect(on.emitEvent).toHaveBeenCalledWith('query_index.upsert_one', expect.objectContaining({ recordId: billRunScheduleId(ORG), organizationId: ORG, crudAction: 'created' }))
+
+    const off = containerWithBus(okRegister(), jest.fn(async () => false))
+    await syncBillRunSchedule(off.container, scope, OFF)
+    expect(off.emitEvent).not.toHaveBeenCalled()
+  })
+
+  it('no upsert for a row the scheduler refused', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const register = jest.fn(async (reg: Reg) => {
+      if (reg.targetQueue === REAP_STALE_RUNS_QUEUE) throw new Error('limit reached')
+    })
+    const { container, emitEvent } = containerWithBus(register)
+    await registerTenantSchedules(container, TENANT)
+    expect(emitEvent.mock.calls.map((call) => call[1].recordId)).toEqual([tenantScheduleId('reconcile-prepaid', TENANT)])
+    warn.mockRestore()
+  })
+
+  it('a failing index refresh is logged and never fails the registration', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const emitEvent: Emit = jest.fn(async (_event: string, _payload: Record<string, unknown>) => {
+      throw new Error('bus down')
+    })
+    const { container } = containerWithBus(okRegister(), undefined, emitEvent)
+    await expect(registerTenantSchedules(container, TENANT)).resolves.toMatchObject({ registered: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
+    await expect(refreshScheduledJobIndex(container, { id: 'x', tenantId: TENANT })).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('does nothing without an event bus in the container', async () => {
+    const register = okRegister()
+    await expect(registerTenantSchedules(containerWith(register), TENANT)).resolves.toMatchObject({ failed: [] })
+    await expect(refreshScheduledJobIndex(undefined, { id: 'x', tenantId: TENANT })).resolves.toBeUndefined()
+  })
+})
+
+describe('directory.tenant.created / directory.organization.created (UI-created tenants)', () => {
+  it('reads the tenant id from each payload shape', () => {
+    // directory.tenant.created: the tenant is `id`, `tenantId` is null.
+    expect(tenantIdFromDirectoryEvent('tenant', { id: TENANT, tenantId: null } as never)).toBe(TENANT)
+    expect(tenantIdFromDirectoryEvent('organization', { id: ORG, tenantId: TENANT })).toBe(TENANT)
+    expect(tenantIdFromDirectoryEvent('organization', { id: ORG })).toBeNull()
+    expect(tenantIdFromDirectoryEvent('tenant', null)).toBeNull()
+    expect(tenantIdFromDirectoryEvent('tenant', { id: '  ' })).toBeNull()
+  })
+
+  it('registers only the two tenant rows, never an enabled flag and never a Bill Run row', async () => {
+    const register = okRegister()
+    const result = await registerSchedulesForCreatedDirectoryRecord(containerWith(register), 'tenant', { id: TENANT, tenantId: null } as never)
+    expect(result).toMatchObject({ registered: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
+    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE])
+    for (const [registration] of register.mock.calls) {
+      expect(registration).toMatchObject({ scopeType: 'tenant', tenantId: TENANT })
+      expect(registration).not.toHaveProperty('isEnabled')
+    }
+  })
+
+  it('an organization event registers its tenant rows (idempotent upsert, same ids)', async () => {
+    const register = okRegister()
+    await registerSchedulesForCreatedDirectoryRecord(containerWith(register), 'organization', { id: ORG, tenantId: TENANT })
+    expect(register.mock.calls.map((call) => call[0].id)).toEqual([
+      tenantScheduleId('reap-stale-runs', TENANT),
+      tenantScheduleId('reconcile-prepaid', TENANT),
+    ])
+  })
+
+  it('skips a payload without a tenant and a container without the scheduler', async () => {
+    const register = okRegister()
+    await expect(registerSchedulesForCreatedDirectoryRecord(containerWith(register), 'organization', { id: ORG })).resolves.toBeNull()
+    expect(register).not.toHaveBeenCalled()
+    await expect(registerSchedulesForCreatedDirectoryRecord(containerWith(null), 'tenant', { id: TENANT })).resolves.toMatchObject({ schedulerAvailable: false })
+  })
+})
+
+describe('scheduled-jobs list cache (CRUD API cache) after register', () => {
+  const invalidate = invalidateCrudCache as jest.MockedFunction<typeof invalidateCrudCache>
+  const orgsOf = (call: unknown[]) => (call[2] as { organizationId: string | null }).organizationId
+
+  beforeEach(() => {
+    invalidate.mockClear()
+    mockCrudCache.enabled = true
+  })
+  afterAll(() => {
+    mockCrudCache.enabled = false
+  })
+
+  function containerWithEm(register: jest.Mock, organizations: Array<{ id: string }>) {
+    const find = jest.fn(async () => organizations)
+    const scheduler = { register }
+    return {
+      container: {
+        hasRegistration: jest.fn((name: string) => name === 'schedulerService'),
+        resolve: jest.fn((name: string) => (name === 'em' ? { fork: () => ({ find }) } : scheduler)),
+      },
+      find,
+    }
+  }
+
+  it('an organization row clears the list pages of its organization (and its record tag)', async () => {
+    const container = containerWith(okRegister())
+    await syncBillRunSchedule(container, scope, ON)
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith(
+      container,
+      SCHEDULED_JOB_CACHE_RESOURCE,
+      { id: billRunScheduleId(ORG), organizationId: ORG, tenantId: TENANT },
+      TENANT,
+      expect.any(String),
+    )
+  })
+
+  it('a tenant row clears the list pages of every organization of the tenant', async () => {
+    const { container, find } = containerWithEm(okRegister(), [{ id: ORG }, { id: ORG_B }])
+    await registerTenantSchedules(container, TENANT)
+    expect(find).toHaveBeenCalledWith(expect.anything(), { tenant: TENANT, deletedAt: null }, { fields: ['id'] })
+    expect(invalidate.mock.calls.map((call) => [(call[2] as { id: string }).id, orgsOf(call)])).toEqual([
+      [tenantScheduleId('reap-stale-runs', TENANT), ORG],
+      [tenantScheduleId('reap-stale-runs', TENANT), ORG_B],
+      [tenantScheduleId('reconcile-prepaid', TENANT), ORG],
+      [tenantScheduleId('reconcile-prepaid', TENANT), ORG_B],
+    ])
+  })
+
+  it('falls back to the tenant-wide tags when the organizations cannot be read', async () => {
+    const container = containerWith(okRegister())
+    await invalidateScheduledJobListCache(container, { id: 'row-1', tenantId: TENANT }, async () => {
+      throw new Error('db down')
+    })
+    expect(invalidate.mock.calls.map(orgsOf)).toEqual([null])
+  })
+
+  it('does nothing when the CRUD API cache is off, and never throws', async () => {
+    mockCrudCache.enabled = false
+    await registerTenantSchedules(containerWith(okRegister()), TENANT)
+    expect(invalidate).not.toHaveBeenCalled()
+
+    mockCrudCache.enabled = true
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    invalidate.mockRejectedValueOnce(new Error('cache down'))
+    await expect(
+      invalidateScheduledJobListCache(containerWith(okRegister()), { id: 'row-1', tenantId: TENANT, organizationId: ORG }),
+    ).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
   })
 })

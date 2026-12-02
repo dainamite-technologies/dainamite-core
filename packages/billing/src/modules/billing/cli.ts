@@ -127,8 +127,9 @@ const paymentsSample: ModuleCli = {
  * missing, an operator's enabled / disabled choice is kept) and each opted-in
  * organization's scheduled Bill Run row. Run it once after upgrading.
  * `setup.ts` covers organizations made by `mercato init` / the demo runner;
- * organizations created in the admin UI are covered by their tenant's rows,
- * and get their Bill Run row when the schedule is turned on in settings.
+ * tenants and organizations created in the admin UI get their tenant rows
+ * from the `directory.*.created` subscribers, and their Bill Run row when the
+ * schedule is turned on in settings.
  * `--run` also runs the scheduled Bill Run now for organizations that
  * opted in (at most once per day). Idempotent.
  */

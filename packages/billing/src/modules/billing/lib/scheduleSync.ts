@@ -146,8 +146,30 @@ export function readScheduleSyncJob(value: unknown): ScheduleSyncJob | null {
   return { action, source, payload: { id, tenantId }, attempt }
 }
 
+/**
+ * Whether the directory record is deleted now: `true` deleted (or gone),
+ * `false` live. An organization counts as deleted when its tenant is.
+ */
+export type DirectoryDeletedLookup = (
+  container: SchedulerContainer,
+  source: DirectoryCreatedSource,
+  payload: { id: string; tenantId: string | null },
+) => Promise<boolean>
+
+export const directoryRecordDeleted: DirectoryDeletedLookup = async (container, source, payload) => {
+  const { Organization, Tenant } = await import('@open-mercato/core/modules/directory/data/entities')
+  const em = (container.resolve('em') as { fork: () => { findOne: (...args: unknown[]) => Promise<{ deletedAt?: Date | null } | null> } }).fork()
+  const tenantId = source === 'tenant' ? payload.id : payload.tenantId
+  const tenant = tenantId ? await em.findOne(Tenant, { id: tenantId }) : null
+  if (!tenant || tenant.deletedAt) return true
+  if (source === 'tenant') return false
+  const organization = await em.findOne(Organization, { id: payload.id })
+  return !organization || Boolean(organization.deletedAt)
+}
+
 export type ScheduleSyncJobResult =
   | { status: 'invalid' }
+  | { status: 'stale'; attempt: number }
   | { status: 'synced'; attempt: number }
   | { status: 'requeued'; attempt: number; delayMs: number }
   | { status: 'gave_up'; attempts: number }
@@ -161,6 +183,7 @@ export async function handleScheduleSyncJob(
   container: SchedulerContainer,
   value: unknown,
   enqueue: EnqueueScheduleSync = enqueueScheduleSync,
+  isDeleted: DirectoryDeletedLookup = directoryRecordDeleted,
 ): Promise<ScheduleSyncJobResult> {
   const job = readScheduleSyncJob(value)
   if (!job) {
@@ -169,6 +192,20 @@ export async function handleScheduleSyncJob(
   }
   let failure: string
   try {
+    // A retry runs minutes later: act only while the record is still in the
+    // state the event announced. Otherwise a late register would re-create
+    // the rows of a tenant deleted meanwhile, and a late unregister would
+    // remove the Bill Run row of an organization restored meanwhile.
+    const deleted = await isDeleted(container, job.source, job.payload)
+    if (deleted !== (job.action === 'unregister')) {
+      logger.info('Billing schedule-sync retry skipped: the directory record changed since the event', {
+        action: job.action,
+        source: job.source,
+        ...scopeOf(job),
+        attempt: job.attempt,
+      })
+      return { status: 'stale', attempt: job.attempt }
+    }
     await runScheduleSync(container, job.action, job.source, job.payload)
     logger.info('Billing schedule sync succeeded on retry', { action: job.action, source: job.source, ...scopeOf(job), attempt: job.attempt })
     return { status: 'synced', attempt: job.attempt }

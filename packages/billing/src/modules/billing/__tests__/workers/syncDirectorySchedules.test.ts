@@ -6,7 +6,9 @@
 const register = jest.fn(async (_registration: Record<string, unknown>): Promise<void> => undefined)
 const container = {
   hasRegistration: (name: string) => name === 'schedulerService',
-  resolve: () => ({ register, unregister: jest.fn() }),
+  // `em`: the stale-retry check reads the tenant (live here).
+  resolve: (name: string) =>
+    name === 'em' ? { fork: () => ({ findOne: async () => ({ deletedAt: null }) }) } : { register, unregister: jest.fn() },
 }
 
 jest.mock('@open-mercato/shared/lib/di/container', () => ({

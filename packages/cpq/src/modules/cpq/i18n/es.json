@@ -1151,6 +1151,8 @@
   "cpq.quotes.errors.pricingUnavailableHint.restoreAndRecalculate": "Restaure o reactive la tabla de precios (o asigne al cargo una tabla activa) y, después, recalcule la cotización.",
   "cpq.quotes.errors.vLine1": "V-LINE-1: Ningún cargo de esta oferta comercial se aplica a la configuración de la línea",
   "cpq.quotes.errors.vLine2": "V-LINE-2: No se puede calcular el precio del cargo «{chargeName}» ({chargeCode}): su tabla de precios no existe, está inactiva o se ha eliminado",
+  "cpq.quotes.errors.vQbun3": "V-QBUN-3: Esta línea no es un componente de la oferta de paquete «{bundleName}»",
+  "cpq.quotes.errors.vQbun3OfferingDeleted": "V-QBUN-3: La oferta «{offeringName}» se ha eliminado del catálogo y ya no es un componente de la oferta de paquete «{bundleName}»",
   "cpq.quotes.filters.currency": "Moneda",
   "cpq.quotes.filters.status": "Estado",
   "cpq.quotes.lineUpdateFailed": "No se pudo actualizar la línea",

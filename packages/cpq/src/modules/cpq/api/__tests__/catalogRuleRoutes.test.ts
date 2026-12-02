@@ -7,6 +7,7 @@
 import { CatalogOffer } from '@open-mercato/core/modules/catalog/data/entities'
 import {
   CpqBundleSlot,
+  CpqInventorySubscription,
   CpqInventorySubscriptionItem,
   CpqOfferingComponent,
   CpqProductAttribute,
@@ -333,10 +334,17 @@ describe('DELETE /api/cpq/product-specifications (XD-187 SPEC_IN_USE, decided 20
     expect(own.params).toMatchObject({ slotCount: 1, slots: ['Access'] })
   })
 
-  it('400 SPEC_IN_USE while active inventory is built on the spec', async () => {
-    tables.set(CpqInventorySubscriptionItem, [{ id: 'item-1', specId: B, status: 'active' }])
+  it('400 SPEC_IN_USE while active inventory of a live subscription is built on the spec', async () => {
+    tables.set(CpqInventorySubscription, [{ id: 'sub-1' }])
+    tables.set(CpqInventorySubscriptionItem, [{ id: 'item-1', subscriptionId: 'sub-1', specId: B, status: 'active' }])
     const body = await expectRule(await del(B), 400, 'SPEC_IN_USE')
     expect(body.params).toMatchObject({ inventoryCount: 1 })
+  })
+
+  it('200 when the only active inventory belongs to a deleted subscription', async () => {
+    tables.set(CpqInventorySubscription, [{ id: 'sub-1', deletedAt: new Date() }])
+    tables.set(CpqInventorySubscriptionItem, [{ id: 'item-1', subscriptionId: 'sub-1', specId: B, status: 'active' }])
+    expect((await del(B)).status).toBe(200)
   })
 
   it('200 for a spec nothing uses, then 404', async () => {

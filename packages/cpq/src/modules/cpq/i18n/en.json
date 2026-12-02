@@ -1151,6 +1151,8 @@
   "cpq.quotes.errors.pricingUnavailableHint.restoreAndRecalculate": "Restore or re-activate the pricing table (or point the charge at a live table), then recalculate the quote.",
   "cpq.quotes.errors.vLine1": "V-LINE-1: No charge of this offering applies to the line's configuration",
   "cpq.quotes.errors.vLine2": "V-LINE-2: Charge \"{chargeName}\" ({chargeCode}) cannot be priced: its pricing table is missing, inactive or deleted",
+  "cpq.quotes.errors.vQbun3": "V-QBUN-3: This item is not a component of bundle {bundleName}",
+  "cpq.quotes.errors.vQbun3OfferingDeleted": "V-QBUN-3: Offering \"{offeringName}\" was deleted from the catalog and is no longer a component of bundle {bundleName}",
   "cpq.quotes.filters.currency": "Currency",
   "cpq.quotes.filters.status": "Status",
   "cpq.quotes.lineUpdateFailed": "Could not update the line",

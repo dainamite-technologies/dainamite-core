@@ -18,11 +18,16 @@ const SCOPE: TenantScope = {
 type Row = Record<string, unknown>
 type Line = Parameters<DefaultCpqValidationService['validateBundleSlots']>[0]['lines'][number]
 
-function service(data: { offerings: Row[]; slots: Row[]; components: Row[]; relationships?: Row[] }) {
+function service(data: { offerings: Row[]; slots: Row[]; components: Row[]; relationships?: Row[]; deletedOfferings?: Row[] }) {
   const em = {
     find: jest.fn(async (entity: unknown, where: Row) => {
       if (entity === CpqProductOffering) {
         const ids = (where.id as { $in: string[] }).$in
+        // The deleted child offerings V-QBUN-3 names (`deletedAt: { $ne: null }`).
+        if (where.offeringType === undefined) {
+          expect(where).toMatchObject({ ...SCOPE, deletedAt: { $ne: null } })
+          return (data.deletedOfferings ?? []).filter((o) => ids.includes(o.id as string))
+        }
         return data.offerings.filter((o) => ids.includes(o.id as string) && o.offeringType === 'bundle')
       }
       if (entity === CpqBundleSlot) return data.slots
@@ -83,7 +88,34 @@ describe('DefaultCpqValidationService.validateBundleSlots', () => {
       lines: [line('L1', 'b'), line('L2', 'fiber', 'L1'), line('L3', 'ont', 'L1'), line('L4', 'stray', 'L1')],
       scope: SCOPE,
     })
-    expect(errors).toEqual([expect.objectContaining({ lineId: 'L4', type: 'bundle_slot', message: expect.stringMatching(/^V-QBUN-3: .*Fiber Home/) })])
+    expect(errors).toEqual([expect.objectContaining({
+      lineId: 'L4',
+      type: 'bundle_slot',
+      code: 'V-QBUN-3',
+      params: { bundleName: 'Fiber Home' },
+      message: 'V-QBUN-3: This item is not a component of bundle Fiber Home',
+    })])
+  })
+
+  it('V-QBUN-3: says the offering was deleted and names it when the child line points at a deleted offering', async () => {
+    // Deleting "Fiber 2G" also deleted its component row, so the bundle no longer lists it.
+    const errors = await service({
+      ...catalog,
+      deletedOfferings: [{ id: 'fiber-2g', name: 'Fiber 2G', deletedAt: new Date() }],
+    }).validateBundleSlots({
+      lines: [line('L1', 'b'), line('L2', 'fiber-2g', 'L1'), line('L3', 'ont', 'L1'), line('L4', 'stray', 'L1')],
+      scope: SCOPE,
+    })
+    expect(errors).toEqual([
+      expect.objectContaining({
+        lineId: 'L2',
+        code: 'V-QBUN-3',
+        params: { bundleName: 'Fiber Home', offeringName: 'Fiber 2G', offeringDeleted: true },
+        message: 'V-QBUN-3: Offering "Fiber 2G" was deleted from the catalog and is no longer a component of bundle Fiber Home',
+      }),
+      expect.objectContaining({ lineId: 'L4', params: { bundleName: 'Fiber Home' }, message: 'V-QBUN-3: This item is not a component of bundle Fiber Home' }),
+      expect.objectContaining({ lineId: 'L1', slotGroup: 'access', message: 'V-QBUN-1: Access requires at least 1 component(s) (0 selected)' }),
+    ])
   })
 
   it('does not flag an add-on allowed by a parent_child relationship from the bundle spec', async () => {

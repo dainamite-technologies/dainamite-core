@@ -1151,6 +1151,8 @@
   "cpq.quotes.errors.pricingUnavailableHint.restoreAndRecalculate": "Stellen Sie die Preistabelle wieder her oder aktivieren Sie sie erneut (oder verweisen Sie die Gebühr auf eine aktive Tabelle) und berechnen Sie dann das Angebot neu.",
   "cpq.quotes.errors.vLine1": "V-LINE-1: Keine Gebühr dieses Produktangebots gilt für die Konfiguration der Position",
   "cpq.quotes.errors.vLine2": "V-LINE-2: Die Gebühr „{chargeName}“ ({chargeCode}) kann nicht bepreist werden: Ihre Preistabelle fehlt, ist inaktiv oder wurde gelöscht",
+  "cpq.quotes.errors.vQbun3": "V-QBUN-3: Diese Position ist keine Komponente des Bundle-Angebots „{bundleName}“",
+  "cpq.quotes.errors.vQbun3OfferingDeleted": "V-QBUN-3: Das Angebot „{offeringName}“ wurde aus dem Katalog gelöscht und ist keine Komponente des Bundle-Angebots „{bundleName}“ mehr",
   "cpq.quotes.filters.currency": "Währung",
   "cpq.quotes.filters.status": "Status",
   "cpq.quotes.lineUpdateFailed": "Die Position konnte nicht aktualisiert werden",

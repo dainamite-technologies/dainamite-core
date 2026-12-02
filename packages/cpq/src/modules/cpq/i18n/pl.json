@@ -1151,6 +1151,8 @@
   "cpq.quotes.errors.pricingUnavailableHint.restoreAndRecalculate": "Przywróć lub ponownie aktywuj tabelę cen (albo wskaż w opłacie aktywną tabelę), a następnie przelicz ofertę.",
   "cpq.quotes.errors.vLine1": "V-LINE-1: Żadna opłata tego produktu handlowego nie dotyczy konfiguracji pozycji",
   "cpq.quotes.errors.vLine2": "V-LINE-2: Nie można wycenić opłaty „{chargeName}” ({chargeCode}): jej tabela cen nie istnieje, jest nieaktywna lub została usunięta",
+  "cpq.quotes.errors.vQbun3": "V-QBUN-3: Ta pozycja nie jest komponentem pakietu „{bundleName}”",
+  "cpq.quotes.errors.vQbun3OfferingDeleted": "V-QBUN-3: Produkt handlowy „{offeringName}” został usunięty z katalogu i nie jest już komponentem pakietu „{bundleName}”",
   "cpq.quotes.filters.currency": "Waluta",
   "cpq.quotes.filters.status": "Status",
   "cpq.quotes.lineUpdateFailed": "Nie udało się zaktualizować pozycji",

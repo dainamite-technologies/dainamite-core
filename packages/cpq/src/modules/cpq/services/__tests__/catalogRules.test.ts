@@ -9,6 +9,7 @@ import { isCpqCatalogRuleError } from '../catalogRuleError'
 import {
   CpqBundleSlot,
   CpqInventoryAsset,
+  CpqInventorySubscription,
   CpqInventorySubscriptionItem,
   CpqPricingTable,
   CpqPricingTableEntry,
@@ -642,11 +643,14 @@ describe('structured params next to the English error (translated in the backoff
 })
 
 describe('assertSpecificationCanBeDeleted (XD-187 SPEC_IN_USE, decided 2026-12-02)', () => {
+  // `sub-live` is a live subscription, `sub-gone` a deleted one.
+  const SUBSCRIPTIONS: Row[] = [{ id: 'sub-live' }, { id: 'sub-gone', deletedAt: new Date() }]
   function serviceWith(tables: { offerings?: Row[]; slots?: Row[]; specs?: Row[]; items?: Row[]; assets?: Row[] }) {
     const em = fakeEm(new Map<unknown, Row[]>([
       [CpqProductOffering, tables.offerings ?? []],
       [CpqBundleSlot, tables.slots ?? []],
       [CpqProductSpecification, tables.specs ?? []],
+      [CpqInventorySubscription, SUBSCRIPTIONS],
       [CpqInventorySubscriptionItem, tables.items ?? []],
       [CpqInventoryAsset, tables.assets ?? []],
     ]))
@@ -658,8 +662,12 @@ describe('assertSpecificationCanBeDeleted (XD-187 SPEC_IN_USE, decided 2026-12-0
     const service = serviceWith({
       offerings: [{ specId: 'spec-1', name: 'Gone', deletedAt: new Date() }, { specId: 'spec-2', name: 'Other' }],
       slots: [{ specId: 'spec-1', name: 'Gone', deletedAt: new Date() }, { specId: 'b', targetSpecId: 'spec-1', name: 'Gone', deletedAt: new Date() }],
-      items: [{ specId: 'spec-1', status: 'terminated' }, { specId: 'spec-1', status: 'superseded' }, { specId: 'spec-1', status: 'active', deletedAt: new Date() }],
-      assets: [{ specId: 'spec-1', status: 'returned' }, { specId: 'spec-1', status: 'cancelled' }],
+      items: [
+        { specId: 'spec-1', subscriptionId: 'sub-live', status: 'terminated' },
+        { specId: 'spec-1', subscriptionId: 'sub-live', status: 'superseded' },
+        { specId: 'spec-1', subscriptionId: 'sub-live', status: 'active', deletedAt: new Date() },
+      ],
+      assets: [{ specId: 'spec-1', status: 'returned' }, { specId: 'spec-1', subscriptionId: 'sub-live', status: 'cancelled' }],
     })
     await expect(del(service)).resolves.toBeUndefined()
   })
@@ -691,12 +699,42 @@ describe('assertSpecificationCanBeDeleted (XD-187 SPEC_IN_USE, decided 2026-12-0
   it('refuses while active inventory is built on it, even with its offerings gone', async () => {
     const err = await ruleError(del(serviceWith({
       offerings: [{ specId: 'spec-1', name: 'Gone', deletedAt: new Date() }],
-      items: [{ specId: 'spec-1', status: 'active' }, { specId: 'spec-1', status: 'paused' }, { specId: 'spec-1', status: 'expired' }],
-      assets: [{ specId: 'spec-1', status: 'delivered' }],
+      items: [
+        { specId: 'spec-1', subscriptionId: 'sub-live', status: 'active' },
+        { specId: 'spec-1', subscriptionId: 'sub-live', status: 'paused' },
+        { specId: 'spec-1', subscriptionId: 'sub-live', status: 'expired' },
+      ],
+      assets: [{ specId: 'spec-1', subscriptionId: 'sub-live', status: 'delivered' }],
     })))
     expect(err.code).toBe('SPEC_IN_USE')
     expect(err.params).toMatchObject({ offeringCount: 0, slotCount: 0, targetingSlotCount: 0, inventoryCount: 3 })
     expect(err.message).toBe('SPEC_IN_USE: The specification cannot be deleted while it is in use: 3 active inventory item(s)')
+  })
+
+  it('ignores items and assets of a deleted subscription: they stay live but no screen shows them', async () => {
+    const service = serviceWith({
+      items: [{ specId: 'spec-1', subscriptionId: 'sub-gone', status: 'active' }, { specId: 'spec-1', subscriptionId: 'sub-missing', status: 'pending' }],
+      assets: [{ specId: 'spec-1', subscriptionId: 'sub-gone', status: 'active' }],
+    })
+    await expect(del(service)).resolves.toBeUndefined()
+  })
+
+  it('counts an item of a live subscription and an asset that belongs to no subscription', async () => {
+    const err = await ruleError(del(serviceWith({
+      items: [{ specId: 'spec-1', subscriptionId: 'sub-live', status: 'active' }, { specId: 'spec-1', subscriptionId: 'sub-gone', status: 'active' }],
+      assets: [{ specId: 'spec-1', subscriptionId: null, status: 'active' }, { specId: 'spec-1', subscriptionId: 'sub-gone', status: 'active' }],
+    })))
+    expect(err.params).toMatchObject({ inventoryCount: 2 })
+  })
+
+  it('scopes the live subscription subquery to the tenant and to live rows', async () => {
+    const em = fakeEm(new Map<unknown, Row[]>([[CpqInventorySubscription, SUBSCRIPTIONS]]))
+    await new DefaultCpqCatalogRulesService(em as never).assertSpecificationCanBeDeleted({ specId: 'spec-1', ...SCOPE })
+    expect(em.createQueryBuilder).toHaveBeenCalledTimes(2)
+    for (const call of em.createQueryBuilder.mock.calls) expect(call[0]).toBe(CpqInventorySubscription)
+    for (const result of em.createQueryBuilder.mock.results) {
+      expect((result.value as { where: jest.Mock }).where).toHaveBeenCalledWith({ ...SCOPE, deletedAt: null })
+    }
   })
 
   it('lists at most SPEC_IN_USE_NAME_LIMIT offering names; the count stays exact', async () => {

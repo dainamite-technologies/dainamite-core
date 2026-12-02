@@ -520,7 +520,7 @@ export const openApi: OpenApiRouteDoc = {
     DELETE: {
       summary: 'Soft-delete a CPQ product offering',
       description:
-        'V-OFF-8 (XD-223): an offering that is the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be deleted; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\', details }` naming the bundle offering and the group. Add another component to the group first, or set the bundle offering to draft. Draft bundles are not checked.',
+        'Soft-deletes the offering together with the bundle components that point at it (`childOfferingId`): a component behind a deleted offering covers no slot and cannot be quoted. Components of the offering itself (when it is a bundle) are kept. V-OFF-8 (XD-223): an offering that is the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be deleted; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\', details }` naming the bundle offering and the group. Add another component to the group first, or set the bundle offering to draft. Draft bundles are not checked.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [

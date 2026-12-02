@@ -1,8 +1,11 @@
 /**
  * In-memory EntityManager stand-in for the catalog rule tests: rows per entity
  * class, and a matcher for the `where` shapes those rules use (equality,
- * `$in`, `$nin`, `$ne`, `$or`, `deletedAt: null`). Organization and tenant filters are
- * accepted as-is; scoping is asserted separately where it matters.
+ * `$in`, `$nin`, `$ne`, `$or`, `deletedAt: null`, `null` for a missing value).
+ * Organization and tenant filters are accepted as-is; scoping is asserted
+ * separately where it matters. A subquery (`createQueryBuilder(...).select(...)
+ * .where(...).getNativeQuery().toRaw()`) evaluates to the selected values, so it
+ * fits a `$in`.
  */
 export type Row = Record<string, unknown>
 
@@ -17,6 +20,7 @@ export function matchesWhere(row: Row, where: Row): boolean {
     }
     if (key === 'deletedAt') return (row.deletedAt ?? null) === cond
     if (key === 'organizationId' || key === 'tenantId') return true
+    if (cond === null) return (row[key] ?? null) === null
     return row[key] === cond
   })
 }
@@ -37,6 +41,30 @@ export function fakeCatalogEm(tables: Map<unknown, Row[]>) {
     execute: jest.fn(async (sql: string, _params?: unknown[]) =>
       (sql.includes('pg_try_advisory_xact_lock') ? [{ acquired: true }] : []) as unknown[],
     ),
+    /** A subquery: `toRaw()` gives the selected column of the matching rows. */
+    createQueryBuilder: jest.fn((entity: unknown, _alias?: string) => {
+      let column = 'id'
+      let where: Row = {}
+      type FakeQb = {
+        select: (field: string) => FakeQb
+        where: jest.Mock<FakeQb, [Row]>
+        getNativeQuery: () => { toRaw: () => unknown[] }
+      }
+      const qb: FakeQb = {
+        select: (field: string) => {
+          column = field.split('.').pop() ?? field
+          return qb
+        },
+        where: jest.fn((cond: Row): FakeQb => {
+          where = cond
+          return qb
+        }),
+        getNativeQuery: () => ({
+          toRaw: () => rows(entity).filter((r) => matchesWhere(r, where)).map((r) => r[column]),
+        }),
+      }
+      return qb
+    }),
     /** Runs the callback on this same EM, as one connection would. */
     transactional: jest.fn(async <T>(cb: (tx: unknown) => Promise<T>, _options?: unknown): Promise<T> => cb(em)),
   }

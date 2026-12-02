@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import {
   CpqBundleSlot,
   CpqInventoryAsset,
+  CpqInventorySubscription,
   CpqInventorySubscriptionItem,
   CpqProductOffering,
   CpqProductRelationship,
@@ -148,8 +149,12 @@ export class DefaultCpqCatalogRulesService {
    * not, as for V-SPEC-5), or active inventory: subscription items that have
    * not ended (`INVENTORY_TERMINAL_STATUSES`) and live assets
    * (`LIVE_ASSET_STATUSES`) built on it, the XD-187 "cannot delete if active
-   * inventory items exist" rule. The refusal names the offerings, slots and
-   * bundles like V-SPEC-5 and counts the inventory.
+   * inventory items exist" rule. Inventory counts only under a live
+   * subscription (an asset with no subscription counts on its own): a
+   * subscription deleted before its items and assets were deleted with it
+   * left them live, and they would block the delete forever while no screen
+   * shows them. The refusal names the offerings, slots and bundles like
+   * V-SPEC-5 and counts the inventory.
    */
   async assertSpecificationCanBeDeleted(params: {
     specId: string
@@ -162,9 +167,15 @@ export class DefaultCpqCatalogRulesService {
       this.em.count(CpqInventorySubscriptionItem, {
         specId: params.specId,
         status: { $nin: [...INVENTORY_TERMINAL_STATUSES] },
+        subscriptionId: { $in: this.liveSubscriptionIds(scope) },
         ...scope,
-      }),
-      this.em.count(CpqInventoryAsset, { specId: params.specId, status: { $in: [...LIVE_ASSET_STATUSES] }, ...scope }),
+      } as never),
+      this.em.count(CpqInventoryAsset, {
+        specId: params.specId,
+        status: { $in: [...LIVE_ASSET_STATUSES] },
+        $or: [{ subscriptionId: null }, { subscriptionId: { $in: this.liveSubscriptionIds(scope) } }],
+        ...scope,
+      } as never),
     ])
     const inventoryCount = subscriptionItems + assets
     if (!usage && inventoryCount === 0) return
@@ -181,6 +192,19 @@ export class DefaultCpqCatalogRulesService {
       undefined,
       { ...uses, inventoryCount },
     )
+  }
+
+  /**
+   * Subquery of the tenant's live subscription ids, for `{ subscriptionId: { $in: ... } }`:
+   * one round trip, however many subscriptions the tenant has.
+   */
+  private liveSubscriptionIds(scope: { organizationId: string; tenantId: string; deletedAt: null }) {
+    return this.em
+      .createQueryBuilder(CpqInventorySubscription, 'live_sub')
+      .select('live_sub.id')
+      .where(scope)
+      .getNativeQuery()
+      .toRaw()
   }
 
   /**

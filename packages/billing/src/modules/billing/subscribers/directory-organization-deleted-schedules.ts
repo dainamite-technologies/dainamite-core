@@ -1,12 +1,15 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
-import { unregisterSchedulesForDeletedDirectoryRecord, type SchedulerContainer } from '../lib/billingSchedules'
+import type { SchedulerContainer } from '../lib/billingSchedules'
+import { syncDirectorySchedulesOrQueueRetry } from '../lib/scheduleSync'
 
 /**
  * `directory.organization.deleted` → remove the organization's scheduled
  * Bill Run row from the scheduler. The tenant's maintenance rows stay (they
  * cover the tenant's other organizations). Persistent and idempotent (a
- * missing row is fine). A failed removal throws, so the event bus retries
- * it. No-op without the `scheduler` module.
+ * missing row is fine). Never throws: a failed removal is retried on
+ * billing's own `billing-schedule-sync` queue (`lib/scheduleSync.ts`),
+ * because a throw would re-run every persistent subscriber of the event.
+ * No-op without the `scheduler` module.
  *
  * Undoing the delete in the directory emits `updated`, not `created`, so a
  * restored organization that had the schedule on gets its row back on the
@@ -21,5 +24,5 @@ export const metadata = {
 
 export default async function handle(payload: { id?: string; tenantId?: string | null }): Promise<void> {
   const container = await createRequestContainer()
-  await unregisterSchedulesForDeletedDirectoryRecord(container as unknown as SchedulerContainer, 'organization', payload)
+  await syncDirectorySchedulesOrQueueRetry(container as unknown as SchedulerContainer, 'unregister', 'organization', payload)
 }

@@ -429,8 +429,10 @@ export function tenantIdFromDirectoryEvent(
 }
 
 /**
- * Thrown by the directory subscribers when a row could not be registered or
- * removed, after every row was attempted, so the persistent event is retried.
+ * Thrown by the directory sync functions below when a row could not be
+ * registered or removed, after every row was attempted. The subscribers
+ * catch it and retry on billing's own queue (`lib/scheduleSync.ts`); it
+ * never reaches the event bus.
  */
 export class ScheduleSyncError extends Error {
   readonly failed: Array<{ kind: BillingScheduleKind; error: string }>
@@ -452,10 +454,10 @@ export class ScheduleSyncError extends Error {
  * `onTenantCreated` gets no container) is covered right away. Same code
  * path as setup and the CLI: idempotent, `isEnabled` omitted (an operator's
  * pause is kept). No Bill Run row: that one is opt-in per organization.
- * Every row is attempted; if any failed, one `ScheduleSyncError`
- * is thrown afterwards so the persistent event bus retries the subscriber
- * (re-registering is safe). Setup, the CLI and settings keep the
- * log-and-continue behaviour of `registerTenantSchedules`.
+ * Every row is attempted; if any failed, one `ScheduleSyncError` is
+ * thrown afterwards and the caller retries on the billing schedule-sync
+ * queue (`lib/scheduleSync.ts`; re-registering is safe). Setup, the CLI and
+ * settings keep the log-and-continue behaviour of `registerTenantSchedules`.
  */
 export async function registerSchedulesForCreatedDirectoryRecord(
   container: SchedulerContainer | undefined | null,
@@ -539,7 +541,8 @@ async function unregisterRows(
  *     organization's scheduled Bill Run row. The tenant rows stay, they
  *     cover the tenant's other organizations.
  * Idempotent (missing rows are fine). Every row is attempted; if any failed,
- * one `ScheduleSyncError` is thrown so the persistent event is retried.
+ * one `ScheduleSyncError` is thrown and the caller retries on the billing
+ * schedule-sync queue (`lib/scheduleSync.ts`).
  * Returns `null` for a payload without the needed id.
  */
 export async function unregisterSchedulesForDeletedDirectoryRecord(
@@ -557,7 +560,7 @@ export async function unregisterSchedulesForDeletedDirectoryRecord(
       kind,
       row: { id: tenantScheduleId(kind, tenantId), tenantId, organizationId: null },
     }))
-    // A failed lookup must not drop the organizations' rows silently: throw so the event is retried.
+    // A failed lookup must not drop the organizations' rows silently: throw so the caller retries.
     const organizationIds = container && resolveScheduler(container) ? await lookupOrganizations(container, tenantId) : []
     for (const organizationId of organizationIds) {
       rows.push({ kind: 'bill-run', row: { id: billRunScheduleId(organizationId), tenantId, organizationId } })

@@ -1,5 +1,6 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
-import { registerSchedulesForCreatedDirectoryRecord, type SchedulerContainer } from '../lib/billingSchedules'
+import type { SchedulerContainer } from '../lib/billingSchedules'
+import { syncDirectorySchedulesOrQueueRetry } from '../lib/scheduleSync'
 
 /**
  * `directory.organization.created` → make sure the organization's tenant has
@@ -10,8 +11,10 @@ import { registerSchedulesForCreatedDirectoryRecord, type SchedulerContainer } f
  * exist; it matters for tenants created before this subscriber shipped.
  * Persistent and idempotent; the rows' enabled flag is never changed. The
  * organization's scheduled Bill Run row stays opt-in (billing settings).
- * A failed registration throws after all rows were attempted, so the event
- * bus retries it. No-op without the `scheduler` module.
+ * Never throws: a failed registration is retried on billing's own
+ * `billing-schedule-sync` queue (`lib/scheduleSync.ts`), because a throw
+ * would re-run every persistent subscriber of the event (workflow
+ * triggers, business rules). No-op without the `scheduler` module.
  */
 
 export const metadata = {
@@ -22,5 +25,5 @@ export const metadata = {
 
 export default async function handle(payload: { id?: string; tenantId?: string | null }): Promise<void> {
   const container = await createRequestContainer()
-  await registerSchedulesForCreatedDirectoryRecord(container as unknown as SchedulerContainer, 'organization', payload)
+  await syncDirectorySchedulesOrQueueRetry(container as unknown as SchedulerContainer, 'register', 'organization', payload)
 }

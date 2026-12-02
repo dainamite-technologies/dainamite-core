@@ -357,7 +357,7 @@ describe('directory.tenant.created / directory.organization.created (UI-created 
     ])
   })
 
-  it('attempts every row, then throws one aggregated error so the persistent event is retried', async () => {
+  it('attempts every row, then throws one aggregated error so the subscriber queues a billing retry', async () => {
     const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
     const register = jest.fn(async (reg: Reg) => {
       if (reg.targetQueue === REAP_STALE_RUNS_QUEUE) throw new Error('connection reset')
@@ -524,7 +524,7 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     ])
   })
 
-  it('a failed organization lookup on tenant delete throws (event retried) before removing anything', async () => {
+  it('a failed organization lookup on tenant delete throws (the subscriber queues a billing retry) before removing anything', async () => {
     const unregister = okUnregister()
     const lookup = jest.fn(async () => {
       throw new Error('db down')
@@ -550,7 +550,7 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     )
   })
 
-  it('attempts every row, then throws one aggregated error so the event is retried; nothing is cleared for the failed row', async () => {
+  it('attempts every row, then throws one aggregated error so the subscriber queues a billing retry; nothing is cleared for the failed row', async () => {
     const warn = jest.spyOn(billingLogger, 'warn').mockImplementation(() => undefined)
     const unregister = jest.fn(async (id: string) => {
       if (id === tenantScheduleId('reap-stale-runs', TENANT)) throw new Error('connection reset')

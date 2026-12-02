@@ -1,13 +1,17 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
-import { unregisterSchedulesForDeletedDirectoryRecord, type SchedulerContainer } from '../lib/billingSchedules'
+import type { SchedulerContainer } from '../lib/billingSchedules'
+import { syncDirectorySchedulesOrQueueRetry } from '../lib/scheduleSync'
 
 /**
  * `directory.tenant.deleted` → remove the tenant's billing maintenance rows
  * (stale-run reaper, prepaid reconciliation) and the scheduled Bill Run row
  * of each of its organizations (a tenant delete does not delete or emit for
- * its organizations), so a deleted tenant leaves no jobs behind. Persistent and idempotent (a missing
- * row is fine). A failed removal throws after all rows were attempted, so
- * the event bus retries it. No-op without the `scheduler` module.
+ * its organizations), so a deleted tenant leaves no jobs behind.
+ * Persistent and idempotent (a missing row is fine). Never throws: a failed
+ * removal (or organization lookup) is retried on billing's own
+ * `billing-schedule-sync` queue (`lib/scheduleSync.ts`), because a throw
+ * would re-run every persistent subscriber of the event. No-op without the
+ * `scheduler` module.
  */
 
 export const metadata = {
@@ -18,5 +22,5 @@ export const metadata = {
 
 export default async function handle(payload: { id?: string; tenantId?: string | null }): Promise<void> {
   const container = await createRequestContainer()
-  await unregisterSchedulesForDeletedDirectoryRecord(container as unknown as SchedulerContainer, 'tenant', payload)
+  await syncDirectorySchedulesOrQueueRetry(container as unknown as SchedulerContainer, 'unregister', 'tenant', payload)
 }

@@ -24,6 +24,13 @@ import { createModuleEvents } from '@open-mercato/shared/modules/events'
  *     precheck, leaves no run row and emits nothing; the stale-run reaper
  *     marks rows `failed` without emitting it. Useful for "did the
  *     nightly run go OK?" alerts.
+ *     It is a broadcast domain event (`clientBroadcast`, so the factory
+ *     passes the payload's tenant / organization as trusted scope): tenant
+ *     workflow triggers and business rules can react to it, not only code
+ *     subscribers. Every generated prepaid statement emits it too, with
+ *     `triggeredBy: 'manual'`, so it cannot be told apart from an operator's
+ *     manual run. A consumer that only wants scheduled runs (a nightly-run
+ *     alert) MUST filter on `triggeredBy === 'schedule'`.
  *
  * CRUD events (`billing.<entity>.<action>`) are emitted by the data engine
  * from the commands' `emitCrudSideEffects({ events: { module: 'billing',

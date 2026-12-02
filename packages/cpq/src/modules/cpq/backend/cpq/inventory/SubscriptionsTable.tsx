@@ -76,9 +76,10 @@ export function SubscriptionsTable() {
     loadErrorMessage: t('cpq.inventory.subscriptions.error.load', 'Failed to load subscriptions'),
   })
 
-  // Subscriptions are lifecycle-managed; deleting an active one usually means
-  // "terminate", which the API rejects. Allow deletion only from non-active
-  // states so the row-actions menu doesn't dangle a useless "Delete" item.
+  // Subscriptions are lifecycle-managed: ending an active one is a terminate
+  // (status action), not a delete. The API itself does not refuse deleting an
+  // active subscription (a delete also ends its billing), so the UI offers
+  // Delete only from non-active states.
   const rowActionsApi = useCpqRowActions<Subscription>({
     endpoint: '/api/cpq/inventory/subscriptions',
     entityName: t('cpq.inventory.subscriptions.entityName', 'subscription'),

@@ -1,5 +1,8 @@
 import { DefaultCpqInventoryService } from '../cpqInventoryService'
+import { emitCpqEvent } from '../../events'
 import { createMockEm, TEST_SCOPE as SCOPE } from './_helpers/mockEm'
+
+jest.mock('../../events', () => ({ emitCpqEvent: jest.fn().mockResolvedValue(undefined) }))
 
 function makeService() {
   const em = createMockEm()
@@ -647,6 +650,82 @@ describe('DefaultCpqInventoryService — soft delete + 404s for missing resource
     await service.deleteSubscription('s1', SCOPE)
 
     expect(em.find.mock.calls[1][1]).toMatchObject({ $or: [{ subscriptionId: 's1' }] })
+  })
+
+  it('deleteSubscription ends billing: emits a whole-subscription terminate, effective today, after the flush', async () => {
+    const { em, service } = makeService()
+    const emit = emitCpqEvent as jest.Mock
+    emit.mockClear()
+    em.findOne.mockResolvedValueOnce({ id: 's1', deletedAt: null })
+    em.find.mockResolvedValueOnce([{ id: 'i1', deletedAt: null }, { id: 'i2', deletedAt: null }]).mockResolvedValueOnce([])
+    em.flush.mockImplementation(async () => {
+      expect(emit).not.toHaveBeenCalled()
+    })
+
+    await service.deleteSubscription('s1', SCOPE)
+
+    expect(emit).toHaveBeenCalledTimes(1)
+    expect(emit).toHaveBeenCalledWith('cpq.subscription.terminated', {
+      tenantId: SCOPE.tenantId,
+      organizationId: SCOPE.organizationId,
+      subscriptionId: 's1',
+      subscriptionItemIds: ['i1', 'i2'],
+      effectiveDate: new Date().toISOString().slice(0, 10),
+      reason: 'subscription_deleted',
+      wholeSubscription: true,
+    })
+  })
+
+  it('deleteSubscription emits nothing when the subscription is missing', async () => {
+    const { em, service } = makeService()
+    const emit = emitCpqEvent as jest.Mock
+    emit.mockClear()
+    em.findOne.mockResolvedValueOnce(null)
+
+    await expect(service.deleteSubscription('missing', SCOPE)).rejects.toMatchObject({ status: 404 })
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('deleteSubscriptionItem ends the item billing: emits an item-level terminate, effective today', async () => {
+    const { em, service } = makeService()
+    const emit = emitCpqEvent as jest.Mock
+    emit.mockClear()
+    const item = { id: 'i1', subscriptionId: 's1', status: 'active', deletedAt: null as Date | null }
+    em.findOne.mockResolvedValueOnce(item).mockResolvedValue(null)
+
+    await service.deleteSubscriptionItem('i1', SCOPE)
+
+    expect(item.deletedAt).toBeInstanceOf(Date)
+    expect(emit).toHaveBeenCalledWith('cpq.subscription.terminated', expect.objectContaining({
+      subscriptionId: 's1',
+      subscriptionItemIds: ['i1'],
+      effectiveDate: new Date().toISOString().slice(0, 10),
+      reason: 'subscription_item_deleted',
+      wholeSubscription: false,
+    }))
+  })
+
+  it.each(['terminated', 'expired', 'superseded'])('deleteSubscriptionItem emits nothing for a %s item (an ARC merge source item keeps the merged billing)', async (status) => {
+    const { em, service } = makeService()
+    const emit = emitCpqEvent as jest.Mock
+    emit.mockClear()
+    const item = { id: 'i1', subscriptionId: 's1', status, deletedAt: null as Date | null }
+    em.findOne.mockResolvedValueOnce(item).mockResolvedValue(null)
+
+    await service.deleteSubscriptionItem('i1', SCOPE)
+
+    expect(item.deletedAt).toBeInstanceOf(Date)
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('deleteSubscriptionItem emits nothing when the item is missing', async () => {
+    const { em, service } = makeService()
+    const emit = emitCpqEvent as jest.Mock
+    emit.mockClear()
+    em.findOne.mockResolvedValueOnce(null)
+
+    await expect(service.deleteSubscriptionItem('missing', SCOPE)).rejects.toMatchObject({ status: 404 })
+    expect(emit).not.toHaveBeenCalled()
   })
 
   it('deleteAsset throws 404 when missing', async () => {

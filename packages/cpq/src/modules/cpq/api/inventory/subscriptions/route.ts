@@ -169,7 +169,7 @@ export const openApi: OpenApiRouteDoc = {
     DELETE: {
       summary: 'Delete a subscription from CPQ inventory',
       description:
-        'Soft-deletes the subscription together with its items and its assets (those of the subscription and those attached to one of its items). No event is emitted: billing is not changed. The change log stays.',
+        'Soft-deletes the subscription together with its items and its assets (those of the subscription and those attached to one of its items). Then emits `cpq.subscription.terminated` for the whole subscription, effective today, so billing ends its Billing Items like a terminate. The change log stays.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [

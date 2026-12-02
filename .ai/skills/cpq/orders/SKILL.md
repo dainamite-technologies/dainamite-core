@@ -75,8 +75,10 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 
 - Writing sales order rows outside `cpqOrderService`.
 - Activation paths that bypass `cpqInventoryService`.
-- Emitting `cpq.subscription.*` from inside the transaction or from anywhere
-  other than `activateOrder`.
+- Emitting `cpq.subscription.*` from inside the transaction, or the
+  activation / ARC events from anywhere other than `activateOrder`
+  (`terminated` and `subscription_item.status_changed` come from
+  `cpqInventoryService`: status actions and deletes).
 - Hardcoded status strings outside `services/types.ts`.
 
 ## Required detail pages

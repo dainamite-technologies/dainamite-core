@@ -88,3 +88,61 @@ describe('cpq.subscription.terminated scope (review F6)', () => {
     expect(updateItem).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * A CPQ delete emits `cpq.subscription.terminated` after its flush, so the CPQ
+ * rows are already soft-deleted when the connector runs. A whole-subscription
+ * delete must end billing from billing's own data alone; an item delete keeps
+ * the item's assets live in CPQ, so its devices are still found.
+ */
+describe('cpq.subscription.terminated from a CPQ delete', () => {
+  it('whole-subscription delete ends every Billing Item without reading CPQ (its rows are already deleted)', async () => {
+    getSubscription.mockRejectedValue({ status: 404, error: 'Subscription not found' })
+    listAssets.mockResolvedValue({ items: [], totalPages: 1 })
+    await handleTerminated({
+      ...base,
+      subscriptionItemIds: ['si-A', 'si-B'],
+      effectiveDate: '2027-02-01',
+      reason: 'subscription_deleted',
+      wholeSubscription: true,
+    })
+    expect(getSubscription).not.toHaveBeenCalled()
+    expect(listAssets).not.toHaveBeenCalled()
+    expect(findItemsBySubscriptionItem).not.toHaveBeenCalled()
+    expect(ended()).toEqual([
+      ['bi-A', '2027-01-31'],
+      ['bi-B', '2027-01-31'],
+      ['bi-devA', '2027-01-31'],
+    ])
+  })
+
+  it('item delete ends the item and its still-live devices, not the other items', async () => {
+    await handleTerminated({
+      ...base,
+      subscriptionItemIds: ['si-A'],
+      reason: 'subscription_item_deleted',
+      wholeSubscription: false,
+    })
+    expect(findItemsBySubscription).not.toHaveBeenCalled()
+    expect(ended()).toEqual([
+      ['bi-A', '2027-01-31'],
+      ['bi-devA', '2027-01-31'],
+    ])
+  })
+
+  it('deleting an already terminated subscription changes nothing in billing', async () => {
+    findItemsBySubscription.mockResolvedValue([
+      { ...itemA, billEndDate: '2027-01-15' },
+      { ...itemB, billEndDate: '2027-01-15' },
+      { ...deviceA, billEndDate: '2027-01-15' },
+    ])
+    await handleTerminated({ ...base, reason: 'subscription_deleted', wholeSubscription: true })
+    expect(updateItem).not.toHaveBeenCalled()
+  })
+
+  it('an item that starts on the delete day ends the day before its start (never bills)', async () => {
+    findItemsBySubscription.mockResolvedValue([{ id: 'bi-today', billStartDate: '2027-02-01', billEndDate: null }])
+    await handleTerminated({ ...base, effectiveDate: '2027-02-01', reason: 'subscription_deleted', wholeSubscription: true })
+    expect(ended()).toEqual([['bi-today', '2027-01-31']])
+  })
+})

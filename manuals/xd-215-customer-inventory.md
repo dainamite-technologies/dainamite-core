@@ -906,7 +906,7 @@ const subList = await fetch(`/api/cpq/inventory/subscriptions?customerId=<CUSTOM
 console.log('Remaining subscriptions:', subList.total, '— expected: 0')
 ```
 
-**Expected**: Subscription soft-deleted, together with its items and assets: they no longer show on the customer's inventory tab or in the assets list.
+**Expected**: Subscription soft-deleted, together with its items and assets: they no longer show on the customer's inventory tab or in the assets list. CPQ emits `cpq.subscription.terminated` (whole subscription, effective today): with the billing connector installed, the subscription's Billing Items get `bill_end_date` = yesterday (items already ending earlier stay as they are).
 
 ---
 

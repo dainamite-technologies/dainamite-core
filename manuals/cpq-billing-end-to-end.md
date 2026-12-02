@@ -45,7 +45,7 @@ end-to-end**:
 | `cpq.subscription.merged` | przepina pozycje na subskrypcję docelową |
 | `cpq.subscription.superseded` | domyka pozycje pominięte przy scaleniu |
 | `cpq.subscription_item.status_changed` | wstrzymanie / zawieszenie / grace → okres statusu linii w billingu (także z datą w przyszłości: CPQ wysyła zdarzenie od razu, a status w CPQ zmienia się w tym dniu); wznowienie → zamyka tylko okres trwający w dniu wznowienia (dzień przed) i usuwa zaplanowane okresy wymienione w `cancelledScheduled` (wznowienie z datą przed zaplanowaną pauzą ją anuluje); innych późniejszych okresów nie rusza, więc spóźnione lub powtórzone zdarzenie nie kasuje kolejnej pauzy |
-| `cpq.subscription.terminated` | kończy pozycje jak `cancelled` (flaga `wholeSubscription` z chwili wysłania: `true` → wszystkie pozycje subskrypcji, inaczej tylko wymienione pozycje i ich urządzenia; konektor nie czyta bieżącego statusu w CPQ) |
+| `cpq.subscription.terminated` | kończy pozycje jak `cancelled` (flaga `wholeSubscription` z chwili wysłania: `true` → wszystkie pozycje subskrypcji, inaczej tylko wymienione pozycje i ich urządzenia; konektor nie czyta bieżącego statusu w CPQ). Wysyłany też przy usunięciu subskrypcji (cała, data dzisiejsza) lub pozycji subskrypcji (tylko ta pozycja) |
 
 > **Okres rozliczeniowy, fazy cen, status linii.** Opłata MRC z własnym okresem
 > (np. „480 000 / rok") tworzy pozycję z własnym okresem billingu (`annually` / 1) i

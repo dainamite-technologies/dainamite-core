@@ -47,6 +47,7 @@ connector only sets dates and prices.
 | `cancelled` | Set `bill_end_date` on the subscription's items from `effectiveDate`. CPQ owns the cancellation policy. |
 | `merged` | Re-link items from the source subscriptions to the merged subscription. |
 | `superseded` | End items still open on the superseded subscription (usually finds none). |
+| `terminated` | End items like `cancelled`: `wholeSubscription: true` ends all of the subscription's items, else only the listed items and their devices; already ended items are left alone. CPQ emits it from a terminate status action and from a subscription or item delete (effective today). |
 
 ## Invariants
 

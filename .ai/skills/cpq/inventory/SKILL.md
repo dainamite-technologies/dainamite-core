@@ -69,9 +69,12 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   `applyMergeRenewal` / `applyCancel` in this service, with a
   `CpqSubscriptionChangeLog` row and optimistic locking on `version`. Load
   [`../arc/SKILL.md`](../arc/SKILL.md) first.
-- **Billing reacts to events, not to this service.** `cpq.subscription.*`
-  events are emitted by `cpqOrderService.activateOrder` after commit; the
-  billing connector consumes them (see [`../SKILL.md`](../SKILL.md)
+- **Billing reacts to events, not to this service.** After commit,
+  `cpqOrderService.activateOrder` emits the activation / ARC events, and this
+  service emits `cpq.subscription_item.status_changed` /
+  `cpq.subscription.terminated` (`applyStatusAction`, plus `terminated` from
+  `deleteSubscription` / `deleteSubscriptionItem`); the billing connector
+  consumes them (see [`../SKILL.md`](../SKILL.md)
   "Events and the billing connector").
 - **Deleting a subscription deletes its items and assets** (same
   `deletedAt`, one flush; assets of the subscription or of one of its items).
@@ -81,6 +84,11 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   `Migration20261202120000_cpq_orphaned_rows_cleanup`, but other paths may
   still write such rows). Deleting one item
   leaves its assets and child items alone.
+- **A delete ends billing.** `deleteSubscription` emits a whole-subscription
+  `cpq.subscription.terminated` after its flush, `deleteSubscriptionItem` an
+  item-level one, both effective today. The connector ends the Billing Items
+  as for a terminate (already ended items stay as they are). Before 2026-12-02
+  a delete emitted nothing and billing kept running.
 - **Cross-module ids are strings** (`customerId`, `sourceQuoteId`,
   `sourceOrderId`). The customer tab reads `api/inventory/customer/[customerId]/`.
 

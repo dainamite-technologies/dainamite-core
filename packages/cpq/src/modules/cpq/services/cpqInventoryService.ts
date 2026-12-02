@@ -581,8 +581,14 @@ export class DefaultCpqInventoryService {
    * one `deletedAt`, in one flush. Children left live behind a deleted
    * subscription showed on the customer inventory tab and the assets list,
    * offered themselves as add-on parents, and blocked deleting their
-   * specification (`SPEC_IN_USE`) forever. No event: billing is not told
-   * about a delete (it never was), and the change log rows stay as history.
+   * specification (`SPEC_IN_USE`) forever. The change log rows stay as
+   * history.
+   *
+   * Billing: after the flush it emits `cpq.subscription.terminated` for the
+   * whole subscription, effective today, so the connector ends its Billing
+   * Items like a terminate (a delete used to leave billing running). Already
+   * ended items are left alone by the connector, so deleting a terminated
+   * subscription changes nothing in billing.
    */
   async deleteSubscription(id: string, scope: TenantScope) {
     const sub = await this.em.findOne(CpqInventorySubscription, {
@@ -615,6 +621,7 @@ export class DefaultCpqInventoryService {
     for (const item of items) item.deletedAt = deletedAt
     for (const asset of assets) asset.deletedAt = deletedAt
     await this.em.flush()
+    await emitCpqEvent('cpq.subscription.terminated' as never, deletionTerminatedPayload(scope, sub.id, itemIds, true) as never)
     return { success: true }
   }
 
@@ -1143,6 +1150,11 @@ export class DefaultCpqInventoryService {
     return item
   }
 
+  /**
+   * Soft-deletes one subscription item. After the flush it emits an
+   * item-level `cpq.subscription.terminated`, effective today, so the
+   * connector ends the item's Billing Items (and its devices' ones).
+   */
   async deleteSubscriptionItem(id: string, scope: TenantScope) {
     const item = await this.em.findOne(CpqInventorySubscriptionItem, {
       id,
@@ -1155,6 +1167,7 @@ export class DefaultCpqInventoryService {
     item.deletedAt = new Date()
     await this.em.flush()
     await this.recomputeSubscriptionAggregates(item.subscriptionId, scope)
+    await emitCpqEvent('cpq.subscription.terminated' as never, deletionTerminatedPayload(scope, item.subscriptionId, [item.id], false) as never)
 
     return { success: true }
   }
@@ -2538,6 +2551,27 @@ function statusActionRefusal(plan: RefusedStatusPlan, action: SubscriptionStatus
     status: 409,
     error,
     details: { code: plan.code, action, currentStatus: plan.status },
+  }
+}
+
+/**
+ * `cpq.subscription.terminated` payload of a delete: billing ends the deleted
+ * rows' Billing Items from today, as for a terminate dated today.
+ */
+function deletionTerminatedPayload(
+  scope: TenantScope,
+  subscriptionId: string,
+  subscriptionItemIds: string[],
+  wholeSubscription: boolean,
+) {
+  return {
+    tenantId: scope.tenantId,
+    organizationId: scope.organizationId,
+    subscriptionId,
+    subscriptionItemIds,
+    effectiveDate: todayIso(),
+    reason: wholeSubscription ? 'subscription_deleted' : 'subscription_item_deleted',
+    wholeSubscription,
   }
 }
 

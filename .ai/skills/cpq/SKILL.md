@@ -164,6 +164,7 @@ cpq.arc.changelog.view
 |---|---|---|
 | `cpq.subscription.activated` | `cpqOrderService.activateOrder` (new-sale order) | connector: billing onboarding (account + items) |
 | `cpq.subscription.amended` / `renewed` / `merged` / `cancelled` / `superseded` | `cpqOrderService.activateOrder` (ARC order) | connector: updates billing items (re-rate, end, supersede); CPQ `subscribers/*-log.ts` |
+| `cpq.subscription_item.status_changed` / `cpq.subscription.terminated` | `cpqInventoryService.applyStatusAction` (status actions); `terminated` also from `deleteSubscription` / `deleteSubscriptionItem`, effective today | connector: line status periods; ends billing items |
 | `cpq.quote.pricing_changed` / `cpq.quote.status_changed` | `withQuotePricingWrite` (`services/priceAdjustments/quotePricingWrite.ts`), `cloneQuote` | no subscriber in this repo; available to workflows and notifications |
 
 - The bridge is the separate package `@dainamite/cpq-billing-connector`

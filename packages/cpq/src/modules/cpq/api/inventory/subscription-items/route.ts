@@ -142,6 +142,8 @@ export const openApi: OpenApiRouteDoc = {
     },
     DELETE: {
       summary: 'Delete a subscription item from CPQ inventory',
+      description:
+        'Soft-deletes the item (its assets and child items stay). Then emits an item-level `cpq.subscription.terminated`, effective today, so billing ends the Billing Items of the item and its devices.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [

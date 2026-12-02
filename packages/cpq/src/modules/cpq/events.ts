@@ -33,7 +33,8 @@ const quotePricingSnapshotFields: EventPayloadSchemaField[] = [
  * Emission rule: events fire AFTER their transaction commits.
  * Subscription events: `cpqOrderService.activateOrder` emits the activation /
  * ARC events; `cpqInventoryService.applyStatusAction` emits the inventory
- * status events (`subscription_item.status_changed`, `subscription.terminated`).
+ * status events (`subscription_item.status_changed`, `subscription.terminated`;
+ * the delete methods emit `subscription.terminated` too).
  * Quote events: `withQuotePricingWrite` (plus `cloneQuote` for the copy).
  */
 const events = [
@@ -134,7 +135,9 @@ const events = [
     },
   },
   // D6 (contract C2): terminate from the inventory, so billing ends the items
-  // like an ARC cancel. Emitted after commit by `applyStatusAction`.
+  // like an ARC cancel. Emitted after commit by `applyStatusAction`, and by
+  // `deleteSubscription` / `deleteSubscriptionItem` (effective today) so a
+  // delete ends billing too.
   {
     id: 'cpq.subscription.terminated',
     label: 'Subscription Terminated',

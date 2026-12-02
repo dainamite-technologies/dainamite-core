@@ -175,15 +175,6 @@ the `@dainamite/cpq` package, per
   `cpq_inventory_assets_spec_idx` on `(organization_id, tenant_id, spec_id)`
   (`create index if not exists`), for the `SPEC_IN_USE` inventory counts. The
   snapshot is updated. `down` drops them.
-- `Migration20261202110000_cpq_orphaned_rows_cleanup` (data only, idempotent,
-  same tenant only): soft-deletes the rows left live behind a deleted parent
-  before the delete took them along, with the parent's `deleted_at`: bundle
-  components whose child offering is deleted (they showed as "Unknown" rows
-  on the bundle page), and subscription items and assets of a deleted
-  subscription plus assets attached to one of its items (they showed on the
-  customer inventory tab and the assets list, offered themselves as add-on
-  parents and blocked deleting their specification). `down` is a no-op: the
-  rows cannot be told apart from rows deleted later by the API.
 
 **API (additive).** Catalog rule refusals keep `{ error, code, details? }`
 and add `params` (names and numbers behind the message; schema

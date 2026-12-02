@@ -4,11 +4,13 @@ import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { useParams, useRouter } from 'next/navigation'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { NumberInput } from '../../../../components/NumberInput'
 import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
 import { activeDesignTimeAttributes } from '../../../../lib/designTimeAttributes'
+import { catalogResponseErrorText } from '../../../../lib/catalogErrorText'
 import { normalizeChargePricing } from '../../../../data/charge-pricing'
 import { billingPeriodLabel, catalogChargePeriodSuffix } from '../../../../lib/chargeBillingPeriodLabel'
 import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, isSupportedBillingPeriod, normalizeBillingPeriod } from '../../../../lib/chargeBillingPeriod'
@@ -268,6 +270,11 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
   const [loading, setLoading] = React.useState(!isNew)
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
+  const { confirm: confirmDialog, ConfirmDialogElement } = useConfirmDialog()
+  // Deletes ask through the framework dialog (Escape cancels, Cmd/Ctrl+Enter
+  // confirms), never the native window.confirm.
+  const confirmDestructive = (title: string, confirmText: string) =>
+    confirmDialog({ title, variant: 'destructive', confirmText, cancelText: t('cpq.common.cancel', 'Cancel') })
 
   const [editingCharge, setEditingCharge] = React.useState<EditingCharge | null>(null)
 
@@ -391,8 +398,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
       })
 
       if (!res.ok) {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.offerings.detail.error.save', 'Failed to save'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.offerings.detail.error.save', 'Failed to save')))
         return
       }
 
@@ -426,7 +432,8 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
   }
 
   const deleteOffering = async () => {
-    if (!confirm(t('cpq.offerings.confirmDelete', 'Delete this offering and all its charges?'))) return
+    if (!(await confirmDestructive(t('cpq.offerings.confirmDelete', 'Delete this offering and all its charges?'), t('cpq.common.delete', 'Delete')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-offerings', {
         method: 'DELETE',
@@ -436,8 +443,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
       if (res.ok) {
         router.push('/backend/cpq/offerings')
       } else {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.offerings.detail.error.delete', 'Failed to delete'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.offerings.detail.error.delete', 'Failed to delete')))
       }
     } catch {
       setError(t('cpq.offerings.detail.error.delete', 'Failed to delete'))
@@ -479,8 +485,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
         body: JSON.stringify(payload),
       })
       if (!res.ok) {
-        const d = await res.json()
-        setError(d.error ?? t('cpq.offerings.detail.error.saveCharge', 'Failed to save charge'))
+        setError(await catalogResponseErrorText(t, res, t('cpq.offerings.detail.error.saveCharge', 'Failed to save charge')))
         return
       }
       // Reload offering to get updated charges
@@ -498,7 +503,8 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
   }
 
   const deleteCharge = async (chargeId: string) => {
-    if (!confirm(t('cpq.offerings.detail.confirmDeleteCharge', 'Delete this charge?'))) return
+    if (!(await confirmDestructive(t('cpq.offerings.detail.confirmDeleteCharge', 'Delete this charge?'), t('cpq.common.delete', 'Delete')))) return
+    setError(null)
     try {
       const res = await fetch('/api/cpq/product-charges', {
         method: 'DELETE',
@@ -506,6 +512,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
         body: JSON.stringify({ id: chargeId }),
       })
       if (res.ok) setCharges((prev) => prev.filter((c) => c.id !== chargeId))
+      else setError(await catalogResponseErrorText(t, res, t('cpq.offerings.detail.error.deleteCharge', 'Failed to delete charge')))
     } catch {
       setError(t('cpq.offerings.detail.error.deleteCharge', 'Failed to delete charge'))
     }
@@ -527,6 +534,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
 
   return (
     <div className="space-y-6">
+      {ConfirmDialogElement}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -1210,8 +1218,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
                                   }),
                                 })
                                 if (!res.ok) {
-                                  const d = await res.json()
-                                  setError(d.error ?? t('cpq.offerings.components.error.add', 'Failed to add component'))
+                                  setError(await catalogResponseErrorText(t, res, t('cpq.offerings.components.error.add', 'Failed to add component')))
                                   return
                                 }
                                 setAddingComponent(null)
@@ -1294,7 +1301,12 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
                               <td className="px-4 py-2.5 text-right">
                                 <button
                                   onClick={async () => {
-                                    if (!confirm(t('cpq.offerings.components.confirmRemove', 'Remove this component from the bundle?'))) return
+                                    const confirmed = await confirmDestructive(
+                                      t('cpq.offerings.components.confirmRemove', 'Remove this component from the bundle?'),
+                                      t('cpq.offerings.components.remove', 'Remove'),
+                                    )
+                                    if (!confirmed) return
+                                    setError(null)
                                     try {
                                       const res = await fetch('/api/cpq/offering-components', {
                                         method: 'DELETE',
@@ -1304,8 +1316,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
                                       if (res.ok) {
                                         setComponents((prev) => prev.filter((c) => c.id !== comp.id))
                                       } else {
-                                        const d = await res.json()
-                                        setError(d.error ?? t('cpq.offerings.components.error.remove', 'Failed to remove'))
+                                        setError(await catalogResponseErrorText(t, res, t('cpq.offerings.components.error.remove', 'Failed to remove')))
                                       }
                                     } catch {
                                       setError(t('cpq.offerings.components.error.removeComponent', 'Failed to remove component'))

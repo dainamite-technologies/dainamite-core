@@ -7,6 +7,8 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
+import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import {
   subscriptionStatusMap,
   type SubscriptionStatus,
@@ -270,6 +272,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const [changeLog, setChangeLog] = React.useState<ChangeLogRow[]>([])
   const [changeLogLoading, setChangeLogLoading] = React.useState(false)
   const [changeLogReload, setChangeLogReload] = React.useState(0)
+  const { confirm, ConfirmDialogElement } = useConfirmDialog()
 
   const startArcQuote = React.useCallback(
     async (type: 'amend' | 'renew' | 'cancel') => {
@@ -287,17 +290,19 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           // ARC quote attached, the server returns 409 with `existingQuoteId`.
           // Offer to navigate to that quote instead of showing a dead alert.
           if (body.existingQuoteId) {
-            const ok = window.confirm(
-              t('cpq.inventory.subscriptions.detail.arc.existingQuoteConfirm', '{error}\n\nOpen the existing quote now?', {
-                error: body.error ?? t('cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress', 'Subscription has another ARC quote in progress.'),
-              }),
-            )
+            // Framework dialog, not window.confirm: Escape cancels, Cmd/Ctrl+Enter opens the quote.
+            const ok = await confirm({
+              title: body.error ?? t('cpq.inventory.subscriptions.detail.arc.existingQuoteInProgress', 'Subscription has another ARC quote in progress.'),
+              text: t('cpq.inventory.subscriptions.detail.arc.existingQuoteOpen', 'Open the existing quote now?'),
+              confirmText: t('cpq.inventory.subscriptions.detail.arc.existingQuoteOpenAction', 'Open quote'),
+              cancelText: t('cpq.common.cancel', 'Cancel'),
+            })
             if (ok) {
               router.push(`/backend/cpq/quotes/${body.existingQuoteId}`)
             }
             return
           }
-          alert(t('cpq.inventory.subscriptions.detail.arc.startFailed', 'Failed to start {type} quote: {error}', { type, error: body.error ?? res.statusText }))
+          flash(t('cpq.inventory.subscriptions.detail.arc.startFailed', 'Failed to start {type} quote: {error}', { type, error: body.error ?? res.statusText }), 'error')
           return
         }
         const data = await res.json()
@@ -306,7 +311,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
         setArcInFlight(null)
       }
     },
-    [router, sub, t],
+    [confirm, router, sub, t],
   )
 
   // Status writes cascade to items, assets and the change log server-side;
@@ -552,6 +557,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
 
   return (
     <div className="space-y-6">
+      {ConfirmDialogElement}
       {/* Header — standard FormHeader detail mode, mirrors the CPQ quote /
           order layout. Title is the human subscription name; status /
           cycle tags sit under it; ARC actions (Amend / Renew / Cancel)

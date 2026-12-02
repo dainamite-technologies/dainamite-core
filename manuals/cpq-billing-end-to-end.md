@@ -175,7 +175,26 @@ płyną do billingu **same**:
 - **Po aktywacji nie pojawiło się konto/pozycje (nowa sprzedaż lub ARC).**
   Sprawdź background services (`yarn dev` → worker `events` + kolejka) —
   connector działa na kolejce persystentnej; oraz czy oglądasz właściwy
-  tenant.
+  tenant. Jeśli billing chwilowo nie przyjął zmiany, connector ponawia ją
+  sam (patrz niżej), więc konto i pozycje mogą pojawić się z opóźnieniem do
+  ok. 80 minut.
+- **Connector ponawia nieudane zmiany na własnej kolejce.** Gdy zastosowanie
+  zdarzenia CPQ w billingu się nie uda (np. chwilowy błąd bazy), connector nie
+  rzuca błędu (to uruchomiłoby ponownie także workflow i reguły biznesowe tego
+  zdarzenia), tylko odkłada zdarzenie na kolejkę `cpq-billing-connector-retry`
+  i ponawia po 1, 5, 15 i 60 minutach. W logu: `CPQ event could not be applied
+  to billing; retry queued`. Gdy wszystkie próby zawiodą, w logu pojawia się
+  błąd `Connector gave up applying <zdarzenie> to billing for subscription
+  <kod> (<nazwa>)` z instrukcją, co poprawić ręcznie. Przy osobnych procesach
+  workerów uruchom też `yarn mercato queue worker cpq-billing-connector-retry`
+  (`queue worker --all` obejmuje ją automatycznie).
+- **Ponowienie pominięte (`Connector retry skipped for subscription …`).**
+  Ponowienie, które w międzyczasie wyprzedziła nowsza zmiana w CPQ, nie jest
+  stosowane, żeby nie nadpisać nowszego stanu: aktywacja subskrypcji, która jest
+  już zakończona (`terminated`, `expired`, `superseded`), amend / renew po
+  nowszej zmianie ARC z innego zamówienia, wstrzymanie, które zostało już
+  wznowione. Log podaje subskrypcję i co uzupełnić ręcznie w billingu
+  (pozycje, daty końca, okres statusu).
 - **Connector nie połączył klienta.** `Customer ID` na koncie
   billingowym musi być identyczny z ID klienta w CPQ — to jedyny klucz
   łączący.
@@ -188,7 +207,7 @@ płyną do billingu **same**:
   powtórz zmianę.
 - **Status linii nie zmienia się w billingu.** Status pozycji z CPQ zmienia się
   tylko w CPQ (billing pokazuje go tylko do odczytu); przy konflikcie okresów
-  connector loguje `status period not created` i wysyła powiadomienie
+  connector loguje `Status period not created` i wysyła powiadomienie
   „Rozliczenia nie zapisały zmiany statusu" z nazwami pozycji i subskrypcji.
 - **Status w CPQ zmienia się w dniu z daty.** Akcja z datą w przyszłości jest
   zaplanowana (strona subskrypcji: „Wstrzymanie: zaplanowano od …"); codzienne

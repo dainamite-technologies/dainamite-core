@@ -1,7 +1,7 @@
 # CPQ → Billing Connector — Order Billing Setup (account choice, account defaults, per-item bill start)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-02, fix/connector-retry-queue
 
 **Date**: 2026-11-15
 **Packages**:
@@ -337,11 +337,12 @@ markApplied(setup, account.id)                              // also creates a ro
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01, and against fix/connector-retry-queue on 2026-12-02 (retry queue).
 
 - **Step 9 still open.** No Playwright scenario covers the Billing tab or `GET` / `PUT /api/cpq_billing_connector/order-setups/[orderId]`: `packages/cpq-billing-connector` has no `__integration__` folder, and no CPQ `TC-CPQ-*` spec calls the route.
 - **Invoice language.** The linked default-invoice-language spec was never written as a file. The behaviour exists: the account seed takes the language from the order defaults and falls back to `en` only when the value is not supported (`resolveInvoiceLanguage` in `lib/orderSetupResolution.ts`, from `@dainamite/billing` `lib/invoiceLanguages.ts`).
 - **The order-setup GET returns more than this spec lists.** `earliestActivationDate` and `earliestActivationReason` were added by [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) Part 2 (PR #117), with the activation mutation guard in `data/guards.ts`.
 - **Account cycle fields changed.** `billCycleAnchor` and `quarterly` are rejected by the connector's `accountOverridesSchema`; the account defaults use `billCycle` x `billCycleInterval` on `billCycleDay` (same spec, Part 1). A legacy `quarterly` default is read as monthly x 3 (`lib/orderSetupResolution.ts`).
 - **Later subscriber changes outside this spec:** items whose recurring price changed at renewal or amendment are re-rated (`lib/arcRerate.ts`, PR #126), and items dropped at renewal end the day before the new term (PR #147, covered by `packages/cpq/src/modules/cpq/__integration__/TC-CPQ-ARC-014.spec.ts`).
+- **Account resolution on a retry (2026-12-02, `fix/connector-retry-queue`).** The activation subscriber no longer throws; a failure is retried on the connector queue `cpq-billing-connector-retry` (see `specs/implementation/xd-249-billing-spec.md`, As-built). Step 6's "apply marker before items" covers a failure after `markApplied`, but not one between `billing.accounts.create` and `markApplied` in `new` mode, where a re-run created a second account. `resolveBillingAccount` now takes `reuseCreatedSince` (the time the failed run started): on a retry, before creating an account, it reuses the customer's newest active account in the order currency created since then. The step order (applied, chosen, new-with-overrides, newest candidate, create) is otherwise unchanged. An activation retried after CPQ shows the subscription `terminated`, `expired` or `superseded` is skipped with an operator error.
 - **Merge renewal gap unchanged.** `subscribers/cpq-subscription-merged.ts` only relinks items to the merged subscription; its payload has no added items, so lines added by a merge renewal still get no Billing Items.

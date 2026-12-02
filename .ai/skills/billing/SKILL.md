@@ -64,7 +64,8 @@ meet, and it writes to billing only through billing's command bus
 11. **`tax_rate` is snapshotted** on the item at create and on every line. A default change never re-prices existing items.
 12. **Events fire after commit.** Declare every `(entity, action)` a command emits in `BL/events.ts`, or `BL/__tests__/events.test.ts` fails. The same test fails when a declared lifecycle event has no emitter in the source (`billing.run.completed` had none until 2026-12-02).
 13. **The connector is idempotent** through deterministic `source_ref` keys `cpq-<subId>-<subItemId>-<chargeType>` (`CN/lib/chargeMapper.ts`).
-14. **During `mercato init`, persistent subscribers (the connector) do not run inline** (lessons, "CPQ"). Seeds call the handler inline.
+    Its subscribers never throw: a failure is retried on the connector's own queue `cpq-billing-connector-retry` (1, 5, 15, 60 minutes), a stale retry is skipped with an operator error ([`connector`](connector/SKILL.md)).
+14. **During `mercato init`, persistent subscribers (the connector) do not run inline** (lessons, "CPQ"). Seeds call the handler inline: `applySubscriptionActivated(container, payload)`, which throws, not the subscriber, which queues a retry.
 
 ## ACL feature prefixes
 
@@ -128,7 +129,7 @@ has none on `main` today; CPQ does). Confirm with the user before
 **Untested code** (no unit test imports it):
 - lib: `usageRunner.ts` (201 lines), `commandRoute.ts`, `balanceEvents.ts`, `paymentGateway.ts`, `prepaidConfig.ts`, `topupTransition.ts`, `allocationEvents.ts`, `documentParties.ts`, `billRunLabel.ts`.
 - commands: `settings.ts` (only the scheduled-run part is tested, `__tests__/commands/settingsSchedule.test.ts`), `statements.ts`, `usage.ts`.
-- subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`, the four `prepaid-topup-*`. Connector: `cpq-subscription-merged`.
+- subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`, the four `prepaid-topup-*`.
 - API routes: none has a direct test.
 - No Playwright coverage for top-ups, statements, item price change, account export, convert-to-topup, or the connector (`CN` has no `__integration__`).
 

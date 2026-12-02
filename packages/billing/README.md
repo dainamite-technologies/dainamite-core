@@ -28,7 +28,8 @@ for the full implementation plan.
   idempotent and tenant-locked; stale runs are reaped by a worker. The daily
   scheduled run is opt-in per organization (billing settings page); run
   `yarn mercato billing schedule` once after upgrading to register the
-  scheduler entries for existing tenants.
+  scheduler entries for existing tenants (new tenants and organizations get
+  them automatically).
 - **Draft invoice approval** — invoices land in `draft`; a human reviews and
   **posts** them (a guarded ACL action) before they leave draft.
 - **Usage rating** — metered items are rated at run time from ingested usage.

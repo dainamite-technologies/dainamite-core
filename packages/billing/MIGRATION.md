@@ -24,7 +24,6 @@ billing data.
   prepaid reconciliation rows when a tenant or organization is created in the
   admin UI (those never run `seedDefaults`). Same registration as setup and
   the CLI: idempotent, and an existing row's enabled flag is never changed.
-  A failed registration makes the subscriber throw, so the event is retried.
   Deleting a tenant removes its two rows and its organizations' scheduled Bill
   Run rows, and deleting an organization removes
   its scheduled Bill Run row (new subscribers on `directory.tenant.deleted` /
@@ -32,6 +31,26 @@ billing data.
   The scheduled Bill Run row stays opt-in per organization. Tenants created
   before this release still need `yarn mercato billing schedule` once (see the
   2026-12-01 section), if that was not run yet.
+- **New queue `billing-schedule-sync` (billing owns its retries).** The four
+  directory subscribers never throw for a scheduler failure: a throw would
+  make the events worker re-run every persistent subscriber of the directory
+  event (workflow triggers, business rules, webhooks), so a tenant's
+  "organization created" workflow could start twice. Instead a failed
+  register / unregister is queued on `billing-schedule-sync` (worker
+  `billing:sync-schedules`, concurrency 1) and retried after 1, 5, 15 and 60
+  minutes. After the last attempt billing logs an error (logger `billing`)
+  naming the tenant / organization: run `yarn mercato billing schedule
+  [--tenant <id>]` for a missing registration, or remove the rows on the
+  scheduled jobs page for a failed removal. **If you run queue workers as
+  separate processes** (not `yarn mercato queue worker --all`, which dev and
+  `AUTO_SPAWN_WORKERS` use), add one for the new queue:
+  `yarn mercato queue worker billing-schedule-sync`.
+- **Deleted tenants are never scheduled or billed.** `yarn mercato billing
+  schedule` skips deleted organizations and every organization of a deleted
+  tenant (tenant rows included). A scheduled Bill Run job whose organization
+  or tenant was deleted bills nothing and ends with the new outcome
+  `scope_deleted` (`ScheduledRunOutcome` in `lib/scheduledBillRun.ts`; a
+  consumer that switches over the outcome must handle it).
 - **Scheduler list shows billing rows as they are.** After each registration
   billing clears the cached `GET /api/scheduler/jobs` list pages that can show
   the row (CRUD API cache, `ENABLE_CRUD_API_CACHE`) and emits
@@ -48,7 +67,11 @@ billing data.
   `{ billRunId, tenantId, organizationId, status, mode: 'real', triggeredBy,
   asOfDate (YYYY-MM-DD), parentRunId, summary }`; `status` is `completed` or
   `partial_failure`. Test and dry runs do not emit it. Workflows or
-  subscribers listening to it start receiving events after the upgrade.
+  subscribers listening to it start receiving events after the upgrade. It is
+  a broadcast domain event, so tenant workflow triggers and business rules can
+  react to it. Every generated prepaid statement emits it with
+  `triggeredBy: 'manual'`; a consumer that only wants scheduled runs (a
+  nightly-run alert) must filter on `triggeredBy === 'schedule'`.
 - `@dainamite/cpq-billing-connector` needs no change.
 
 ---

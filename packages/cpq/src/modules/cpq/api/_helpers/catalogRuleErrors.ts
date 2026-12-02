@@ -26,7 +26,7 @@ export function catalogRuleErrorResponse(err: unknown): NextResponse | null {
 const catalogRuleParamsSchema = z
   .record(z.string(), z.unknown())
   .describe(
-    'Names and numbers the message mentions, per code. V-OFF-8: `reason` (activation, component_removal, slot_required, slot_switch_off, offering_removal), `groups`, `offeringName`, `offerings`, `slotName`, `bundles` ([{ name, groups }]); V-SPEC-5: `offeringCount`, `slotCount`, `targetingSlotCount`, `offerings`, `slots`, `bundles` (names, at most 10 each); V-REL-*: `sourceSpec`, `targetSpec`, `relationshipType`, `existingType`, `cardinalityMin`, `cardinalityMax`; V-OFF-2: `specCode`, `specName`, `reason` (inactive, deprecated); V-OFF-7: `offeringType`, `specType`; SPEC_NOT_FOUND: `side` (source, target).',
+    'Names and numbers the message mentions, per code. V-OFF-8: `reason` (activation, component_removal, slot_required, slot_switch_off, slot_delete, offering_removal), `groups`, `offeringName`, `offerings`, `slotName`, `bundles` ([{ name, groups }]); V-SPEC-5: `offeringCount`, `slotCount`, `targetingSlotCount`, `offerings`, `slots`, `bundles` (names, at most 10 each); V-REL-*: `sourceSpec`, `targetSpec`, `relationshipType`, `existingType`, `cardinalityMin`, `cardinalityMax`; V-OFF-2: `specCode`, `specName`, `reason` (inactive, deprecated); V-OFF-7: `offeringType`, `specType`; SPEC_NOT_FOUND: `side` (source, target).',
   )
 
 /**
@@ -39,7 +39,7 @@ export const catalogRuleErrorResponseSchema = z
     error: z.string().describe("'<code>: <English message>'"),
     code: z
       .string()
-      .describe('V-REL-1..5, V-OFF-2..8, V-SPEC-5, RELATIONSHIP_EXISTS or SPEC_NOT_FOUND'),
+      .describe('V-REL-1..5, V-OFF-2..8, V-SPEC-5, RELATIONSHIP_EXISTS, SPEC_NOT_FOUND, CHILD_OFFERING_NOT_FOUND or CATALOG_BUSY'),
     params: catalogRuleParamsSchema.optional(),
     details: z
       .array(
@@ -59,6 +59,16 @@ export const catalogRuleErrorResponseSchema = z
 export function catalogRuleErrorDoc(status: number, description: string): OpenApiResponseDoc {
   return { status, description, schema: catalogRuleErrorResponseSchema }
 }
+
+/**
+ * 409 `CATALOG_BUSY` of the V-OFF-8 locked writes (`services/bundleSpecLock.ts`):
+ * the bundle specification kept changing while the write waited for its
+ * lock. Retrying the request is safe; nothing was written.
+ */
+export const catalogBusyErrorDoc: OpenApiResponseDoc = catalogRuleErrorDoc(
+  409,
+  '`CATALOG_BUSY`: the bundle specification changed while this write waited for its lock (rare); nothing was written, retry the request',
+)
 
 /**
  * `cpq_product_relationships_unique` is a partial unique index over live rows

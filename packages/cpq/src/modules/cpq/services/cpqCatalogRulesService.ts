@@ -11,6 +11,14 @@ import { conflictingRelationshipTypes } from './catalogRuleChecks'
 /** V-SPEC-5 names at most this many offerings, slots and bundles of each kind. */
 export const SPEC_IN_USE_NAME_LIMIT = 10
 
+/**
+ * V-SPEC-5 reads at most this many slots of other bundles to find the
+ * bundle specifications to name. Several slots usually belong to one bundle,
+ * so it reads more rows than names it shows; past this many the count stays
+ * exact and the names are a sample.
+ */
+export const SPEC_IN_USE_SLOT_SCAN_LIMIT = SPEC_IN_USE_NAME_LIMIT * 10
+
 /** The fields of a `CpqProductRelationship` the V-REL rules look at. */
 export type RelationshipShape = {
   sourceSpecId: string
@@ -116,7 +124,13 @@ export class DefaultCpqCatalogRulesService {
     const [offeringRows, slotRows, targetingRows] = await Promise.all([
       offerings > 0 ? this.em.find(CpqProductOffering, { specId: params.specId, ...scope }, byName) : [],
       slots > 0 ? this.em.find(CpqBundleSlot, { specId: params.specId, ...scope }, byName) : [],
-      targetingSlots > 0 ? this.em.find(CpqBundleSlot, { targetSpecId: params.specId, ...scope }) : [],
+      targetingSlots > 0
+        ? this.em.find(
+            CpqBundleSlot,
+            { targetSpecId: params.specId, ...scope },
+            { orderBy: { specId: 'asc' }, limit: Math.min(targetingSlots, SPEC_IN_USE_SLOT_SCAN_LIMIT) },
+          )
+        : [],
     ])
     const bundleSpecIds = [...new Set(targetingRows.map((slot) => slot.specId))]
     const bundleSpecs = bundleSpecIds.length > 0

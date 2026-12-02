@@ -147,7 +147,7 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId, deletedAt: null }
     const entity = await ctx.em.findOne(CpqProductAttribute, { id, ...scope })

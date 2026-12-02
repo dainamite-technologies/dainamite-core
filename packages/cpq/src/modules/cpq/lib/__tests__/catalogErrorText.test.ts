@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs'
 import { join } from 'path'
-import { catalogErrorText, catalogResponseErrorText, designTimeDetailText } from '../catalogErrorText'
+import { catalogErrorText, catalogResponseErrorText, designTimeDetailText, knownCatalogErrorText } from '../catalogErrorText'
 import { englishText } from '../viewText'
 import { CpqCatalogRuleError } from '../../services/catalogRuleError'
 
@@ -47,12 +47,32 @@ describe('catalogErrorText: mapping', () => {
     ['V-OFF-8', { reason: 'component_removal', offeringName: 'Home', groups: ['access'] }, 'cpq.catalogErrors.vOff8.componentRemoval'],
     ['V-OFF-8', { reason: 'slot_required', groups: ['cpe'], offerings: ['Home'] }, 'cpq.catalogErrors.vOff8.slotRequired'],
     ['V-OFF-8', { reason: 'slot_switch_off', slotName: 'Access', groups: ['access'], offerings: ['Home'] }, 'cpq.catalogErrors.vOff8.slotSwitchOff'],
+    ['V-OFF-8', { reason: 'slot_delete', slotName: 'CPE', groups: ['cpe'], offerings: ['Home'] }, 'cpq.catalogErrors.vOff8.slotDelete'],
     ['V-OFF-8', { reason: 'offering_removal', offeringName: 'Fiber', bundles: [{ name: 'Home', groups: ['access'] }] }, 'cpq.catalogErrors.vOff8.offeringRemoval'],
+    ['CHILD_OFFERING_NOT_FOUND', {}, 'cpq.catalogErrors.childOfferingNotFound'],
+    ['CATALOG_BUSY', {}, 'cpq.catalogErrors.catalogBusy'],
     ['V-SPEC-5', { offeringCount: 1, slotCount: 0, targetingSlotCount: 0, offerings: ['O'], slots: [], bundles: [] }, 'cpq.catalogErrors.vSpec5.inUse'],
   ])('%s %j -> %s', (code, params, key) => {
     const { t, calls } = recordingT()
     catalogErrorText(t, { error: `${code}: server text`, code, params }, FALLBACK)
     expect(calls.map((c) => c.key)).toContain(key)
+  })
+
+  it('V-OFF-7 shows the type names as the editors label them, not the raw values', () => {
+    const { t, calls } = recordingT()
+    catalogErrorText(t, { error: 'V-OFF-7: x', code: 'V-OFF-7', params: { offeringType: 'bundle', specType: 'simple' } }, FALLBACK)
+    expect(calls.map((c) => c.key)).toEqual(['cpq.offerings.type.bundle', 'cpq.specifications.type.simple', 'cpq.catalogErrors.vOff7'])
+    expect(calls[2].params).toEqual({ offeringType: 'cpq.offerings.type.bundle|{}', specType: 'cpq.specifications.type.simple|{}' })
+  })
+
+  it('knownCatalogErrorText answers only for a code it can translate (list pages keep their own message otherwise)', () => {
+    const { t } = recordingT()
+    expect(knownCatalogErrorText(t, { error: 'V-OFF-8: x', code: 'V-OFF-8', params: { reason: 'activation', groups: ['cpe'] } })).toBe(
+      'cpq.catalogErrors.vOff8.activation|{"groups":"cpq.catalogErrors.quoted|{\\"name\\":\\"cpe\\"}"}',
+    )
+    expect(knownCatalogErrorText(t, { error: 'Cannot delete: in use' })).toBeNull()
+    expect(knownCatalogErrorText(t, { error: 'X-1: x', code: 'X-1' })).toBeNull()
+    expect(knownCatalogErrorText(t, null)).toBeNull()
   })
 
   it('V-OFF-3..5 translate each attribute detail and join them', () => {
@@ -205,6 +225,18 @@ describe('catalogErrorText with the real dictionaries', () => {
       FALLBACK,
     )
     expect(text).toBe('V-OFF-3: Pole „Przepustowość” jest wymagane; V-OFF-4: „vCPU” musi wynosić co najmniej 1')
+  })
+
+  it('V-OFF-7 in Polish names the types in Polish', () => {
+    const err = new CpqCatalogRuleError('V-OFF-7', '...', 400, undefined, { offeringType: 'bundle', specType: 'simple' })
+    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe('V-OFF-7: Typ produktu handlowego „Pakiet” musi być zgodny z typem specyfikacji „Prosta”')
+  })
+
+  it('V-OFF-8 slot_delete in Polish', () => {
+    const err = new CpqCatalogRuleError('V-OFF-8', '...', 400, undefined, { reason: 'slot_delete', slotName: 'CPE', groups: ['cpe'], offerings: ['Dom', 'Firma'] })
+    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe(
+      'V-OFF-8: Usunięcie slotu „CPE” zostawiłoby wymaganą grupę slotów „cpe” bez komponentu w tych aktywnych pakietach: Dom, Firma. Najpierw dodaj komponenty do tych pakietów albo przestaw je na wersję roboczą',
+    )
   })
 
   it('English output keeps the code prefix', () => {

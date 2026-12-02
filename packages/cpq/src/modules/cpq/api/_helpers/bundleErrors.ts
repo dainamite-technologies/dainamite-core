@@ -8,7 +8,6 @@ import { NextResponse } from 'next/server'
 const BUNDLE_NOT_FOUND_MESSAGES = new Set([
   'Offering not found',
   'Slot not found',
-  'Child offering not found',
   'Specification not found',
 ])
 

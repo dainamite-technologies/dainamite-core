@@ -2,7 +2,8 @@
  * Translated text for catalog rule refusals shown in the backoffice: the
  * specification, offering, relationship, bundle slot and bundle component
  * writes (XD-187 V-REL-1..5, V-OFF-2..7; XD-223 V-OFF-8, V-SPEC-5; plus
- * `RELATIONSHIP_EXISTS` and `SPEC_NOT_FOUND`).
+ * `RELATIONSHIP_EXISTS`, `SPEC_NOT_FOUND`, `CHILD_OFFERING_NOT_FOUND` and
+ * `CATALOG_BUSY`).
  *
  * The server answers `{ error, code, params?, details? }`: `error` stays
  * English for API and AI callers, `code` + `params` (and `details[].params`
@@ -61,6 +62,30 @@ function relationshipTypeLabel(t: TranslateText, type: string): string {
       return t('cpq.specifications.relationships.type.excludes', 'Excludes')
     case 'parent_child':
       return t('cpq.specifications.relationships.type.parentChild', 'Parent / Child')
+    default:
+      return type
+  }
+}
+
+/** An offering type as the offering editor labels it. */
+function offeringTypeLabel(t: TranslateText, type: string): string {
+  switch (type) {
+    case 'bundle':
+      return t('cpq.offerings.type.bundle', 'Bundle')
+    case 'simple':
+      return t('cpq.offerings.type.simple', 'Simple')
+    default:
+      return type
+  }
+}
+
+/** A specification type as the specification editor labels it. */
+function specTypeLabel(t: TranslateText, type: string): string {
+  switch (type) {
+    case 'bundle':
+      return t('cpq.specifications.type.bundle', 'Bundle')
+    case 'simple':
+      return t('cpq.specifications.type.simple', 'Simple')
     default:
       return type
   }
@@ -181,6 +206,17 @@ function vOff8Text(t: TranslateText, params: Params): string | null {
           )
         : null
     }
+    case 'slot_delete': {
+      const offerings = names(params.offerings)
+      const slotName = text(params.slotName)
+      return groups && offerings && slotName
+        ? t(
+            'cpq.catalogErrors.vOff8.slotDelete',
+            'V-OFF-8: Deleting slot "{slotName}" would leave required slot group {groups} without a component on these active bundle offerings: {offerings}. Add the components to those offerings first, or set them to draft',
+            { slotName, groups: quotedList(t, groups), offerings: offerings.join(', ') },
+          )
+        : null
+    }
     case 'offering_removal': {
       const offeringName = text(params.offeringName)
       const bundles = Array.isArray(params.bundles) ? params.bundles : null
@@ -247,7 +283,7 @@ function vSpec5Text(t: TranslateText, params: Params): string | null {
 }
 
 /** The translated refusal, or null when the code or its params are not understood. */
-function knownCatalogErrorText(t: TranslateText, code: string, params: Params, details: unknown): string | null {
+function translatedCatalogError(t: TranslateText, code: string, params: Params, details: unknown): string | null {
   switch (code) {
     case 'V-REL-1':
       return t('cpq.catalogErrors.vRel1', 'V-REL-1: Source and target must be different specifications')
@@ -326,16 +362,35 @@ function knownCatalogErrorText(t: TranslateText, code: string, params: Params, d
       const offeringType = text(params.offeringType)
       const specType = text(params.specType)
       return offeringType && specType
-        ? t('cpq.catalogErrors.vOff7', 'V-OFF-7: The offering type "{offeringType}" must match the specification type "{specType}"', { offeringType, specType })
+        ? t('cpq.catalogErrors.vOff7', 'V-OFF-7: The offering type "{offeringType}" must match the specification type "{specType}"', {
+            offeringType: offeringTypeLabel(t, offeringType),
+            specType: specTypeLabel(t, specType),
+          })
         : null
     }
     case 'V-OFF-8':
       return vOff8Text(t, params)
     case 'V-SPEC-5':
       return vSpec5Text(t, params)
+    case 'CHILD_OFFERING_NOT_FOUND':
+      return t('cpq.catalogErrors.childOfferingNotFound', 'CHILD_OFFERING_NOT_FOUND: The child offering does not exist or was deleted')
+    case 'CATALOG_BUSY':
+      return t('cpq.catalogErrors.catalogBusy', 'CATALOG_BUSY: The bundle specification changed while this change waited for it; try again')
     default:
       return null
   }
+}
+
+/**
+ * The translated refusal of a known catalog rule code, or null for anything
+ * else (no code, an unknown code, params not understood). For callers that
+ * have their own generic message, such as the list-page delete action.
+ */
+export function knownCatalogErrorText(t: TranslateText, body: unknown): string | null {
+  const json = isRecord(body) ? body : {}
+  const code = text(json.code)
+  if (!code) return null
+  return translatedCatalogError(t, code, isRecord(json.params) ? json.params : {}, json.details)
 }
 
 /**
@@ -347,7 +402,7 @@ export function catalogErrorText(t: TranslateText, body: unknown, fallback: stri
   const json = isRecord(body) ? body : {}
   const code = text(json.code)
   if (code) {
-    const translated = knownCatalogErrorText(t, code, isRecord(json.params) ? json.params : {}, json.details)
+    const translated = translatedCatalogError(t, code, isRecord(json.params) ? json.params : {}, json.details)
     if (translated) return translated
   }
   return text(json.error) ?? fallback

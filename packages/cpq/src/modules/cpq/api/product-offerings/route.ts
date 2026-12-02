@@ -6,7 +6,7 @@ import { CpqProductOffering, CpqProductCharge, CpqProductSpecification, CpqOffer
 import { cpqProductOfferingCreateSchema, cpqProductOfferingUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
-import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogBusyErrorDoc, catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import { CpqCatalogRuleError } from '../../services/catalogRuleError'
 import { isSameJsonValue } from '../../lib/jsonEquality'
 import type { DefaultCpqProductService } from '../../services/cpqProductService'
@@ -444,7 +444,7 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     // XD-223 V-OFF-8: not the last component of a required group of an
     // active bundle. Check and soft delete run under the V-OFF-8 lock of each
@@ -519,8 +519,9 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [
-        catalogRuleErrorDoc(400, 'Missing id, or `V-OFF-8` (the offering is the last component of a required slot group of an active bundle); the rule body carries `code`, `params` (`reason: offering_removal`, `offeringName`, `bundles: [{ name, groups }]`) and one `details` entry per bundle'),
+        catalogRuleErrorDoc(400, 'Missing or invalid id, or `V-OFF-8` (the offering is the last component of a required slot group of an active bundle); the rule body carries `code`, `params` (`reason: offering_removal`, `offeringName`, `bundles: [{ name, groups }]`) and one `details` entry per bundle'),
         cpqErrorDoc(404, 'Record not found'),
+        catalogBusyErrorDoc,
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

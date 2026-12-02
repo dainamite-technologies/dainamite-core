@@ -4,6 +4,7 @@ import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { type RowActionItem } from '@open-mercato/ui/backend/RowActions'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
+import { knownCatalogErrorText } from '../lib/catalogErrorText'
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -67,16 +68,24 @@ export function useCpqRowActions<T extends { id: string }>(
   const t = useT()
   const { confirm, ConfirmDialogElement } = useConfirmDialog()
 
+  /**
+   * Deletes one row. A refusal with a known catalog rule code (for example
+   * V-OFF-8 when an offering is the last component of an active bundle's
+   * required group) comes back as its translated reason, so the list page
+   * says why, as the detail pages do; anything else keeps the generic text.
+   */
   const deleteOne = React.useCallback(
-    async (id: string) => {
+    async (id: string): Promise<{ ok: boolean; reason: string | null }> => {
       const res = await fetch(endpoint, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id }),
       })
-      return res.ok
+      if (res.ok) return { ok: true, reason: null }
+      const body = await res.json().catch(() => null)
+      return { ok: false, reason: knownCatalogErrorText(t, body) }
     },
-    [endpoint],
+    [endpoint, t],
   )
 
   const singleDelete = React.useCallback(
@@ -87,12 +96,9 @@ export function useCpqRowActions<T extends { id: string }>(
         variant: 'destructive',
       })
       if (!confirmed) return
-      const ok = await deleteOne(row.id)
+      const { ok, reason } = await deleteOne(row.id)
       if (!ok) {
-        flash(
-          t('cpq.rowActions.deleteOne.error', 'Failed to delete the item'),
-          'error',
-        )
+        flash(reason ?? t('cpq.rowActions.deleteOne.error', 'Failed to delete the item'), 'error')
         return
       }
       flash(t('cpq.rowActions.deleteOne.success', 'Item deleted'), 'success')
@@ -119,16 +125,16 @@ export function useCpqRowActions<T extends { id: string }>(
       if (!confirmed) return { ok: false }
 
       let failed = 0
+      const reasons = new Set<string>()
       for (const row of eligible) {
-        const ok = await deleteOne(row.id)
+        const { ok, reason } = await deleteOne(row.id)
         if (!ok) failed += 1
+        if (reason) reasons.add(reason)
       }
 
       if (failed > 0) {
-        flash(
-          t('cpq.rowActions.deleteBulk.partialError', 'Failed to delete {count} of the selected items', { count: failed }),
-          'error',
-        )
+        const summary = t('cpq.rowActions.deleteBulk.partialError', 'Failed to delete {count} of the selected items', { count: failed })
+        flash(reasons.size > 0 ? `${summary}. ${[...reasons].join('; ')}` : summary, 'error')
       } else {
         flash(
           t('cpq.rowActions.deleteBulk.success', 'Selected items deleted ({count})', { count: eligible.length }),

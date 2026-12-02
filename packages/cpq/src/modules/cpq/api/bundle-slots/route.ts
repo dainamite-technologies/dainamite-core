@@ -4,7 +4,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqBundleSlotCreateSchema, cpqBundleSlotUpdateSchema } from '../../data/validators'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
-import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogBusyErrorDoc, catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
@@ -103,7 +103,7 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
     const service = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
@@ -113,6 +113,8 @@ export async function DELETE(req: Request) {
 
     return NextResponse.json({ success: true })
   } catch (err) {
+    const ruleError = catalogRuleErrorResponse(err)
+    if (ruleError) return ruleError
     if (err instanceof Error && err.message.includes('active offering components')) {
       return NextResponse.json({ error: err.message }, { status: 400 })
     }
@@ -147,6 +149,7 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         catalogRuleErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, params, details }`: `params.reason` is `slot_required` or `slot_switch_off` (with `slotName`), `params.groups` and `params.offerings` name the groups and active bundle offerings, and `details` has one entry per affected offering'),
         cpqErrorDoc(404, 'Specification not found'),
+        catalogBusyErrorDoc,
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
@@ -158,17 +161,20 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         catalogRuleErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code); `V-OFF-8` answers `{ error, code, params, details }`: `params.reason` is `slot_required` or `slot_switch_off` (with `slotName`), `params.groups` and `params.offerings` name the groups and active bundle offerings, and `details` has one entry per affected offering'),
         cpqErrorDoc(404, 'Slot not found'),
+        catalogBusyErrorDoc,
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
     DELETE: {
       summary: 'Delete a bundle slot',
-      description: 'Refused while active offering components still use the slot.',
+      description:
+        'Refused while active offering components still use the slot. V-OFF-8 (XD-223): also refused with 400 `V-OFF-8` when deleting the slot makes a component group required that an `active` bundle offering of the specification has no component for (a group\'s minimum is read from its first slot, so deleting an optional first slot can make the group required). Runs under the bundle specification\'s V-OFF-8 lock.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [
-        cpqErrorDoc(400, 'Missing id, or the slot still has active offering components'),
+        catalogRuleErrorDoc(400, 'Missing or invalid id, the slot still has active offering components (`{ error }`), or `V-OFF-8` with `params` (`reason: slot_delete`, `slotName`, `groups`, `offerings`) and one `details` entry per affected offering'),
         cpqErrorDoc(404, 'Slot not found'),
+        catalogBusyErrorDoc,
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

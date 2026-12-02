@@ -7,6 +7,7 @@ import {
   CpqProductSpecification,
 } from '../../data/entities'
 import { fakeCatalogEm, type Row } from './_helpers/fakeCatalogEm'
+import { LockMode } from '@mikro-orm/core'
 
 interface MockEm {
   findOne: jest.MockedFunction<(entity: unknown, where: Record<string, unknown>) => Promise<unknown>>
@@ -336,145 +337,120 @@ describe('DefaultCpqBundleService.updateSlot', () => {
 describe('DefaultCpqBundleService.deleteSlot', () => {
   it('returns false when slot does not exist', async () => {
     const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce(null)
+    em.findOne.mockResolvedValue(null)
     expect(await service.deleteSlot('missing', SCOPE)).toBe(false)
+    expect(em.execute).not.toHaveBeenCalled()
   })
 
   it('rejects deletion when active components reference the slot', async () => {
     const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 's1', deletedAt: null })
+    em.findOne.mockResolvedValue({ id: 's1', specId: 'spec-1', deletedAt: null })
     em.count.mockResolvedValueOnce(2)
 
     await expect(service.deleteSlot('s1', SCOPE)).rejects.toThrow(/active offering components/)
+    expect(em.flush).not.toHaveBeenCalled()
   })
 
-  it('soft-deletes when no active components remain', async () => {
+  it('soft-deletes when no active components remain, under the bundle spec lock', async () => {
     const { em, service } = makeService()
-    const slot = { id: 's1', deletedAt: null }
-    em.findOne.mockResolvedValueOnce(slot)
+    const slot = { id: 's1', specId: 'spec-1', deletedAt: null, isActive: false }
+    em.findOne.mockResolvedValue(slot)
     em.count.mockResolvedValueOnce(0)
 
     expect(await service.deleteSlot('s1', SCOPE)).toBe(true)
     expect(slot.deletedAt).toBeInstanceOf(Date)
+    expect(em.transactional).toHaveBeenCalledTimes(1)
+    expect(em.execute).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), [`cpq-bundle-spec:${SCOPE.tenantId}:spec-1`])
   })
 })
 
 describe('DefaultCpqBundleService.addComponent — validation rules', () => {
-  it('throws when bundle offering is not found', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce(null)
+  // Bundle "o" on spec-1 has slot "s" targeting target-spec; child "c" is a
+  // simple offering of target-spec.
+  function world(extra: { offerings?: Row[]; slots?: Row[]; components?: Row[] } = {}) {
+    const em = fakeCatalogEm(new Map<unknown, Row[]>([
+      [CpqProductOffering, extra.offerings ?? [
+        { id: 'o', offeringType: 'bundle', specId: 'spec-1' },
+        { id: 'c', offeringType: 'simple', specId: 'target-spec' },
+      ]],
+      [CpqBundleSlot, extra.slots ?? [{ id: 's', specId: 'spec-1', targetSpecId: 'target-spec' }]],
+      [CpqOfferingComponent, extra.components ?? []],
+    ]))
+    return { em, service: new DefaultCpqBundleService(em as never) }
+  }
+  const add = (service: DefaultCpqBundleService, input: Partial<{ offeringId: string; slotId: string; childOfferingId: string }> = {}) =>
+    service.addComponent({ offeringId: 'o', slotId: 's', childOfferingId: 'c', ...input }, SCOPE)
 
-    await expect(
-      service.addComponent(
-        { offeringId: 'missing', slotId: 's', childOfferingId: 'c' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('Offering not found')
+  it('throws when bundle offering is not found', async () => {
+    const { service } = world({ offerings: [{ id: 'c', offeringType: 'simple', specId: 'target-spec' }] })
+    await expect(add(service)).rejects.toThrow('Offering not found')
   })
 
   it('V-COMP-1: rejects when offering is not bundle type', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'simple' })
-
-    await expect(
-      service.addComponent(
-        { offeringId: 'o', slotId: 's', childOfferingId: 'c' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('V-COMP-1')
+    const { service } = world({ offerings: [{ id: 'o', offeringType: 'simple', specId: 'spec-1' }, { id: 'c', offeringType: 'simple', specId: 'target-spec' }] })
+    await expect(add(service)).rejects.toThrow('V-COMP-1')
   })
 
   it('V-COMP-3: rejects when slot does not belong to the offering\'s spec', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
-    em.findOne.mockResolvedValueOnce({ id: 's', specId: 'spec-DIFFERENT', targetSpecId: 't' })
-
-    await expect(
-      service.addComponent(
-        { offeringId: 'o', slotId: 's', childOfferingId: 'c' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('V-COMP-3')
+    const { service } = world({ slots: [{ id: 's', specId: 'spec-DIFFERENT', targetSpecId: 'target-spec' }] })
+    await expect(add(service)).rejects.toThrow('V-COMP-3')
   })
 
   it('V-COMP-2: rejects when child offering\'s spec does not match slot.targetSpecId', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
-    em.findOne.mockResolvedValueOnce({ id: 's', specId: 'spec-1', targetSpecId: 'target-spec' })
-    em.findOne.mockResolvedValueOnce({ id: 'c', specId: 'wrong-spec', offeringType: 'simple' })
-
-    await expect(
-      service.addComponent(
-        { offeringId: 'o', slotId: 's', childOfferingId: 'c' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('V-COMP-2')
+    const { service } = world({ offerings: [{ id: 'o', offeringType: 'bundle', specId: 'spec-1' }, { id: 'c', offeringType: 'simple', specId: 'wrong-spec' }] })
+    await expect(add(service)).rejects.toThrow('V-COMP-2')
   })
 
   it('V-COMP-5: rejects duplicate child offering on the same bundle', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
-    em.findOne.mockResolvedValueOnce({ id: 's', specId: 'spec-1', targetSpecId: 'target-spec' })
-    em.findOne.mockResolvedValueOnce({ id: 'c', specId: 'target-spec', offeringType: 'simple' })
-    em.findOne.mockResolvedValueOnce({ id: 'existing-component' })
-
-    await expect(
-      service.addComponent(
-        { offeringId: 'o', slotId: 's', childOfferingId: 'c' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('V-COMP-5')
+    const { em, service } = world({ components: [{ id: 'existing-component', offeringId: 'o', childOfferingId: 'c' }] })
+    await expect(add(service)).rejects.toThrow('V-COMP-5')
+    expect(em.create).not.toHaveBeenCalled()
   })
 
   it('V-COMP-5 ignores removed (soft-deleted) components so a child can be added again (#122)', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
-    em.findOne.mockResolvedValueOnce({ id: 's', specId: 'spec-1', targetSpecId: 'target-spec' })
-    em.findOne.mockResolvedValueOnce({ id: 'c', specId: 'target-spec', offeringType: 'simple' })
-    em.findOne.mockResolvedValueOnce(null) // only a soft-deleted row exists: the live-row check misses
-    em.find.mockResolvedValue([])
-
-    await service.addComponent({ offeringId: 'o', slotId: 's', childOfferingId: 'c' }, SCOPE)
-
-    const duplicateCheck = em.findOne.mock.calls[3][1]
+    const { em, service } = world({ components: [{ id: 'old', offeringId: 'o', childOfferingId: 'c', deletedAt: new Date() }] })
+    await add(service)
+    const duplicateCheck = em.findOne.mock.calls.find(([entity]) => entity === CpqOfferingComponent)?.[1]
     expect(duplicateCheck).toMatchObject({ offeringId: 'o', childOfferingId: 'c', deletedAt: null })
     expect(em.create).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ childOfferingId: 'c' }))
     expect(em.flush).toHaveBeenCalled()
   })
 
-  it('throws when child offering does not exist', async () => {
-    const { em, service } = makeService()
-    em.findOne.mockResolvedValueOnce({ id: 'o', offeringType: 'bundle', specId: 'spec-1' })
-    em.findOne.mockResolvedValueOnce({ id: 's', specId: 'spec-1', targetSpecId: 't' })
-    em.findOne.mockResolvedValueOnce(null) // child offering missing
+  it('CHILD_OFFERING_NOT_FOUND: 400 for a child offering that does not exist or is deleted', async () => {
+    for (const offerings of [
+      [{ id: 'o', offeringType: 'bundle', specId: 'spec-1' }],
+      [{ id: 'o', offeringType: 'bundle', specId: 'spec-1' }, { id: 'c', offeringType: 'simple', specId: 'target-spec', deletedAt: new Date() }],
+    ]) {
+      const { em, service } = world({ offerings })
+      const err = await add(service).then(() => null, (e: unknown) => e)
+      expect(isCpqCatalogRuleError(err) && { code: err.code, status: err.status }).toEqual({ code: 'CHILD_OFFERING_NOT_FOUND', status: 400 })
+      expect(em.create).not.toHaveBeenCalled()
+    }
+  })
 
-    await expect(
-      service.addComponent(
-        { offeringId: 'o', slotId: 's', childOfferingId: 'missing' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('Child offering not found')
+  it('locks the child offering row (for share) before the bundle spec lock, then checks', async () => {
+    const { em, service } = world()
+    await add(service)
+    const [firstEntity, firstWhere, firstOptions] = em.findOne.mock.calls[0] as unknown[]
+    expect(firstEntity).toBe(CpqProductOffering)
+    expect(firstWhere).toMatchObject({ id: 'c', deletedAt: null })
+    expect(firstOptions).toEqual({ lockMode: LockMode.PESSIMISTIC_READ })
+    expect(em.execute).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), [`cpq-bundle-spec:${SCOPE.tenantId}:spec-1`])
+    expect(em.findOne.mock.invocationCallOrder[0]).toBeLessThan(em.execute.mock.invocationCallOrder[0])
+    expect(em.execute.mock.invocationCallOrder[0]).toBeLessThan(em.create.mock.invocationCallOrder[0])
   })
 
   it('V-COMP-4: rejects circular bundle reference', async () => {
-    const { em, service } = makeService()
-    // bundle-A wants to add bundle-A as a child via spec-target — but bundle-B (the child) has
-    // a component pointing back to bundle-A.
-    em.findOne.mockResolvedValueOnce({ id: 'A', offeringType: 'bundle', specId: 'spec-A' })
-    em.findOne.mockResolvedValueOnce({ id: 'slot', specId: 'spec-A', targetSpecId: 'spec-B' })
-    em.findOne.mockResolvedValueOnce({ id: 'B', offeringType: 'bundle', specId: 'spec-B' })
-    em.findOne.mockResolvedValueOnce(null) // no existing duplicate
-
-    // detectCircularReference traversal:
-    // queue starts with childOfferingId 'B'
-    em.find.mockResolvedValueOnce([{ childOfferingId: 'A' }]) // B has component pointing back to A → circular
-
-    await expect(
-      service.addComponent(
-        { offeringId: 'A', slotId: 'slot', childOfferingId: 'B' },
-        SCOPE,
-      ),
-    ).rejects.toThrow('V-COMP-4')
+    // Bundle A adds bundle B as a child, but B already has A as a component.
+    const { service } = world({
+      offerings: [
+        { id: 'A', offeringType: 'bundle', specId: 'spec-A' },
+        { id: 'B', offeringType: 'bundle', specId: 'spec-B' },
+      ],
+      slots: [{ id: 'slot', specId: 'spec-A', targetSpecId: 'spec-B' }],
+      components: [{ id: 'b-a', offeringId: 'B', childOfferingId: 'A' }],
+    })
+    await expect(add(service, { offeringId: 'A', slotId: 'slot', childOfferingId: 'B' })).rejects.toThrow('V-COMP-4')
   })
 })
 
@@ -543,8 +519,9 @@ describe('DefaultCpqBundleService.validateBundleCompleteness', () => {
       { id: 'slot-2', componentGroup: 'optional', cardinalityMin: 0, cardinalityMax: null },
     ])
     em.find.mockResolvedValueOnce([
-      { slotId: 'slot-1' }, // access satisfied; optional doesn't need anything
+      { slotId: 'slot-1', childOfferingId: 'child-1' }, // access satisfied; optional doesn't need anything
     ])
+    em.find.mockResolvedValueOnce([{ id: 'child-1' }]) // the child offering is live
 
     const result = await service.validateBundleCompleteness('o', SCOPE)
     expect(result).toEqual({ valid: true, errors: [] })
@@ -558,8 +535,9 @@ describe('DefaultCpqBundleService.validateBundleCompleteness', () => {
       { id: 'slot-2', componentGroup: 'transport', cardinalityMin: 1, cardinalityMax: null },
     ])
     em.find.mockResolvedValueOnce([
-      { slotId: 'slot-1' }, // access satisfied; transport NOT
+      { slotId: 'slot-1', childOfferingId: 'child-1' }, // access satisfied; transport NOT
     ])
+    em.find.mockResolvedValueOnce([{ id: 'child-1' }]) // the child offering is live
 
     const result = await service.validateBundleCompleteness('o', SCOPE)
     expect(result.valid).toBe(false)
@@ -709,7 +687,8 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
       { id: 'slot-2', componentGroup: 'cpe', cardinalityMin: 1 },
       { id: 'slot-3', componentGroup: 'extras', cardinalityMin: 0 },
     ])
-    em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }, { slotId: 'slot-2' }])
+    em.find.mockResolvedValueOnce([{ slotId: 'slot-1', childOfferingId: 'child-1' }, { slotId: 'slot-2', childOfferingId: 'child-2' }])
+    em.find.mockResolvedValueOnce([{ id: 'child-1' }, { id: 'child-2' }]) // both child offerings are live
     await expect(service.assertBundleCanBeActive('spec-1', 'offering-1', SCOPE)).resolves.toBeUndefined()
   })
 
@@ -719,7 +698,8 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
       { id: 'slot-1', componentGroup: 'access', cardinalityMin: 1 },
       { id: 'slot-2', componentGroup: 'cpe', cardinalityMin: 1 },
     ])
-    em.find.mockResolvedValueOnce([{ slotId: 'slot-1' }])
+    em.find.mockResolvedValueOnce([{ slotId: 'slot-1', childOfferingId: 'child-1' }])
+    em.find.mockResolvedValueOnce([{ id: 'child-1' }])
     expect(await ruleError(service.assertBundleCanBeActive('spec-1', 'offering-1', SCOPE))).toEqual({
       code: 'V-OFF-8',
       status: 400,
@@ -734,6 +714,16 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
     em.find.mockResolvedValueOnce([])
     await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)
     expect(em.find.mock.calls[1][1]).toMatchObject({ offeringId: 'offering-1', deletedAt: null, isActive: true })
+  })
+
+  it('a component whose child offering is deleted covers no group (the live-children query filters it)', async () => {
+    const { em, service } = makeService()
+    em.find.mockResolvedValueOnce([{ id: 'slot-1', componentGroup: 'access', cardinalityMin: 1 }])
+    em.find.mockResolvedValueOnce([{ slotId: 'slot-1', childOfferingId: 'deleted-child' }, { slotId: 'slot-1', childOfferingId: 'deleted-child' }])
+    em.find.mockResolvedValueOnce([]) // the child offering is soft-deleted
+    expect(await service.requiredSlotGroupsWithoutComponents('spec-1', 'offering-1', SCOPE)).toEqual(['access'])
+    expect(em.find.mock.calls[2][0]).toBe(CpqProductOffering)
+    expect(em.find.mock.calls[2][1]).toMatchObject({ id: { $in: ['deleted-child'] }, deletedAt: null })
   })
 
   it('a new offering (no id yet) misses every required group, without querying components', async () => {
@@ -781,12 +771,20 @@ describe('DefaultCpqBundleService.assertBundleCanBeActive (XD-223 V-OFF-8)', () 
 describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
   // spec-1 is a bundle spec with a required "access" group (two slots) and an
   // optional "extras" group. Fiber Home and Fiber Pro are active, Fiber Draft
-  // is a draft.
+  // is a draft. The components' children (fiber, fiber-pro, tv, ont, vps) are
+  // live simple offerings of spec-t: a component behind a deleted child
+  // covers no slot.
   function setup(extra: { slots?: Row[]; components?: Row[] } = {}) {
+    const child = (id: string, name: string): Row => ({ id, name, specId: 'spec-t', offeringType: 'simple', lifecycleStatus: 'active' })
     const offerings: Row[] = [
       { id: 'home', name: 'Fiber Home', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'active' },
       { id: 'pro', name: 'Fiber Pro', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'active' },
       { id: 'draft', name: 'Fiber Draft', specId: 'spec-1', offeringType: 'bundle', lifecycleStatus: 'draft' },
+      child('fiber', 'Fiber 1G'),
+      child('fiber-pro', 'Fiber Pro 2G'),
+      child('tv', 'TV'),
+      child('ont', 'ONT'),
+      child('vps', 'VPS'),
     ]
     const slots: Row[] = [
       { id: 'slot-access', name: 'Access', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true },
@@ -1043,6 +1041,109 @@ describe('V-OFF-8 on active bundles (XD-223, decided 2026-12-01)', () => {
       await expect(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'nothing', name: 'Unused' }, SCOPE)).resolves.toBeUndefined()
       for (const offering of offerings) offering.lifecycleStatus = 'draft'
       await expect(service.assertOfferingRemovalKeepsBundlesComplete({ id: 'fiber', name: 'Fiber 1G' }, SCOPE)).resolves.toBeUndefined()
+    })
+
+    it('deleting the two children of a required group one after another refuses the second (a component behind a deleted child covers nothing)', async () => {
+      // Only Fiber Pro is active: it fills "access" through fiber (slot-access)
+      // and fiber-pro (slot-access-2). Before the fix the second delete passed,
+      // because Pro's component behind the already deleted fiber-pro still counted.
+      const { service, offerings } = setup()
+      offerings.find((o) => o.id === 'home')!.lifecycleStatus = 'draft'
+
+      expect(await service.softDeleteOffering('fiber-pro', SCOPE)).toBe(true)
+      expect(offerings.find((o) => o.id === 'fiber-pro')?.deletedAt).toBeInstanceOf(Date)
+
+      const err = await ruleError(service.softDeleteOffering('fiber', SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
+      expect((err as { params: unknown }).params).toEqual({
+        reason: 'offering_removal',
+        offeringName: 'Fiber 1G',
+        bundles: [{ name: 'Fiber Pro', groups: ['access'] }],
+      })
+      expect(offerings.find((o) => o.id === 'fiber')?.deletedAt).toBeUndefined()
+    })
+
+    it('softDeleteOffering returns false for an unknown or already deleted offering', async () => {
+      const { service } = setup()
+      expect(await service.softDeleteOffering('nothing', SCOPE)).toBe(false)
+      expect(await service.softDeleteOffering('tv', SCOPE)).toBe(true)
+      expect(await service.softDeleteOffering('tv', SCOPE)).toBe(false)
+    })
+  })
+
+  describe('a component whose child offering is deleted', () => {
+    it('does not count for activation: a bundle whose only component points at a deleted child cannot become active', async () => {
+      // Fiber Draft fills "access" only through fiber.
+      const { service, offerings } = setup()
+      await expect(service.assertBundleCanBeActive('spec-1', 'draft', SCOPE)).resolves.toBeUndefined()
+
+      offerings.find((o) => o.id === 'fiber')!.deletedAt = new Date()
+      expect(await ruleError(service.assertBundleCanBeActive('spec-1', 'draft', SCOPE))).toMatchObject({
+        code: 'V-OFF-8',
+        params: { reason: 'activation', groups: ['access'] },
+      })
+      expect(await service.validateBundleCompleteness('draft', SCOPE)).toEqual({
+        valid: false,
+        errors: ['Required slot group "access" has no components assigned'],
+      })
+    })
+
+    it('does not count for a removal: removing the only live-backed component of a group is refused', async () => {
+      // Fiber Pro: pro-access (fiber) and pro-access-2 (fiber-pro, deleted).
+      const { service, offerings } = setup()
+      offerings.find((o) => o.id === 'fiber-pro')!.deletedAt = new Date()
+      expect(await ruleError(service.removeComponent('pro-access', SCOPE))).toMatchObject({ code: 'V-OFF-8' })
+      expect(await service.removeComponent('pro-access-2', SCOPE)).toBe(true)
+    })
+  })
+
+  describe('deleting a slot', () => {
+    // "cpe": an optional first slot (min 0) and a required second one (min 1),
+    // data written around V-SLOT-3. The group's minimum comes from its first
+    // slot, so "cpe" is optional and the active bundles have no component in it.
+    const cpeSlots = (): Row[] => [
+      { id: 'slot-cpe-opt', name: 'CPE optional', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'cpe', cardinalityMin: 0, cardinalityMax: null, sortOrder: 10, isActive: true },
+      { id: 'slot-cpe-req', name: 'CPE', specId: 'spec-1', targetSpecId: 'spec-t', componentGroup: 'cpe', cardinalityMin: 1, cardinalityMax: null, sortOrder: 11, isActive: true },
+    ]
+
+    it('refuses deleting the optional first slot when that makes the group required and uncovered on active bundles', async () => {
+      const { em, service, slots } = setup({ slots: cpeSlots() })
+      const err = await ruleError(service.deleteSlot('slot-cpe-opt', SCOPE))
+      expect(err).toMatchObject({ code: 'V-OFF-8', status: 400 })
+      const { message, details, params } = err as { message: string; details: unknown; params: unknown }
+      expect(message).toBe(
+        'V-OFF-8: Deleting slot CPE optional would leave required slot group "cpe" without a component on these active bundle offerings: Fiber Home, Fiber Pro. Add the components to those offerings first, or set them to draft',
+      )
+      expect(details).toEqual([
+        { rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"', params: { offeringName: 'Fiber Home', groups: ['cpe'] } },
+        { rule: 'V-OFF-8', message: 'Fiber Pro: no component for "cpe"', params: { offeringName: 'Fiber Pro', groups: ['cpe'] } },
+      ])
+      expect(params).toEqual({ reason: 'slot_delete', slotName: 'CPE optional', groups: ['cpe'], offerings: ['Fiber Home', 'Fiber Pro'] })
+      expect(slots.find((s) => s.id === 'slot-cpe-opt')?.deletedAt).toBeUndefined()
+      expect(em.flush).not.toHaveBeenCalled()
+    })
+
+    it('allows it for the required second slot, for draft-only specs, and when the bundles already fill the group', async () => {
+      const first = setup({ slots: cpeSlots() })
+      expect(await first.service.deleteSlot('slot-cpe-req', SCOPE)).toBe(true)
+
+      const drafts = setup({ slots: cpeSlots() })
+      for (const offering of drafts.offerings) offering.lifecycleStatus = 'draft'
+      expect(await drafts.service.deleteSlot('slot-cpe-opt', SCOPE)).toBe(true)
+
+      const filled = setup({
+        slots: cpeSlots(),
+        components: [
+          { id: 'home-cpe', offeringId: 'home', slotId: 'slot-cpe-req', childOfferingId: 'ont', isActive: true },
+          { id: 'pro-cpe', offeringId: 'pro', slotId: 'slot-cpe-req', childOfferingId: 'ont', isActive: true },
+        ],
+      })
+      expect(await filled.service.deleteSlot('slot-cpe-opt', SCOPE)).toBe(true)
+    })
+
+    it('a slot that still has active components keeps the plain refusal', async () => {
+      const { service } = setup()
+      await expect(service.deleteSlot('slot-access', SCOPE)).rejects.toThrow('Cannot delete slot with active offering components')
     })
   })
 })

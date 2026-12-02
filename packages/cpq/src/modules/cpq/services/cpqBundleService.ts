@@ -1,4 +1,5 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
+import { LockMode } from '@mikro-orm/core'
 import {
   CpqBundleSlot,
   CpqOfferingComponent,
@@ -7,7 +8,12 @@ import {
   CpqProductCharge,
 } from '../data/entities'
 import { CpqCatalogRuleError } from './catalogRuleError'
-import { lockBundleSpecs } from './bundleSpecLock'
+import {
+  BundleSpecLockRestart,
+  extendBundleSpecLocks,
+  isBundleSpecLockRestart,
+  lockBundleSpecs,
+} from './bundleSpecLock'
 import {
   missingRequiredSlotGroups,
   newlyMissingRequiredSlotGroups,
@@ -19,6 +25,19 @@ type TenantScope = { organizationId: string; tenantId: string }
 
 /** Placeholder id of a slot that is about to be created (V-OFF-8 simulation). */
 const NEW_SLOT_ID = '__new_slot__'
+
+/**
+ * How often a V-OFF-8 transaction runs again after `BundleSpecLockRestart`
+ * (a needed lock sorted before a held one and was busy) before it gives up
+ * with 409 `CATALOG_BUSY`.
+ */
+const LOCK_RESTART_ATTEMPTS = 3
+
+/** The V-OFF-8 slot change being checked: what the refusal says. */
+type SlotChange =
+  | { kind: 'require' }
+  | { kind: 'switch_off'; slotName: string }
+  | { kind: 'delete'; slotName: string }
 
 /** `"a"`, or `"a", "b"`: slot group names in rule messages. */
 function quoteList(names: string[]): string {
@@ -45,6 +64,15 @@ export type SlotUpdateInput = {
   cardinalityMax?: number | null
   sortOrder?: number
   isActive?: boolean
+  metadata?: Record<string, unknown> | null
+}
+
+export type ComponentCreateInput = {
+  offeringId: string
+  slotId: string
+  childOfferingId: string
+  isDefault?: boolean
+  sortOrder?: number
   metadata?: Record<string, unknown> | null
 }
 
@@ -362,7 +390,23 @@ export class DefaultCpqBundleService {
     return this.getSlot(slotId, scope)
   }
 
+  /**
+   * Deletes a slot (soft delete). Refused while active components use it, and
+   * with V-OFF-8 when the deletion makes a slot group required that an active
+   * bundle offering of the spec has no component for (a group's minimum comes
+   * from its first slot, so deleting an optional first slot can make the
+   * group required). Runs under the bundle specification's V-OFF-8 lock.
+   */
   async deleteSlot(slotId: string, scope: TenantScope): Promise<boolean> {
+    return this.inTransaction(async (em, bundles) => {
+      const slot = await em.findOne(CpqBundleSlot, { id: slotId, ...scope, deletedAt: null })
+      if (!slot) return false
+      await lockBundleSpecs(em, scope, [slot.specId])
+      return bundles.deleteSlotLocked(slotId, scope)
+    })
+  }
+
+  private async deleteSlotLocked(slotId: string, scope: TenantScope): Promise<boolean> {
     const slot = await this.em.findOne(CpqBundleSlot, { id: slotId, ...scope, deletedAt: null })
     if (!slot) return false
 
@@ -374,6 +418,17 @@ export class DefaultCpqBundleService {
     })
     if (activeComponents > 0) {
       throw new Error('Cannot delete slot with active offering components')
+    }
+
+    // V-OFF-8 on active bundles: the slot's group (or the group's minimum,
+    // when it was the first slot) must not become required and uncovered.
+    if (slot.isActive) {
+      await this.assertSlotChangeKeepsActiveBundlesComplete(
+        slot.specId,
+        (slots) => slots.filter((s) => s.id !== slot.id),
+        scope,
+        { kind: 'delete', slotName: slot.name },
+      )
     }
 
     slot.deletedAt = new Date()
@@ -438,15 +493,30 @@ export class DefaultCpqBundleService {
     })
   }
 
-  async addComponent(
-    input: {
-      offeringId: string
-      slotId: string
-      childOfferingId: string
-      isDefault?: boolean
-      sortOrder?: number
-      metadata?: Record<string, unknown> | null
-    },
+  /**
+   * Adds a component. Runs in a transaction that first takes a share lock on
+   * the child offering's row (an offering delete takes the same row for
+   * update, so the two wait for each other and a deleted child is refused
+   * with `CHILD_OFFERING_NOT_FOUND`), then the V-OFF-8 lock of the bundle
+   * offering's specification, so an activation or offering delete next to it
+   * checks the committed components. Lock order everywhere: offering row,
+   * then bundle specifications.
+   */
+  async addComponent(input: ComponentCreateInput, scope: TenantScope): Promise<OfferingComponentResult> {
+    return this.inTransaction(async (em, bundles) => {
+      const child = await em.findOne(
+        CpqProductOffering,
+        { id: input.childOfferingId, ...scope, deletedAt: null },
+        { lockMode: LockMode.PESSIMISTIC_READ },
+      )
+      await bundles.lockOfferingBundleSpec(input.offeringId, scope)
+      return bundles.addComponentLocked(input, child, scope)
+    })
+  }
+
+  private async addComponentLocked(
+    input: ComponentCreateInput,
+    childOffering: CpqProductOffering | null,
     scope: TenantScope,
   ): Promise<OfferingComponentResult> {
     // V-COMP-1: offering must be bundle type
@@ -471,13 +541,17 @@ export class DefaultCpqBundleService {
       throw new Error('V-COMP-3: Slot must belong to the bundle offering\'s specification')
     }
 
+    // The child offering must exist and be live (read and share-locked in
+    // `addComponent`): a component behind a deleted child fills no slot.
+    if (!childOffering) {
+      throw new CpqCatalogRuleError(
+        'CHILD_OFFERING_NOT_FOUND',
+        'The child offering does not exist or was deleted',
+        400,
+      )
+    }
+
     // V-COMP-2: child offering's spec must match slot's target_spec_id
-    const childOffering = await this.em.findOne(CpqProductOffering, {
-      id: input.childOfferingId,
-      ...scope,
-      deletedAt: null,
-    })
-    if (!childOffering) throw new Error('Child offering not found')
     if (childOffering.specId !== slot.targetSpecId) {
       throw new Error('V-COMP-2: Child offering spec must match the slot\'s target specification')
     }
@@ -563,29 +637,27 @@ export class DefaultCpqBundleService {
   /**
    * Soft-deletes an offering, refusing it with V-OFF-8 while it is the last
    * component of a required slot group of an active bundle offering
-   * (`assertOfferingRemovalKeepsBundlesComplete`). Check and write run in one
-   * transaction holding the lock of every bundle specification that uses the
-   * offering as a component. Returns false when the offering does not exist.
+   * (`assertOfferingRemovalKeepsBundlesComplete`). Returns false when the
+   * offering does not exist.
+   *
+   * Check and write run in one transaction. It locks the offering's row
+   * first (for update), so no component can be added on top of it meanwhile
+   * (`addComponent` share-locks the child row), then the V-OFF-8 lock of every
+   * bundle specification that uses it as a component, active or switched
+   * off. The parents are read again after locking until the set is stable: a
+   * parent bundle moved to another specification while this write waited
+   * gets that specification locked too, in lock order.
    */
   async softDeleteOffering(offeringId: string, scope: TenantScope): Promise<boolean> {
     return this.inTransaction(async (em, bundles) => {
-      const offering = await em.findOne(CpqProductOffering, { id: offeringId, ...scope, deletedAt: null })
+      const offering = await em.findOne(
+        CpqProductOffering,
+        { id: offeringId, ...scope, deletedAt: null },
+        { lockMode: LockMode.PESSIMISTIC_WRITE },
+      )
       if (!offering) return false
 
-      const asChild = await em.find(CpqOfferingComponent, {
-        childOfferingId: offering.id,
-        ...scope,
-        deletedAt: null,
-        isActive: true,
-      })
-      if (asChild.length > 0) {
-        const parents = await em.find(CpqProductOffering, {
-          id: { $in: [...new Set(asChild.map((c) => c.offeringId))] },
-          ...scope,
-          deletedAt: null,
-        })
-        await lockBundleSpecs(em, scope, parents.map((p) => p.specId))
-      }
+      await bundles.lockSpecsUntilStable(scope, () => bundles.parentBundleSpecIds(offering.id, scope))
       await bundles.assertOfferingRemovalKeepsBundlesComplete(offering, scope)
 
       offering.deletedAt = new Date()
@@ -617,31 +689,73 @@ export class DefaultCpqBundleService {
   /**
    * Runs `work` in a transaction on a clean fork of this service's
    * EntityManager (no entities carried in from the caller; MikroORM merges
-   * the committed ones back afterwards).
+   * the committed ones back afterwards). `work` must not write before its
+   * locks are taken: on `BundleSpecLockRestart` the transaction rolls back
+   * and `work` runs again (at most `LOCK_RESTART_ATTEMPTS` times, then 409
+   * `CATALOG_BUSY`).
    */
-  private inTransaction<T>(work: (em: EntityManager, bundles: DefaultCpqBundleService) => Promise<T>): Promise<T> {
-    return this.em.transactional(
-      async (transaction) => {
-        const em = transaction as EntityManager
-        return work(em, new DefaultCpqBundleService(em))
-      },
-      { clear: true },
-    )
+  private async inTransaction<T>(work: (em: EntityManager, bundles: DefaultCpqBundleService) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.em.transactional(
+          async (transaction) => {
+            const em = transaction as EntityManager
+            return work(em, new DefaultCpqBundleService(em))
+          },
+          { clear: true },
+        )
+      } catch (err) {
+        if (!isBundleSpecLockRestart(err)) throw err
+        if (attempt >= LOCK_RESTART_ATTEMPTS) {
+          throw new CpqCatalogRuleError(
+            'CATALOG_BUSY',
+            'The bundle specification changed while this write waited for it; try again',
+            409,
+          )
+        }
+      }
+    }
   }
 
   /**
-   * Takes the V-OFF-8 lock of a bundle offering's specification. Reads the
-   * offering again after the lock: if a concurrent write moved it to another
-   * specification meanwhile, that one is locked too.
+   * Takes the V-OFF-8 locks of the specifications `readSpecIds` returns, then
+   * reads them again until the set no longer grows (a concurrent write may
+   * have moved an offering to another specification while this one waited).
+   * New specifications are added in lock order (`extendBundleSpecLocks`); when
+   * that is not possible the transaction restarts. Call it before taking any
+   * other V-OFF-8 lock in the transaction.
    */
-  private async lockOfferingBundleSpec(offeringId: string, scope: TenantScope): Promise<void> {
-    const locked = new Set<string>()
+  private async lockSpecsUntilStable(scope: TenantScope, readSpecIds: () => Promise<string[]>): Promise<void> {
+    const held = new Set<string>()
     for (;;) {
-      const offering = await this.em.findOne(CpqProductOffering, { id: offeringId, ...scope, deletedAt: null })
-      if (!offering || locked.has(offering.specId)) return
-      await lockBundleSpecs(this.em, scope, [offering.specId])
-      locked.add(offering.specId)
+      const specIds = await readSpecIds()
+      if (specIds.every((id) => held.has(id))) return
+      if (!(await extendBundleSpecLocks(this.em, scope, held, specIds))) throw new BundleSpecLockRestart()
     }
+  }
+
+  /** Takes the V-OFF-8 lock of a bundle offering's specification (none when the offering does not exist). */
+  private async lockOfferingBundleSpec(offeringId: string, scope: TenantScope): Promise<void> {
+    await this.lockSpecsUntilStable(scope, async () => {
+      const offering = await this.em.findOne(CpqProductOffering, { id: offeringId, ...scope, deletedAt: null })
+      return offering ? [offering.specId] : []
+    })
+  }
+
+  /**
+   * The specifications of the live bundle offerings that use the offering as
+   * a component, active or switched off (a switched-off component can be
+   * switched back on).
+   */
+  private async parentBundleSpecIds(childOfferingId: string, scope: TenantScope): Promise<string[]> {
+    const asChild = await this.em.find(CpqOfferingComponent, { childOfferingId, ...scope, deletedAt: null })
+    if (asChild.length === 0) return []
+    const parents = await this.em.find(CpqProductOffering, {
+      id: { $in: [...new Set(asChild.map((c) => c.offeringId))] },
+      ...scope,
+      deletedAt: null,
+    })
+    return [...new Set(parents.map((p) => p.specId))]
   }
 
   // ─── Bundle Resolution ────────────────────────────────────────
@@ -858,7 +972,7 @@ export class DefaultCpqBundleService {
     specId: string,
     applyChange: (slots: SlotGroupShape[]) => SlotGroupShape[],
     scope: TenantScope,
-    change: { kind: 'require' } | { kind: 'switch_off'; slotName: string },
+    change: SlotChange,
   ): Promise<void> {
     const offerings = await this.em.find(CpqProductOffering, {
       specId,
@@ -899,7 +1013,9 @@ export class DefaultCpqBundleService {
     const message =
       change.kind === 'switch_off'
         ? `Switching off slot ${change.slotName} would leave required slot group ${groups} without a component on these active bundle offerings: ${names}. Add a component in another active slot of the group first, or set those offerings to draft`
-        : `Required slot group ${groups} would have no component on these active bundle offerings: ${names}. Add the components to those offerings first, set them to draft, or create the slot as optional (cardinalityMin 0) and make it required once the components are in place`
+        : change.kind === 'delete'
+          ? `Deleting slot ${change.slotName} would leave required slot group ${groups} without a component on these active bundle offerings: ${names}. Add the components to those offerings first, or set them to draft`
+          : `Required slot group ${groups} would have no component on these active bundle offerings: ${names}. Add the components to those offerings first, set them to draft, or create the slot as optional (cardinalityMin 0) and make it required once the components are in place`
     throw new CpqCatalogRuleError(
       'V-OFF-8',
       message,
@@ -909,9 +1025,14 @@ export class DefaultCpqBundleService {
         message: `${a.name}: no component for ${quoteList(a.missing)}`,
         params: { offeringName: a.name, groups: a.missing },
       })),
-      change.kind === 'switch_off'
-        ? { reason: 'slot_switch_off', slotName: change.slotName, groups: missingGroups, offerings: affected.map((a) => a.name) }
-        : { reason: 'slot_required', groups: missingGroups, offerings: affected.map((a) => a.name) },
+      change.kind === 'require'
+        ? { reason: 'slot_required', groups: missingGroups, offerings: affected.map((a) => a.name) }
+        : {
+            reason: change.kind === 'delete' ? 'slot_delete' : 'slot_switch_off',
+            slotName: change.slotName,
+            groups: missingGroups,
+            offerings: affected.map((a) => a.name),
+          },
     )
   }
 
@@ -993,14 +1114,24 @@ export class DefaultCpqBundleService {
     )
   }
 
-  /** Live, active components of the given bundle offerings. */
-  private liveActiveComponents(offeringIds: string[], scope: TenantScope): Promise<CpqOfferingComponent[]> {
-    return this.em.find(CpqOfferingComponent, {
+  /**
+   * Live, active components of the given bundle offerings whose child
+   * offering is not deleted. A component behind a deleted child covers no
+   * slot: without this, deleting the children of a required group one by one
+   * would pass V-OFF-8 every time.
+   */
+  private async liveActiveComponents(offeringIds: string[], scope: TenantScope): Promise<CpqOfferingComponent[]> {
+    const components = await this.em.find(CpqOfferingComponent, {
       offeringId: offeringIds.length === 1 ? offeringIds[0] : { $in: offeringIds },
       ...scope,
       deletedAt: null,
       isActive: true,
     })
+    if (components.length === 0) return components
+    const childIds = [...new Set(components.map((c) => c.childOfferingId))]
+    const liveChildren = await this.em.find(CpqProductOffering, { id: { $in: childIds }, ...scope, deletedAt: null })
+    const live = new Set(liveChildren.map((o) => o.id))
+    return components.filter((c) => live.has(c.childOfferingId))
   }
 
   async detectCircularReference(

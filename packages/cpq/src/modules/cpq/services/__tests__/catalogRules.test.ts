@@ -4,7 +4,7 @@
  * `DefaultCpqProductService` (XD-187 V-OFF-3..5).
  */
 import { DefaultCpqProductService } from '../cpqProductService'
-import { DefaultCpqCatalogRulesService, SPEC_IN_USE_NAME_LIMIT } from '../cpqCatalogRulesService'
+import { DefaultCpqCatalogRulesService, SPEC_IN_USE_NAME_LIMIT, SPEC_IN_USE_SLOT_SCAN_LIMIT } from '../cpqCatalogRulesService'
 import { isCpqCatalogRuleError } from '../catalogRuleError'
 import {
   CpqBundleSlot,
@@ -625,5 +625,16 @@ describe('structured params next to the English error (translated in the backoff
     const err = await ruleError(new DefaultCpqCatalogRulesService(em as never).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE }))
     expect(err.params?.offeringCount).toBe(SPEC_IN_USE_NAME_LIMIT + 3)
     expect(err.params?.offerings).toHaveLength(SPEC_IN_USE_NAME_LIMIT)
+  })
+
+  it('V-SPEC-5 reads a bounded number of the slots of other bundles (never more than the count)', async () => {
+    const targeting = (n: number) => Array.from({ length: n }, (_, i) => ({ specId: `bundle-${i}`, name: `Slot ${i}`, targetSpecId: 'spec-1' }))
+    for (const [rows, limit] of [[3, 3], [SPEC_IN_USE_SLOT_SCAN_LIMIT + 5, SPEC_IN_USE_SLOT_SCAN_LIMIT]] as const) {
+      const em = fakeEm(new Map<unknown, Row[]>([[CpqProductOffering, []], [CpqBundleSlot, targeting(rows)], [CpqProductSpecification, []]]))
+      const err = await ruleError(new DefaultCpqCatalogRulesService(em as never).assertSpecTypeChangeAllowed({ specId: 'spec-1', ...SCOPE }))
+      expect(err.params?.targetingSlotCount).toBe(rows)
+      const slotRead = em.find.mock.calls.find(([entity, where]) => entity === CpqBundleSlot && (where as Row).targetSpecId === 'spec-1')
+      expect((slotRead as unknown[] | undefined)?.[2]).toEqual({ orderBy: { specId: 'asc' }, limit })
+    }
   })
 })

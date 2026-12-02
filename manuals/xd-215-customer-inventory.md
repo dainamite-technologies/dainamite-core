@@ -906,7 +906,7 @@ const subList = await fetch(`/api/cpq/inventory/subscriptions?customerId=<CUSTOM
 console.log('Remaining subscriptions:', subList.total, '— expected: 0')
 ```
 
-**Expected**: Subscription soft-deleted.
+**Expected**: Subscription soft-deleted, together with its items and assets: they no longer show on the customer's inventory tab or in the assets list.
 
 ---
 

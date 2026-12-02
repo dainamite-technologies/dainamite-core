@@ -136,7 +136,7 @@ export const openApi: OpenApiRouteDoc = {
     GET: {
       summary: 'Get a CPQ quote with its lines and totals',
       description:
-        'Each error in `validationResult.errors` and in a line\'s `validationErrors` has an English `message`. Coded errors also carry `code` (`V-LINE-1`: no charge of the offering applies; `V-LINE-2`: a charge could not be priced, with `params: { chargeName, chargeCode }`) so clients can show them in their own language. Errors stored before a recalculation may lack `code`: show `message` then.',
+        'Each error in `validationResult.errors` and in a line\'s `validationErrors` has an English `message`. Coded errors also carry `code` (`V-LINE-1`: no charge of the offering applies; `V-LINE-2`: a charge could not be priced, with `params: { chargeName, chargeCode }`; `V-QBUN-3`: a child line is not a component of its bundle, with `params: { bundleName }`, plus `offeringName` and `offeringDeleted: true` when the line\'s offering was deleted; `OFFERING_DELETED`: the line\'s own offering was deleted, with `params: { offeringName }`) so clients can show them in their own language. Errors stored before a recalculation may lack `code`: show `message` then.',
       responses: [{ status: 200, description: 'Quote with lines, charges and totals' }],
       errors: [cpqErrorDoc(404, 'Quote not found'), cpqErrorDoc(500, 'Internal error')],
     },

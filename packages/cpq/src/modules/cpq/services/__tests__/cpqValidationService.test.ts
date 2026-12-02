@@ -60,10 +60,24 @@ describe('DefaultCpqValidationService.validateOfferingConfiguration', () => {
     })
 
     expect(result.valid).toBe(false)
-    expect(result.errors).toEqual([
-      { type: 'attribute', message: 'Offering missing not found' },
-    ])
+    expect(result.errors).toEqual([{ type: 'attribute', message: 'Offering not found' }])
     expect(em.find).not.toHaveBeenCalled()
+  })
+
+  it('names a deleted offering (never its id) with the OFFERING_DELETED code', async () => {
+    em.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'off-1', name: 'Fiber 1G', deletedAt: new Date() })
+
+    const result = await service.validateOfferingConfiguration({ offeringId: 'off-1', configuration: {}, scope: SCOPE })
+
+    expect(result.errors).toEqual([
+      {
+        type: 'attribute',
+        code: 'OFFERING_DELETED',
+        params: { offeringName: 'Fiber 1G' },
+        message: 'Offering "Fiber 1G" was deleted from the catalog',
+      },
+    ])
+    expect(JSON.stringify(result.errors)).not.toContain('off-1')
   })
 
   it('passes validation when no run-time attributes are defined', async () => {

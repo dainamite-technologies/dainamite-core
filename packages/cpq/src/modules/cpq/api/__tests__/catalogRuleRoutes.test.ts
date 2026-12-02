@@ -1,12 +1,14 @@
 /**
- * Catalog rules through the routes (XD-187 V-REL-1..5, V-OFF-2..6;
- * XD-223 V-SPEC-5, V-OFF-8): each violation answers 400 / 409 with
+ * Catalog rules through the routes (XD-187 V-REL-1..5, V-OFF-2..6,
+ * SPEC_IN_USE; XD-223 V-SPEC-5, V-OFF-8, SLOT_HAS_COMPONENTS): each violation answers 400 / 409 with
  * `{ error: '<code>: ...', code }`, never 500, and nothing is flushed.
  * The rules run in the real services on an in-memory EM.
  */
 import { CatalogOffer } from '@open-mercato/core/modules/catalog/data/entities'
 import {
   CpqBundleSlot,
+  CpqInventorySubscription,
+  CpqInventorySubscriptionItem,
   CpqOfferingComponent,
   CpqProductAttribute,
   CpqProductOffering,
@@ -42,9 +44,9 @@ jest.mock('../context', () => ({
 
 import { POST as postRelationship, PUT as putRelationship } from '../product-relationships/route'
 import { DELETE as deleteOffering, POST as postOffering, PUT as putOffering } from '../product-offerings/route'
-import { PUT as putSpecification } from '../product-specifications/route'
-import { DELETE as deleteComponent, PUT as putComponent } from '../offering-components/route'
-import { POST as postSlot, PUT as putSlot } from '../bundle-slots/route'
+import { DELETE as deleteSpecification, PUT as putSpecification } from '../product-specifications/route'
+import { DELETE as deleteComponent, POST as postComponent, PUT as putComponent } from '../offering-components/route'
+import { DELETE as deleteSlot, POST as postSlot, PUT as putSlot } from '../bundle-slots/route'
 
 const A = 'aaaaaaaa-0000-4000-8000-000000000001'
 const B = 'aaaaaaaa-0000-4000-8000-000000000002'
@@ -171,7 +173,9 @@ describe('POST /api/cpq/product-offerings', () => {
       { specId: A, code: 'bandwidth', name: 'Bandwidth', attributeType: 'select', resolutionTime: 'design_time', isActive: true, isRequired: true, options: [{ value: '100mb', label: '100' }] },
     ])
     const body = await expectRule(await post({ specId: A, code: 'O', name: 'O', designTimeValues: {} }), 400, 'V-OFF-3')
-    expect(body.details).toEqual([{ rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required' }])
+    expect(body.details).toEqual([
+      { rule: 'V-OFF-3', attribute: 'bandwidth', message: 'Bandwidth is required', params: { check: 'required', attributeName: 'Bandwidth' } },
+    ])
   })
 
   it('V-OFF-3: an unchecked required boolean (no key, as the editors send it) is accepted as false', async () => {
@@ -239,9 +243,16 @@ describe('PUT /api/cpq/product-offerings', () => {
   })
 
   it('V-OFF-8: 200 once every required group has a component', async () => {
-    tables.set(CpqProductOffering, [draftBundle()])
-    tables.set(CpqOfferingComponent, [{ offeringId: OFFERING_ID, slotId: 'slot-1', isActive: true }])
+    tables.set(CpqProductOffering, [draftBundle(), { id: 'child-1', specId: A, offeringType: 'simple', lifecycleStatus: 'active' }])
+    tables.set(CpqOfferingComponent, [{ offeringId: OFFERING_ID, slotId: 'slot-1', childOfferingId: 'child-1', isActive: true }])
     expect((await put({ id: OFFERING_ID, lifecycleStatus: 'active' })).status).toBe(200)
+  })
+
+  it('V-OFF-8: 400 when the only component points at a deleted child offering', async () => {
+    tables.set(CpqProductOffering, [draftBundle(), { id: 'child-1', specId: A, offeringType: 'simple', lifecycleStatus: 'active', deletedAt: new Date() }])
+    tables.set(CpqOfferingComponent, [{ offeringId: OFFERING_ID, slotId: 'slot-1', childOfferingId: 'child-1', isActive: true }])
+    const body = await expectRule(await put({ id: OFFERING_ID, lifecycleStatus: 'active' }), 400, 'V-OFF-8')
+    expect(body.params).toEqual({ reason: 'activation', groups: ['access'] })
   })
 
   it('V-OFF-8: an already active bundle stays editable', async () => {
@@ -309,15 +320,52 @@ describe('PUT /api/cpq/product-specifications (XD-223 V-SPEC-5)', () => {
   })
 })
 
+describe('DELETE /api/cpq/product-specifications (XD-187 SPEC_IN_USE, decided 2026-12-02)', () => {
+  const del = (id: string) => deleteSpecification(request('product-specifications', 'DELETE', { id }))
+
+  it('400 SPEC_IN_USE while an offering, an own slot or a slot of another bundle uses the spec; nothing deleted', async () => {
+    tables.set(CpqProductOffering, [{ id: OFFERING_ID, specId: A, name: 'Fiber 1G' }])
+    tables.set(CpqBundleSlot, [{ id: 'slot-1', specId: BUNDLE_SPEC, targetSpecId: A, name: 'Access' }])
+    const body = await expectRule(await del(A), 400, 'SPEC_IN_USE')
+    expect(body.params).toMatchObject({ offeringCount: 1, targetingSlotCount: 1, inventoryCount: 0, offerings: ['Fiber 1G'] })
+    expect(tables.get(CpqProductSpecification)!.find((spec) => spec.id === A)?.deletedAt).toBeUndefined()
+
+    const own = await expectRule(await del(BUNDLE_SPEC), 400, 'SPEC_IN_USE')
+    expect(own.params).toMatchObject({ slotCount: 1, slots: ['Access'] })
+  })
+
+  it('400 SPEC_IN_USE while active inventory of a live subscription is built on the spec', async () => {
+    tables.set(CpqInventorySubscription, [{ id: 'sub-1' }])
+    tables.set(CpqInventorySubscriptionItem, [{ id: 'item-1', subscriptionId: 'sub-1', specId: B, status: 'active' }])
+    const body = await expectRule(await del(B), 400, 'SPEC_IN_USE')
+    expect(body.params).toMatchObject({ inventoryCount: 1 })
+  })
+
+  it('200 when the only active inventory belongs to a deleted subscription', async () => {
+    tables.set(CpqInventorySubscription, [{ id: 'sub-1', deletedAt: new Date() }])
+    tables.set(CpqInventorySubscriptionItem, [{ id: 'item-1', subscriptionId: 'sub-1', specId: B, status: 'active' }])
+    expect((await del(B)).status).toBe(200)
+  })
+
+  it('200 for a spec nothing uses, then 404', async () => {
+    tables.set(CpqInventorySubscriptionItem, [{ id: 'item-1', specId: B, status: 'terminated' }])
+    expect((await del(B)).status).toBe(200)
+    expect((await del(B)).status).toBe(404)
+  })
+})
+
 describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', () => {
   const ACTIVE_BUNDLE = { id: OFFERING_ID, name: 'Fiber Home', specId: BUNDLE_SPEC, offeringType: 'bundle', lifecycleStatus: 'active' }
   const SLOT = { id: 'aaaaaaaa-0000-4000-8000-0000000000f1', name: 'Access', specId: BUNDLE_SPEC, targetSpecId: A, componentGroup: 'access', cardinalityMin: 1, cardinalityMax: null, isActive: true }
   const COMPONENT_ID = 'ffffffff-0000-4000-8000-000000000001'
+  const CHILD = 'dddddddd-0000-4000-8000-000000000002'
+  const CHILD_2 = 'dddddddd-0000-4000-8000-000000000003'
+  const child = (id: string, name: string) => ({ id, name, specId: A, offeringType: 'simple', lifecycleStatus: 'active' })
 
   beforeEach(() => {
-    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }])
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }, child(CHILD, 'Fiber 1G')])
     tables.set(CpqBundleSlot, [{ ...SLOT }])
-    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: SLOT.id, isActive: true }])
+    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: SLOT.id, childOfferingId: CHILD, isActive: true }])
   })
 
   it('DELETE /offering-components: 400 V-OFF-8 naming the group for the last component of a required group', async () => {
@@ -335,14 +383,78 @@ describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', ()
   })
 
   it('DELETE /product-offerings: 400 V-OFF-8 for the last component of a required group of an active bundle', async () => {
-    const CHILD = 'dddddddd-0000-4000-8000-000000000002'
-    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }, { id: CHILD, name: 'Fiber 1G', specId: A, offeringType: 'simple', lifecycleStatus: 'active' }])
-    tables.set(CpqOfferingComponent, [{ id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: SLOT.id, childOfferingId: CHILD, isActive: true }])
     const body = await expectRule(await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD })), 400, 'V-OFF-8')
     expect(body.error).toContain('"access" of Fiber Home')
+    expect(body.params).toEqual({ reason: 'offering_removal', offeringName: 'Fiber 1G', bundles: [{ name: 'Fiber Home', groups: ['access'] }] })
+    expect(body.details).toEqual([
+      { rule: 'V-OFF-8', message: 'Fiber Home: no component left for "access"', params: { offeringName: 'Fiber Home', groups: ['access'] } },
+    ])
 
-    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE, lifecycleStatus: 'draft' }, { id: CHILD, name: 'Fiber 1G', specId: A, offeringType: 'simple', lifecycleStatus: 'active' }])
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE, lifecycleStatus: 'draft' }, child(CHILD, 'Fiber 1G')])
     expect((await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD }))).status).toBe(200)
+  })
+
+  it('DELETE /product-offerings: 200 for a plain offering, then 404; 400 for a non-UUID id', async () => {
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }, child(CHILD, 'Fiber 1G'), child(CHILD_2, 'Unused')])
+    expect((await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD_2 }))).status).toBe(200)
+    expect(tables.get(CpqProductOffering)!.find((o) => o.id === CHILD_2)?.deletedAt).toBeInstanceOf(Date)
+    expect((await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD_2 }))).status).toBe(404)
+    const invalid = await deleteOffering(new Request('http://localhost/api/cpq/product-offerings?id=notauuid', { method: 'DELETE' }))
+    expect(invalid.status).toBe(400)
+    expect(await invalid.json()).toEqual({ error: 'Missing or invalid id' })
+  })
+
+  it('DELETE /product-offerings: deleting the two children of a required group one after another refuses the second', async () => {
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }, child(CHILD, 'Fiber 1G'), child(CHILD_2, 'Fiber 2G')])
+    tables.set(CpqBundleSlot, [{ ...SLOT }, { ...SLOT, id: 'slot-2', name: 'Access 2' }])
+    tables.set(CpqOfferingComponent, [
+      { id: COMPONENT_ID, offeringId: OFFERING_ID, slotId: SLOT.id, childOfferingId: CHILD, isActive: true },
+      { id: 'comp-2', offeringId: OFFERING_ID, slotId: 'slot-2', childOfferingId: CHILD_2, isActive: true },
+    ])
+    expect((await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD }))).status).toBe(200)
+    const second = await deleteOffering(request('product-offerings', 'DELETE', { id: CHILD_2 }))
+    expect(second.status).toBe(400)
+    expect((await second.json()).params).toEqual({ reason: 'offering_removal', offeringName: 'Fiber 2G', bundles: [{ name: 'Fiber Home', groups: ['access'] }] })
+    expect(tables.get(CpqProductOffering)!.find((o) => o.id === CHILD_2)?.deletedAt).toBeUndefined()
+  })
+
+  it('POST /offering-components: 400 CHILD_OFFERING_NOT_FOUND for a deleted child offering', async () => {
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE }, child(CHILD, 'Fiber 1G'), { ...child(CHILD_2, 'Gone'), deletedAt: new Date() }])
+    const body = await expectRule(
+      await postComponent(request('offering-components', 'POST', { offeringId: OFFERING_ID, slotId: SLOT.id, childOfferingId: CHILD_2 })),
+      400,
+      'CHILD_OFFERING_NOT_FOUND',
+    )
+    expect(body.error).toBe('CHILD_OFFERING_NOT_FOUND: The child offering does not exist or was deleted')
+  })
+
+  it('DELETE /bundle-slots: 400 V-OFF-8 when deleting an optional first slot makes the group required and uncovered', async () => {
+    const OPTIONAL = 'aaaaaaaa-0000-4000-8000-0000000000f2'
+    tables.set(CpqBundleSlot, [
+      { ...SLOT },
+      { ...SLOT, id: OPTIONAL, name: 'CPE optional', componentGroup: 'cpe', cardinalityMin: 0, sortOrder: 0 },
+      { ...SLOT, id: 'slot-cpe', name: 'CPE', componentGroup: 'cpe', cardinalityMin: 1, sortOrder: 1 },
+    ])
+    const body = await expectRule(await deleteSlot(request('bundle-slots', 'DELETE', { id: OPTIONAL })), 400, 'V-OFF-8')
+    expect(body.params).toEqual({ reason: 'slot_delete', slotName: 'CPE optional', groups: ['cpe'], offerings: ['Fiber Home'] })
+
+    tables.set(CpqProductOffering, [{ ...ACTIVE_BUNDLE, lifecycleStatus: 'draft' }, child(CHILD, 'Fiber 1G')])
+    expect((await deleteSlot(request('bundle-slots', 'DELETE', { id: OPTIONAL }))).status).toBe(200)
+  })
+
+  it('DELETE /bundle-slots: 400 SLOT_HAS_COMPONENTS naming the slot, components and bundles', async () => {
+    const body = await expectRule(await deleteSlot(request('bundle-slots', 'DELETE', { id: SLOT.id })), 400, 'SLOT_HAS_COMPONENTS')
+    expect(body.params).toEqual({
+      slotName: 'Access',
+      componentCount: 1,
+      childOfferingCount: 1,
+      offeringCount: 1,
+      offerings: ['Fiber Home'],
+      components: ['Fiber 1G'],
+    })
+    expect(body.error).toBe(
+      'SLOT_HAS_COMPONENTS: Cannot delete slot Access: it still holds 1 active offering component(s) (Fiber 1G) in bundle offering(s) Fiber Home. Remove those components first, or switch the slot off instead',
+    )
   })
 
   it('PUT /bundle-slots: switching off the slot that holds the only component, while a sibling keeps the group required', async () => {
@@ -358,6 +470,9 @@ describe('V-OFF-8 on active bundles through the routes (decided 2026-12-01)', ()
       'V-OFF-8',
     )
     expect(body.error).toContain('Fiber Home')
-    expect(body.details).toEqual([{ rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"' }])
+    expect(body.details).toEqual([
+      { rule: 'V-OFF-8', message: 'Fiber Home: no component for "cpe"', params: { offeringName: 'Fiber Home', groups: ['cpe'] } },
+    ])
+    expect(body.params).toEqual({ reason: 'slot_required', groups: ['cpe'], offerings: ['Fiber Home'] })
   })
 })

@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **The request `em` from DI joins an open `em.transactional` on its own; a mock EM does not.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
+  `createRequestContainer` registers `baseEm.fork({ clear: true, useContext: true })` (`@open-mercato/shared/src/lib/di/container.ts`), and with `useContext` MikroORM's `getContext()` returns the transaction fork from `TransactionContext` while a `transactional` callback runs. So a service that keeps using `this.em` inside the callback still hits the transaction in the app, but a unit test's mock EM (whose `transactional` just calls the callback) cannot tell the difference, and a fork made with `useContext: false` (as `withQuotePricingWrite` does) would not join at all. Pass the callback's `em` explicitly (CPQ: a new `DefaultCpqBundleService(em)` per transaction) so the code is right whatever EM it gets.
+
 - **A persistent subscriber that throws makes the events worker re-run EVERY persistent subscriber of that event, not just itself.** (2026-12-02, `fix/billing-schedule-followups`)
   The producer stamps `persistentDeliveredInline` only when all persistent subscribers succeeded inline; otherwise the events worker dispatches the whole job again (`events/src/bus.ts`, `selectQueuedSubscribers` / `dispatchQueued`), with queue retries and dead-lettering. On a core event with trusted tenant scope (e.g. `directory.organization.created`) that includes the wildcard `workflows:event-trigger` and `business_rules` subscribers, so throwing to "get a retry" can start a tenant's workflow twice, and a permanent error retries until dead-letter. Do not throw for your own side effect's failures on a shared event: catch, enqueue a retry on your module's own queue with a growing delay and a cap, and log an error when it gives up (billing: `lib/scheduleSync.ts`, `workers/sync-directory-schedules.ts`).
 

@@ -5,10 +5,10 @@ import { useRouter } from 'next/navigation'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import {
-  formatStatusLabel,
   orderCpqStatusMap,
   type OrderCpqStatus,
 } from '../../../components/statusMaps'
+import { orderStatusLabel } from '../../../lib/viewText'
 
 type CpqOrderSummary = {
   id: string
@@ -77,7 +77,7 @@ export default function OrderCpqTabWidget({ data }: InjectionWidgetComponentProp
         >
           <div className="flex items-center gap-3">
             <Tag variant={orderCpqStatusMap[o.cpqStatus as OrderCpqStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(o.cpqStatus)}
+              {orderStatusLabel(t, o.cpqStatus)}
             </Tag>
             <span className="text-sm font-medium">{o.currencyCode}</span>
           </div>

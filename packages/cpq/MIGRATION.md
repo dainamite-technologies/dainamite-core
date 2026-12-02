@@ -166,6 +166,141 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-02 - Catalog rule error params, V-OFF-8 lock, slot toggle, confirm dialogs (XD-187, XD-223)
+
+**Migrations.**
+
+- `Migration20261202100000_cpq_inventory_spec_indexes`: indexes
+  `cpq_inventory_subscription_items_spec_idx` and
+  `cpq_inventory_assets_spec_idx` on `(organization_id, tenant_id, spec_id)`
+  (`create index if not exists`), for the `SPEC_IN_USE` inventory counts. The
+  snapshot is updated. `down` drops them.
+
+**API (additive).** Catalog rule refusals keep `{ error, code, details? }`
+and add `params` (names and numbers behind the message; schema
+`catalogRuleErrorResponseSchema` in `api/_helpers/catalogRuleErrors.ts`).
+`details[]` entries of V-OFF-3..5 and V-OFF-8 also get `params`.
+`params.reason` tells the V-OFF-8 variants apart (`activation`,
+`component_removal`, `slot_required`, `slot_switch_off`, `slot_delete`,
+`offering_removal`). New codes: `CHILD_OFFERING_NOT_FOUND` (400),
+`CATALOG_BUSY` (409, retry), `SLOT_HAS_COMPONENTS` (400) and `SPEC_IN_USE`
+(400).
+
+**Behaviour changes.**
+
+- `POST` / `PUT /product-offerings`: an offering type that does not match the
+  specification (V-OFF-7) now answers the catalog rule shape with
+  `code: 'V-OFF-7'` and `params: { offeringType, specType }`; the `error` text
+  is unchanged.
+- `PUT /product-specifications`: the V-SPEC-5 message now names the
+  offerings, own slots and bundle specifications that block the change (at
+  most 10 per kind) after each count. Clients that match the message text
+  exactly must accept the names.
+- V-OFF-8 writes (`POST` / `DELETE` / `PUT /offering-components`, `POST` /
+  `PUT` / `DELETE /bundle-slots`, `DELETE /product-offerings`, bundle
+  activation on `POST` / `PUT /product-offerings`) run in a database
+  transaction holding a Postgres advisory lock on the bundle specification
+  (`services/bundleSpecLock.ts`). Concurrent writes on one bundle
+  specification wait for each other; the second one checks the committed
+  result. In the rare case the specification keeps changing while a write
+  waits, the route answers 409 `CATALOG_BUSY` and writes nothing: retry.
+  `DefaultCpqBundleService.softDeleteOffering` and `withBundleSpecLock` are
+  new; the offering `DELETE` route uses the first.
+- V-OFF-8 ignores a component whose child offering is soft-deleted (it fills
+  no slot). Deleting the children of a required group of an active bundle one
+  by one is now refused at the last one, and such a component no longer lets
+  a bundle become `active`.
+- Deleting an offering (`DELETE /product-offerings`) also soft-deletes the
+  bundle components that point at it as their child. Before, those rows
+  stayed live behind the deleted child; a client that listed them must not
+  expect them any more. A draft quote that still has a line for the deleted
+  offering under its bundle gets V-QBUN-3 saying so: `"V-QBUN-3: Offering
+  \"<name>\" was deleted from the catalog and is no longer a component of
+  bundle <bundle>"`.
+- Quote validation errors: V-QBUN-3 now carries `code: 'V-QBUN-3'` and
+  `params: { bundleName }`, plus `offeringName` and `offeringDeleted: true`
+  when the line's offering was deleted (`ValidationError.params` is now the
+  union `ValidationErrorParams`). The backoffice translates both texts.
+- **Deleting a subscription** (`DELETE /inventory/subscriptions`,
+  `DefaultCpqInventoryService.deleteSubscription`) now also soft-deletes its
+  items and assets (assets of the subscription and assets attached to one of
+  its items), with the same `deleted_at`, in one flush. Before, they stayed
+  live: they showed on the customer inventory tab, the assets list and the
+  add-on parent picker, and blocked `SPEC_IN_USE` for ever. Still no event:
+  billing is not changed by a subscription delete.
+- `SPEC_IN_USE` counts subscription items and assets only under a live
+  subscription; an asset with no subscription counts on its own.
+- `DELETE /bundle-slots` runs V-OFF-8 (`params.reason: 'slot_delete'`):
+  deleting an optional first slot that makes its group required is refused
+  while an active bundle has no component for the group.
+- `DELETE /bundle-slots` on a slot that still holds active components now
+  answers the catalog rule shape: 400 `{ error: 'SLOT_HAS_COMPONENTS: Cannot
+  delete slot <name>: it still holds <n> active offering component(s) (<child
+  names>) in bundle offering(s) <bundle names>. ...', code:
+  'SLOT_HAS_COMPONENTS', params: { slotName, componentCount,
+  childOfferingCount, offeringCount, components, offerings } }` (at most 10
+  names per kind). Before: plain 400 `{ error: 'Cannot delete slot with active
+  offering components' }`. Clients that matched that text must read `code`. A
+  component whose bundle offering or child offering is deleted no longer
+  blocks the delete.
+- **New 400 on `DELETE /product-specifications`** (XD-187): a specification
+  that is in use is refused with `{ code: 'SPEC_IN_USE', params: {
+  offeringCount, slotCount, targetingSlotCount, inventoryCount, offerings,
+  slots, bundles } }`: live offerings, its own live bundle slots, live slots of
+  other bundles that target it (active or not), or active inventory
+  (subscription items not `terminated` / `expired` / `superseded`, assets
+  `pending` / `delivered` / `active`). Before, the route soft-deleted it
+  unconditionally. Clients or scripts that delete a specification must delete
+  its offerings and slots first (cleanup in reverse creation order works).
+  `DefaultCpqCatalogRulesService.assertSpecificationCanBeDeleted` is new.
+- `POST /offering-components` with a missing or deleted child offering
+  answers 400 `{ code: 'CHILD_OFFERING_NOT_FOUND' }` (was 404
+  `Child offering not found`). Clients that matched the 404 must read the
+  400. `DefaultCpqBundleService.addComponent` now runs in its own
+  transaction and takes a share lock on the child offering row.
+- `DELETE` routes that take an id (`?id=` or `{ id }`) answer 400
+  `Missing or invalid id` for a value that is not a UUID (was a 500 from the
+  database).
+- `DefaultCpqBundleService.createSlot`, `updateSlot`, `deleteSlot`,
+  `addComponent`, `updateComponent`, `removeComponent` and
+  `softDeleteOffering` call `this.em.transactional(..., { clear: true })`
+  themselves. The `em` you construct the service with must support
+  `transactional`; called inside an outer transaction they run as a savepoint
+  and the advisory lock lives until the outer commit.
+- **Deep import signature change**: `checkValueType` and
+  `checkNumberConstraints` in
+  `@dainamite/cpq/modules/cpq/services/catalogRuleChecks` (reachable through
+  the package's `./*/*/*/*` export) now return `ValueCheckFailure | null`
+  (`{ message, params }`) instead of `string | null`. No caller in this repo
+  outside the package. If you import them, read `.message` where you used the
+  string.
+- Backoffice only: confirmations use the framework dialog instead of
+  `window.confirm` (Playwright tests click the dialog button instead of
+  handling a `dialog` event), and the bundle slot edit form has an Active
+  toggle.
+- Backoffice only: translated catalog errors (`lib/catalogErrorText.ts`,
+  keys `cpq.catalogErrors.*`) no longer start with the rule code; the API
+  `error` still does. The offering and specification detail headers show the
+  stored name and lifecycle status, not the unsaved form (a refused
+  activation no longer shows "Active").
+- Backoffice only: lifecycle badges (specification and offering lists,
+  detail headers, view mode, the offerings of a specification) and quote /
+  order status badges (quote list, quote and order widgets), the asset
+  detail status and the ARC subscription picker show translated labels
+  (`specificationLifecycleLabel`, `offeringLifecycleLabel`,
+  `quoteStatusLabel`, `orderStatusLabel` in `lib/viewText.ts`) instead of the
+  title-cased code. The specification delete confirmation says that a
+  specification in use cannot be deleted.
+
+**Validation / errors.** A quote line whose offering was deleted gets the
+validation error `{ code: 'OFFERING_DELETED', params: { offeringName } }`
+(message `Offering "<name>" was deleted from the catalog`; was
+`Offering <id> not found`). `POST /quotes/{id}/items` with an unknown
+offering answers 404 `Offering not found` (no id in the text).
+
+**Upgrade.** Run `yarn mercato db migrate` (the migration above). Rows left live
+by earlier deletes are not cleaned up; the rules ignore them.
+
 ### 2026-12-01 - Catalog rule decisions: active bundles, slot targets, relationships, quote status (XD-187, XD-223)
 
 **Migration.** `Migration20261201100000_cpq_product_relationships_partial_unique`:

@@ -4,7 +4,9 @@ import {
   cancelledScheduledText,
   customerText,
   englishText,
+  offeringLifecycleLabel,
   orderStatusLabel,
+  specificationLifecycleLabel,
   statusChangeText,
   type Translate,
 } from '../viewText'
@@ -33,6 +35,22 @@ describe('orderStatusLabel', () => {
   it('reads "Unknown status" for an unknown code', () => {
     expect(orderStatusLabel(englishText, 'weird_status')).toBe('Unknown status')
     expect(orderStatusLabel(polish, null)).toBe('Nieznany status')
+  })
+})
+
+describe('specificationLifecycleLabel / offeringLifecycleLabel', () => {
+  it('translates each lifecycle status with the keys of the edit selects, never the raw code', () => {
+    expect(['draft', 'active', 'deprecated'].map((status) => specificationLifecycleLabel(polish, status)))
+      .toEqual(['Wersja robocza', 'Aktywna', 'Wycofana'])
+    expect(['draft', 'active', 'deprecated'].map((status) => offeringLifecycleLabel(polish, status)))
+      .toEqual(['Wersja robocza', 'Aktywny', 'Wycofany'])
+    expect(specificationLifecycleLabel(englishText, 'deprecated')).toBe('Deprecated')
+    expect(offeringLifecycleLabel(englishText, 'draft')).toBe('Draft')
+  })
+
+  it('reads "Unknown status" for an unknown or missing code', () => {
+    expect(specificationLifecycleLabel(englishText, 'retired')).toBe('Unknown status')
+    expect(offeringLifecycleLabel(polish, null)).toBe('Nieznany status')
   })
 })
 

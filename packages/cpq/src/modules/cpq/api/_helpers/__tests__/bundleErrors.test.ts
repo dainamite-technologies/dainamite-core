@@ -1,7 +1,8 @@
 import { bundleErrorResponse, isUniqueViolation } from '../bundleErrors'
 
 describe('bundleErrorResponse', () => {
-  it.each(['Offering not found', 'Slot not found', 'Child offering not found', 'Specification not found'])(
+  // A missing or deleted child offering is a catalog rule error (CHILD_OFFERING_NOT_FOUND, 400), not a lookup miss.
+  it.each(['Offering not found', 'Slot not found', 'Specification not found'])(
     'maps "%s" to 404',
     async (message) => {
       const response = bundleErrorResponse(new Error(message))

@@ -99,8 +99,10 @@ sub.click("Amend / Renew /  ─┬─→  ├─ renew (standalone) → extend t
 
 6. **One ARC quote per subscription at a time** (concurrency). Both
    `createQuoteFromSubscription` and `attachTargetSubscription` call
-   `ensureNoConcurrentArcQuote`; UI surfaces the conflict via a
-   `window.confirm()` that can redirect to the existing quote.
+   `ensureNoConcurrentArcQuote`; the subscription page surfaces the 409
+   through the framework confirm dialog (`useConfirmDialog`: title = server
+   message, "Open quote" redirects to `existingQuoteId`); other start
+   failures show a `flash(..., 'error')`, never `alert()`.
 
 7. **Optimistic locking on `subscription.version`** at activation. Two ARC
    orders racing on the same sub: second one fails 409, order stays in

@@ -4,7 +4,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqOfferingComponentCreateSchema, cpqOfferingComponentUpdateSchema } from '../../data/validators'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { bundleErrorResponse } from '../_helpers/bundleErrors'
-import { catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { catalogBusyErrorDoc, catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
@@ -97,7 +97,7 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
     const service = ctx.container.resolve('cpqBundleService') as DefaultCpqBundleService
@@ -118,8 +118,9 @@ const V_OFF_8_COMPONENT_DESCRIPTION =
   'V-OFF-8 (XD-223): the last component of a required slot group (`cardinalityMin >= 1`) of an `active` bundle offering cannot be removed; the route answers 400 `{ error: \'V-OFF-8: ...\', code: \'V-OFF-8\' }` naming the slot group. Add another component to the group first, or set the offering to draft. Draft bundles are not checked.'
 
 const COMPONENT_LOSS_ERRORS = [
-  cpqErrorDoc(400, 'Validation error, missing id, or `V-OFF-8` (the last component of a required slot group of an active bundle); the rule body carries `code`'),
+  catalogRuleErrorDoc(400, 'Validation error, missing id, or `V-OFF-8` (the last component of a required slot group of an active bundle); the rule body carries `code` and `params` (`reason: component_removal`, `offeringName`, `groups`)'),
   cpqErrorDoc(404, 'Record not found'),
+  catalogBusyErrorDoc,
   cpqErrorDoc(500, 'Internal error'),
 ]
 
@@ -137,12 +138,12 @@ export const openApi: OpenApiRouteDoc = {
       summary: 'Add a child offering to a slot of a bundle offering',
       requestBody: { schema: cpqOfferingComponentCreateSchema },
       description:
-        'A removed (soft-deleted) component does not block adding the same child offering again; V-COMP-5 applies to live components only.',
+        'A removed (soft-deleted) component does not block adding the same child offering again; V-COMP-5 applies to live components only. The child offering must exist and not be deleted (400 `CHILD_OFFERING_NOT_FOUND`); the add runs under the V-OFF-8 lock of the bundle specification and waits for a concurrent delete of the child offering.',
       responses: [{ status: 201, description: 'Created component' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error or bundle rule violation (`V-*` code)'),
-        cpqErrorDoc(404, 'Offering, slot or child offering not found'),
-        cpqErrorDoc(409, 'V-COMP-5: the child offering was added concurrently'),
+        catalogRuleErrorDoc(400, 'Validation error, bundle rule violation (`V-*` code), or `CHILD_OFFERING_NOT_FOUND` (the child offering does not exist or was deleted)'),
+        cpqErrorDoc(404, 'Offering or slot not found'),
+        cpqErrorDoc(409, 'V-COMP-5: the child offering was added concurrently, or `CATALOG_BUSY` (retry)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

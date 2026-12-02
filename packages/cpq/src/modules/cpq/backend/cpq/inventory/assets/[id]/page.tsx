@@ -250,7 +250,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
           <h3 className="text-sm font-medium">{t('cpq.inventory.assets.detail.sections.details', 'Asset Details')}</h3>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2">
             <Field label={t('cpq.inventory.assets.detail.fields.code', 'Code')} value={asset.code} mono />
-            <Field label={t('cpq.inventory.assets.detail.fields.status', 'Status')} value={asset.status} />
+            <Field label={t('cpq.inventory.assets.detail.fields.status', 'Status')} value={inventoryStatusLabel(t, asset.status)} />
             <Field label={t('cpq.inventory.assets.detail.fields.assetType', 'Asset Type')} value={asset.assetType.replace(/_/g, ' ')} />
             <Field label={t('cpq.inventory.assets.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.assets.detail.fields.quantity', 'Quantity')} value={String(asset.quantity)} />

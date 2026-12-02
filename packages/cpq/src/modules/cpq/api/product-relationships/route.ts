@@ -5,7 +5,7 @@ import { CpqProductRelationship } from '../../data/entities'
 import { cpqProductRelationshipCreateSchema, cpqProductRelationshipUpdateSchema } from '../../data/validators'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
-import { catalogRuleErrorResponse, relationshipUniqueViolationResponse } from '../_helpers/catalogRuleErrors'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse, relationshipUniqueViolationResponse } from '../_helpers/catalogRuleErrors'
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import { readTargetId } from '../_helpers/requestId'
 
@@ -178,7 +178,7 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId, deletedAt: null }
     const entity = await ctx.em.findOne(CpqProductRelationship, { id, ...scope })
@@ -218,8 +218,8 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqProductRelationshipCreateSchema },
       responses: [{ status: 201, description: 'Created relationship' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; the body carries `code`'),
-        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: a live relationship with the same source, target and type already exists'),
+        catalogRuleErrorDoc(400, 'Validation error, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; a rule refusal carries `code` and `params`'),
+        catalogRuleErrorDoc(409, '`RELATIONSHIP_EXISTS`: a live relationship with the same source, target and type already exists; `params` names the specifications and the type (absent when a concurrent create hit the unique index)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
@@ -229,9 +229,9 @@ export const openApi: OpenApiRouteDoc = {
       requestBody: { schema: cpqProductRelationshipUpdateSchema },
       responses: [{ status: 200, description: 'Updated relationship' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, missing id, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; the body carries `code`'),
+        catalogRuleErrorDoc(400, 'Validation error, missing id, a specification not found (`SPEC_NOT_FOUND`), or a V-REL-1..5 rule violation; a rule refusal carries `code` and `params`'),
         cpqErrorDoc(404, 'Record not found'),
-        cpqErrorDoc(409, '`RELATIONSHIP_EXISTS`: a live relationship with the same source, target and type already exists'),
+        catalogRuleErrorDoc(409, '`RELATIONSHIP_EXISTS`: a live relationship with the same source, target and type already exists; `params` names the specifications and the type (absent when a concurrent create hit the unique index)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

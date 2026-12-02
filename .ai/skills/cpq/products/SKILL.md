@@ -29,7 +29,8 @@ CpqProductOffering         sellable instance of a spec: offeringType simple | bu
 | Product service | [`services/cpqProductService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqProductService.ts) |
 | Bundle service | [`services/cpqBundleService.ts`](../../../../packages/cpq/src/modules/cpq/services/cpqBundleService.ts) (slot / component rules V-SLOT-1..7, V-COMP-1..5) |
 | Validation (quote time) | `services/cpqValidationService.ts`, `services/storedBundleSlotErrors.ts` |
-| Catalog write rules | `services/cpqCatalogRulesService.ts` (V-REL-1..5, V-OFF-2, V-OFF-6, V-SPEC-5), `cpqProductService.assertDesignTimeValues` (V-OFF-3..5), `cpqBundleService` (V-OFF-8: `assertBundleCanBeActive` on activation, component removal and slot changes on active bundles; pure helpers `lib/bundleSlotGroups.ts`); errors `services/catalogRuleError.ts`, `api/_helpers/catalogRuleErrors.ts` |
+| Catalog write rules | `services/cpqCatalogRulesService.ts` (V-REL-1..5, V-OFF-2, V-OFF-6, V-SPEC-5, `SPEC_IN_USE`), `cpqProductService.assertDesignTimeValues` (V-OFF-3..5), `cpqBundleService` (`SLOT_HAS_COMPONENTS`; V-OFF-8: `assertBundleCanBeActive` on activation, component removal and slot changes on active bundles; pure helpers `lib/bundleSlotGroups.ts`; per-spec lock `services/bundleSpecLock.ts`); errors `services/catalogRuleError.ts`, `api/_helpers/catalogRuleErrors.ts`; backoffice text `lib/catalogErrorText.ts` |
+| Detail page header | `lib/detailHeader.ts`: offering and specification headers show the stored name and lifecycle status (from load or a successful save), never the edit form |
 | Design-time value editor | `components/DesignTimeValuesEditor.tsx` + `lib/designTimeAttributes.ts` (offering page and spec page) |
 | Helpers | `lib/bundleDefaults.ts`, `lib/offeringSellability.ts` |
 | Entities | `data/entities.ts`: `CpqProductSpecification`, `CpqProductOffering`, `CpqProductAttribute`, `CpqProductCharge`, `CpqProductRelationship`, `CpqBundleSlot`, `CpqOfferingComponent` |
@@ -67,8 +68,17 @@ CpqProductOffering         sellable instance of a spec: offeringType simple | bu
 ## Catalog write rules (enforced in the routes)
 
 The spec, offering, relationship, slot and component routes run the XD-187 and
-XD-223 rules before any write and answer `{ error: '<code>: ...', code, details? }`
-with 400 (409 `RELATIONSHIP_EXISTS` for a live duplicate relationship), never 500:
+XD-223 rules before any write and answer `{ error: '<code>: ...', code, params?, details? }`
+with 400 (409 `RELATIONSHIP_EXISTS` for a live duplicate relationship), never 500.
+`error` is English for API and AI callers; `params` (and `details[].params`)
+carry the names and numbers behind it, and the backoffice shows the refusal
+through `catalogErrorText` / `catalogResponseErrorText` (`lib/catalogErrorText.ts`,
+keys `cpq.catalogErrors.*`), falling back to `error`. The translations are
+plain sentences without the rule code in front (the API `error` keeps it; a
+test fails on a `cpq.catalogErrors.*` value that starts with a code). A new rule or variant
+needs its `params`, a case in `catalogErrorText` with a literal key in all
+four dictionaries, and a test in `lib/__tests__/catalogErrorText.test.ts`.
+The rules:
 
 - **Relationships**: V-REL-1 no self-reference, V-REL-2 no `parent_child`
   cycle, V-REL-3 no `excludes` together with `requires` or `parent_child` for
@@ -99,18 +109,61 @@ with 400 (409 `RELATIONSHIP_EXISTS` for a live duplicate relationship), never 50
     requirement and its components; refused ("Switching off slot ...") only
     when another active required slot keeps the group required and an active
     bundle loses its only component of the group.
+  - `DELETE /api/cpq/bundle-slots` refuses (`reason: slot_delete`) a delete
+    that makes a group required and uncovered (an optional first slot whose
+    next slot requires a component). A slot that still holds live, active
+    components (bundle and child offering both live) is refused first with
+    400 `SLOT_HAS_COMPONENTS` (`params`: `slotName`, `componentCount`,
+    `childOfferingCount`, `offeringCount`, `components`, `offerings`;
+    `assertSlotHasNoComponents`).
   - `DELETE /api/cpq/product-offerings` refuses an offering that is the last
     component of a required group of an active bundle (names bundle and group).
+  - A component whose child offering is soft-deleted covers no slot
+    (`liveActiveComponents`): deleting a group's children one by one is
+    refused at the last one, and such a component does not count for
+    activation. `POST /api/cpq/offering-components` with a missing or deleted
+    child answers 400 `CHILD_OFFERING_NOT_FOUND`.
   - Only groups the write newly leaves empty count
     (`newlyMissingRequiredSlotGroups`, `lib/bundleSlotGroups.ts`). A group's
     minimum is read from its first slot in canonical order (`sortOrder`,
     `createdAt`, `id`: `compareSlotOrder`, `SLOT_ORDER_BY`), here and in
     V-QBUN-1; never derive it from an unordered query.
-  - Check-then-write without a lock: concurrent removals can still leave an
-    active bundle incomplete (known limit, xd-223).
+  - **Serialized per bundle specification**: every V-OFF-8 write (component
+    add / delete / switch-off, slot create / update / delete,
+    `softDeleteOffering`, bundle activation through `withBundleSpecLock` in
+    the offering routes) runs check and write in one transaction that first
+    takes the advisory lock of the bundle specification
+    (`services/bundleSpecLock.ts`). Read through the `em` / bundle service the
+    transaction callback gets, never `this.em` / `ctx.em`. A new V-OFF-8 write
+    path must take the lock before its first check read (test it like
+    `services/__tests__/bundleSpecLock.test.ts`).
+  - **Lock order**: only wait for a key that sorts after every held key. A
+    known set: `lockBundleSpecs` (sorted). A set read before the lock (a
+    component's bundle spec, a deleted offering's parent specs): the private
+    `lockSpecsUntilStable` re-reads it after locking and extends it with
+    `extendBundleSpecLocks` (earlier keys only tried; busy means
+    `BundleSpecLockRestart`, the transaction runs again, at most 3 times, then
+    409 `CATALOG_BUSY`). Offering row locks come before spec locks:
+    `softDeleteOffering` locks its row `FOR UPDATE`, `addComponent` the child
+    row `FOR SHARE`, bundle activation (`withBundleSpecLock` with
+    `lockOfferingId`) the bundle row `FOR UPDATE`. `softDeleteOffering` also
+    soft-deletes every component that points at the deleted offering. Never write before the locks: a restart re-runs the work.
 - **Specifications**: V-SPEC-5 `specType` is fixed once the spec has
   offerings, its own bundle slots, or is the target of a slot of another
-  bundle (live rows, active or not).
+  bundle (live rows, active or not). The refusal names them (at most
+  `SPEC_IN_USE_NAME_LIMIT` per kind) next to the counts.
+  `DELETE /api/cpq/product-specifications` refuses a spec in use with 400
+  `SPEC_IN_USE` (`assertSpecificationCanBeDeleted`, decided 2026-12-02): the
+  same live rows as V-SPEC-5 (shared `specUsage`) plus active inventory
+  (subscription items not terminal, live assets) built on it, counted only
+  under a live subscription (`liveSubscriptionIds` subquery; an asset with no
+  subscription counts on its own); `params` add `inventoryCount`. Name caps
+  come from `CATALOG_RULE_NAME_LIMIT` (`services/catalogRuleError.ts`).
+- **Lifecycle labels**: show a specification or offering lifecycle status
+  with `specificationLifecycleLabel` / `offeringLifecycleLabel`
+  (`lib/viewText.ts`, the keys of the edit selects), quote and order statuses
+  with `quoteStatusLabel` / `orderStatusLabel`; never `formatStatusLabel` for
+  text the operator reads.
 - On `PUT` a rule runs only when a field it checks changes: the detail pages
   resend every field, and stored rows must stay editable.
 - Seeds write with the EntityManager and bypass these checks; keep seed data
@@ -167,7 +220,10 @@ negative test in `services/__tests__/cpqBundleService.test.ts`.
 | `data/__tests__/validators.test.ts`, `offering-components-unique-migration.test.ts`, `product-relationships-unique-migration.test.ts` | schemas, partial unique indexes |
 | `api/__tests__/createOfferingType.test.ts`, `offeringAndAttributeRouteGuards.test.ts` | route behaviour and guards |
 | `lib/__tests__/bundleDefaults.test.ts`, `offeringSellability.test.ts`, `bundleSlotGroups.test.ts` | helpers |
-| `services/__tests__/catalogRules.test.ts`, `api/__tests__/catalogRuleRoutes.test.ts` | catalog write rules in the service and through the routes |
+| `services/__tests__/catalogRules.test.ts`, `api/__tests__/catalogRuleRoutes.test.ts` | catalog write rules in the service and through the routes, with their `params` |
+| `services/__tests__/bundleSpecLock.test.ts` | V-OFF-8 lock taken before the check, two-removal and two-child-delete races, lock order when the set grows, restart, `CATALOG_BUSY` |
+| `lib/__tests__/catalogErrorText.test.ts` | catalog error translation: mapping, fallback, real `pl.json` |
+| `lib/__tests__/detailHeader.test.ts` | detail page header from the stored record (refused save keeps the stored status) |
 
 ## Self-review checklist
 

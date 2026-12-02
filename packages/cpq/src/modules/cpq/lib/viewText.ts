@@ -150,6 +150,33 @@ export function quoteStatusLabel(t: Translate, status: string | null | undefined
   }
 }
 
+/**
+ * Lifecycle status of a product specification as a translated label (list
+ * column, detail header and view mode), the same keys as the edit select.
+ */
+export function specificationLifecycleLabel(t: Translate, status: string | null | undefined): string {
+  switch (status) {
+    case 'draft': return t('cpq.specifications.lifecycle.draft', 'Draft')
+    case 'active': return t('cpq.specifications.lifecycle.active', 'Active')
+    case 'deprecated': return t('cpq.specifications.lifecycle.deprecated', 'Deprecated')
+    default: return t('cpq.common.unknownStatus', 'Unknown status')
+  }
+}
+
+/**
+ * Lifecycle status of a product offering as a translated label (list column,
+ * detail header and view mode, the offerings of a specification), the same
+ * keys as the edit select.
+ */
+export function offeringLifecycleLabel(t: Translate, status: string | null | undefined): string {
+  switch (status) {
+    case 'draft': return t('cpq.offerings.lifecycle.draft', 'Draft')
+    case 'active': return t('cpq.offerings.lifecycle.active', 'Active')
+    case 'deprecated': return t('cpq.offerings.lifecycle.deprecated', 'Deprecated')
+    default: return t('cpq.common.unknownStatus', 'Unknown status')
+  }
+}
+
 /** The order status path: happy path in order, then the off-path terminal. */
 export const ORDER_PATH_STATUSES = ['draft', 'pending_activation', 'active', 'fulfilled'] as const
 export const ORDER_TERMINAL_STATUSES = ['cancelled'] as const

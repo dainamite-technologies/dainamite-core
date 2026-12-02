@@ -1072,6 +1072,7 @@ export class CpqInventorySubscription {
 @Index({ name: 'cpq_inventory_subscription_items_customer_idx', properties: ['organizationId', 'tenantId', 'customerId'] })
 @Index({ name: 'cpq_inventory_subscription_items_parent_idx', properties: ['organizationId', 'tenantId', 'parentItemId'] })
 @Index({ name: 'cpq_inventory_subscription_items_status_idx', properties: ['organizationId', 'tenantId', 'status'] })
+@Index({ name: 'cpq_inventory_subscription_items_spec_idx', properties: ['organizationId', 'tenantId', 'specId'] })
 export class CpqInventorySubscriptionItem {
   [OptionalProps]?: 'status' | 'configuration' | 'mrcAmount' | 'nrcAmount' | 'currencyCode' | 'quantity' | 'sortOrder' | 'createdAt' | 'updatedAt' | 'deletedAt'
 
@@ -1179,6 +1180,7 @@ export class CpqInventorySubscriptionItem {
 @Index({ name: 'cpq_inventory_assets_status_idx', properties: ['organizationId', 'tenantId', 'status'] })
 @Index({ name: 'cpq_inventory_assets_subscription_idx', properties: ['organizationId', 'tenantId', 'subscriptionId'] })
 @Index({ name: 'cpq_inventory_assets_item_idx', properties: ['organizationId', 'tenantId', 'subscriptionItemId'] })
+@Index({ name: 'cpq_inventory_assets_spec_idx', properties: ['organizationId', 'tenantId', 'specId'] })
 export class CpqInventoryAsset {
   [OptionalProps]?: 'status' | 'assetType' | 'currencyCode' | 'purchasePrice' | 'quantity' | 'configuration' | 'createdAt' | 'updatedAt' | 'deletedAt'
 

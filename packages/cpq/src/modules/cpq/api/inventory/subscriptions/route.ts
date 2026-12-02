@@ -113,7 +113,7 @@ export async function DELETE(req: Request) {
     if (contextError) return contextError
 
     const id = await readTargetId(req)
-    if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+    if (!id) return NextResponse.json({ error: 'Missing or invalid id' }, { status: 400 })
 
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
     const service = ctx.container.resolve('cpqInventoryService') as any
@@ -168,10 +168,12 @@ export const openApi: OpenApiRouteDoc = {
     },
     DELETE: {
       summary: 'Delete a subscription from CPQ inventory',
+      description:
+        'Soft-deletes the subscription together with its items and its assets (those of the subscription and those attached to one of its items). No event is emitted: billing is not changed. The change log stays.',
       requestBody: { schema: cpqDeleteByIdBody },
       responses: [{ status: 200, description: 'Deleted', schema: cpqSuccessResponseSchema }],
       errors: [
-        cpqErrorDoc(400, 'Missing id'),
+        cpqErrorDoc(400, 'Missing or invalid id'),
         cpqErrorDoc(404, 'Subscription not found'), cpqErrorDoc(500, 'Internal error'),
       ],
     },

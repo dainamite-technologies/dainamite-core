@@ -5,7 +5,7 @@
 import { BillingRun, BillingSettings } from '../../data/entities'
 import { BILL_RUN_SCHEDULE_QUEUE, RECONCILE_PREPAID_QUEUE, REAP_STALE_RUNS_QUEUE } from '../../lib/billingSchedules'
 import { applyBillingSchedules, formatScheduleReport } from '../../lib/scheduleCli'
-import cli from '../../cli'
+import cli, { resolveAllScopes } from '../../cli'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG_A = '22222222-2222-4222-8222-222222222222'
@@ -18,7 +18,8 @@ function createEm(enabledByOrg: Record<string, boolean>) {
         return { id: `s-${where.organizationId}`, scheduledRunEnabled: enabledByOrg[where.organizationId] ?? false, scheduledRunTime: '05:00' }
       }
       if (entity === BillingRun) return null
-      return null
+      // The live-scope guard (directory Organization): the organization and its tenant exist.
+      return { id: where.organizationId ?? 'org' }
     }),
     execute: jest.fn(),
     fork: jest.fn((): unknown => em),
@@ -81,5 +82,23 @@ describe('mercato billing schedule', () => {
     const reports = await applyBillingSchedules({ em: em as never, container: schedulerContainer(null), scopes: [scopes[0]], run: false })
     expect(reports[0].registration.schedulerAvailable).toBe(false)
     expect(formatScheduleReport(reports[0])).toContain('scheduler module not installed')
+  })
+})
+
+describe('resolveAllScopes (which organizations `mercato billing schedule` touches)', () => {
+  function emReturning(rows: Array<{ id: string; tenant: { id: string } }>) {
+    return { find: jest.fn(async (..._args: unknown[]) => rows) }
+  }
+
+  it('skips deleted organizations and the organizations of a deleted tenant (a tenant delete keeps them)', async () => {
+    const em = emReturning([{ id: ORG_A, tenant: { id: TENANT } }])
+    await expect(resolveAllScopes(em as never, {})).resolves.toEqual([{ organizationId: ORG_A, tenantId: TENANT }])
+    expect(em.find.mock.calls[0][1]).toEqual({ isActive: true, deletedAt: null, tenant: { deletedAt: null } })
+  })
+
+  it('--tenant and --org narrow the scope and keep the deleted-tenant filter', async () => {
+    const em = emReturning([])
+    await resolveAllScopes(em as never, { tenant: TENANT, org: ORG_B })
+    expect(em.find.mock.calls[0][1]).toEqual({ isActive: true, deletedAt: null, id: ORG_B, tenant: { id: TENANT, deletedAt: null } })
   })
 })

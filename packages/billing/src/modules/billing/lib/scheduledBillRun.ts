@@ -17,7 +17,9 @@ import { TenantLockBusyError } from './tenantLock'
  *
  * Guards, in order:
  *   1. The organization's `scheduled_run_enabled` must be true at run time
- *      (opt-in; the setting wins over a scheduler row toggled by hand).
+ *      (opt-in; the setting wins over a scheduler row toggled by hand), and
+ *      neither the organization nor its tenant may be deleted (a row left
+ *      behind, e.g. re-registered by hand, never bills a deleted tenant).
  *   2. Idempotent per day: if a scheduled run with today's as-of date already
  *      exists for the organization (a retried or duplicate job, a CLI
  *      `--run`), nothing runs. Checked as a `precheck` INSIDE the run's lock
@@ -36,6 +38,7 @@ export type ScheduledRunScope = { tenantId: string; organizationId: string }
 
 export type ScheduledRunOutcome =
   | { status: 'disabled' }
+  | { status: 'scope_deleted' }
   | { status: 'already_ran'; billRunId: string }
   | { status: 'lock_busy'; attempts: number }
   | { status: 'ran'; billRunId: string; runStatus: string; outcomesCount: number }
@@ -48,6 +51,19 @@ export type ScheduledRunDeps = {
   retryDelayMs?: number
   /** Bill as of this day instead of today (a re-queued job keeps its original day). */
   asOfDate?: Date
+  /** Whether the organization and its tenant still exist (not soft-deleted). */
+  isScopeLive?: (em: EntityManager, scope: ScheduledRunScope) => Promise<boolean>
+}
+
+/** The organization exists, is not deleted, and belongs to the tenant, which is not deleted. */
+export async function scheduledScopeIsLive(em: EntityManager, scope: ScheduledRunScope): Promise<boolean> {
+  const { Organization } = await import('@open-mercato/core/modules/directory/data/entities')
+  const org = await em.findOne(Organization, {
+    id: scope.organizationId,
+    deletedAt: null,
+    tenant: { id: scope.tenantId, deletedAt: null },
+  } as never)
+  return Boolean(org)
 }
 
 export const SCHEDULED_RUN_MAX_ATTEMPTS = 5
@@ -93,6 +109,7 @@ export async function runScheduledBillRun(
 
   const settings = await getBillingSettings(em, scope)
   if (settings.scheduledRunEnabled !== true) return { status: 'disabled' }
+  if (!(await (deps.isScopeLive ?? scheduledScopeIsLive)(em, scope))) return { status: 'scope_deleted' }
 
   const asOfDate = toUtcMidnight(deps.asOfDate ?? (deps.now ?? (() => new Date()))())
   const precheck = async (tem: EntityManager): Promise<void> => {

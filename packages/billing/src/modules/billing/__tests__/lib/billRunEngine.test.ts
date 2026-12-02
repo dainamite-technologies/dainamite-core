@@ -3,7 +3,13 @@ jest.mock('../../events', () => {
   return { ...actual, emitBillingEvent: jest.fn(async () => undefined) }
 })
 
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
+
 import { emitBillingEvent } from '../../events'
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
@@ -999,5 +1005,52 @@ describe('runBillRun - billing.run.completed (emitted after commit, real runs on
     expect(error).toHaveBeenCalledWith('Could not emit billing.run.completed', expect.objectContaining({ billRunId: expect.any(String) }))
     error.mockRestore()
     emitMock.mockImplementation(async () => undefined)
+  })
+})
+
+describe('runBillRun - cached billing lists are cleared after commit', () => {
+  const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+
+  beforeEach(() => clear.mockClear())
+
+  it('clears the item, account, run, outcome and transaction lists of the organization, outside the run transaction', async () => {
+    const account = makeAccount({})
+    const { em, container } = createEnvironment({
+      accounts: [account],
+      itemsByAccount: new Map([[account.id, [makeRecurringItem(account.id)]]]),
+    })
+    const shape = em as unknown as { transactional: jest.Mock }
+    const inner = shape.transactional.getMockImplementation()!
+    let depth = 0
+    const depthAtClear: number[] = []
+    shape.transactional.mockImplementation(async function (this: unknown, fn: (tem: unknown) => Promise<unknown>) {
+      depth += 1
+      try {
+        return await inner.call(this, fn)
+      } finally {
+        depth -= 1
+      }
+    })
+    clear.mockImplementation(async () => {
+      depthAtClear.push(depth)
+    })
+
+    await runBillRun(em as never, container as never, params({ triggeredBy: 'schedule' }))
+
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(depthAtClear).toEqual([0])
+    expect(clear).toHaveBeenCalledWith(
+      container,
+      ['billing.item', 'billing.account', 'billing.run', 'billing.run.outcome', 'billing.account.transaction'],
+      [{ tenantId: 'tenant-1', organizationId: 'org-1' }],
+      'bill_run',
+    )
+    clear.mockImplementation(async () => undefined)
+  })
+
+  it('a busy lock clears nothing', async () => {
+    const busy = createEnvironment({ accounts: [], itemsByAccount: new Map(), lockAcquired: false })
+    await expect(runBillRun(busy.em as never, busy.container as never, params({}))).rejects.toBeInstanceOf(TenantLockBusyError)
+    expect(clear).not.toHaveBeenCalled()
   })
 })

@@ -138,6 +138,7 @@ settings (deliberately: the scheduled Bill Run switch must not be agent-writable
 see `manuals/billing-ai-agent.md`), export, transaction adjust.
 
 **Framework workarounds (keep until upstream is fixed):**
+- Billing's item and account commands have no `buildLog`, so the command bus never clears the CRUD API list cache for them. Each item command (`create`, `update`, `delete`, `bulk_create`, `change_price`), each account command and `runBillRun` (after commit) clears the cached list pages itself through `invalidateBillingListCache` (`BL/lib/crudListCache.ts`). A new write path outside a `makeCrudRoute` handler (connector, action route, worker, AI tool) must do the same, or its list shows the old row while the cache is on (lessons, "framework"; TC-CPQ-ARC-014).
 - `schedulerService.register()` (`@open-mercato/scheduler` 0.9.0) skips the side effects of the scheduler's CRUD commands, so every billing registration clears the cached scheduled-jobs list pages itself (`invalidateScheduledJobListCache`, CRUD API cache) and pushes the row to the query index (`refreshScheduledJobIndex`), both in `BL/lib/billingSchedules.ts` (lessons, "framework"). The scheduler's own worker updates `last_run_at` / `next_run_at` without clearing the cache either, so with the CRUD API cache on those columns can lag in the list.
 
 **Docs that disagree with the code:**

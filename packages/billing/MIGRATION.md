@@ -12,6 +12,62 @@ billing data.
 
 ---
 
+## Scheduled Bill Run and scheduled maintenance jobs (2026-12-01)
+
+**Migration:** `Migration20261201000000_billing_scheduled_runs.ts` adds
+`billing_settings.scheduled_run_enabled boolean not null default false` and
+`billing_settings.scheduled_run_time text not null default '02:00'`. Additive,
+hand-written like the earlier billing migrations; no data changes.
+
+**Upgrade steps:**
+
+1. `yarn mercato db migrate`.
+2. Run once, for the organizations that existed before this release:
+
+   ```bash
+   yarn mercato billing schedule            # every active organization
+   yarn mercato billing schedule --org <id> # or one organization (--tenant <id> also works)
+   ```
+
+   It registers, per tenant, one stale-run reaper row (every 15 minutes) and
+   one prepaid balance reconciliation row (daily, 03:30 UTC), each covering
+   every organization of the tenant, plus a scheduled Bill Run row for each
+   organization that already turned the schedule on (none right after the
+   upgrade). Idempotent: it creates missing rows and refreshes cron / target /
+   payload, but never changes the enabled flag of an existing reaper or
+   reconciliation row, so a row an operator paused in the scheduler UI stays
+   paused. `yarn mercato seed:defaults --module billing` and `mercato init` do
+   the same. Organizations created later in the admin UI never run
+   `seedDefaults`: they are covered by their tenant's rows, and get their Bill
+   Run row when the schedule is turned on in billing settings (which also
+   registers the tenant rows when missing). Needs the optional
+   `@open-mercato/scheduler` module; without it nothing is registered and
+   manual runs work as before.
+
+**Behaviour:**
+
+- **Nothing bills on its own after the upgrade.** The scheduled Bill Run is
+  opt-in: an operator turns it on, with a time (`HH:MM`, UTC), on the billing
+  settings page (`/backend/config/billing`) or with
+  `PUT /api/billing/settings { scheduledRunEnabled: true, scheduledRunTime: "02:00" }`.
+  It is a real run with `triggeredBy: 'schedule'`, once per organization per
+  day, through the same engine and tenant lock as a manual run. If another run
+  holds the tenant lock, the job re-queues itself every 15 minutes for up to
+  4 hours; if it still cannot run, users with `billing.run.trigger` get the
+  in-app notification `billing.scheduled_run.skipped` (new notification type)
+  and the worker logs an error.
+- **API:** `GET /api/billing/settings` returns `settings.scheduledRunEnabled`,
+  `settings.scheduledRunTime` and `capabilities.scheduledRuns`. `PUT` accepts
+  both fields; a bad time is 400 (`billing.settings.error.schedule_time_invalid`),
+  turning it on without the scheduler module or when the scheduler refuses the
+  entry is 422 (`billing.settings.error.scheduler_unavailable` /
+  `billing.settings.error.schedule_rejected`) and saves nothing.
+- **Reaper:** a run is reaped only when it has been `running` for over an hour
+  AND no run holds its tenant's lock (was: age only, and never scheduled).
+- `@dainamite/cpq-billing-connector` needs no change.
+
+---
+
 ## Credit reason + item date guard (2026-11-16)
 
 **Migration:** `Migration20261122000000_billing_item_credit_reason.ts` adds

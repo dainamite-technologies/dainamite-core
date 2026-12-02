@@ -17,7 +17,9 @@ Browser rules:
 - Login as `admin@acme.com` / `secret` unless the brief names another user.
 - Use exactly the base URL the caller gives. Cookies are shared across ports on the
   same host: if another environment runs on the same host, do not log in there
-  (two apps on `127.0.0.1` log each other out; `localhost` vs `127.0.0.1` are separate).
+  (two apps on `127.0.0.1` log each other out, and the app redirects `localhost` logins
+  to `127.0.0.1`). If another UI worker is testing another environment, report BLOCKED
+  instead of logging in; the caller runs UI checks one environment at a time.
 - If the browser tools fail 2-3 times, stop and report "UI: BLOCKED (browser)";
   the caller asks the user.
 

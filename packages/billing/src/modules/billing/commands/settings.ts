@@ -2,14 +2,24 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import type { CommandHandler, CommandRuntimeContext } from '@open-mercato/shared/lib/commands/types'
 import { registerCommand } from '@open-mercato/shared/lib/commands'
 import { ensureOrganizationScope, ensureTenantScope } from '@open-mercato/shared/lib/commands/scope'
+import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { billingSettingsUpdateSchema, type BillingSettingsUpdateInput } from '../data/validators'
 import { getBillingSettings, serializeBillingSettings, taxRateColumn } from '../lib/billingSettings'
+import { isSchedulerAvailable, registerTenantSchedules, syncBillRunSchedule, type SchedulerContainer } from '../lib/billingSchedules'
 
 /**
  * `billing.settings.update` — edits the organization's billing settings
  * (Spec 0: prepaid defaults + document number masks; Spec B: seller,
  * payment and document fields). The row always exists (lazily created), so this is a partial
  * update of one row per organization. Masks are validated by the schema.
+ *
+ * xd-249 scheduled Bill Run: when `scheduledRunEnabled` / `scheduledRunTime`
+ * change, the organization's scheduler entry is re-registered BEFORE the row
+ * is saved. Turning the schedule on is refused (422) when the scheduler
+ * module is missing or rejects the entry, so the setting never says "on"
+ * while nothing would fire. Turning it off never fails on the scheduler: the
+ * worker re-checks the setting at run time. A schedule change also creates
+ * the tenant's reaper / reconciliation rows when missing (best effort).
  */
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
@@ -60,10 +70,61 @@ const updateSettingsCommand: CommandHandler<
     if (parsed.logoAttachmentId !== undefined) settings.logoAttachmentId = parsed.logoAttachmentId
     if (parsed.defaultPaymentTermsDays !== undefined) settings.defaultPaymentTermsDays = parsed.defaultPaymentTermsDays
     if (parsed.defaultTaxRate !== undefined) settings.defaultTaxRate = taxRateColumn(parsed.defaultTaxRate)
+
+    const nextEnabled = parsed.scheduledRunEnabled ?? settings.scheduledRunEnabled === true
+    const nextTime = parsed.scheduledRunTime ?? settings.scheduledRunTime
+    const scheduleChanged =
+      nextEnabled !== (settings.scheduledRunEnabled === true) || nextTime !== settings.scheduledRunTime
+    if (scheduleChanged) {
+      await syncScheduleOrRefuse(ctx, { tenantId: parsed.tenantId, organizationId: parsed.organizationId }, {
+        scheduledRunEnabled: nextEnabled,
+        scheduledRunTime: nextTime,
+      })
+      settings.scheduledRunEnabled = nextEnabled
+      settings.scheduledRunTime = nextTime
+    }
     settings.updatedAt = new Date()
     await em.flush()
+    if (scheduleChanged) {
+      // Lazy, best effort: organizations created in the admin UI never run
+      // `seedDefaults`, so the tenant's reaper / reconciliation rows are
+      // (re)created here too. Never changes their enabled flag.
+      await registerTenantSchedules(ctx.container as unknown as SchedulerContainer, parsed.tenantId)
+    }
     return serializeBillingSettings(settings)
   },
+}
+
+const SCHEDULER_UNAVAILABLE = 'billing.settings.error.scheduler_unavailable'
+const SCHEDULE_REJECTED = 'billing.settings.error.schedule_rejected'
+
+async function syncScheduleOrRefuse(
+  ctx: CommandRuntimeContext,
+  scope: { tenantId: string; organizationId: string },
+  next: { scheduledRunEnabled: boolean; scheduledRunTime: string },
+): Promise<void> {
+  const container = ctx.container as unknown as SchedulerContainer
+  if (next.scheduledRunEnabled && !isSchedulerAvailable(container)) {
+    throw new CrudHttpError(422, {
+      error: 'Scheduled Bill Runs need the scheduler module, which is not installed',
+      code: SCHEDULER_UNAVAILABLE,
+      fieldErrors: { scheduledRunEnabled: SCHEDULER_UNAVAILABLE },
+    })
+  }
+  try {
+    await syncBillRunSchedule(container, scope, next)
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    if (!next.scheduledRunEnabled) {
+      console.warn('[billing] could not update the scheduled Bill Run entry', reason)
+      return
+    }
+    throw new CrudHttpError(422, {
+      error: `The scheduler refused the scheduled Bill Run: ${reason}`,
+      code: SCHEDULE_REJECTED,
+      fieldErrors: { scheduledRunEnabled: SCHEDULE_REJECTED },
+    })
+  }
 }
 
 function stripUndefined(masks: Record<string, string | undefined>): Record<string, string> {

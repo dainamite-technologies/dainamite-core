@@ -272,9 +272,43 @@ należnych pozycji faktury robocze.
    **Skipped items** wyjaśnia, czemu jakaś pozycja nie została naliczona
    (np. niepełny okres przy wyłączonej proporcji).
 
-Harmonogram cron uruchamia analogiczny przebieg co noc w trybie
-`real` — też rozlicza wszystkie zaległe cykle. Przycisk **New run** to
-ten sam endpoint, tylko z trigger `manual`.
+### 4c. Zaplanowany przebieg (opt-in, xd-249)
+Organizacja może włączyć codzienny przebieg w trybie `real`. Domyślnie jest
+**wyłączony**: po aktualizacji żadna organizacja nie zaczyna rozliczać sama.
+
+1. Wejdź w **Billing settings** (`/backend/config/billing`), sekcja
+   **Scheduled Bill Run**.
+2. Włącz **Run the Bill Run every day**, ustaw **Time (UTC)** (np. `02:00`,
+   zegar 24-godzinny, czas UTC) i zapisz (`Ctrl/Cmd + Enter`). Przy
+   włączaniu pojawia się ostrzeżenie, że od najbliższej godziny szkice faktur
+   powstaną automatycznie dla każdego konta, którego termin nadszedł.
+3. Codziennie o tej godzinie startuje przebieg `real` z triggerem
+   **Schedule**: rozlicza konta, którym minęło `next_bill_date`, ze
+   wszystkimi zaległymi cyklami (limit jak przy ręcznym), faktury zostają
+   szkicami do zaksięgowania.
+4. Na liście **Bill Runs** filtr **Trigger = Schedule** pokazuje tylko
+   zaplanowane przebiegi; kolumna i strona szczegółów pokazują nazwę
+   triggera (*Schedule* / *Manual*).
+5. Przebieg ręczny i zaplanowany nigdy się nie nakładają (ta sama blokada
+   tenanta). Ręczny w trakcie zaplanowanego dostaje 409. Zaplanowany, który
+   trafi na trwający przebieg, ponawia próbę co 15 minut przez maksymalnie
+   4 godziny od pierwszej próby (rozlicza dalej ten sam dzień). Jeśli przez
+   ten czas się nie uda, użytkownicy z uprawnieniem uruchamiania przebiegów
+   dostają powiadomienie *The scheduled Bill Run did not run* (dzwonek, link
+   do listy Bill Runs), a w logu workera jest błąd. Wtedy uruchom przebieg
+   ręcznie albo poczekaj do następnego dnia (catch-up nadrobi). Jeden
+   zaplanowany przebieg na organizację na dzień.
+6. Bez modułu `scheduler` przełącznik jest nieaktywny (*Unavailable*), a
+   próba włączenia przez API zwraca 422.
+
+Administrator po aktualizacji pakietu uruchamia raz
+`yarn mercato billing schedule` (rejestruje harmonogramy istniejących
+tenantów i organizacji; `--run` od razu wykonuje zaplanowany przebieg tam,
+gdzie jest włączony). Są też dwa zadania techniczne, po jednym na tenanta
+(obejmują wszystkie jego organizacje): sprzątanie zawieszonych przebiegów co
+15 minut i codzienne uzgadnianie sald prepaid. Można je wstrzymać w
+harmonogramie zadań; ponowne uruchomienie komendy, `mercato init` ani
+`seed:defaults` nie włączy ich z powrotem.
 
 ## 5. Szybki scenariusz end-to-end (~5 minut)
 

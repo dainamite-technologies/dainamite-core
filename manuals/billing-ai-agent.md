@@ -82,6 +82,10 @@ Notes:
 
 Per-tenant mutation-policy overrides (`/backend/config/ai-assistant/agents`) can only make an agent stricter, never looser. A tenant that wants no AI writes at all sets the billing agent to `read-only` there; the write tools are then removed before the model sees them.
 
+## Not exposed to the agent
+
+**Billing settings, including the scheduled Bill Run switch and time, are deliberately not agent-writable** (decided 2026-12-01 with xd-249 scheduled runs). Turning the schedule on makes the system create real draft invoices every day without anyone pressing a button, and the agent never proposes a real run (rule 5 above), so it must not be able to switch one on either. There is no settings tool at all: operators change `GET/PUT /api/billing/settings` on the billing settings page (`/backend/config/billing`). The agent can still see what a schedule did: `billing.list_bill_runs` filters on `triggeredBy: schedule`.
+
 ## Who can use it
 
 - The agent needs `billing.account.view`. Admins (`billing.*`), `billing_admin` and `billing_finance_user` have it by default.

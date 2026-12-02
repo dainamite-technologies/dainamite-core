@@ -56,6 +56,9 @@ export class TenantLockBusyError extends Error {
 
 const LOCK_KEY_PREFIX = 'dainamite-billing'
 
+/** Lock name shared by every Bill Run (manual, retry, scheduled) and the reaper. */
+export const BILL_RUN_LOCK_NAME = 'billing-run'
+
 /**
  * Build the deterministic string key fed into `hashtext()`. Exposed for
  * tests so they can assert lock-key independence across tenants /
@@ -84,4 +87,28 @@ export async function withTenantLock<T>(
     }
     return fn(tem)
   })
+}
+
+export type TenantLockAttempt<T> = { acquired: true; result: T } | { acquired: false }
+
+/**
+ * Like `withTenantLock`, but a held lock is an answer, not an error: it
+ * returns `{ acquired: false }` when another transaction (a running Bill Run)
+ * holds the tenant lock, and `{ acquired: true, result }` after `fn` ran under
+ * the lock. The stale-run reaper uses it so the "is a run still alive?"
+ * check and the reap happen atomically: while the reaper holds the lock no
+ * new run can start, and a run that holds it is never reaped.
+ */
+export async function tryWithTenantLock<T>(
+  em: EntityManager,
+  params: { tenantId: string; lockName: string },
+  fn: (tem: EntityManager) => Promise<T>,
+): Promise<TenantLockAttempt<T>> {
+  try {
+    const result = await withTenantLock(em, params, fn)
+    return { acquired: true, result }
+  } catch (err) {
+    if (err instanceof TenantLockBusyError) return { acquired: false }
+    throw err
+  }
 }

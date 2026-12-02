@@ -24,6 +24,8 @@ export const BILLING_SETTINGS_DEFAULTS = {
   defaultPaymentTermsDays: 14,
   defaultTaxRate: '23',
   prepaidTaxPoint: 'topup',
+  scheduledRunEnabled: false,
+  scheduledRunTime: '02:00',
 } as const
 
 /**
@@ -141,5 +143,7 @@ export function serializeBillingSettings(settings: BillingSettings) {
     logoAttachmentId: settings.logoAttachmentId ?? null,
     defaultPaymentTermsDays: settings.defaultPaymentTermsDays ?? BILLING_SETTINGS_DEFAULTS.defaultPaymentTermsDays,
     defaultTaxRate: numberOr(settings.defaultTaxRate, 23),
+    scheduledRunEnabled: settings.scheduledRunEnabled === true,
+    scheduledRunTime: settings.scheduledRunTime || BILLING_SETTINGS_DEFAULTS.scheduledRunTime,
   }
 }

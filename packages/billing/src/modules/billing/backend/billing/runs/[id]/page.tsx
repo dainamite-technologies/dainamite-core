@@ -18,6 +18,7 @@ import {
 } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { billRunName } from '../../../../lib/billRunLabel'
+import { billRunOutcomeStatusLabel, billRunStatusLabel } from '../../../../lib/runStatusLabel'
 import { RunCyclesSection, type RunCycle } from '../../../../components/RunCyclesSection'
 import { TestRunActions, billRunMode } from '../../../../components/TestRunActions'
 import { PostRunDraftsButton } from '../../../../components/PostRunDraftsButton'
@@ -232,7 +233,7 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
         header: t('billing.runs.outcomes.columns.status', 'Status'),
         cell: ({ row }) => (
           <Tag variant={outcomeStatusVariant(row.original.status)}>
-            {row.original.status}
+            {billRunOutcomeStatusLabel(row.original.status, t)}
           </Tag>
         ),
       },
@@ -300,7 +301,7 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
         entityTypeLabel={t('billing.runs.detail.title', 'Bill Run')}
         title={billRunName(run.as_of_date)}
         statusBadge={
-          <Tag variant={runStatusVariant(run.status)}>{run.status}</Tag>
+          <Tag variant={runStatusVariant(run.status)}>{billRunStatusLabel(run.status, t)}</Tag>
         }
         actionsContent={
           <>
@@ -343,7 +344,9 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
               <span className="font-mono text-xs">{run.id}</span>
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.triggered_by', 'Trigger')}>
-              {run.triggered_by}
+              {run.triggered_by === 'schedule'
+                ? t('billing.runs.trigger.schedule', 'Schedule')
+                : t('billing.runs.trigger.manual', 'Manual')}
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.mode', 'Mode')}>
               <div className="flex flex-wrap gap-1">

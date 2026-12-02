@@ -1472,6 +1472,8 @@ export class BillingSettings {
     | 'logoAttachmentId'
     | 'defaultPaymentTermsDays'
     | 'defaultTaxRate'
+    | 'scheduledRunEnabled'
+    | 'scheduledRunTime'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1544,6 +1546,15 @@ export class BillingSettings {
 
   @Property({ name: 'default_tax_rate', type: 'numeric', columnType: 'numeric(7, 4)', default: '23' })
   defaultTaxRate: string = '23'
+
+  // xd-249 scheduled Bill Run (decided 2026-12-01): opt-in, daily at
+  // `scheduled_run_time` (HH:MM, UTC). Off by default, so no organization
+  // starts billing on its own after an upgrade.
+  @Property({ name: 'scheduled_run_enabled', type: 'boolean', default: false })
+  scheduledRunEnabled: boolean = false
+
+  @Property({ name: 'scheduled_run_time', type: 'text', default: '02:00' })
+  scheduledRunTime: string = '02:00'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

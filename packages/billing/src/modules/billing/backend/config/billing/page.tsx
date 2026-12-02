@@ -26,6 +26,8 @@ import { DOCUMENT_SERIES, type DocumentSeries } from '../../../lib/numbering'
  *     default payment terms and VAT rate, invoice footer and logo. Posting
  *     is blocked until legal name, address, tax id and IBAN are filled — the
  *     page shows what is missing.
+ *   - xd-249: the opt-in daily scheduled Bill Run (switch + time, UTC). Off
+ *     until the operator turns it on; disabled without the scheduler module.
  */
 
 type Settings = {
@@ -47,6 +49,8 @@ type Settings = {
   logoAttachmentId: string | null
   defaultPaymentTermsDays: number
   defaultTaxRate: number
+  scheduledRunEnabled: boolean
+  scheduledRunTime: string
 }
 
 type SellerAddress = { line1: string; line2?: string; city: string; postal_code: string; country: string }
@@ -55,7 +59,7 @@ const EMPTY_ADDRESS: SellerAddress = { line1: '', line2: '', city: '', postal_co
 
 type SettingsResponse = {
   settings: Settings
-  capabilities: { gatewayTopups: boolean }
+  capabilities: { gatewayTopups: boolean; scheduledRuns?: boolean }
   completeness?: { ready: boolean; missing: string[] }
 }
 
@@ -146,6 +150,70 @@ function MaskField({
   )
 }
 
+function ScheduledRunSection({
+  values,
+  initialEnabled,
+  available,
+  onChange,
+}: {
+  values: Settings
+  initialEnabled: boolean
+  available: boolean
+  onChange: <K extends keyof Settings>(key: K, value: Settings[K]) => void
+}) {
+  const t = useT()
+  const enabled = values.scheduledRunEnabled === true
+  return (
+    <section className="rounded-lg border bg-card p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="sm:col-span-2">
+        <h2 className="text-base font-semibold">{t('billing.settings.schedule.title', 'Scheduled Bill Run')}</h2>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            'billing.settings.schedule.help',
+            'When on, a real Bill Run starts every day at the time below and bills every account whose next bill date has come, with catch-up. Invoices stay drafts until you post them. A manual run never overlaps a scheduled one.',
+          )}
+        </p>
+      </div>
+      <div className="flex items-center justify-between gap-3 sm:col-span-2">
+        <span className="text-sm">{t('billing.settings.schedule.enabled', 'Run the Bill Run every day')}</span>
+        <Switch
+          checked={enabled}
+          disabled={!available && !enabled}
+          onCheckedChange={(next) => onChange('scheduledRunEnabled', next)}
+        />
+      </div>
+      {!available ? (
+        <div className="sm:col-span-2">
+          <Tag variant="neutral">
+            {t('billing.settings.schedule.unavailable', 'Unavailable: the scheduler module is not installed')}
+          </Tag>
+        </div>
+      ) : null}
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="text-muted-foreground">{t('billing.settings.schedule.time', 'Time (UTC)')}</span>
+        <Input
+          type="time"
+          step="60"
+          value={values.scheduledRunTime}
+          disabled={!enabled}
+          onChange={(e) => onChange('scheduledRunTime', e.currentTarget.value)}
+        />
+        <span className="text-xs text-muted-foreground">
+          {t('billing.settings.schedule.time.help', '24-hour clock in UTC, for example 02:00.')}
+        </span>
+      </label>
+      {enabled && !initialEnabled ? (
+        <div className="rounded-md border border-status-warning-border bg-status-warning-bg px-3 py-2 text-xs text-status-warning-text sm:col-span-2">
+          {t(
+            'billing.settings.schedule.enable_warning',
+            'From the next run time on, draft invoices are created automatically for every account that is due. Check the accounts and their next bill dates first.',
+          )}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 export default function BillingSettingsPage() {
   const t = useT()
   const [loaded, setLoaded] = React.useState<SettingsResponse | null>(null)
@@ -185,6 +253,8 @@ export default function BillingSettingsPage() {
         defaultPaymentTermsDays: t('billing.settings.payment.terms', 'Default payment terms (days)'),
         defaultTaxRate: t('billing.settings.payment.tax_rate', 'Default VAT rate (%)'),
         numberMasks: t('billing.settings.numbering.title', 'Document numbering'),
+        scheduledRunEnabled: t('billing.settings.schedule.title', 'Scheduled Bill Run'),
+        scheduledRunTime: t('billing.settings.schedule.time', 'Time (UTC)'),
       }
       const root = field.split('.')[0]
       const rest = field.slice(root.length + 1)
@@ -406,6 +476,13 @@ export default function BillingSettingsPage() {
                 />
               </div>
             </section>
+
+            <ScheduledRunSection
+              values={values}
+              initialEnabled={loaded.settings.scheduledRunEnabled === true}
+              available={loaded.capabilities.scheduledRuns !== false}
+              onChange={set}
+            />
 
             <section className="rounded-lg border bg-card p-6 flex flex-col gap-4">
               <div>

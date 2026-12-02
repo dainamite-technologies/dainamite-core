@@ -775,6 +775,22 @@ describe('Spec 0 validators', () => {
     expect(() => billingSettingsUpdateSchema.parse({ ...base, numberMasks: { bogus: 'X{SEQUENCE_NUM}' } })).toThrow()
     expect(() => billingSettingsUpdateSchema.parse({ ...base, topupTaxRate: 120 })).toThrow()
   })
+
+  it('validates the scheduled Bill Run switch and time (xd-249)', () => {
+    const base = { tenantId: TENANT, organizationId: ORG }
+    expect(billingSettingsUpdateSchema.parse({ ...base, scheduledRunEnabled: true, scheduledRunTime: ' 06:30 ' })).toMatchObject({
+      scheduledRunEnabled: true,
+      scheduledRunTime: '06:30',
+    })
+    expect(billingSettingsUpdateSchema.parse({ ...base, scheduledRunTime: '00:00' }).scheduledRunTime).toBe('00:00')
+    expect(billingSettingsUpdateSchema.parse({ ...base, scheduledRunTime: '23:59' }).scheduledRunTime).toBe('23:59')
+    for (const bad of ['24:00', '7:00', '07:60', '0700', '']) {
+      expect(() => billingSettingsUpdateSchema.parse({ ...base, scheduledRunTime: bad })).toThrow(
+        'billing.settings.error.schedule_time_invalid',
+      )
+    }
+    expect(() => billingSettingsUpdateSchema.parse({ ...base, scheduledRunEnabled: 'yes' })).toThrow()
+  })
 })
 
 describe('Spec B validators', () => {

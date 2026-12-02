@@ -60,7 +60,8 @@ pipe hides the exit code.
   checkout (own DB in Docker, prints its base URL). After a new commit, restart it
   for real with `--force-rebuild`: it reuses an app already listening on its
   port and can reuse a stale Next build cache (`.ai/lessons/environment.md`). Give every worker the exact base URL; with two
-  environments, use `127.0.0.1` for one and `localhost` for the other (cookies).
+  environments, run their UI workers one after another (one browser, one
+  cookie per host; the app redirects logins to `127.0.0.1`).
 - Not running: start `yarn dev` in the background from the SAME checkout or worktree
   the change lives in, wait until `/login` answers. Seed data if the scenario needs
   it (`yarn dainamite-test`). Never run `yarn mercato db migrate` without asking

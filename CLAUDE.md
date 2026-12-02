@@ -244,7 +244,7 @@ headers: the code wins (see "Known gaps" in the billing skill).
 | Task | Load |
 |---|---|
 | Anything touching `packages/billing/` or `packages/cpq-billing-connector/` (start here) | `.ai/skills/billing/SKILL.md`, `.ai/lessons/billing.md`, `.ai/lessons/packaging.md` |
-| Bill runs, cycles, catch-up, proration, usage rating, test / dry runs | `.ai/skills/billing/bill-runs/SKILL.md`, `.ai/specs/2026-11-14-billing-cycle-semantics.md` |
+| Bill runs, cycles, catch-up, proration, usage rating, test / dry runs, scheduled runs and billing scheduler entries | `.ai/skills/billing/bill-runs/SKILL.md`, `.ai/specs/2026-11-14-billing-cycle-semantics.md`, `specs/implementation/xd-249-billing-spec.md` (As-built notes) |
 | Invoices, posting, numbering, VAT, PDF, email, credit / debit memos, billing settings | `.ai/skills/billing/documents/SKILL.md`, `.ai/specs/2026-11-14-billing-standalone-invoice-ledger.md` |
 | Payments, CSV import, allocation, account credit | `.ai/skills/billing/payments/SKILL.md`, `.ai/specs/2026-11-14-billing-payments.md` |
 | Prepaid balance, top-ups, statements, credit limit | `.ai/skills/billing/prepaid/SKILL.md`, `.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md` |

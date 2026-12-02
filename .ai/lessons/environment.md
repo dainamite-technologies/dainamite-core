@@ -12,7 +12,7 @@ Format and rules: [README.md](README.md). Newest first.
   **But a package typecheck skips tests:** `packages/*/tsconfig.json` excludes `__tests__/` and `__integration__/`, and CI runs the root `yarn typecheck`, which includes them. A green `yarn workspace @dainamite/<pkg> typecheck` still let PR #153 fail CI on test fixtures (2026-11-27). Before pushing, run the root `yarn typecheck` on a machine with room for it (fine on 32 GB with CI's `NODE_OPTIONS=--max-old-space-size=4096`).
 
 - **Browser cookies are shared across ports on the same host, so two local apps on `127.0.0.1` log each other out.** (2026-12-01, pre-pr-verify UI workers)
-  Two ephemeral environments (`yarn mercato test:ephemeral`, e.g. :5001 and :63111) opened in one Chrome profile overwrite each other's session cookie. Open one as `127.0.0.1:<port>` and the other as `localhost:<port>` (different cookie host), or run the UI checks one after another.
+  Two ephemeral environments (`yarn mercato test:ephemeral`, e.g. :5001 and :63111) opened in one Chrome profile overwrite each other's session cookie. Run the UI checks one after another: the `localhost` vs `127.0.0.1` split does not help, because the ephemeral app redirects the login to its configured base URL (`127.0.0.1:<port>`). API checks (token in a header) can run in parallel.
 
 - **An unquoted skill or agent `description` containing `: ` or ` #` is invalid YAML.** (2026-12-01, chore/agent-harness)
   The frontmatter fails to parse and the skill or agent may not load. Quote the value (`description: "..."`) or rephrase; check with a YAML parser before committing.

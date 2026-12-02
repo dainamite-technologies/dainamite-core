@@ -2,6 +2,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import type { ModuleSetupConfig } from '@open-mercato/shared/modules/setup'
 import { features as billingAclFeatures } from './acl'
 import { getBillingSettings } from './lib/billingSettings'
+import { registerBillingSchedules, type SchedulerContainer } from './lib/billingSchedules'
 
 /**
  * Billing module setup — per-tenant defaults at module installation.
@@ -15,6 +16,16 @@ import { getBillingSettings } from './lib/billingSettings'
  *   - one `billing_settings` row per organization with the defaults
  *     (prepaid defaults + number masks). `getBillingSettings` also creates
  *     it lazily, so this is only a warm-up.
+ *   - scheduler entries (xd-249, decided 2026-12-01): the tenant's stale-run
+ *     reaper (every 15 minutes) and prepaid reconciliation (daily), one row
+ *     per tenant, created when missing and never re-enabled; plus the
+ *     organization's scheduled Bill Run row only when it opted in. Skipped
+ *     without the optional `scheduler` module. `seedDefaults` runs only
+ *     from `mercato init`, `mercato seed:defaults` and the demo runner, not
+ *     when an organization is created in the admin UI: those organizations
+ *     are covered by the tenant rows, and their Bill Run row is created when
+ *     the schedule is turned on in billing settings. Existing tenants run
+ *     `mercato billing schedule` once.
  *
  * Default role-feature grants:
  *   - `admin` gets every `billing.*` feature.
@@ -63,8 +74,9 @@ export const setup: ModuleSetupConfig = {
    * Reference data: the organization's billing settings row (Spec 0).
    * Always runs during `mercato init`. Idempotent (race-safe upsert).
    */
-  async seedDefaults({ em, tenantId, organizationId }) {
-    await getBillingSettings(em as EntityManager, { tenantId, organizationId })
+  async seedDefaults({ em, tenantId, organizationId, container }) {
+    const settings = await getBillingSettings(em as EntityManager, { tenantId, organizationId })
+    await registerBillingSchedules(container as SchedulerContainer | undefined, { tenantId, organizationId }, settings)
   },
 }
 

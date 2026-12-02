@@ -1,7 +1,7 @@
 # XD-249: Billing Module — Implementation Spec
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-01, feat/billing-scheduled-runs (scheduling follow-up after 97815fd)
 
 > **Erratum (0.21.0):** invoices are no longer written to core `sales`. Billing owns
 > its documents (`billing_invoices`), numbering and statuses. See
@@ -461,6 +461,10 @@ always process **exactly one cycle** per account per run, advancing
 3 separate drafts over 3 consecutive daily runs. Operator gets one
 draft per period — clean per-period reconciliation.
 
+> **As built (Spec A, D11):** there is no one-cycle mode. Every run,
+> scheduled included, bills every due bill date up to its as-of date, one
+> draft per bill date, capped by `CATCH_UP_HARD_CAP`. See the As-built notes.
+
 **Catch-up mode (manual only).** A manual trigger may set
 `catch_up=true` on the `BillRun`. The engine then loops over each
 account until `next_bill_date > as_of_date`, producing one draft
@@ -632,13 +636,21 @@ Per-tenant cron schedule for the auto-triggered Bill Run, stored in
 
 Manual triggers via API / UI work regardless of `cron_enabled`.
 
+> **As built (decided 2026-12-01 by Kamil, delegated):** no cron expression and
+> no `configs` keys. `billing_settings` has `scheduled_run_enabled` (default
+> **false**, opt-in, so no tenant starts billing after an upgrade) and
+> `scheduled_run_time` (`HH:MM`, UTC, default `02:00`); the schedule is daily.
+> It is registered per organization in the optional `scheduler` module. See
+> the As-built notes.
+
 ### Setup / Tenant Initialization
 
 `packages/billing/src/modules/billing/setup.ts` registers per-tenant
 defaults at module installation:
 - Seeds UoM dictionary with the 16 global codes above
 - Seeds default Invoice Sequence Number config
-- Seeds default `billing.cron_schedule`
+- Seeds default `billing.cron_schedule` (as built: no `configs` keys; `setup.ts` seeds
+  `billing_settings` and registers the scheduler rows, see the As-built notes)
 - Registers ACL features (see [ACL](#acl-features))
 - Grants `admin` role all `billing.*` features
 - Registers default `billing.admin`, `billing.finance_user`,
@@ -1067,7 +1079,8 @@ weeks (end of Phase 2).
 |-------|--------|-------------|------|-------|
 | Phase 0: Scaffold | Done | PR #47 (`498dee7`) | 2026-05-19 | Workspace, 6 entities, 12 ACL features, setup.ts, reaper worker stub, initial migration, 76 unit tests passing |
 | Phase 1: REST API | Done | PR #47 (`498dee7`) | 2026-05-19 | 3 CRUD routes via `makeCrudRoute`, lean command pattern (no undo yet), `source_ref` idempotency on items + usage, per-tenant advisory-lock primitive ready for Phase 2, 119 unit tests passing |
-| Phase 2: Bill Run engine | Done, except cron scheduling (not implemented) | PR #47 (`498dee7`) | 2026-05-19 | Bill Run orchestrator (lock + savepoints + dry/test/real + catch-up + open-draft check + item-level guard); calendar-aware period math (month-end clamp); item selector; invoice writer (creates `core/sales` drafts with full metadata); trigger + retry-failed commands; 3 new API routes; 166 unit tests passing |
+| Phase 2: Bill Run engine | Done (scheduled runs added 2026-12-01, see the next row) | PR #47 (`498dee7`) | 2026-05-19 | Bill Run orchestrator (lock + savepoints + dry/test/real + catch-up + open-draft check + item-level guard); calendar-aware period math (month-end clamp); item selector; invoice writer (creates `core/sales` drafts with full metadata); trigger + retry-failed commands; 3 new API routes; 166 unit tests passing |
+| Phase 2 follow-up: scheduled Bill Run + scheduled maintenance workers | Done | feat/billing-scheduled-runs (`da127fb`, `97815fd`, follow-up) | 2026-12-01 | Decided 2026-12-01 by Kamil (delegated). Opt-in daily real run per organization (`billing_settings.scheduled_run_enabled` / `scheduled_run_time`, `Migration20261201000000_billing_scheduled_runs`), `triggeredBy: 'schedule'` through `runBillRun` and the tenant advisory lock, once per day checked under the lock; busy lock: re-queue every 15 min for 4 h, then notification `billing.scheduled_run.skipped`. Reaper (every 15 min, lock-checked) and prepaid reconciliation (daily) as one scheduler row per tenant. Rows from `setup.ts`, the settings command and `mercato billing schedule [--run]` |
 | Phase 3: Usage rating | Done | PR #47 (`498dee7`) | 2026-05-19 | All four rate shapes (simple flat + volume / graduated / flat tier); usage runner aggregates records per `uom_code`, rates, emits one line per matched item; `rated_in_bill_run_id` marking via bulk update; `unmatched_usage_uoms` warning; per-tier breakdown in invoice-line metadata; 193 unit tests passing. Per-record `line_description` itemization deferred to Phase 4. |
 | Phase 4a: Posting + payment subscriber | Done | PR #47 (`498dee7`) | 2026-05-19 | `billing.invoices.post` command + `POST /api/billing/invoices/post`; refuses non-draft + test-mode; fires `billing.invoice.posted` + per-line events. Payment-captured subscriber wires `paymentId == invoiceId` matches to `posted→paid`. Shared invoice-status resolver. 199 unit tests passing. Resolves Phase 0 deviation #2. |
 | Phase 4b: Draft edit + GDPR (backend) | Done | PR #47 (`498dee7`) | 2026-05-19 | `billing.invoices.{edit,add,remove}_draft_line` commands writing `DraftInvoiceEdit` audit rows (`before_json` / `after_json` per spec entity contract); recompute invoice totals on edit; non-draft refusal. `billing.invoices.wipe_test` for test-mode invoice cleanup. `GET /api/billing/export/account/[id]` GDPR portability dump. 214 unit tests. Backend pages (UI) deferred to Phase 4c. |
@@ -1214,7 +1227,7 @@ weeks (end of Phase 2).
 - [x] 6 billing-owned entities in `data/entities.ts` with the spec's required indexes (`(tenant_id, next_bill_date)` partial, `(bill_account_id, type, is_active)` partial, `(bill_account_id, uom_code, rated_in_bill_run_id, period_end)` for the Bill Run hot path)
 - [x] Zod validators in `data/validators.ts` covering all three `rate_json` shapes (one_time / recurring / usage simple) plus the discriminated tiered union (volume / graduated / flat) with progression + key-shape rules
 - [x] 12 ACL features in `acl.ts`; default role mappings in `setup.ts` for `admin` (wildcard) + `billing_admin` / `billing_finance_user` / `billing_usage_writer`
-- [x] `setup.ts` seeds: UoM dictionary (16 codes), `sales.invoice_status` dictionary (4 statuses — see deviation note), billing cron configs (`billing.cron_schedule`, `billing.cron_enabled`), billing invoice-number defaults (`billing.invoice_number.format`, `.reset_cycle`)
+- [x] `setup.ts` seeds: UoM dictionary (16 codes), `sales.invoice_status` dictionary (4 statuses, see deviation note), billing cron configs (`billing.cron_schedule`, `billing.cron_enabled`; historical, replaced on 2026-12-01 by `billing_settings.scheduled_run_*` and scheduler rows), billing invoice-number defaults (`billing.invoice_number.format`, `.reset_cycle`)
 - [x] Reaper worker stub at `workers/reap-stale-bill-runs.ts` (full advisory-lock check lands with the engine in Phase 2)
 - [x] Module registered in [`src/modules.ts`](../../src/modules.ts) as `{ id: 'billing', from: '@dainamite/billing' }`; `billing:watch` script added to root [`package.json`](../../package.json)
 - [x] Initial migration `Migration20260519000000_billing.ts` — see "Hand-written migration" deviation below
@@ -1284,7 +1297,7 @@ These should be picked up by the implementer of the relevant phase.
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01. Code: `packages/billing/src/modules/billing/`, `packages/cpq-billing-connector/src/modules/cpq_billing_connector/`. Much of this spec was replaced by the 2026-11 billing specs listed in [`.ai/specs/2026-11-14-billing-improvements-requirements.md`](../../.ai/specs/2026-11-14-billing-improvements-requirements.md); this list says where.
+Verified against feat/billing-scheduled-runs on 2026-12-01 (scheduling: `da127fb`, `97815fd` and the follow-up). Code: `packages/billing/src/modules/billing/`, `packages/cpq-billing-connector/src/modules/cpq_billing_connector/`. Much of this spec was replaced by the 2026-11 billing specs listed in [`.ai/specs/2026-11-14-billing-improvements-requirements.md`](../../.ai/specs/2026-11-14-billing-improvements-requirements.md); this list says where.
 
 - **Invoices are billing-owned.** Entity 6 ("Invoice reused from `core/sales`"), the `sales.invoice_status` dictionary, `salesDocumentNumberGenerator` and Phase 2 deviations 1 and 3 are historical. Billing writes `billing_invoices` / `billing_invoice_lines`, numbers documents at post from `billing_document_sequences` with masks on `billing_settings`, and computes VAT per line (Spec 0 `Migration20261115000000_billing_invoice_ledger`, Spec B). `index.ts` requires `auth`, `directory`, `attachments`; `__tests__/package-isolation.test.ts` bans `sales`, `configs`, `dictionaries`, `payment_gateways` imports.
 - **Invoice Sequence Number** per organization with `pattern` / `reset_cycle` became `BillingDocumentSequence` plus number masks per document type on `billing_settings` (Spec 0).
@@ -1293,6 +1306,6 @@ Verified against main (bafe00d) on 2026-12-01. Code: `packages/billing/src/modul
 - **Proration is billing's job.** Phase 5 / 5b put proration in the connector (`prorationHelper`, `billPeriod.cycleContaining`). Spec A moved it into the Bill Run engine (`lib/servicePeriods.ts`); the connector posts no proration lines (`subscribers/cpq-subscription-amended.ts`). `cycleContaining` still exists in `lib/billPeriod.ts` but no connector code calls it. The CPQ Integration table's "post proration as `one_time`" and "final-period proration credit" rows are done by the engine (credit lines when an item ends inside a billed period).
 - **Roles** are `billing_admin`, `billing_finance_user`, `billing_usage_writer` (underscore), not `billing.admin` etc. `billing_admin` gets every feature in `acl.ts`. The ACL grew from 12 to 27 features (`billing.run.delete`, invoice `send` / `correct`, payments, prepaid, settings).
 - **Payment subscriber** listens to `payment_gateways.payment.captured` (`subscribers/payment-captured-to-paid.ts`), which resolves Phase 0 deviation 2. Post-v1 "billing-credit-notes" shipped inside billing as credit / debit memos ([Spec D](../../.ai/specs/2026-11-14-billing-credit-debit-memos.md)), not as a separate package.
-- **Not implemented: scheduled Bill Run.** "Bill Run Schedule (cron)", `billing.cron_schedule` / `billing.cron_enabled` and Phase 2 "cron schedulable" have no code. No scheduler registration exists in `packages/billing`; every run is manual (`commands/runs.ts` sets `triggeredBy: 'manual'` for trigger and retry). `'schedule'` survives only in types, the runs page filter and comments in `commands/runs.ts`, `data/validators.ts`, `ai-tools/runs-pack.ts`. UNRESOLVED: spec says a per-tenant cron triggers Bill Runs, code has no trigger, and no commit or spec records the decision to drop or postpone it.
-- **Workers are never enqueued.** `workers/reap-stale-bill-runs.ts` (queue `billing-reap-stale-runs`) is still the Phase 0 shell: it reaps by age only, the advisory-lock check promised for Phase 2 was not added, and nothing enqueues it. UNRESOLVED: spec says the reaper detects zombie runs via the lock, code checks age only and never runs.
+- **Scheduled Bill Run: decided 2026-12-01 by Kamil (delegated), built.** Per organization and **opt-in**: `billing_settings.scheduled_run_enabled` (default false) and `scheduled_run_time` (`HH:MM`, UTC, default `02:00`), edited on `/backend/config/billing` and through `PUT /api/billing/settings`. Daily only, no cron expression and no `billing.cron_*` config keys. The scheduler row (`lib/billingSchedules.ts`, queue `billing-scheduled-bill-run`, one per organization, stable id sha256 of the organization id) exists only once the organization turned the schedule on; its enabled flag always follows the setting. It is created or updated by `billing.settings.update` when the switch or time changes (turning it on is refused with 422 when the `scheduler` module is missing or refuses the row), and by `setup.ts` / `mercato billing schedule [--run] [--tenant] [--org]` for organizations that opted in. The worker (`workers/run-scheduled-bill-run.ts`, `lib/scheduledBillRun.ts`) re-reads the setting, skips when a scheduled run with today's as-of date exists (once per organization per day; checked by the new `RunBillRunParams.precheck` hook right after the advisory lock is taken, on every attempt, since a run in flight elsewhere is invisible until it commits), and runs a **real** run with `triggeredBy: 'schedule'` through `runBillRun`, so it takes the same tenant advisory lock as manual runs and the two never overlap; on a busy lock (decided 2026-12-01 by Kamil, delegated) the job retries 3 times 20 seconds apart, then re-queues itself every 15 minutes, keeping its as-of day and the in-lock check, until 4 hours after its first attempt; if it still cannot run it logs an error and sends the in-app notification `billing.scheduled_run.skipped` (`notifications.ts`) to the organization's users with `billing.run.trigger`. The next day's run catches up. It bills only accounts whose `next_bill_date` is due, with catch-up capped by `CATCH_UP_HARD_CAP` (D11), not "one cycle per scheduled run" as the Catch-up section above says. Clients still cannot send `triggeredBy`. Billing settings stay deliberately not agent-writable (`manuals/billing-ai-agent.md`).
+- **Maintenance workers are scheduled: decided 2026-12-01 by Kamil (delegated), built.** One tenant-scoped scheduler row per tenant each (`scopeType: 'tenant'`, stable id sha256 of the tenant id; the job covers every organization of the tenant): `workers/reap-stale-bill-runs.ts` every 15 minutes, `workers/reconcile-prepaid-balances.ts` daily at 03:30 UTC. Per tenant, so organizations created later in the admin UI (which never run `seedDefaults`) are covered, and a tenant with many organizations stays far below the scheduler's 100-active-rows limit. Registered by `setup.ts`, `mercato billing schedule` and lazily on any schedule settings change. Re-registration creates missing rows and refreshes cron / target / payload, but never changes their enabled flag, so an operator who paused them in the scheduler UI keeps that. Known gap: a tenant created in the admin UI gets its rows only when someone saves a schedule setting or runs the CLI (both jobs are a backstop / read-only). The reaper now does what this spec intended: a run is stale only when it has been `running` for over 1 hour **and** its tenant's Bill Run lock is not held. It checks and reaps inside `tryWithTenantLock` (`lib/tenantLock.ts`), so a long legitimate run is never reaped and no run can start while it reaps. Note: the engine writes the `running` row inside its own lock transaction, so a crash rolls the row back; the reaper is a backstop for rows committed as `running` any other way.
 - **Later scope on top of this spec:** prepaid ([SPEC-002](../../.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md)), manual usage entry (XD-301, PRs #62 and #64, `backend/billing/usage/create/page.tsx`), AI tools and agent (PR #110, `ai-tools/`), order billing setup in the connector ([`2026-11-15-cpq-billing-connector-order-billing-setup.md`](../../.ai/specs/2026-11-15-cpq-billing-connector-order-billing-setup.md)).

@@ -1,10 +1,12 @@
 import type { JobContext, QueuedJob, WorkerMeta } from '@open-mercato/queue'
-import type { FilterQuery } from '@mikro-orm/core'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingRun } from '../data/entities'
+import { REAP_STALE_RUNS_QUEUE } from '../lib/billingSchedules'
+import { resolveTenantJobScope } from '../lib/scheduledBillRun'
+import { BILL_RUN_LOCK_NAME, tryWithTenantLock } from '../lib/tenantLock'
 
 export const metadata: WorkerMeta = {
-  queue: 'billing-reap-stale-runs',
+  queue: REAP_STALE_RUNS_QUEUE,
   id: 'billing:reap-stale-bill-runs',
   concurrency: 1,
 }
@@ -14,44 +16,72 @@ type HandlerContext = JobContext & {
 }
 
 /**
- * Reaper for "zombie" Bill Runs left in `status='running'` after a crash.
+ * Reaper for "zombie" Bill Runs left in `status='running'`.
  *
- * Background — the Bill Run engine acquires a per-tenant Postgres
- * transaction-scoped advisory lock (`pg_try_advisory_xact_lock`). When the
- * holding transaction ends (commit / rollback / process death) the lock is
- * released automatically — so there is no lock leak — but the `BillingRun`
- * row's `status='running'` stays set forever, blocking restarts and
- * confusing the dashboard.
+ * Scheduled every 15 minutes, one row per tenant (`lib/billingSchedules.ts`):
+ * the job covers every organization of the tenant.
+ * A run counts as stale only when BOTH hold (xd-249, decided 2026-12-01):
+ *   - it started more than `STALE_THRESHOLD_MS` ago, and
+ *   - its tenant's Bill Run advisory lock is NOT held.
+ * The lock check and the reap happen in one transaction that holds the lock
+ * (`tryWithTenantLock`): while the reaper holds it no run can start, and a
+ * run that still holds it (a long, legitimate run) is never reaped.
  *
- * Phase 0 ships this as the **registered worker shell** so the module's
- * worker auto-discovery includes it from day one. The active-advisory-lock
- * check (which is what distinguishes a real zombie from a healthy
- * long-running run) lands with the Bill Run engine itself in Phase 2.
- *
- * For now the heuristic is time-only: any `running` row older than 1 hour
- * is marked failed with an explanatory message. That is conservative —
- * real runs almost never take an hour even for 500k-account tenants
- * (see spec Performance Considerations).
+ * Note: the engine writes the `running` row inside its own lock transaction,
+ * so a crash rolls the row back with it. This worker is the backstop for
+ * rows committed as `running` some other way (imported data, a future
+ * engine that commits progress).
  */
-const STALE_THRESHOLD_MS = 60 * 60 * 1000 // 1 hour
+export const STALE_THRESHOLD_MS = 60 * 60 * 1000 // 1 hour
 
-export default async function handle(_job: QueuedJob, ctx: HandlerContext): Promise<void> {
-  const em = ctx.resolve<EntityManager>('em')
-  const threshold = new Date(Date.now() - STALE_THRESHOLD_MS)
-  const stale = await em.find(BillingRun, {
-    status: 'running',
-    startedAt: { $lt: threshold },
-  } satisfies FilterQuery<BillingRun>)
-  if (stale.length === 0) return
-  const now = new Date()
-  for (const run of stale) {
-    run.status = 'failed'
-    run.finishedAt = now
-    const summary = (run.summary ?? {}) as Record<string, unknown>
-    summary.reaper_message =
-      'Stale running run reaped after crash; advisory lock released'
-    summary.reaped_at = now.toISOString()
-    run.summary = summary
+export const REAPER_MESSAGE = 'Stale running run reaped; no Bill Run held the tenant advisory lock'
+
+export type ReapResult = { tenantsChecked: number; tenantsLocked: number; reaped: number }
+
+export async function reapStaleBillRuns(
+  em: EntityManager,
+  scope: { tenantId: string; organizationId?: string | null } | null,
+  now: Date = new Date(),
+): Promise<ReapResult> {
+  const threshold = new Date(now.getTime() - STALE_THRESHOLD_MS)
+  const where: Record<string, unknown> = { status: 'running', startedAt: { $lt: threshold }, deletedAt: null }
+  if (scope) {
+    where.tenantId = scope.tenantId
+    if (scope.organizationId) where.organizationId = scope.organizationId
   }
-  await em.flush()
+  const candidates = await em.find(BillingRun, where as never)
+  const tenantIds = Array.from(new Set(candidates.map((run) => run.tenantId)))
+  const result: ReapResult = { tenantsChecked: tenantIds.length, tenantsLocked: 0, reaped: 0 }
+
+  for (const tenantId of tenantIds) {
+    const ids = candidates.filter((run) => run.tenantId === tenantId).map((run) => run.id)
+    const attempt = await tryWithTenantLock(em.fork(), { tenantId, lockName: BILL_RUN_LOCK_NAME }, async (tem) => {
+      // Re-read under the lock: a row may have finished in the meantime.
+      const stale = await tem.find(BillingRun, {
+        id: { $in: ids },
+        status: 'running',
+        startedAt: { $lt: threshold },
+        deletedAt: null,
+      } as never)
+      for (const run of stale) {
+        run.status = 'failed'
+        run.finishedAt = now
+        run.updatedAt = now
+        run.summary = { ...((run.summary ?? {}) as Record<string, unknown>), reaper_message: REAPER_MESSAGE, reaped_at: now.toISOString() }
+      }
+      await tem.flush()
+      return stale.length
+    })
+    if (attempt.acquired) result.reaped += attempt.result
+    else result.tenantsLocked += 1
+  }
+  return result
+}
+
+export default async function handle(job: QueuedJob, ctx: HandlerContext): Promise<void> {
+  const em = ctx.resolve<EntityManager>('em').fork()
+  const result = await reapStaleBillRuns(em, resolveTenantJobScope(job.payload))
+  if (result.reaped > 0) {
+    console.warn('[billing/reaper] stale Bill Runs marked failed', result)
+  }
 }

@@ -2,6 +2,12 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **`schedulerService.register()` overwrites a row's enabled flag unless you leave `isEnabled` out; `seedDefaults` never runs for organizations created in the admin UI.** (2026-12-01, `feat/billing-scheduled-runs` impact analysis)
+  `register` is an upsert (`scheduler/services/schedulerService.ts`): with `isEnabled` set it resets an operator's pause on every `mercato init` / `seed:defaults` / CLI re-run; omitted, an existing row keeps its flag and a new row starts enabled. Separately, `seedDefaults` is called only by `mercato init`, `mercato seed:defaults` and the demo runner; creating a tenant or organization in the UI calls only `onTenantCreated` (`auth/lib/setup-app.ts`), which gets no container. So per-organization rows registered from `seedDefaults` miss UI-created organizations: prefer one `scopeType: 'tenant'` row whose job covers every organization (billing reaper / reconciliation), and register lazily from a command the operator runs anyway. The scheduler also caps active rows per tenant (`OM_SCHEDULER_MAX_ACTIVE_SCHEDULES_PER_TENANT`, default 100).
+
+- **A module-registered scheduler row only fires when a worker on its queue has an id prefixed with the row's `sourceModule`.** (2026-12-01, `feat/billing-scheduled-runs`)
+  At dispatch, `canDispatchScheduleQueueTarget` (`@open-mercato/scheduler`, `lib/safeQueueTargets.ts`) accepts a `sourceType: 'module'` row only when `sourceModule` owns the queue in the live registry (worker `id` `'<module>:...'`) and the row has no `createdByUserId` (`schedulerService.register()` never sets one). Otherwise the job is skipped with only a `scheduler.job.skipped` event, no error. Register with `sourceModule` equal to the worker id prefix (billing: `sourceModule: 'billing'`, worker ids `billing:*`). `schedulerSafe: true` is a different thing: it lets users target the queue from the scheduler API, which a real-billing queue must not allow.
+
 - **There is no global soft-delete filter: a plain `em.find` / `em.findOne` returns soft-deleted rows.** (2026-12-01, `fix/cpq-pricing-table-soft-delete`)
   Open Mercato registers no MikroORM `@Filter` for `deletedAt`; only `makeCrudRoute` adds `deletedAt: null` (`softDeleteField`). Every hand-written query must filter `deletedAt: null` itself. The CPQ price engine missed it on the pricing-table lookup, so charges on a deleted table kept their prices.
 

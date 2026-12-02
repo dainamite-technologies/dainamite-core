@@ -2,6 +2,8 @@ import type { ModuleCli } from '@open-mercato/shared/modules/registry'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { seedBillingDemo } from './lib/seeds/demo'
+import { applyBillingSchedules, formatScheduleReport } from './lib/scheduleCli'
+import type { SchedulerContainer } from './lib/billingSchedules'
 
 /**
  * `mercato billing seed [--reset] [--tenant <id>] [--org <id>]`
@@ -116,4 +118,52 @@ const paymentsSample: ModuleCli = {
   },
 }
 
-export default [seed, paymentsSample]
+/**
+ * `mercato billing schedule [--run] [--tenant <id>] [--org <id>]`
+ *
+ * xd-249 (decided 2026-12-01): registers the billing scheduler entries for
+ * every active organization, or the ones matching `--tenant` / `--org`: the
+ * tenant's reaper and reconciliation rows (one each per tenant; created when
+ * missing, an operator's enabled / disabled choice is kept) and each opted-in
+ * organization's scheduled Bill Run row. Run it once after upgrading.
+ * `setup.ts` covers organizations made by `mercato init` / the demo runner;
+ * organizations created in the admin UI are covered by their tenant's rows,
+ * and get their Bill Run row when the schedule is turned on in settings.
+ * `--run` also runs the scheduled Bill Run now for organizations that
+ * opted in (at most once per day). Idempotent.
+ */
+const schedule: ModuleCli = {
+  command: 'schedule',
+  async run(rest) {
+    const args = parseArgs(rest)
+    const container = await createRequestContainer()
+    const em = container.resolve<EntityManager>('em')
+    const scopes = await resolveAllScopes(em, args)
+    if (scopes.length === 0) {
+      console.error('[billing schedule] No matching organization found.')
+      return
+    }
+    const reports = await applyBillingSchedules({
+      em,
+      container: container as unknown as SchedulerContainer,
+      scopes,
+      run: args.run === true,
+    })
+    for (const report of reports) console.log(formatScheduleReport(report))
+    if (reports.some((report) => report.registration.failed.length > 0)) process.exitCode = 1
+  },
+}
+
+async function resolveAllScopes(
+  em: EntityManager,
+  args: Record<string, string | boolean>,
+): Promise<Array<{ tenantId: string; organizationId: string }>> {
+  const { Organization } = await import('@open-mercato/core/modules/directory/data/entities')
+  const where: Record<string, unknown> = { isActive: true, deletedAt: null }
+  if (typeof args.org === 'string') where.id = args.org
+  if (typeof args.tenant === 'string') where.tenant = args.tenant
+  const orgs = await em.find(Organization, where as never, { orderBy: { createdAt: 'asc' } as never })
+  return orgs.map((org) => ({ organizationId: org.id, tenantId: org.tenant.id }))
+}
+
+export default [seed, paymentsSample, schedule]

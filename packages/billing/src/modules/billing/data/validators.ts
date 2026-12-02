@@ -836,9 +836,9 @@ export type BillRunMode = (typeof BILL_RUN_MODES)[number]
 
 export const billingRunTriggerSchema = scopedSchema.extend({
   // `triggeredBy` is filled in by the route layer (always 'manual' for
-  // API triggers; the cron worker sets 'schedule'). The client cannot
-  // forge a 'schedule' trigger — the field is intentionally omitted
-  // from the input shape.
+  // API triggers; the scheduled worker `workers/run-scheduled-bill-run.ts`
+  // sets 'schedule'). The client cannot forge a 'schedule' trigger: the
+  // field is intentionally omitted from the input shape.
   mode: z.enum(BILL_RUN_MODES).default('real'),
   asOfDate: z.coerce.date().optional(),
   scopedAccountIds: z.array(z.string().uuid()).optional(),
@@ -1101,6 +1101,9 @@ function optionalText(max: number) {
 // Seller address: same shape (and country rule) as the buyer's invoice address.
 const sellerAddressSchema = invoiceAddressSchema
 
+/** Daily scheduled Bill Run time, `HH:MM` on a 24-hour clock, UTC (xd-249). */
+export const SCHEDULED_RUN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
+
 export const billingSettingsUpdateSchema = scopedSchema.extend({
   lowBalanceThresholdDefault: moneyString.optional(),
   nearLimitBufferDefault: moneyString.optional(),
@@ -1140,6 +1143,13 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
   defaultTaxRate: taxRateSchema.optional(),
   // Spec F (F-D3).
   prepaidTaxPoint: z.enum(PREPAID_TAX_POINTS).optional(),
+  // xd-249 scheduled Bill Run: opt-in daily real run at `scheduledRunTime` (UTC).
+  scheduledRunEnabled: z.boolean().optional(),
+  scheduledRunTime: z
+    .string()
+    .trim()
+    .regex(SCHEDULED_RUN_TIME_PATTERN, { message: 'billing.settings.error.schedule_time_invalid' })
+    .optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>

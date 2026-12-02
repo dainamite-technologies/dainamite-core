@@ -531,7 +531,10 @@ async function unregisterRows(
  * Subscriber side of `directory.tenant.deleted` / `directory.organization.deleted`
  * (both soft deletes in the directory module):
  *   - tenant (`{ id: <tenant id>, tenantId: null }`): removes the tenant's
- *     reaper and reconciliation rows;
+ *     reaper and reconciliation rows AND the scheduled Bill Run row of each
+ *     of its organizations. Deleting a tenant soft-deletes only the tenant:
+ *     its organizations stay and no `organization.deleted` is emitted, so
+ *     without this their daily real runs would keep firing;
  *   - organization (`{ id, tenantId, organizationId }`): removes the
  *     organization's scheduled Bill Run row. The tenant rows stay, they
  *     cover the tenant's other organizations.
@@ -543,14 +546,22 @@ export async function unregisterSchedulesForDeletedDirectoryRecord(
   container: SchedulerContainer | undefined | null,
   source: DirectoryCreatedSource,
   payload: { id?: unknown; tenantId?: unknown } | null | undefined,
+  lookupOrganizations: OrganizationLookup = organizationIdsOfTenant,
 ): Promise<UnregisterSchedulesResult | null> {
   if (source === 'tenant') {
     const tenantId = tenantIdFromDirectoryEvent('tenant', payload)
     if (!tenantId) return null
-    const rows = (['reap-stale-runs', 'reconcile-prepaid'] as const).map((kind) => ({
+    const rows: Array<{ kind: BillingScheduleKind; row: ScheduledJobRow }> = (
+      ['reap-stale-runs', 'reconcile-prepaid'] as const
+    ).map((kind) => ({
       kind,
       row: { id: tenantScheduleId(kind, tenantId), tenantId, organizationId: null },
     }))
+    // A failed lookup must not drop the organizations' rows silently: throw so the event is retried.
+    const organizationIds = container && resolveScheduler(container) ? await lookupOrganizations(container, tenantId) : []
+    for (const organizationId of organizationIds) {
+      rows.push({ kind: 'bill-run', row: { id: billRunScheduleId(organizationId), tenantId, organizationId } })
+    }
     const result = await unregisterRows(container, rows)
     if (result.failed.length > 0) throw new ScheduleSyncError('unregister', `tenant ${tenantId}`, result.failed)
     return result

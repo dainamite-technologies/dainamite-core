@@ -486,11 +486,13 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     mockCrudCache.enabled = false
   })
 
+  const noOrganizations = async () => [] as string[]
+
   it('a deleted tenant loses its reaper and reconciliation rows, and they leave the index and list cache', async () => {
     const unregister = okUnregister()
     const emitEvent: Emit = jest.fn(async (_event: string, _payload: Record<string, unknown>) => undefined)
     const container = containerWithUnregister(unregister, emitEvent)
-    const result = await unregisterSchedulesForDeletedDirectoryRecord(container, 'tenant', { id: TENANT, tenantId: null } as never)
+    const result = await unregisterSchedulesForDeletedDirectoryRecord(container, 'tenant', { id: TENANT, tenantId: null } as never, noOrganizations)
     expect(result).toEqual({ schedulerAvailable: true, removed: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
     expect(unregister.mock.calls.map((call) => call[0])).toEqual([
       tenantScheduleId('reap-stale-runs', TENANT),
@@ -501,6 +503,36 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
       ['query_index.delete_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reconcile-prepaid', TENANT), tenantId: TENANT, organizationId: null }],
     ])
     expect(invalidate).toHaveBeenCalled()
+  })
+
+  it("a deleted tenant also loses each organization's scheduled Bill Run row (a tenant delete does not delete its organizations)", async () => {
+    const unregister = okUnregister()
+    const ORG_2 = '33333333-3333-4333-8333-333333333333'
+    const lookup = jest.fn(async (_container: unknown, _tenantId: string) => [ORG, ORG_2])
+    const result = await unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: TENANT }, lookup)
+    expect(lookup).toHaveBeenCalledWith(expect.anything(), TENANT)
+    expect(result).toEqual({
+      schedulerAvailable: true,
+      removed: ['reap-stale-runs', 'reconcile-prepaid', 'bill-run', 'bill-run'],
+      failed: [],
+    })
+    expect(unregister.mock.calls.map((call) => call[0])).toEqual([
+      tenantScheduleId('reap-stale-runs', TENANT),
+      tenantScheduleId('reconcile-prepaid', TENANT),
+      billRunScheduleId(ORG),
+      billRunScheduleId(ORG_2),
+    ])
+  })
+
+  it('a failed organization lookup on tenant delete throws (event retried) before removing anything', async () => {
+    const unregister = okUnregister()
+    const lookup = jest.fn(async () => {
+      throw new Error('db down')
+    })
+    await expect(
+      unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: TENANT }, lookup),
+    ).rejects.toThrow('db down')
+    expect(unregister).not.toHaveBeenCalled()
   })
 
   it("a deleted organization loses only its scheduled Bill Run row; the tenant rows stay", async () => {
@@ -523,7 +555,7 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     const unregister = jest.fn(async (id: string) => {
       if (id === tenantScheduleId('reap-stale-runs', TENANT)) throw new Error('connection reset')
     })
-    const attempt = unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: TENANT })
+    const attempt = unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: TENANT }, noOrganizations)
     await expect(attempt).rejects.toBeInstanceOf(ScheduleSyncError)
     await expect(attempt).rejects.toMatchObject({ failed: [{ kind: 'reap-stale-runs', error: 'connection reset' }] })
     expect(unregister).toHaveBeenCalledTimes(2)

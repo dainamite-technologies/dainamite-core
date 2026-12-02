@@ -25,7 +25,8 @@ billing data.
   admin UI (those never run `seedDefaults`). Same registration as setup and
   the CLI: idempotent, and an existing row's enabled flag is never changed.
   A failed registration makes the subscriber throw, so the event is retried.
-  Deleting a tenant removes its two rows, and deleting an organization removes
+  Deleting a tenant removes its two rows and its organizations' scheduled Bill
+  Run rows, and deleting an organization removes
   its scheduled Bill Run row (new subscribers on `directory.tenant.deleted` /
   `directory.organization.deleted`).
   The scheduled Bill Run row stays opt-in per organization. Tenants created

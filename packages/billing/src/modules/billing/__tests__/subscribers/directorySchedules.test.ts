@@ -6,9 +6,13 @@
 
 const register = jest.fn(async (_registration: Record<string, unknown>): Promise<void> => undefined)
 const unregister = jest.fn(async (_scheduleId: string): Promise<void> => undefined)
+const ORG_ID = '22222222-2222-4222-8222-222222222222'
+// The tenant-delete path looks up the tenant's organizations (a tenant delete does not delete them).
+const findOrganizations = jest.fn(async (..._args: unknown[]) => [{ id: ORG_ID }])
+const em = { fork: () => ({ find: findOrganizations }) }
 const container = {
   hasRegistration: (name: string) => name === 'schedulerService',
-  resolve: () => ({ register, unregister }),
+  resolve: (name: string) => (name === 'em' ? em : { register, unregister }),
 }
 
 jest.mock('@open-mercato/shared/lib/di/container', () => ({
@@ -90,9 +94,13 @@ describe('billing subscribers on directory delete events', () => {
     })
   })
 
-  it('a deleted tenant removes its two maintenance rows', async () => {
+  it("a deleted tenant removes its two maintenance rows and its organizations' Bill Run rows", async () => {
     await handleTenantDeleted({ id: TENANT, tenantId: null })
-    expect(unregister.mock.calls).toEqual([[tenantScheduleId('reap-stale-runs', TENANT)], [tenantScheduleId('reconcile-prepaid', TENANT)]])
+    expect(unregister.mock.calls).toEqual([
+      [tenantScheduleId('reap-stale-runs', TENANT)],
+      [tenantScheduleId('reconcile-prepaid', TENANT)],
+      [billRunScheduleId(ORG)],
+    ])
   })
 
   it('a deleted organization removes only its Bill Run row', async () => {

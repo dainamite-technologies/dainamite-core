@@ -3,8 +3,9 @@ import { unregisterSchedulesForDeletedDirectoryRecord, type SchedulerContainer }
 
 /**
  * `directory.tenant.deleted` → remove the tenant's billing maintenance rows
- * (stale-run reaper, prepaid reconciliation) from the scheduler, so a
- * deleted tenant leaves no jobs behind. Persistent and idempotent (a missing
+ * (stale-run reaper, prepaid reconciliation) and the scheduled Bill Run row
+ * of each of its organizations (a tenant delete does not delete or emit for
+ * its organizations), so a deleted tenant leaves no jobs behind. Persistent and idempotent (a missing
  * row is fine). A failed removal throws after all rows were attempted, so
  * the event bus retries it. No-op without the `scheduler` module.
  */

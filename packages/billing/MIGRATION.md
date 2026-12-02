@@ -12,6 +12,41 @@ billing data.
 
 ---
 
+## Schedule follow-ups and `billing.run.completed` (2026-12-02)
+
+**No migration.** No schema change.
+
+**Behaviour:**
+
+- **New tenants and organizations get their maintenance rows right away.**
+  Two new persistent subscribers, on `directory.tenant.created` and
+  `directory.organization.created`, register the tenant's stale-run reaper and
+  prepaid reconciliation rows when a tenant or organization is created in the
+  admin UI (those never run `seedDefaults`). Same registration as setup and
+  the CLI: idempotent, and an existing row's enabled flag is never changed.
+  The scheduled Bill Run row stays opt-in per organization. Tenants created
+  before this release still need `yarn mercato billing schedule` once (see the
+  2026-12-01 section), if that was not run yet.
+- **Scheduler list shows billing rows as they are.** After each registration
+  billing clears the cached `GET /api/scheduler/jobs` list pages that can show
+  the row (CRUD API cache, `ENABLE_CRUD_API_CACHE`) and emits
+  `query_index.upsert_one` for it, so the scheduled-jobs page shows new rows
+  and changed times / enabled flags at once. Workaround for
+  `@open-mercato/scheduler` 0.9.0, whose `register()` skips what the
+  scheduler's CRUD commands do. Lists cached before the upgrade clear on the
+  next registration (`yarn mercato billing schedule`, a schedule settings
+  save) or when the cache is purged.
+- **`billing.run.completed` is now emitted** (it was declared but never
+  fired). Once per **real** Bill Run (manual, retry-failed, scheduled), after
+  the run transaction commits, persistent, broadcast to the browser. Payload:
+  `{ billRunId, tenantId, organizationId, status, mode: 'real', triggeredBy,
+  asOfDate (YYYY-MM-DD), parentRunId, summary }`; `status` is `completed` or
+  `partial_failure`. Test and dry runs do not emit it. Workflows or
+  subscribers listening to it start receiving events after the upgrade.
+- `@dainamite/cpq-billing-connector` needs no change.
+
+---
+
 ## Scheduled Bill Run and scheduled maintenance jobs (2026-12-01)
 
 **Migration:** `Migration20261201000000_billing_scheduled_runs.ts` adds
@@ -40,7 +75,9 @@ hand-written like the earlier billing migrations; no data changes.
    the same. Organizations created later in the admin UI never run
    `seedDefaults`: they are covered by their tenant's rows, and get their Bill
    Run row when the schedule is turned on in billing settings (which also
-   registers the tenant rows when missing). Needs the optional
+   registers the tenant rows when missing). Since 2026-12-02 a tenant or
+   organization created in the admin UI also gets the tenant rows at once (see
+   above). Needs the optional
    `@open-mercato/scheduler` module; without it nothing is registered and
    manual runs work as before.
 

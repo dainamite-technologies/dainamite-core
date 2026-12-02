@@ -114,7 +114,7 @@ export interface ValidationError {
   targetSpec?: string
   /**
    * Stable code of a coded error, for clients that translate it
-   * (`V-LINE-1`, `V-LINE-2`, `V-QBUN-3`). Absent on other errors and on errors stored
+   * (`V-LINE-1`, `V-LINE-2`, `V-QBUN-3`, `OFFERING_DELETED`). Absent on other errors and on errors stored
    * before the code was added: show `message` then.
    */
   code?: ValidationErrorCode
@@ -129,12 +129,13 @@ export interface ValidationError {
 }
 
 /** Codes a `ValidationError` can carry in `code`. */
-export type ValidationErrorCode = 'V-LINE-1' | 'V-LINE-2' | 'V-QBUN-3'
+export type ValidationErrorCode = 'V-LINE-1' | 'V-LINE-2' | 'V-QBUN-3' | 'OFFERING_DELETED'
 
 /** `ValidationError.params` per code: V-LINE-2 names the charge, V-QBUN-3 the bundle (and a deleted offering). */
 export type ValidationErrorParams =
   | { chargeName: string; chargeCode: string }
   | { bundleName: string; offeringName?: string; offeringDeleted?: boolean }
+  | { offeringName: string }
 
 /** XD-250 ARC: snapshot of the source subscription item's *current* state.
  * Surfaced on quote / order lines so the operator can compare "before" (this

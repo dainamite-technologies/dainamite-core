@@ -292,7 +292,14 @@ and add `params` (names and numbers behind the message; schema
   title-cased code. The specification delete confirmation says that a
   specification in use cannot be deleted.
 
-**Upgrade.** Run `yarn mercato db migrate` (two migrations above).
+**Validation / errors.** A quote line whose offering was deleted gets the
+validation error `{ code: 'OFFERING_DELETED', params: { offeringName } }`
+(message `Offering "<name>" was deleted from the catalog`; was
+`Offering <id> not found`). `POST /quotes/{id}/items` with an unknown
+offering answers 404 `Offering not found` (no id in the text).
+
+**Upgrade.** Run `yarn mercato db migrate` (the migration above). Rows left live
+by earlier deletes are not cleaned up; the rules ignore them.
 
 ### 2026-12-01 - Catalog rule decisions: active bundles, slot targets, relationships, quote status (XD-187, XD-223)
 

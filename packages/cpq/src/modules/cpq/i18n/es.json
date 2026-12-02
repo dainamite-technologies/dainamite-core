@@ -1146,6 +1146,7 @@
   "cpq.quotes.detail.validationIssues": "Problemas de validación",
   "cpq.quotes.detail.viewSalesQuote": "Ver cotización de ventas",
   "cpq.quotes.empty": "No se encontraron cotizaciones CPQ. Cree una para empezar a configurar ofertas comerciales para un cliente.",
+  "cpq.quotes.errors.offeringDeleted": "La oferta «{offeringName}» se ha eliminado del catálogo",
   "cpq.quotes.errors.pricingUnavailable": "Acción rechazada",
   "cpq.quotes.errors.pricingUnavailableHint.backToReady": "Restaure o reactive la tabla de precios, devuelva la cotización a «lista», recalcúlela y envíela de nuevo al cliente.",
   "cpq.quotes.errors.pricingUnavailableHint.cancelOrder": "Cancele este pedido, restaure o reactive la tabla de precios y, después, recalcule la cotización, envíela de nuevo al cliente y conviértala.",

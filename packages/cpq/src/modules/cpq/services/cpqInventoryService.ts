@@ -599,7 +599,12 @@ export class DefaultCpqInventoryService {
     const assets = (await this.em.find(CpqInventoryAsset, {
       ...tenant,
       $or: itemIds.length > 0
-        ? [{ subscriptionId: sub.id }, { subscriptionItemId: { $in: itemIds } }]
+        ? [
+            { subscriptionId: sub.id },
+            // An asset moved to another subscription (ARC merge) can keep the
+            // id of a source item: take it only while it has no other subscription.
+            { subscriptionItemId: { $in: itemIds }, subscriptionId: { $in: [sub.id, null] } },
+          ]
         : [{ subscriptionId: sub.id }],
     })) ?? []
 

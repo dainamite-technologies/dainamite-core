@@ -628,7 +628,8 @@ describe('DefaultCpqInventoryService — soft delete + 404s for missing resource
     expect(em.find).toHaveBeenNthCalledWith(1, expect.anything(), { subscriptionId: 's1', ...tenant })
     expect(em.find).toHaveBeenNthCalledWith(2, expect.anything(), {
       ...tenant,
-      $or: [{ subscriptionId: 's1' }, { subscriptionItemId: { $in: ['i1', 'i2'] } }],
+      // An asset that kept a source item id but moved to another subscription (ARC merge) is not taken.
+      $or: [{ subscriptionId: 's1' }, { subscriptionItemId: { $in: ['i1', 'i2'] }, subscriptionId: { $in: ['s1', null] } }],
     })
     expect(sub.deletedAt).toBeInstanceOf(Date)
     for (const row of [...items, ...assets]) expect(row.deletedAt).toBe(sub.deletedAt)

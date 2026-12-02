@@ -43,7 +43,20 @@ export class DefaultCpqValidationService {
 
     const offering = await this.em.findOne(CpqProductOffering, { id: offeringId, ...dbScope })
     if (!offering) {
-      return { valid: false, errors: [{ type: 'attribute', message: `Offering ${offeringId} not found` }] }
+      // Name the offering, never its id (display rule): a line can outlive its deleted offering.
+      const deleted = await this.em.findOne(CpqProductOffering, { id: offeringId, ...scope })
+      if (deleted?.deletedAt) {
+        return {
+          valid: false,
+          errors: [{
+            type: 'attribute',
+            code: 'OFFERING_DELETED',
+            params: { offeringName: deleted.name },
+            message: `Offering "${deleted.name}" was deleted from the catalog`,
+          }],
+        }
+      }
+      return { valid: false, errors: [{ type: 'attribute', message: 'Offering not found' }] }
     }
 
     // Merge design-time values into evaluation context

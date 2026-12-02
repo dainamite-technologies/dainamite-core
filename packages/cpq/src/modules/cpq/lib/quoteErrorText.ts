@@ -78,6 +78,13 @@ export function validationErrorText(t: TranslateText, error: CodedErrorLike): st
         bundleName: bundle.bundleName,
       })
     }
+    case 'OFFERING_DELETED': {
+      const params = error.params as { offeringName?: unknown } | undefined
+      if (typeof params?.offeringName !== 'string') return message
+      return t('cpq.quotes.errors.offeringDeleted', 'Offering "{offeringName}" was deleted from the catalog', {
+        offeringName: params.offeringName,
+      })
+    }
     default:
       return message
   }

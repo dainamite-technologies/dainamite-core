@@ -1472,7 +1472,7 @@ export class DefaultCpqQuotingService {
 
     if (item.offeringId) {
       const offering = await em.findOne(CpqProductOffering, { id: item.offeringId, ...dbScope })
-      if (!offering) throw new QuotingError(404, `Offering ${item.offeringId} not found`)
+      if (!offering) throw new QuotingError(404, 'Offering not found')
       const spec = await em.findOne(CpqProductSpecification, { id: offering.specId, ...dbScope })
       return { offering, spec }
     }

@@ -101,6 +101,14 @@ describe('validationErrorText', () => {
     )
   })
 
+  it('OFFERING_DELETED names the offering; the English dictionary equals the server message', () => {
+    const error = { code: 'OFFERING_DELETED', params: { offeringName: 'Fiber 2G' }, message: 'Offering "Fiber 2G" was deleted from the catalog' }
+    expect(validationErrorText(englishText, error)).toBe(error.message)
+    expect(validationErrorText(dictionaryT('en'), error)).toBe(error.message)
+    expect(validationErrorText(dictionaryT('pl'), error)).toBe('Produkt handlowy „Fiber 2G” został usunięty z katalogu')
+    expect(validationErrorText(englishText, { code: 'OFFERING_DELETED', message: 'stored' })).toBe('stored')
+  })
+
   it('reads naturally in Polish and keeps the code prefix', () => {
     expect(validationErrorText(dictionaryT('pl'), { code: 'V-LINE-2', params: portCharge, message: 'x' })).toBe(
       'V-LINE-2: Nie można wycenić opłaty „Port MRC” (port-mrc): jej tabela cen nie istnieje, jest nieaktywna lub została usunięta',

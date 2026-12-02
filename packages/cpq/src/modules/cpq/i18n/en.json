@@ -1146,6 +1146,7 @@
   "cpq.quotes.detail.validationIssues": "Validation Issues",
   "cpq.quotes.detail.viewSalesQuote": "View Sales Quote",
   "cpq.quotes.empty": "No CPQ quotes found. Create one to start configuring offerings for a customer.",
+  "cpq.quotes.errors.offeringDeleted": "Offering \"{offeringName}\" was deleted from the catalog",
   "cpq.quotes.errors.pricingUnavailable": "Action refused",
   "cpq.quotes.errors.pricingUnavailableHint.backToReady": "Restore or re-activate the pricing table, move the quote back to ready, recalculate it, and send it to the customer again.",
   "cpq.quotes.errors.pricingUnavailableHint.cancelOrder": "Cancel this order, restore or re-activate the pricing table, then recalculate the quote, send it to the customer again and convert it.",

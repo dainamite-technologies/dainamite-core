@@ -3,6 +3,7 @@ import * as React from 'react'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { NumberInput as BaseNumberInput } from '../../../../../components/NumberInput'
+import { billingCycleText, inventoryStatusText } from '../../../../../lib/statusActionText'
 
 // XD-250 — ARC configurator drawer.
 //
@@ -399,7 +400,7 @@ export default function ArcQuoteConfigurator(
                             <span className="text-xs font-mono text-muted-foreground">{s.code}</span>
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            {s.status} • {s.billingCycle} • {t('cpq.lines.mrc', 'MRC')} {s.mrcAmount.toFixed(2)} {s.currencyCode}
+                            {inventoryStatusText(t, s.status)} • {billingCycleText(t, s.billingCycle)} • {t('cpq.lines.mrc', 'MRC')} {s.mrcAmount.toFixed(2)} {s.currencyCode}
                             {s.currentTermEnd ? ' • ' : ''}
                             {s.currentTermEnd
                               ? t('cpq.quotes.arc.drawer.termEnds', 'Term ends {date}', { date: new Date(s.currentTermEnd).toLocaleDateString() })

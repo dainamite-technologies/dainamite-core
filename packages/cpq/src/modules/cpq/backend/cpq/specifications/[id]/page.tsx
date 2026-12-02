@@ -10,12 +10,12 @@ import { NumberInput } from '../../../../components/NumberInput'
 import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
 import { activeDesignTimeAttributes, formatDesignTimeValue, toValueList } from '../../../../lib/designTimeAttributes'
 import {
-  formatStatusLabel,
   lifecycleStatusMap,
   specificationLifecycleStatusMap,
   type LifecycleStatus,
   type SpecificationLifecycleStatus,
 } from '../../../../components/statusMaps'
+import { offeringLifecycleLabel, specificationLifecycleLabel } from '../../../../lib/viewText'
 import { DependsOnRulesEditor } from './DependsOnRulesEditor'
 import { catalogResponseErrorText } from '../../../../lib/catalogErrorText'
 import { detailHeaderFromRecord, detailHeaderToShow, type DetailHeader } from '../../../../lib/detailHeader'
@@ -413,7 +413,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
   }
 
   const deleteSpec = async () => {
-    if (!(await confirmDelete(t('cpq.specifications.confirmDelete', 'Delete this specification and all its offerings, attributes and relationships?')))) return
+    if (!(await confirmDelete(t('cpq.specifications.confirmDelete', 'Delete this specification? A specification that still has offerings or bundle slots, is the target of a slot of another bundle, or has active inventory items cannot be deleted: remove or end those first.')))) return
     setError(null)
     try {
       const res = await fetch('/api/cpq/product-specifications', {
@@ -793,7 +793,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
           </h1>
           {!isNew && header.lifecycleStatus && (
             <Tag variant={specificationLifecycleStatusMap[header.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(header.lifecycleStatus)}
+              {specificationLifecycleLabel(t, header.lifecycleStatus)}
             </Tag>
           )}
         </div>
@@ -893,7 +893,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
               {isViewing ? (
                 <div className="py-2">
                   <Tag variant={specificationLifecycleStatusMap[form.lifecycleStatus as SpecificationLifecycleStatus] ?? 'neutral'} dot>
-                    {formatStatusLabel(form.lifecycleStatus)}
+                    {specificationLifecycleLabel(t, form.lifecycleStatus)}
                   </Tag>
                 </div>
               ) : (
@@ -1463,7 +1463,7 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                       <td className="px-3 py-3 font-medium">{o.name}</td>
                       <td className="px-3 py-3">
                         <Tag variant={lifecycleStatusMap[o.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
-                          {formatStatusLabel(o.lifecycleStatus)}
+                          {offeringLifecycleLabel(t, o.lifecycleStatus)}
                         </Tag>
                       </td>
                       <td className="px-3 py-3 text-muted-foreground text-xs">

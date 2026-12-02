@@ -17,11 +17,11 @@ import { billingPeriodLabel, catalogChargePeriodSuffix } from '../../../../lib/c
 import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, isSupportedBillingPeriod, normalizeBillingPeriod } from '../../../../lib/chargeBillingPeriod'
 import {
   chargeTypeMap,
-  formatStatusLabel,
   lifecycleStatusMap,
   type ChargeType,
   type LifecycleStatus,
 } from '../../../../components/statusMaps'
+import { offeringLifecycleLabel } from '../../../../lib/viewText'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -556,7 +556,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
           </h1>
           {!isNew && header.lifecycleStatus && (
             <Tag variant={lifecycleStatusMap[header.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
-              {formatStatusLabel(header.lifecycleStatus)}
+              {offeringLifecycleLabel(t, header.lifecycleStatus)}
             </Tag>
           )}
           {specDetail && (
@@ -685,7 +685,7 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
               {generalMode === 'view' && !isNew ? (
                 <div className="py-2">
                   <Tag variant={lifecycleStatusMap[form.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
-                    {formatStatusLabel(form.lifecycleStatus)}
+                    {offeringLifecycleLabel(t, form.lifecycleStatus)}
                   </Tag>
                 </div>
               ) : (

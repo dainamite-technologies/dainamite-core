@@ -23,11 +23,11 @@ import { NumberInput } from '../../../components/NumberInput'
 import { catalogChargePeriodSuffix } from '../../../lib/chargeBillingPeriodLabel'
 import {
   chargeTypeMap,
-  formatStatusLabel,
   lifecycleStatusMap,
   type ChargeType,
   type LifecycleStatus,
 } from '../../../components/statusMaps'
+import { offeringLifecycleLabel } from '../../../lib/viewText'
 
 type Charge = {
   id: string
@@ -278,7 +278,7 @@ export default function OfferingsListPage() {
         header: t('cpq.offerings.lifecycleStatus', 'Lifecycle Status'),
         cell: ({ row }) => (
           <Tag variant={lifecycleStatusMap[row.original.lifecycleStatus as LifecycleStatus] ?? 'neutral'} dot>
-            {formatStatusLabel(row.original.lifecycleStatus)}
+            {offeringLifecycleLabel(t, row.original.lifecycleStatus)}
           </Tag>
         ),
       },

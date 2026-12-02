@@ -7,10 +7,10 @@ import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { validationErrorText } from '../../../lib/quoteErrorText'
 import { ChargePeriodTotal } from '../../../components/ChargePeriodTotal'
 import {
-  formatStatusLabel,
   quoteCpqStatusMap,
   type QuoteCpqStatus,
 } from '../../../components/statusMaps'
+import { quoteStatusLabel } from '../../../lib/viewText'
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -155,7 +155,7 @@ export default function QuoteConfiguratorWidget({ data }: InjectionWidgetCompone
       <div className="flex items-center justify-between px-1">
         <div className="flex items-center gap-3">
           <Tag variant={quoteCpqStatusMap[cpqQuote.cpqStatus as QuoteCpqStatus] ?? 'neutral'} dot>
-            {formatStatusLabel(cpqQuote.cpqStatus)}
+            {quoteStatusLabel(t, cpqQuote.cpqStatus)}
           </Tag>
           <span className="text-xs text-muted-foreground">v{cpqQuote.version}</span>
           <span className="text-xs text-muted-foreground">{currency}</span>

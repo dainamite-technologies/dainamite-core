@@ -12,10 +12,10 @@ import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { CpqListView, useCpqListData } from '../../../components/CpqListView'
 import {
-  formatStatusLabel,
   quoteCpqStatusMap,
   type QuoteCpqStatus,
 } from '../../../components/statusMaps'
+import { quoteStatusLabel } from '../../../lib/viewText'
 
 type QuoteConfig = {
   id: string
@@ -283,7 +283,7 @@ export default function CpqQuotesListPage() {
         header: t('cpq.quotes.table.status', 'Status'),
         cell: ({ row }) => (
           <Tag variant={quoteCpqStatusMap[row.original.cpqStatus as QuoteCpqStatus] ?? 'neutral'} dot>
-            {formatStatusLabel(row.original.cpqStatus)}
+            {quoteStatusLabel(t, row.original.cpqStatus)}
           </Tag>
         ),
       },

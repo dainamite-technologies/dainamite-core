@@ -947,9 +947,14 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                         </div>
                       )}
 
+                      {/* The subscriptions API does not always send item timestamps: show only valid ones (never "Invalid Date"). */}
                       <div className="flex gap-4 text-xs text-muted-foreground">
-                        <span>{t('cpq.inventory.subscriptions.detail.items.createdAt', 'Created: {date}', { date: new Date(item.createdAt).toLocaleString() })}</span>
-                        <span>{t('cpq.inventory.subscriptions.detail.items.updatedAt', 'Updated: {date}', { date: new Date(item.updatedAt).toLocaleString() })}</span>
+                        {item.createdAt && !Number.isNaN(Date.parse(String(item.createdAt))) && (
+                          <span>{t('cpq.inventory.subscriptions.detail.items.createdAt', 'Created: {date}', { date: new Date(item.createdAt).toLocaleString() })}</span>
+                        )}
+                        {item.updatedAt && !Number.isNaN(Date.parse(String(item.updatedAt))) && (
+                          <span>{t('cpq.inventory.subscriptions.detail.items.updatedAt', 'Updated: {date}', { date: new Date(item.updatedAt).toLocaleString() })}</span>
+                        )}
                       </div>
                     </div>
                   )}

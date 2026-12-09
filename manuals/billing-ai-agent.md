@@ -18,6 +18,7 @@ Operators can ask about live billing data in plain language, for example:
 - "Why did the run for account Acme fail?"
 - "Show the balance and latest transactions of prepaid account Beta."
 - "Which payments are still unmatched?"
+- "Import this bank statement" (CSV pasted in the chat), then "How did the import go?"
 - "How will CPQ order X be billed?" (needs the connector)
 
 The agent knows the billing concepts: accounts (postpaid / prepaid), items (one-time, recurring, usage), charge timing (in advance / in arrears), proration, Bill Run modes (real / test / dry), catch-up cycles (one draft per missed bill date) and the invoice lifecycle (draft, posted, paid, credited).
@@ -45,6 +46,7 @@ Every tool calls an existing billing REST route in-process. So the tool needs th
 | `billing.get_invoice` | `GET /api/billing/invoices/:id` (lines, allocations, corrections) | `billing.invoice.view` |
 | `billing.list_payments` | `GET /api/billing/payments` | `billing.payment.view` |
 | `billing.get_payment` | `GET /api/billing/payments/:id` (with allocations) | `billing.payment.view` |
+| `billing.get_payment_import` | `GET /api/billing/payment-imports/:id` (status `queued` / `processing` / `completed` / `failed`, failure reason, counts per outcome, rejected row errors) | `billing.payment.view` |
 | `billing.list_transactions` | `GET /api/billing/transactions` (prepaid ledger) | `billing.balance.view` |
 | `billing.list_statements` | `GET /api/billing/statements` | `billing.statement.view` |
 | `billing.get_statement` | `GET /api/billing/statements?id=` | `billing.statement.view` |
@@ -59,6 +61,8 @@ Notes:
 
 - `billing.get_account` includes the receivables summary and, for prepaid accounts, the balance, balance status, credit limit and last statement.
 - `billing.get_invoice` drops the buyer / seller snapshots (names, addresses, tax ids) unless the call asks for them with `includeParties: true`.
+- A Bill Run commits its accounts in chunks, so `billing.get_bill_run` on a `running` run shows `summary.progress` (accounts done of total) and the outcomes written so far; a run stopped by an error is `failed` with `summary.error` and keeps those outcomes.
+- A bank CSV import runs in the background, so `billing.get_payment_import` is how the agent learns the result: the counts are final only when `status` is `completed`. `billing.list_payments` with `importId` lists the payments of one import.
 - The "active only" and "rated only" filters can only narrow to `true`. The accounts, items and usage routes read the query value `false` as `true`, so the tools never send it.
 
 ### Write tools
@@ -71,11 +75,13 @@ Notes:
 | `billing.set_item_status` | `POST /api/billing/items/status-periods` | `billing.item.manage` + `billing.item.view` | Pauses, suspends or flags (grace) one line for a date range. Refused for CPQ lines and overlapping periods. |
 | `billing.end_item_status` | `PUT /api/billing/items/status-periods` | `billing.item.manage` + `billing.item.view` | Resumes a line: sets the last day of its status period. |
 | `billing.set_account_lines_status` | `POST /api/billing/items/status-periods/bulk` | `billing.item.manage` + `billing.item.view` + `billing.account.view` | Pauses / suspends every active recurring line of an account; reports skipped lines (usage, CPQ, overlap, ended) by name with a reason label. The preview names the account and counts its lines. |
+| `billing.bulk_create_usage` | `POST /api/billing/usage/bulk` | `billing.usage.ingest` | Ingests 1 to 1,000 usage records (account, unit, quantity, period, optional line text and `sourceRef`). Idempotent per account and `sourceRef`; prepaid accounts are rated and debited at once. Returns `{ created, deduplicated, failed, results }`, one result per record in input order (`{ index, id, deduplicated, error? }`); a failed record does not stop the others. The preview counts records and accounts and sums the quantity per unit, with the overall period; no account ids. |
+| `billing.import_payments` | `POST /api/billing/payments/import` | `billing.payment.import` | Uploads a bank statement CSV (`fileName`, `content`; header `date,amount,currency,reference,payer_name,payer_account`, up to 5,000 lines and 2 MB). Each new line becomes a payment matched by the invoice number in its reference and allocated; lines imported before count as duplicates. The file is processed in the background: returns `{ importId, status, rowCount }` with status `queued`; the agent then checks the result with `billing.get_payment_import`. The preview shows the file name, the number of payment lines, the lines that will be rejected, the total per currency, and the file error if the file cannot be read. |
 
 ## How writes are gated
 
 1. **Confirm required.** The agent ships with `readOnly: false` and `mutationPolicy: 'confirm-required'`.
-2. **Approval card.** A write tool call never runs on its own. The runtime stores a pending action and shows a preview card (run mode, as-of date, accounts; or the payment fields). The write runs only after the operator clicks **Confirm**. The line schedule and status cards show names and words, in the operator's language: line description, account name, status, charging, billing period ("every 3 months"), phases ("Free trial: Free, 1 month (dates)"), money with the currency and localized dates; never ids or enum codes. Their results keep the ids next to those names for follow-up calls. Pending actions expire after `AI_PENDING_ACTION_TTL_SECONDS` (default 15 minutes).
+2. **Approval card.** A write tool call never runs on its own. The runtime stores a pending action and shows a preview card (run mode, as-of date, accounts; the payment fields; the usage batch counts; or the bank file summary). The write runs only after the operator clicks **Confirm**. The line schedule and status cards show names and words, in the operator's language: line description, account name, status, charging, billing period ("every 3 months"), phases ("Free trial: Free, 1 month (dates)"), money with the currency and localized dates; never ids or enum codes. Their results keep the ids next to those names for follow-up calls. Pending actions expire after `AI_PENDING_ACTION_TTL_SECONDS` (default 15 minutes).
 3. **Fail closed outside the chat.** Each write tool checks that the call comes from an approved pending action. A direct call, for example from an MCP client, is refused with an error and nothing is written.
 4. **Permissions twice.** The tool's permission is checked before the call, and the billing route checks it again.
 5. **Never a real run.** `billing.trigger_bill_run` accepts only `mode: dry | test`, both in the tool call and again when the approved action runs.

@@ -1192,5 +1192,16 @@
   "billing.runs.outcomes.status.success_with_warnings": "Success with warnings",
   "billing.runs.outcomes.status.skipped_existing_draft": "Skipped: draft exists",
   "billing.runs.outcomes.status.skipped_existing_statement": "Skipped: statement exists",
-  "billing.runs.outcomes.status.failed": "Failed"
+  "billing.runs.outcomes.status.failed": "Failed",
+  "billing.payments.import.queued": "The file is queued. Payments are matched and allocated in the background; the progress shows in the top bar.",
+  "billing.payments.import.open_import": "Open import",
+  "billing.payments.import.status.label": "Status",
+  "billing.payments.import.status.queued": "Queued",
+  "billing.payments.import.status.processing": "Processing",
+  "billing.payments.import.status.completed": "Completed",
+  "billing.payments.import.status.failed": "Failed",
+  "billing.payments.import.in_progress": "Payments are being matched and allocated in the background. This page updates when the import finishes.",
+  "billing.runs.detail.progress": "Processing accounts: {done} of {total}",
+  "billing.runs.detail.refresh": "Refresh",
+  "billing.runs.detail.failed_reason": "The run stopped: {error}"
 }

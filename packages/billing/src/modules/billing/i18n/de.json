@@ -1192,5 +1192,16 @@
   "billing.runs.outcomes.status.success_with_warnings": "Erfolgreich mit Warnungen",
   "billing.runs.outcomes.status.skipped_existing_draft": "Übersprungen: Entwurf vorhanden",
   "billing.runs.outcomes.status.skipped_existing_statement": "Übersprungen: Auszug vorhanden",
-  "billing.runs.outcomes.status.failed": "Fehlgeschlagen"
+  "billing.runs.outcomes.status.failed": "Fehlgeschlagen",
+  "billing.payments.import.queued": "Die Datei ist in der Warteschlange. Zahlungen werden im Hintergrund zugeordnet und verrechnet; der Fortschritt erscheint in der oberen Leiste.",
+  "billing.payments.import.open_import": "Import öffnen",
+  "billing.payments.import.status.label": "Status",
+  "billing.payments.import.status.queued": "In Warteschlange",
+  "billing.payments.import.status.processing": "In Bearbeitung",
+  "billing.payments.import.status.completed": "Abgeschlossen",
+  "billing.payments.import.status.failed": "Fehlgeschlagen",
+  "billing.payments.import.in_progress": "Zahlungen werden im Hintergrund zugeordnet und verrechnet. Diese Seite aktualisiert sich, sobald der Import fertig ist.",
+  "billing.runs.detail.progress": "Konten in Bearbeitung: {done} von {total}",
+  "billing.runs.detail.refresh": "Aktualisieren",
+  "billing.runs.detail.failed_reason": "Der Lauf wurde gestoppt: {error}"
 }

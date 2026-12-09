@@ -19,7 +19,7 @@ import { buildPostpaidCreditCrossingEvents } from '../lib/accountStatus'
 import { buildSellerSnapshot, getBillingSettings, missingSellerFields, numberMaskFor, taxRateColumn } from '../lib/billingSettings'
 import { claimDocumentNumber } from '../lib/numbering'
 import { buildBuyerSnapshot } from '../lib/documentParties'
-import { freezeInvoicePdf } from '../lib/pdf/invoicePdf'
+import { queueInvoicePdfFreeze } from '../lib/pdf/freezeQueue'
 import { accountLockKey } from '../lib/accountLock'
 import { allocate, applyAccountCredit, emptyEffects, mergeEffects, toCents } from '../lib/allocation'
 import { emitAllocationEffects } from '../lib/allocationEvents'
@@ -56,7 +56,7 @@ import {
  *      snapshots, sets `issue_date`, `due_date` (issue + payment terms),
  *      `posted_at`, `outstanding = total_gross`, `status = posted`, and keeps
  *      the replaced `DRAFT-…` number in `metadata.draft_number`.
- *   4. After commit: freezes the PDF as an attachment (best effort), then
+ *   4. After commit: queues the PDF freeze on `billing-freeze-invoice-pdf` (best effort), then
  *      fires `billing.invoice.posted` + one
  *      `billing.invoice.line_posted` per line, then the postpaid credit
  *      crossing events.
@@ -264,14 +264,16 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
       deletedAt: null,
     } as never)
 
-    // Spec B: freeze the PDF after the commit, before announcing the post (the
-    // auto-send subscriber attaches it). A render / storage failure never rolls
-    // the post back — the first download renders and freezes it instead.
-    try {
-      await freezeInvoicePdf(em, invoice)
-    } catch (err) {
-      console.error('[billing.invoices.post] PDF could not be frozen; it will be rendered on first download', invoice.id, err)
-    }
+    // Spec B, perf spec 2026-12-08 Phase 7: the PDF is frozen by a queue
+    // worker after the commit (`workers/freeze-invoice-pdf.ts`), not inside
+    // this request. A download or the auto-send that comes first renders and
+    // freezes it itself (`getInvoicePdf`). An enqueue failure never fails the
+    // post; it is logged and the first download freezes the PDF.
+    await queueInvoicePdfFreeze({
+      tenantId: invoice.tenantId,
+      organizationId: invoice.organizationId,
+      invoiceId: invoice.id,
+    })
 
     // Side effects fire AFTER the DB commit so downstream subscribers never
     // observe a "posted" event for an invoice the DB doesn't reflect.

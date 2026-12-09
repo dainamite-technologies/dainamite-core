@@ -1,7 +1,7 @@
 # SPEC-002 — Prepaid Balance Billing (real-time usage drawdown)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, perf/billing-100k
 
 **Date**: 2026-06-17
 **Jira**: XD-302 (spec, PR #69), XD-304 (implementation)
@@ -812,6 +812,7 @@ keeps the full validation gate green, and updates `packages/billing/MIGRATION.md
 | 2026-06-17 | Initial draft. Decisions locked: engine in `@dainamite/billing`; monetary append-only transaction log; usage never rejected (report, don't block); VAT at top-up + consumption statement; top-ups registered as first-class `BillingTopup`. Demo deferred to a separate spec. |
 | 2026-06-17 | Recurring/one-time charges brought **in scope** for prepaid: the periodic Bill Run still runs for prepaid accounts and debits those charges from the balance, rolling them into the statement (`total_recurring`); non-fiscal drawdown, reusing the postpaid item selector + `billed_to_date` guard + deterministic `source_ref`. Renamed the balance-movement entity `BillingLedgerEntry` → **`BillingAccountTransaction`** (consistent with `BillingAccount*`; `entry_type` → `type`; `/api/billing/ledger` → `/api/billing/transactions`). |
 | 2026-06-17 | Added **credit limit** (both modes, `credit_limit` on `BillingAccount`, default 0): report-only `creditStatus` (`within_limit`/`near_limit`/`over_limit`) + `billing.credit.over_limit` event + `GET …/credit-status`. Prepaid `credit_used = max(0,−balance)` (overdraft allowance, separate from `balanceStatus`); postpaid `credit_used = Σ posted-unpaid invoice outstanding`. Billing never blocks — enforcement is the consumer's (e.g. a CPQ order guard). |
+| 2026-12-09 | As-built note on the performance spec: uncapped reconciliation scan, prepaid events per Bill Run chunk, prepaid records in bulk usage. |
 | 2026-11-18 | #138: first-cycle rule — a statement period never starts before the billing start (clamped, or no statement when the period lies entirely before it); first-statement opening counts earlier charges by `bill_date`; statement anti-duplicate keys on `period_end`. Lists show the Adjustments term; charges labelled "taken on bill date". |
 
 ## Implementation Status
@@ -839,5 +840,6 @@ Verified against main (bafe00d) on 2026-12-01.
 - **Detail routes.** There is no `GET /api/billing/topups/{id}` or `/statements/{id}`; detail pages call the list route with `?id=` (`backend/billing/topups/[id]/page.tsx`).
 - **Period close changed after this spec.** Recurring charges use `computeRecurringLines` with charge timing and proration, test / dry runs simulate every cycle, and the tax point is an org setting ([Spec F](2026-11-15-billing-operator-feedback.md), F-D3, F-D4). Statement periods follow the first-cycle rule of issue #138 (see Changelog), and next bill dates follow `bill_cycle_day` ([`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md)).
 - **Reconciliation is scheduled (xd-249, decided 2026-12-01 by Kamil, delegated).** One tenant-scoped scheduler row per tenant runs `workers/reconcile-prepaid-balances.ts` daily at 03:30 UTC over every organization of the tenant (`lib/billingSchedules.ts`); the stale-run reaper got the same treatment (every 15 minutes). Rows come from `setup.ts`, `mercato billing schedule` and, lazily, from a billing schedule settings change. The worker still only logs drift.
+- **Performance changes (2026-12-08, perf/billing-100k; [performance spec](2026-12-08-billing-performance-100k.md)).** The reconciliation worker checks every balance: keyset scan on `id` in pages of 1,000 (`RECONCILE_PAGE_SIZE`), each page and each account on a fresh fork; before, it read at most 10,000 balances, newest `updated_at` first (Phase 8, `__tests__/workers/reconcilePrepaidBalances.test.ts`). The Bill Run commits in chunks of 500 accounts, so the prepaid statement and balance events of a chunk are emitted after that chunk commits, not after the whole run (Phase 2). The prepaid period close itself is unchanged. `POST /api/billing/usage/bulk` sends each prepaid record through `executePrepaidConsume` one by one in input order, on a fresh fork each (Phase 4, `__tests__/commands/usageBulk.test.ts`).
 - **Test gaps.** No Playwright coverage for top-ups or statements (only `TC-BILL-011` for the prepaid close). The four `prepaid-topup-*` subscribers and `commands/statements.ts` have no unit test. Top-ups have no AI tool; transactions and statements are readable through `billing.list_transactions`, `billing.list_statements`, `billing.get_statement`.
 - **Acceptance criteria** above are left unticked as written in the design; the evidence per criterion is in the Implementation Status table.

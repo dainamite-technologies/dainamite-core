@@ -23,9 +23,10 @@ import { TenantLockBusyError } from './tenantLock'
  *   2. Idempotent per day: if a scheduled run with today's as-of date already
  *      exists for the organization (a retried or duplicate job, a CLI
  *      `--run`), nothing runs. Checked as a `precheck` INSIDE the run's lock
- *      transaction, on every attempt: a run in flight elsewhere is invisible
- *      (uncommitted) until it releases the lock, so a check before the lock
- *      would let a duplicate job wait for it and then bill a second time.
+ *      transaction, on every attempt: a check before the lock would let a
+ *      duplicate job wait for a run in flight and then bill a second time.
+ *      A run of the day that ended `failed` (or died while `running`) does
+ *      not count, so the queue retry bills what it left due.
  *   3. Lock busy (a manual run or another organization of the tenant is
  *      running): retry a few times in place; the worker then re-queues the
  *      job every 15 minutes for up to 4 hours after the first attempt
@@ -145,7 +146,13 @@ export async function runScheduledBillRun(
   return { status: 'lock_busy', attempts: maxAttempts }
 }
 
-/** A scheduled run of this organization with this as-of day (any mode, not deleted). */
+/**
+ * A scheduled run of this organization with this as-of day that finished
+ * (any mode, not deleted). A `failed` run, and a `running` one seen under the
+ * lock (its process died), do not count: the retry bills what they left due.
+ * That is safe because every chunk they committed already advanced its
+ * accounts' next bill date.
+ */
 export async function findScheduledRunForDay(
   em: EntityManager,
   scope: ScheduledRunScope,
@@ -156,6 +163,7 @@ export async function findScheduledRunForDay(
     organizationId: scope.organizationId,
     triggeredBy: 'schedule',
     asOfDate: toIsoDate(asOfDate),
+    status: { $nin: ['failed', 'running'] },
     deletedAt: null,
   } as never)
 }

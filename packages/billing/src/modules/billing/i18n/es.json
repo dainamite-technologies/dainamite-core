@@ -1192,5 +1192,16 @@
   "billing.runs.outcomes.status.success_with_warnings": "Correcto con avisos",
   "billing.runs.outcomes.status.skipped_existing_draft": "Omitido: ya existe un borrador",
   "billing.runs.outcomes.status.skipped_existing_statement": "Omitido: ya existe un extracto",
-  "billing.runs.outcomes.status.failed": "Error"
+  "billing.runs.outcomes.status.failed": "Error",
+  "billing.payments.import.queued": "El archivo está en cola. Los pagos se asignan y aplican en segundo plano; el progreso aparece en la barra superior.",
+  "billing.payments.import.open_import": "Abrir importación",
+  "billing.payments.import.status.label": "Estado",
+  "billing.payments.import.status.queued": "En cola",
+  "billing.payments.import.status.processing": "Procesando",
+  "billing.payments.import.status.completed": "Completada",
+  "billing.payments.import.status.failed": "Fallida",
+  "billing.payments.import.in_progress": "Los pagos se asignan y aplican en segundo plano. Esta página se actualiza cuando termina la importación.",
+  "billing.runs.detail.progress": "Procesando cuentas: {done} de {total}",
+  "billing.runs.detail.refresh": "Actualizar",
+  "billing.runs.detail.failed_reason": "La ejecución se detuvo: {error}"
 }

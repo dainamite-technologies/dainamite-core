@@ -1,6 +1,6 @@
 ---
 name: billing-documents
-description: "Billing-owned documents in `@dainamite/billing`: draft and posted invoices, draft line edits with audit, posting, gap-free numbering and number masks, VAT (net / gross price basis), due date and overdue, invoice PDF (frozen at post), email sending and auto-send, invoice languages, credit and debit memos, receipts, seller / bank / terms settings, GDPR account export. Load when a task touches `billing_invoices`, `billing_invoice_lines`, `billing_document_sequences`, `billing_settings`, `/api/billing/invoices/*`, `/api/billing/settings*` or `/backend/config/billing`."
+description: "Billing-owned documents in `@dainamite/billing`: draft and posted invoices, draft line edits with audit, posting, gap-free numbering and number masks, VAT (net / gross price basis), due date and overdue, invoice PDF (frozen after post by a queue worker), email sending and auto-send, invoice languages, credit and debit memos, receipts, seller / bank / terms settings, GDPR account export. Load when a task touches `billing_invoices`, `billing_invoice_lines`, `billing_document_sequences`, `billing_settings`, `/api/billing/invoices/*`, `/api/billing/settings*` or `/backend/config/billing`."
 ---
 
 # Billing: Invoices, Memos and Settings
@@ -26,6 +26,7 @@ drafts, operators edit and post them, and corrections are memos.
 | Due date, overdue | `BL/lib/dueDate.ts`, `BL/lib/overdue.ts` |
 | Settings resolution | `BL/lib/billingSettings.ts`, seed `BL/lib/seeds/sellerSettings.ts` |
 | PDF model, template, frozen attachment | `BL/lib/pdf/invoiceModel.ts`, `BL/lib/pdf/invoiceTemplate.ts`, `BL/lib/pdf/invoicePdf.ts`, `BL/lib/pdf/attachmentStore.ts`, fonts in `BL/lib/pdf/fonts/` |
+| PDF freeze queue and worker | `BL/lib/pdf/freezeQueue.ts`, `BL/workers/freeze-invoice-pdf.ts` (queue `billing-freeze-invoice-pdf`) |
 | Email delivery log | `BL/lib/invoiceDelivery.ts`, `BL/lib/invoiceLanguages.ts` |
 | Memo guards | `BL/lib/memoGuards.ts` |
 | Commands | `BL/commands/invoices.ts` (`billing.invoices.post`, `edit_draft_line`, `add_draft_line`, `remove_draft_line`, `wipe_test`, `send`), `BL/commands/memos.ts` (`create_memo`, `delete_draft`), `BL/commands/settings.ts` |
@@ -37,14 +38,15 @@ drafts, operators edit and post them, and corrections are memos.
 ## Invariants
 
 - **Post** (`BL/commands/invoices.ts`) refuses non-drafts, test-run drafts (`billing.invoice.test_run`) and incomplete seller settings. In one transaction it claims the next number of the series (`invoice`, `credit_memo`, `receipt`), freezes the buyer and seller snapshots, sets `issue_date`, `due_date` (issue date + payment terms), `outstanding = total_gross`, `status = posted`, and keeps the old `DRAFT-...` number in `metadata.draft_number`.
-- **After commit:** the PDF is frozen as an attachment (best effort), then `billing.invoice.posted`, one `billing.invoice.line_posted` per line, then the credit events.
+- **After commit:** one job is enqueued on `billing-freeze-invoice-pdf` (invoices and memos), then `billing.invoice.posted`, one `billing.invoice.line_posted` per line, then the credit events. The post never renders the PDF (perf spec 2026-12-08, Phase 7). The worker `BL/workers/freeze-invoice-pdf.ts` renders and stores it; it is idempotent (already frozen, deleted, draft or test = no-op) and needs a queue worker process (`mercato queue worker --all`, or `yarn mercato queue worker billing-freeze-invoice-pdf`). An enqueue failure is logged and never fails the post.
+- **PDF freeze race:** a download or the auto-send (`getInvoicePdf`) that comes before the worker renders and freezes the PDF itself. `freezeInvoicePdf` claims `pdf_attachment_id` with a conditional update; the loser deletes the attachment it stored (`deleteAttachment`) and returns the winner's id, so there is never an orphan file and every reader gets the same frozen PDF. Do not read `pdf_attachment_id` right after a post and expect it set.
 - **Numbers are gap-free.** The counter row `(tenant, org, series, scope_key)` is claimed by an upsert inside the post transaction. A rollback releases it. Unposted drafts carry a temporary number and consume no sequence.
 - **Posted documents are never edited, deleted or voided.** Corrections: `billing.invoices.create_memo` creates a draft credit or debit memo against a posted, partially paid or paid invoice. A reason is required. Memo amounts are stored positive, and a credit memo without lines credits the whole invoice. Memos are posted through the same post command.
 - **Draft line edits** write a `BillingDraftInvoiceEdit` audit row (before / after JSON).
 - **VAT.** `tax_rate` is snapshotted from the item. `price_basis = gross` keeps the typed gross exact on the document. Tiered usage rates are always net. Rounding is per line, and totals are sums of rounded lines.
 - **Auto-send** is persistent and idempotent: a redelivered event finds the `sent` entry in `metadata.deliveries` and does nothing. Receipts, test documents and placeholder emails are skipped. Failures are logged as `failed` and not retried automatically.
 - **Credit auto-apply on post** spends the account's unapplied credit on open receivables, oldest due date first (see [`payments`](../payments/SKILL.md)).
-- **Invoice list and detail use hand-written SQL.** Engine-written documents have no query-index entries.
+- **Invoice list and detail use hand-written SQL.** Engine-written documents have no query-index entries. The list sorts by `created_at DESC` (index `billing_invoices_created_idx`) and searches the number with `ILIKE` (GIN trigram index `billing_invoices_number_trgm_idx`), both from `BL/migrations/Migration20261208000000_billing_performance.ts`, which needs the `pg_trgm` extension. A new sort or filter on this list needs its own index: at 100k accounts the table holds close to a million rows.
 - **Languages** come from `invoiceLanguages.ts` (`en`, `es`, `de`, `pl` today; `MIGRATION.md` Spec E still says `en`, `pl`). Unsupported codes are rejected. The connector falls back to `en`.
 
 ## Traps
@@ -64,6 +66,7 @@ yarn test packages/billing/src/modules/billing/__tests__/lib/vat.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/lineAmounts.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/invoiceDelivery.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/pdf
+yarn test packages/billing/src/modules/billing/__tests__/workers/freezeInvoicePdf.test.ts
 ```
 
 Integration: `TC-BILL-006` (ledger), `TC-BILL-007` (VAT, due date, PDF),

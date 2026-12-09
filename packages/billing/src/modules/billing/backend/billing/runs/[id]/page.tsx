@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { useAppEvent } from '@open-mercato/ui/backend/injection/useAppEvent'
 import { formatBillingDateTime } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
@@ -59,6 +60,10 @@ type BillRun = {
     accounts_failed?: number
     accounts_with_warnings?: number
     usage_records_rated?: number
+    // Chunked commits (perf spec 2026-12-08): accounts done so far, and the
+    // reason when the run stopped on an error (status `failed`).
+    progress?: { done?: number; total?: number }
+    error?: string
   } | null
   organization_id: string
   tenant_id: string
@@ -177,6 +182,17 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   React.useEffect(() => {
     void loadRun()
   }, [loadRun])
+  // A running run commits per chunk: reload when it finishes (no polling;
+  // the Refresh button shows the progress in between).
+  useAppEvent(
+    'billing.run.completed',
+    (event) => {
+      if ((event.payload as { billRunId?: string } | undefined)?.billRunId !== runId) return
+      void loadRun()
+      void loadOutcomes()
+    },
+    [runId, loadRun, loadOutcomes],
+  )
   React.useEffect(() => {
     void loadOutcomes()
   }, [loadOutcomes])
@@ -374,6 +390,30 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
               </DetailField>
             ) : null}
           </DetailCard>
+
+          {run.status === 'running' ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg border bg-card p-4 text-sm">
+              <span>
+                {t('billing.runs.detail.progress', 'Processing accounts: {done} of {total}', {
+                  done: run.summary?.progress?.done ?? 0,
+                  total: run.summary?.progress?.total ?? run.summary?.accounts_processed ?? 0,
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  void loadRun()
+                  void loadOutcomes()
+                }}
+              >
+                {t('billing.runs.detail.refresh', 'Refresh')}
+              </Button>
+            </div>
+          ) : null}
+          {run.status === 'failed' && run.summary?.error ? (
+            <ErrorMessage label={t('billing.runs.detail.failed_reason', 'The run stopped: {error}', { error: run.summary.error })} />
+          ) : null}
 
           {run.summary ? (
             <StatCard title={t('billing.runs.summary.title', 'Summary')}>

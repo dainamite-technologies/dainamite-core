@@ -12,6 +12,73 @@ billing data.
 
 ---
 
+## Performance at 100k accounts (2026-12-08, 2.0.0)
+
+**Migration:** `Migration20261208000000_billing_performance`. Run
+`yarn mercato db migrate`.
+
+- `billing_payment_imports` gains `status` (existing rows become
+  `completed`), `error_message`, `source_content` (the uploaded file, kept
+  until the batch completes, so a failed batch can be retried) and
+  `progress_job_id`.
+- New indexes: `billing_invoices_created_idx`, `billing_payments_received_idx`
+  (list ordering) and `gin_trgm_ops` indexes on `billing_invoices.number` and
+  `billing_accounts.name` (search). The migration creates the `pg_trgm`
+  extension when it is missing (the core catalog module already needs it).
+  If the database role may not create extensions, the migration stops with
+  a hint: run `CREATE EXTENSION IF NOT EXISTS "pg_trgm" SCHEMA public` as a
+  superuser, then migrate again.
+- The index builds are plain `CREATE INDEX`, so they lock writes to these
+  tables while they build. On a large database that can take minutes:
+  migrate in a quiet window.
+
+**Breaking API change: the bank CSV import is a queued job.**
+
+- `POST /api/billing/payments/import` answers **202** with
+  `{ ok, importId, progressJobId, fileName, rowCount, status: 'queued' }`.
+  It no longer returns the counts. A 400 for a bad file is unchanged; a new
+  503 (`billing.payment_import.queue_unavailable`) means the queue was down
+  and the batch is stored as failed.
+- Read the result from `GET /api/billing/payment-imports/{id}`: `status`
+  (`queued`, `processing`, `completed`, `failed`), `error_message`,
+  `progress_job_id`, and the counts and row errors once `completed`.
+  `GET /api/billing/payment-imports` returns the same fields. The stored file
+  is never returned.
+- Commands: `billing.payments.import` stores and queues the batch (pass
+  `enqueue: false` to store only); `billing.payments.import_process`
+  (`{ importId }`) processes it. Code that ran `billing.payments.import` and
+  read the counts from its result must run `billing.payments.import_process`
+  after it (see `src/modules/demo_acme/seeds/billing.ts`).
+- `billing.payment.created`, the allocation events and
+  `billing.payment_import.completed` now fire from the worker, after the
+  batch commits.
+
+**Bill Runs commit in chunks.** The run row is written first with status
+`running` and `summary.progress { done, total }`; accounts commit in chunks
+of 500. An error ends the run `failed` with `summary.error` and keeps the
+committed chunks (retry the failed accounts as before); a crash leaves the
+run `running` until the stale-run reaper marks it failed. `runBillRun`
+returns `outcomes` as light refs `{ id, billAccountId, status,
+draftInvoiceId, statementId }`; load `BillingRunOutcome` rows for the rest.
+
+**New queues.** If you run queue workers as separate processes (not
+`yarn mercato queue worker --all`), add:
+
+```bash
+yarn mercato queue worker billing-payment-imports
+yarn mercato queue worker billing-freeze-invoice-pdf
+```
+
+Without the first, uploads stay `queued`. Without the second, a posted
+invoice's PDF is rendered and frozen on its first download or send instead.
+
+**New, additive:** `POST /api/billing/usage/bulk` (1 to 1,000 records,
+feature `billing.usage.ingest`), AI tools `billing.bulk_create_usage`,
+`billing.import_payments` and `billing.get_payment_import`. The prepaid
+reconciliation now checks every balance (no 2,000 cap).
+
+---
+
 ## Schedule follow-ups and `billing.run.completed` (2026-12-02)
 
 **No migration.** No schema change.

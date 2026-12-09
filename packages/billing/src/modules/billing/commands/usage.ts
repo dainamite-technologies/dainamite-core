@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { UniqueConstraintViolationException } from '@mikro-orm/core'
 import type { CommandHandler, CommandRuntimeContext } from '@open-mercato/shared/lib/commands/types'
@@ -7,14 +8,19 @@ import {
   ensureTenantScope,
 } from '@open-mercato/shared/lib/commands/scope'
 import { emitCrudSideEffects } from '@open-mercato/shared/lib/commands/helpers'
-import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
+import { CrudHttpError, isCrudHttpError } from '@open-mercato/shared/lib/crud/errors'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import type { DataEngine } from '@open-mercato/shared/lib/data/engine'
 import { BillingAccount, BillingAccountUsage } from '../data/entities'
 import { billingEntityIds } from '../data/entityIds'
 import { findBySourceRef } from '../lib/idempotency'
 import {
+  billingUsageBulkCreateSchema,
   billingUsageCreateSchema,
+  billingUsageRecordSchema,
+  type BillingUsageBulkCreateInput,
   type BillingUsageCreateInput,
+  type BillingUsageRecordInput,
 } from '../data/validators'
 import {
   consumePrepaidUsage,
@@ -22,6 +28,15 @@ import {
 } from '../lib/prepaidConsume'
 import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { emitBillingEvent, type BillingEventId } from '../events'
+import {
+  findExistingUsageSourceRefs,
+  insertUsageRows,
+  usageSourceRefKey,
+  type UsageInsertRow,
+  type UsageScope,
+} from '../lib/usageBulkInsert'
+
+const logger = createLogger('billing')
 
 /**
  * Usage ingest — append-only.
@@ -150,6 +165,7 @@ async function executePrepaidConsume(
   em: EntityManager,
   account: BillingAccount,
   parsed: BillingUsageCreateInput,
+  options: { invalidateCache?: boolean } = {},
 ): Promise<CreateUsageResult> {
   const input = {
     organizationId: parsed.organizationId,
@@ -204,13 +220,16 @@ async function executePrepaidConsume(
         events: usageEvents,
       })
     }
-    // The consume also wrote a prepaid ledger row: both lists go.
-    await invalidateBillingListCache(
-      ctx.container,
-      [BILLING_CACHE_RESOURCES.usage, BILLING_CACHE_RESOURCES.transaction],
-      [{ id: outcome.result.id, tenantId: parsed.tenantId, organizationId: parsed.organizationId }],
-      'usage.consume',
-    )
+    // The consume also wrote a prepaid ledger row: both lists go. The bulk
+    // command clears them once per call instead (`invalidateCache: false`).
+    if (options.invalidateCache !== false) {
+      await invalidateBillingListCache(
+        ctx.container,
+        [BILLING_CACHE_RESOURCES.usage, BILLING_CACHE_RESOURCES.transaction],
+        [{ id: outcome.result.id, tenantId: parsed.tenantId, organizationId: parsed.organizationId }],
+        'usage.consume',
+      )
+    }
   }
 
   // Domain events fire AFTER the DB commit (consistent with the post command).
@@ -237,6 +256,295 @@ async function executePrepaidConsume(
   }
 }
 
-registerCommand(createUsageCommand)
+// ─── Bulk create (perf spec 2026-12-08, Phase 4) ─────────────────
 
-export { createUsageCommand }
+export type BulkUsageRecordError = {
+  /** `billing.usage.invalid` | `billing.usage.account_not_found` | `billing.usage.source_ref_conflict` | `billing.usage.insert_failed` | a prepaid consume error code | `billing.usage.failed` */
+  code: string
+  message: string
+}
+
+/** One entry of the bulk response, at the record's input position. */
+export type BulkUsageRecordResult = {
+  index: number
+  id: string | null
+  deduplicated: boolean
+  error?: BulkUsageRecordError
+  // Prepaid accounts only (as the single create; no tier breakdown in bulk).
+  ratedAmount?: string
+  currencyCode?: string
+  balance?: string
+  balanceStatus?: PrepaidConsumeResult['balanceStatus']
+  creditStatus?: PrepaidConsumeResult['creditStatus']
+  warning?: string | null
+}
+
+export type BulkCreateUsageResult = {
+  created: number
+  deduplicated: number
+  failed: number
+  results: BulkUsageRecordResult[]
+}
+
+type BulkEntry = { index: number; record: BillingUsageRecordInput }
+
+function failedResult(index: number, code: string, message: string): BulkUsageRecordResult {
+  return { index, id: null, deduplicated: false, error: { code, message } }
+}
+
+function describeIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string {
+  return issues
+    .slice(0, 5)
+    .map((issue) => `${issue.path.map(String).join('.') || 'record'}: ${issue.message}`)
+    .join('; ')
+}
+
+/** Accounts of the call in one query: scoped, not deleted, kept out of the identity map. */
+async function loadBulkAccounts(
+  em: EntityManager,
+  scope: UsageScope,
+  accountIds: string[],
+): Promise<Map<string, BillingAccount>> {
+  if (accountIds.length === 0) return new Map()
+  const accounts = await em.find(
+    BillingAccount,
+    { id: { $in: accountIds }, tenantId: scope.tenantId, organizationId: scope.organizationId, deletedAt: null },
+    { disableIdentityMap: true },
+  )
+  return new Map(accounts.map((account) => [account.id, account]))
+}
+
+/**
+ * Postpaid records: one existing-`sourceRef` query, in-call dedupe in memory,
+ * one multi-row insert (`ON CONFLICT DO NOTHING`), then the query-index upsert
+ * and the persistent `billing.usage.created` per created record, queued on the
+ * data engine (the command bus flushes them once after the command).
+ * Returns how many records were created.
+ */
+async function createPostpaidUsage(
+  ctx: CommandRuntimeContext,
+  em: EntityManager,
+  scope: UsageScope,
+  entries: BulkEntry[],
+  results: BulkUsageRecordResult[],
+): Promise<number> {
+  if (entries.length === 0) return 0
+  const existing = await findExistingUsageSourceRefs(
+    em,
+    scope,
+    entries.flatMap(({ record }) =>
+      record.sourceRef ? [{ billAccountId: record.billAccountId, sourceRef: record.sourceRef }] : [],
+    ),
+  )
+
+  const now = new Date()
+  const rows: UsageInsertRow[] = []
+  const rowIndex = new Map<string, number>()
+  const firstInCall = new Map<string, UsageInsertRow>()
+  const repeatsInCall: Array<{ index: number; first: UsageInsertRow }> = []
+  for (const { index, record } of entries) {
+    const key = record.sourceRef ? usageSourceRefKey(record.billAccountId, record.sourceRef) : null
+    if (key) {
+      const existingId = existing.get(key)
+      if (existingId) {
+        results[index] = { index, id: existingId, deduplicated: true }
+        continue
+      }
+      const first = firstInCall.get(key)
+      if (first) {
+        repeatsInCall.push({ index, first })
+        continue
+      }
+    }
+    const row: UsageInsertRow = {
+      id: randomUUID(),
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      billAccountId: record.billAccountId,
+      uomCode: record.uomCode,
+      quantity: record.quantity.toFixed(4),
+      periodStart: record.periodStart,
+      periodEnd: record.periodEnd,
+      lineDescription: record.lineDescription ?? null,
+      sourceRef: record.sourceRef ?? null,
+      createdAt: now,
+      updatedAt: now,
+    }
+    rows.push(row)
+    rowIndex.set(row.id, index)
+    if (key) firstInCall.set(key, row)
+  }
+
+  let insertedIds: Set<string>
+  try {
+    insertedIds = await insertUsageRows(em, rows)
+  } catch (err) {
+    logger.error('Bulk usage insert failed', { tenantId: scope.tenantId, rows: rows.length, err })
+    const message = 'The usage records could not be saved'
+    for (const row of rows) {
+      const index = rowIndex.get(row.id)!
+      results[index] = failedResult(index, 'billing.usage.insert_failed', message)
+    }
+    for (const { index } of repeatsInCall) results[index] = failedResult(index, 'billing.usage.insert_failed', message)
+    return 0
+  }
+
+  // Rows the insert skipped lost a `source_ref` race to a concurrent call:
+  // report the winner's id, like the single create's dedupe hit.
+  const skipped = rows.filter((row) => !insertedIds.has(row.id))
+  const winners = await findExistingUsageSourceRefs(
+    em,
+    scope,
+    skipped.flatMap((row) => (row.sourceRef ? [{ billAccountId: row.billAccountId, sourceRef: row.sourceRef }] : [])),
+  )
+  const finalIdByRow = new Map<string, string | null>()
+  const dataEngine = getDataEngine(ctx)
+  let created = 0
+  for (const row of rows) {
+    const index = rowIndex.get(row.id)!
+    if (insertedIds.has(row.id)) {
+      created += 1
+      finalIdByRow.set(row.id, row.id)
+      results[index] = { index, id: row.id, deduplicated: false }
+      await emitCrudSideEffects({
+        dataEngine,
+        action: 'created',
+        entity: { ...row, ratedInBillRunId: null, isActive: true, deletedAt: null },
+        identifiers: { id: row.id, tenantId: row.tenantId, organizationId: row.organizationId },
+        indexer: usageIndexer,
+        events: usageEvents,
+      })
+      continue
+    }
+    const winnerId = row.sourceRef ? winners.get(usageSourceRefKey(row.billAccountId, row.sourceRef)) : undefined
+    finalIdByRow.set(row.id, winnerId ?? null)
+    results[index] = winnerId
+      ? { index, id: winnerId, deduplicated: true }
+      : failedResult(index, 'billing.usage.source_ref_conflict', 'A deleted usage record of this account already uses this sourceRef')
+  }
+  for (const { index, first } of repeatsInCall) {
+    const id = finalIdByRow.get(first.id) ?? null
+    results[index] = id
+      ? { index, id, deduplicated: true }
+      : failedResult(index, 'billing.usage.source_ref_conflict', 'A deleted usage record of this account already uses this sourceRef')
+  }
+  return created
+}
+
+/**
+ * `billing.usage.bulk_create`: 1 to 1,000 usage records in one call.
+ *
+ * Each record is validated by the single-record schema and gets its own
+ * result in input order `{ index, id, deduplicated, error? }`; a bad record
+ * never stops the others. Postpaid records are written set-based
+ * (`createPostpaidUsage`); prepaid records go one by one, in input order,
+ * through the same atomic consume as the single create, each on a fresh
+ * EntityManager fork so 1,000 records do not grow one identity map. The usage
+ * list cache (and the transactions list when a prepaid record was consumed)
+ * is cleared once per call.
+ */
+const bulkCreateUsageCommand: CommandHandler<BillingUsageBulkCreateInput, BulkCreateUsageResult> = {
+  id: 'billing.usage.bulk_create',
+
+  async execute(rawInput, ctx) {
+    const parsed = billingUsageBulkCreateSchema.parse(rawInput)
+    ensureTenantScope(ctx, parsed.tenantId)
+    ensureOrganizationScope(ctx, parsed.organizationId)
+    const scope: UsageScope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
+
+    const results: BulkUsageRecordResult[] = new Array(parsed.records.length)
+    const valid: BulkEntry[] = []
+    parsed.records.forEach((raw, index) => {
+      const record = billingUsageRecordSchema.safeParse(raw)
+      if (record.success) valid.push({ index, record: record.data })
+      else results[index] = failedResult(index, 'billing.usage.invalid', describeIssues(record.error.issues))
+    })
+
+    const em = getEm(ctx)
+    const accounts = await loadBulkAccounts(
+      em,
+      scope,
+      Array.from(new Set(valid.map(({ record }) => record.billAccountId))),
+    )
+    const postpaid: BulkEntry[] = []
+    const prepaid: Array<BulkEntry & { account: BillingAccount }> = []
+    for (const entry of valid) {
+      const account = accounts.get(entry.record.billAccountId)
+      if (!account) {
+        results[entry.index] = failedResult(entry.index, 'billing.usage.account_not_found', 'Billing account not found')
+      } else if (account.billingMode === 'prepaid') {
+        prepaid.push({ ...entry, account })
+      } else {
+        postpaid.push(entry)
+      }
+    }
+
+    let created = await createPostpaidUsage(ctx, em, scope, postpaid, results)
+
+    let consumedPrepaid = false
+    for (const { index, record, account } of prepaid) {
+      try {
+        const result = await executePrepaidConsume(
+          ctx,
+          getEm(ctx),
+          account,
+          { ...scope, ...record },
+          { invalidateCache: false },
+        )
+        if (!result.deduplicated) {
+          created += 1
+          consumedPrepaid = true
+        }
+        results[index] = {
+          index,
+          id: result.id,
+          deduplicated: result.deduplicated,
+          ratedAmount: result.ratedAmount,
+          currencyCode: result.currencyCode,
+          balance: result.balance,
+          balanceStatus: result.balanceStatus,
+          creditStatus: result.creditStatus,
+          warning: result.warning ?? null,
+        }
+      } catch (err) {
+        if (isCrudHttpError(err)) {
+          const body = err.body as { code?: unknown; error?: unknown }
+          results[index] = failedResult(
+            index,
+            typeof body.code === 'string' ? body.code : 'billing.usage.failed',
+            typeof body.error === 'string' ? body.error : 'The usage record could not be saved',
+          )
+        } else {
+          logger.error('Bulk usage: prepaid consume failed', { tenantId: scope.tenantId, index, err })
+          results[index] = failedResult(index, 'billing.usage.failed', 'The usage record could not be saved')
+        }
+      }
+    }
+
+    // New rows are in no cached page's record tags: the scope's collection
+    // tag is enough (`CachedRowRef` without id). One clear per call.
+    if (created > 0) {
+      await invalidateBillingListCache(
+        ctx.container,
+        consumedPrepaid
+          ? [BILLING_CACHE_RESOURCES.usage, BILLING_CACHE_RESOURCES.transaction]
+          : BILLING_CACHE_RESOURCES.usage,
+        [{ tenantId: scope.tenantId, organizationId: scope.organizationId }],
+        'usage.bulk_create',
+      )
+    }
+
+    const failed = results.filter((result) => result.error).length
+    return {
+      created,
+      deduplicated: results.length - created - failed,
+      failed,
+      results,
+    }
+  },
+}
+
+registerCommand(createUsageCommand)
+registerCommand(bulkCreateUsageCommand)
+
+export { createUsageCommand, bulkCreateUsageCommand }

@@ -1192,5 +1192,16 @@
   "billing.runs.outcomes.status.success_with_warnings": "Sukces z ostrzeżeniami",
   "billing.runs.outcomes.status.skipped_existing_draft": "Pominięto: istnieje szkic",
   "billing.runs.outcomes.status.skipped_existing_statement": "Pominięto: istnieje zestawienie",
-  "billing.runs.outcomes.status.failed": "Niepowodzenie"
+  "billing.runs.outcomes.status.failed": "Niepowodzenie",
+  "billing.payments.import.queued": "Plik jest w kolejce. Płatności są dopasowywane i rozliczane w tle; postęp widać na górnym pasku.",
+  "billing.payments.import.open_import": "Otwórz import",
+  "billing.payments.import.status.label": "Status",
+  "billing.payments.import.status.queued": "W kolejce",
+  "billing.payments.import.status.processing": "W trakcie",
+  "billing.payments.import.status.completed": "Zakończony",
+  "billing.payments.import.status.failed": "Nieudany",
+  "billing.payments.import.in_progress": "Płatności są dopasowywane i rozliczane w tle. Strona odświeży się po zakończeniu importu.",
+  "billing.runs.detail.progress": "Przetwarzanie kont: {done} z {total}",
+  "billing.runs.detail.refresh": "Odśwież",
+  "billing.runs.detail.failed_reason": "Przebieg zatrzymał się: {error}"
 }

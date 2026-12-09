@@ -48,6 +48,12 @@ const logger = createLogger('billing')
 export const BILL_RUN_SCHEDULE_QUEUE = 'billing-scheduled-bill-run'
 export const REAP_STALE_RUNS_QUEUE = 'billing-reap-stale-runs'
 export const RECONCILE_PREPAID_QUEUE = 'billing-reconcile-prepaid-balances'
+/**
+ * Not a scheduler target: `billing.invoices.post` enqueues one job per posted
+ * document after the commit (`lib/pdf/freezeQueue.ts`,
+ * `workers/freeze-invoice-pdf.ts`). Kept out of `KIND_BY_QUEUE` on purpose.
+ */
+export const FREEZE_INVOICE_PDF_QUEUE = 'billing-freeze-invoice-pdf'
 
 export const DEFAULT_SCHEDULED_RUN_TIME = '02:00'
 export const REAP_STALE_RUNS_CRON = '*/15 * * * *'

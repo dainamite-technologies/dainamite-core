@@ -21,14 +21,14 @@ non-fiscal **statement**.
 |---|---|
 | Entities | `BL/data/entities.ts`: `BillingAccountBalance`, `BillingAccountTransaction`, `BillingTopup`, `BillingStatement` |
 | Ledger primitives (atomic `UPDATE ... RETURNING` + paired insert) | `BL/lib/balanceLedger.ts`, events `BL/lib/balanceEvents.ts`, status `BL/lib/balanceStatus.ts` |
-| Real-time usage consume | `BL/lib/prepaidConsume.ts`, called from `BL/commands/usage.ts` |
+| Real-time usage consume | `BL/lib/prepaidConsume.ts`, called from `BL/commands/usage.ts` (`billing.usage.create`; `billing.usage.bulk_create` calls the same consume per prepaid record, in input order, on a fresh EntityManager fork each) |
 | Period close and statements | `BL/lib/prepaidPeriodClose.ts` (called by the Bill Run engine) |
 | Tax point | `BL/lib/prepaidTaxPoint.ts`, per-org config `BL/lib/prepaidConfig.ts` |
 | Top-ups | `BL/lib/topupCapture.ts`, `BL/lib/topupReceipt.ts`, `BL/lib/topupTransition.ts`, `BL/commands/topups.ts` |
 | Credit line (both modes, report only) | `BL/lib/creditStatus.ts` |
 | Manual adjustment | `BL/commands/transactions.ts` (`billing.transactions.adjust`) |
 | Statements on demand | `BL/commands/statements.ts` (`billing.statements.generate`) |
-| Routes | `BL/api/accounts/[id]/balance/route.ts`, `BL/api/accounts/[id]/credit-status/route.ts`, `BL/api/accounts/[id]/topups/route.ts`, `BL/api/topups/route.ts`, `BL/api/transactions/route.ts`, `BL/api/transactions/adjust/route.ts`, `BL/api/statements/route.ts`, `BL/api/statements/generate/route.ts`, `BL/api/usage/route.ts` (returns the balance for prepaid accounts) |
+| Routes | `BL/api/accounts/[id]/balance/route.ts`, `BL/api/accounts/[id]/credit-status/route.ts`, `BL/api/accounts/[id]/topups/route.ts`, `BL/api/topups/route.ts`, `BL/api/transactions/route.ts`, `BL/api/transactions/adjust/route.ts`, `BL/api/statements/route.ts`, `BL/api/statements/generate/route.ts`, `BL/api/usage/route.ts` (returns the balance for prepaid accounts), `BL/api/usage/bulk/route.ts` (per-record balance fields, no tier breakdown) |
 | Subscribers | `BL/subscribers/prepaid-topup-captured.ts`, `prepaid-topup-failed.ts`, `prepaid-topup-expired.ts`, `prepaid-topup-cancelled.ts` |
 | Worker (scheduled daily at 03:30 UTC, one scheduler row per tenant, xd-249) | `BL/workers/reconcile-prepaid-balances.ts` |
 | UI | `BL/backend/billing/topups/`, `BL/backend/billing/statements/`, `BL/backend/billing/transactions/` (list + `[id]` each), `BL/components/PrepaidPanel.tsx`, `BL/components/TransactionDescription.tsx` |
@@ -51,8 +51,8 @@ non-fiscal **statement**.
 ## Traps
 
 - Do not compute a historical balance from the cache row. Sum the ledger by bill date.
-- The reconciliation worker only logs drift, never fixes it. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule` for existing tenants; setup and the `directory.*.created` subscribers for new ones); unit tests stay the real guard.
-- `prepaidConfig.ts`, `topupTransition.ts`, `balanceEvents.ts`, `commands/statements.ts`, `commands/usage.ts` and the four `prepaid-topup-*` subscribers have no unit tests. There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
+- The reconciliation worker only logs drift, never fixes it. It checks every balance in scope (no row cap since perf spec 2026-12-08, Phase 8): a keyset scan on `id` in pages of 1,000, each page read on a fresh fork and each account reconciled on its own fork, so memory stays flat at 100k balances. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule` for existing tenants; setup and the `directory.*.created` subscribers for new ones); unit tests stay the real guard.
+- `prepaidConfig.ts`, `balanceEvents.ts`, `commands/statements.ts`, the single `billing.usage.create` in `commands/usage.ts` (only its list-cache clearing is tested, `usageListCache.test.ts`; `billing.usage.bulk_create` has `usageBulk.test.ts`) and the four `prepaid-topup-*` subscribers have no unit tests (`topupTransition.ts` is covered through `topupCapture.test.ts`). There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
 
 ## Tests to run
 
@@ -66,6 +66,8 @@ yarn test packages/billing/src/modules/billing/__tests__/lib/topupReceipt.test.t
 yarn test packages/billing/src/modules/billing/__tests__/lib/creditStatus.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/topups.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/transactions.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/commands/usageBulk.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/workers/reconcilePrepaidBalances.test.ts
 ```
 
 Mock EM helper: `BL/__tests__/helpers/prepaidMockEm.ts`. Integration: `TC-BILL-011`.

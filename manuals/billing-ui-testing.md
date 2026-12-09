@@ -220,8 +220,12 @@ przebieg rozliczeniowy) — zwykłe faktury sprzedaży się tu nie pokazują.
 ### 3g. PDF i wysyłka e-mail
 1. Na fakturze roboczej kliknij **Preview PDF** — PDF z ukośnym napisem
    *DRAFT*, w języku konta (*Invoice language*: en / es / de / pl, znaki diakrytyczne).
-2. Zaksięguj fakturę → **Download PDF** pobiera PDF zamrożony przy
-   księgowaniu (zmiana ustawień sprzedawcy go już nie zmienia).
+2. Zaksięguj fakturę → **Download PDF** pobiera PDF zbudowany z danych
+   zamrożonych przy księgowaniu (zmiana ustawień sprzedawcy go już nie
+   zmienia). Plik zapisuje w tle worker kolejki `billing-freeze-invoice-pdf`
+   zaraz po księgowaniu; jeśli jeszcze nie zdążył, zapisuje go pierwsze
+   pobranie albo automatyczna wysyłka. Każde kolejne pobranie daje ten sam
+   plik.
 3. Kliknij **Send** → potwierdź adres → komunikat *Invoice sent* (albo
    *Sending failed* z powodem, np. brak skonfigurowanego dostawcy e-mail).
    Sekcja **Email deliveries** pokazuje każdą próbę; przycisk zmienia się
@@ -247,6 +251,16 @@ należnych pozycji faktury robocze.
 5. Gdyby któreś konto miało status **failed**, w nagłówku pojawia się
    przycisk **Retry failed accounts** — uruchamia nowy przebieg tylko
    dla nieudanych kont.
+6. Przebieg zapisuje konta partiami po 500, więc jest widoczny już w
+   trakcie: ma status **Running**, a strona szczegółów pokazuje
+   *Processing accounts: X of Y* z przyciskiem **Refresh** (wyniki
+   zapisanych partii są już w tabeli). Strona sama przeładowuje się, gdy
+   przebieg się skończy; nie odpytuje serwera co chwilę.
+7. Przebieg przerwany błędem ma status **Failed** i komunikat *The run
+   stopped: <powód>*. Partie zapisane przed błędem zostają (ich faktury
+   robocze istnieją), a pozostałe konta rozliczy następny przebieg
+   (catch-up). Przebieg, którego proces padł, zostaje w **Running**; po
+   godzinie sprzątanie zawieszonych przebiegów oznacza go jako **Failed**.
 
 ### 4b. Nowy przebieg
 1. Na liście **Bill Runs** kliknij **New run** (prawy górny róg).
@@ -654,10 +668,24 @@ faktur po **numerze faktury w tytule przelewu**.
 ### 8b. Import wyciągu
 1. **Billing → Payments → Upload CSV** → wybierz plik → **Upload**
    (`Ctrl/Cmd + Enter`).
-2. Okno podsumowania: *Allocated*, *Partially allocated*, *Matched (credit)*,
-   *Unmatched*, *Duplicates*, *Rejected rows* (z numerem wiersza i powodem).
-3. Lista płatności: status, nierozliczona kwota, konto, tytuł. Filtr *Status*.
-4. Wgraj ten sam plik ponownie → wszystkie wiersze to *Duplicates*.
+2. Plik trafia do kolejki: okno pokazuje nazwę pliku, liczbę wierszy i
+   informację, że płatności są dopasowywane w tle (postęp widać na pasku
+   postępu u góry ekranu). Kliknij **Open import** (albo `Ctrl/Cmd + Enter`).
+   Plik nieczytelny (zły nagłówek, pusty, ponad 5000 wierszy) jest odrzucany
+   od razu; ponad 2 MB to błąd 413.
+3. Strona importu: dopóki import trwa, status **Queued** / **Processing** i
+   opis, że strona odświeży się po zakończeniu. Po zakończeniu: liczniki
+   *Allocated*, *Partially allocated*, *Matched (credit)*, *Unmatched*,
+   *Duplicates*, *Rejected rows* (z numerem wiersza i powodem) oraz
+   płatności z tego importu. Import nieudany ma status **Failed** z powodem;
+   kolejka ponawia go od miejsca przerwania (bez duplikatów).
+4. Lista płatności (odświeża się sama po zakończeniu importu): status,
+   nierozliczona kwota, konto, tytuł. Filtr *Status*.
+5. Wgraj ten sam plik ponownie → po zakończeniu wszystkie wiersze to
+   *Duplicates*.
+6. Import stoi w **Queued**? Nie działa worker kolejki. `yarn dev` uruchamia
+   go sam (`AUTO_SPAWN_WORKERS`); przy osobnych workerach potrzebny jest
+   `yarn mercato queue worker billing-payment-imports`.
 
 ### 8c. Faktury po imporcie
 1. Faktura opłacona w całości → status `paid`; w połowie → `partially_paid`

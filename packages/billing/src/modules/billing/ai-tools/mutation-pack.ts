@@ -1,5 +1,6 @@
 /**
- * Billing mutation tools: `billing.trigger_bill_run` + `billing.record_payment`.
+ * Billing mutation tools: `billing.trigger_bill_run`, `billing.record_payment`,
+ * `billing.bulk_create_usage` and `billing.import_payments`.
  *
  * Both follow the framework mutation approval contract (same shape as the core
  * catalog mutation pack):
@@ -27,6 +28,7 @@ import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import type { AiToolLoadBeforeSingleRecord } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/types'
 import {
+  asRecordArray,
   assertApprovedMutation,
   assertTenantScope,
   failureMessage,
@@ -34,11 +36,15 @@ import {
   MAX_LIST_LIMIT,
   runBillingOperation,
 } from './_shared'
+import { BILLING_USAGE_BULK_MAX_RECORDS, PAYMENT_IMPORT_MAX_BYTES } from '../data/validators'
+import { parsePaymentCsv } from '../lib/paymentCsv'
 import { billingEntityIds } from '../data/entityIds'
 import { asBillingTool, type BillingAiToolDefinition } from './types'
 
 export const RUN_TRIGGER_FEATURE = 'billing.run.trigger'
 export const PAYMENT_MANAGE_FEATURE = 'billing.payment.manage'
+export const USAGE_INGEST_FEATURE = 'billing.usage.ingest'
+export const PAYMENT_IMPORT_FEATURE = 'billing.payment.import'
 
 /** Run modes the agent may request. `real` is intentionally absent. */
 export const AGENT_BILL_RUN_MODES = ['dry', 'test'] as const
@@ -238,9 +244,242 @@ export const recordPaymentTool = defineAiTool<RecordPaymentInput, RecordPaymentO
   },
 })
 
+/* ------------------------------------------------------------------------ */
+/*  billing.bulk_create_usage                                                */
+/* ------------------------------------------------------------------------ */
+
+export const bulkUsageRecordInput = z
+  .object({
+    billAccountId: z.string().uuid().describe('Billing account the usage belongs to (resolve it with billing.list_accounts).'),
+    uomCode: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .describe('Unit of measure; must match the uomCode of a usage Billing Item of the account, e.g. GB.'),
+    quantity: z.number().finite().nonnegative().describe('Quantity used in the period (0 or more).'),
+    periodStart: isoDateInput.describe('YYYY-MM-DD: first day of the usage period.'),
+    periodEnd: isoDateInput.describe('YYYY-MM-DD: last day of the usage period (on or after periodStart).'),
+    lineDescription: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe('Optional invoice line text; when set the record is billed as its own line.'),
+    sourceRef: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255)
+      .optional()
+      .describe('Optional idempotency key per account: a repeated sourceRef returns the existing record.'),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.periodEnd < value.periodStart) {
+      ctx.addIssue({ code: 'custom', path: ['periodEnd'], message: 'periodEnd must be on or after periodStart' })
+    }
+  })
+
+export const bulkCreateUsageInput = z
+  .object({
+    records: z
+      .array(bulkUsageRecordInput)
+      .min(1)
+      .max(BILLING_USAGE_BULK_MAX_RECORDS)
+      .describe(`Usage records to ingest, 1 to ${BILLING_USAGE_BULK_MAX_RECORDS}.`),
+  })
+  .strict()
+
+export type BulkCreateUsageInput = z.infer<typeof bulkCreateUsageInput>
+
+export type BulkCreateUsageOutput = {
+  created: number
+  deduplicated: number
+  failed: number
+  results: Array<Record<string, unknown>>
+}
+
+const BULK_CREATE_USAGE = { name: 'billing.bulk_create_usage', requiredFeatures: [USAGE_INGEST_FEATURE] }
+
+/** Approval-card summary: counts, units and the overall period, never raw ids. */
+function bulkUsagePreview(input: BulkCreateUsageInput): Record<string, unknown> {
+  const quantities = new Map<string, number>()
+  let from = input.records[0].periodStart
+  let to = input.records[0].periodEnd
+  for (const record of input.records) {
+    quantities.set(record.uomCode, (quantities.get(record.uomCode) ?? 0) + record.quantity)
+    if (record.periodStart < from) from = record.periodStart
+    if (record.periodEnd > to) to = record.periodEnd
+  }
+  return {
+    records: input.records.length,
+    accounts: new Set(input.records.map((record) => record.billAccountId)).size,
+    quantities: Array.from(quantities, ([uom, total]) => `${uom}: ${total}`).join(', '),
+    period: from === to ? from : `${from} to ${to}`,
+    withSourceRef: input.records.filter((record) => record.sourceRef).length,
+  }
+}
+
+function asCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+export const bulkCreateUsageTool = defineAiTool<BulkCreateUsageInput, BulkCreateUsageOutput>({
+  name: BULK_CREATE_USAGE.name,
+  displayName: 'Ingest usage records',
+  description:
+    `Ingest 1 to ${BILLING_USAGE_BULK_MAX_RECORDS} usage records (account, unit, quantity, period) in one call. ` +
+    'Requires the operator to approve the preview card before anything is saved. Idempotent per account and ' +
+    'sourceRef. Prepaid accounts are rated and debited at once. Returns { created, deduplicated, failed, results } ' +
+    'with one result per record in input order ({ index, id, deduplicated, error? }); a failed record does not ' +
+    'stop the others. Read the records back with billing.list_usage.',
+  inputSchema: bulkCreateUsageInput,
+  requiredFeatures: [...BULK_CREATE_USAGE.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = bulkCreateUsageInput.parse(rawInput)
+    return {
+      recordId: 'new-usage-batch',
+      entityType: billingEntityIds.usage,
+      recordVersion: null,
+      before: {},
+      after: bulkUsagePreview(input),
+      display: {
+        fieldLabels: {
+          records: 'Usage records',
+          accounts: 'Billing accounts',
+          quantities: 'Total quantity per unit',
+          period: 'Usage period',
+          withSourceRef: 'Records with an idempotency key',
+        },
+      },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, BULK_CREATE_USAGE.name)
+    const input = bulkCreateUsageInput.parse(rawInput)
+    const response = await runBillingOperation<{
+      created?: number
+      deduplicated?: number
+      failed?: number
+      results?: unknown
+    }>(ctx, BULK_CREATE_USAGE, { method: 'POST', path: '/billing/usage/bulk', body: { records: input.records } })
+    if (!response.success) {
+      throw new Error(failureMessage(response, 'Failed to ingest the usage records'))
+    }
+    return {
+      created: asCount(response.data?.created),
+      deduplicated: asCount(response.data?.deduplicated),
+      failed: asCount(response.data?.failed),
+      results: asRecordArray(response.data?.results),
+    }
+  },
+})
+
+/* ------------------------------------------------------------------------ */
+/*  billing.import_payments                                                  */
+/* ------------------------------------------------------------------------ */
+
+export const importPaymentsInput = z
+  .object({
+    fileName: z.string().trim().min(1).max(255).describe('Name to store the upload under, e.g. bank-2026-12-08.csv.'),
+    content: z
+      .string()
+      .min(1)
+      .max(PAYMENT_IMPORT_MAX_BYTES)
+      .describe(
+        'The bank CSV text: header date,amount,currency,reference,payer_name,payer_account, then one payment per ' +
+          'line (YYYY-MM-DD dates, "." decimals, amount > 0, at most 5,000 lines).',
+      ),
+  })
+  .strict()
+
+export type ImportPaymentsInput = z.infer<typeof importPaymentsInput>
+
+export type ImportPaymentsOutput = {
+  importId: string | null
+  status: string | null
+  rowCount: number
+}
+
+const IMPORT_PAYMENTS = { name: 'billing.import_payments', requiredFeatures: [PAYMENT_IMPORT_FEATURE] }
+
+/** Approval-card summary: file, line counts and totals per currency. */
+function importPaymentsPreview(input: ImportPaymentsInput): Record<string, unknown> {
+  const parsed = parsePaymentCsv(input.content)
+  const totals = new Map<string, number>()
+  for (const row of parsed.rows) totals.set(row.currency, (totals.get(row.currency) ?? 0) + Number(row.amount))
+  return {
+    fileName: input.fileName,
+    rows: parsed.rows.length,
+    rejectedRows: parsed.errors.length,
+    totals: Array.from(totals, ([currency, total]) => `${total.toFixed(2)} ${currency}`).join(', '),
+    fileError: parsed.fatal,
+  }
+}
+
+export const importPaymentsTool = defineAiTool<ImportPaymentsInput, ImportPaymentsOutput>({
+  name: IMPORT_PAYMENTS.name,
+  displayName: 'Import bank payments (CSV)',
+  description:
+    'Upload a bank statement CSV: each new line becomes a payment, matched to an invoice by the invoice number in ' +
+    'its reference and allocated automatically; lines imported before are counted as duplicates. Requires the ' +
+    'operator to approve the preview card. The file is processed in the background: returns { importId, status, ' +
+    'rowCount } with status queued. Check the result with billing.get_payment_import.',
+  inputSchema: importPaymentsInput,
+  requiredFeatures: [...IMPORT_PAYMENTS.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = importPaymentsInput.parse(rawInput)
+    return {
+      recordId: 'new-payment-import',
+      entityType: billingEntityIds.paymentImport,
+      recordVersion: null,
+      before: {},
+      after: importPaymentsPreview(input),
+      display: {
+        fieldLabels: {
+          fileName: 'File',
+          rows: 'Payment lines',
+          rejectedRows: 'Lines that will be rejected',
+          totals: 'Total per currency',
+          fileError: 'File error',
+        },
+      },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, IMPORT_PAYMENTS.name)
+    const input = importPaymentsInput.parse(rawInput)
+    const response = await runBillingOperation<{ importId?: string; status?: string; rowCount?: number }>(ctx, IMPORT_PAYMENTS, {
+      method: 'POST',
+      path: '/billing/payments/import',
+      body: { fileName: input.fileName, content: input.content },
+    })
+    if (!response.success) {
+      throw new Error(failureMessage(response, 'Failed to import the payments'))
+    }
+    return {
+      importId: response.data?.importId ?? null,
+      status: response.data?.status ?? null,
+      rowCount: asCount(response.data?.rowCount),
+    }
+  },
+})
+
 export const mutationAiTools: BillingAiToolDefinition[] = [
   asBillingTool(triggerBillRunTool),
   asBillingTool(recordPaymentTool),
+  asBillingTool(bulkCreateUsageTool),
+  asBillingTool(importPaymentsTool),
 ]
 
 export default mutationAiTools

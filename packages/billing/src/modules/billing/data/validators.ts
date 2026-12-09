@@ -790,7 +790,13 @@ export type BillingItemStatusPeriodListQuery = z.infer<typeof billingItemStatusP
 
 // ─── BillingAccountUsage payloads ────────────────────────────────
 
-export const billingUsageCreateSchema = scopedSchema.extend({
+/**
+ * One usage record without the scope envelope. Shared by the single create
+ * (`billingUsageCreateSchema`, scope + record) and the bulk create, where each
+ * entry of `records[]` is parsed on its own so one bad record does not fail
+ * the others.
+ */
+const billingUsageRecordShape = {
   billAccountId: z.string().uuid(),
   uomCode: z.string().trim().min(1).max(64),
   // `quantity` arrives as a number from JSON; MikroORM stores it as
@@ -800,7 +806,9 @@ export const billingUsageCreateSchema = scopedSchema.extend({
   periodEnd: z.coerce.date(),
   lineDescription: z.string().trim().min(1).max(500).optional(),
   sourceRef: z.string().trim().min(1).max(255).optional(),
-}).superRefine((val, ctx) => {
+}
+
+function refineUsagePeriod(val: { periodStart: Date; periodEnd: Date }, ctx: z.RefinementCtx): void {
   if (val.periodEnd < val.periodStart) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -808,9 +816,34 @@ export const billingUsageCreateSchema = scopedSchema.extend({
       message: 'periodEnd must be on or after periodStart',
     })
   }
-})
+}
+
+export const billingUsageRecordSchema = z.object(billingUsageRecordShape).superRefine(refineUsagePeriod)
+
+export type BillingUsageRecordInput = z.infer<typeof billingUsageRecordSchema>
+
+export const billingUsageCreateSchema = scopedSchema
+  .extend(billingUsageRecordShape)
+  .superRefine(refineUsagePeriod)
 
 export type BillingUsageCreateInput = z.infer<typeof billingUsageCreateSchema>
+
+/** Most usage records one `POST /api/billing/usage/bulk` call accepts. */
+export const BILLING_USAGE_BULK_MAX_RECORDS = 1000
+
+/**
+ * Bulk usage body without the scope envelope (the route adds it from auth).
+ * Entries stay `unknown` here: the command parses each one with
+ * `billingUsageRecordSchema` and reports a bad one in its own result, so only
+ * the count (1 to 1,000) can refuse the whole call.
+ */
+export const billingUsageBulkBodySchema = z.object({
+  records: z.array(z.unknown()).min(1).max(BILLING_USAGE_BULK_MAX_RECORDS),
+})
+
+export const billingUsageBulkCreateSchema = scopedSchema.extend(billingUsageBulkBodySchema.shape)
+
+export type BillingUsageBulkCreateInput = z.infer<typeof billingUsageBulkCreateSchema>
 
 export const billingUsageListQuerySchema = z
   .object({
@@ -1237,8 +1270,18 @@ export const PAYMENT_IMPORT_MAX_ROWS = 5000
 export const billingPaymentImportSchema = scopedSchema.extend({
   fileName: z.string().trim().min(1).max(255),
   content: z.string().max(PAYMENT_IMPORT_MAX_BYTES),
+  // false: store the batch only (seeds, scripts run `billing.payments.import_process` themselves).
+  // Not part of the route body: an upload is always queued.
+  enqueue: z.boolean().optional(),
 })
 export type BillingPaymentImportInput = z.infer<typeof billingPaymentImportSchema>
+
+export const billingPaymentImportProcessSchema = scopedSchema.extend({
+  importId: z.string().uuid(),
+})
+export type BillingPaymentImportProcessInput = z.infer<typeof billingPaymentImportProcessSchema>
+
+export const PAYMENT_IMPORT_STATUSES = ['queued', 'processing', 'completed', 'failed'] as const
 
 export const billingPaymentListQuerySchema = z
   .object({

@@ -1,7 +1,7 @@
 # Billing — Payments: Register, CSV Upload, Auto-Matching, Allocation and Credit (Spec C)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, perf/billing-100k
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -33,7 +33,7 @@ A billing-owned **payment register**, fully detached from core `SalesPayment`:
 | C-D1 | **Auto-matching uses the invoice number in the payment description only.** No payer-IBAN learning, no customer numbers (later improvement). Payments without a recognisable invoice number are `unmatched`. The operator can assign them manually. |
 | C-D2 | No FX. Currency mismatch → `unmatched` (`currency_mismatch`). |
 | C-D3 | A payment that resolves to a **prepaid** account is `unmatched` (`prepaid_account`). The payment detail offers a manual **"Convert to top-up"** action. It creates a captured `BillingTopup` through the existing idempotent `captureTopup` path (balance credit + transaction + VAT receipt), and the payment becomes `converted_to_topup`. Prepaid logic itself is unchanged (D8). |
-| C-D4 | Each upload is recorded as a `BillingPaymentImport` batch (file, uploader, counts per outcome, row errors). After upload, a summary screen is shown, and payments can be filtered by batch. |
+| C-D4 | Each upload is recorded as a `BillingPaymentImport` batch (file, uploader, counts per outcome, row errors). After upload, a summary screen is shown, and payments can be filtered by batch. *(Amended 2026-12-08 by the [performance spec](2026-12-08-billing-performance-100k.md), Phase 3b: the batch is processed by a queue worker; the upload answers 202 and the batch page shows the status and, once completed, the counts. See As-built notes.)* |
 
 ---
 
@@ -119,6 +119,7 @@ Standard columns + `payment_id uuid`, `invoice_id uuid` (FK string to `sales_inv
 
 ### BillingPaymentImport: `billing_payment_imports` (C-D4)
 Standard columns + `file_name`, `row_count`, `counts jsonb` (`allocated, partially_allocated, matched, unmatched, duplicate, rejected`), `errors jsonb` (row → message), `user_id`.
+Added 2026-12-08 (`Migration20261208000000_billing_performance`): `status text` (`queued | processing | completed | failed`, default `completed` for older rows), `error_message text?`, `source_content text?` (the file, kept until completion, never returned by the API), `progress_job_id uuid?` (framework ProgressJob).
 
 ---
 
@@ -128,8 +129,8 @@ Standard columns + `file_name`, `row_count`, `counts jsonb` (`allocated, partial
 |---|---|
 | `GET /api/billing/payments` | `billing.payment.view` |
 | `POST /api/billing/payments` (manual entry) | `billing.payment.manage` |
-| `POST /api/billing/payments/import` (multipart CSV) | `billing.payment.import` |
-| `GET /api/billing/payment-imports`, `/{id}` | `billing.payment.view` |
+| `POST /api/billing/payments/import` (multipart CSV or JSON `{ fileName, content }`); since 2026-12-08 answers **202** `{ ok, importId, progressJobId, fileName, rowCount, status: 'queued' }`, 503 `billing.payment_import.queue_unavailable` | `billing.payment.import` |
+| `GET /api/billing/payment-imports`, `/{id}` (+ `status`, `error_message`, `progress_job_id` since 2026-12-08) | `billing.payment.view` |
 | `POST /api/billing/payments/assign` `{ paymentId, billAccountId }` | `billing.payment.manage` |
 | `POST /api/billing/payments/convert-to-topup` `{ paymentId, billAccountId }` | `billing.payment.manage` + `billing.topup.create` |
 | `POST /api/billing/payments/allocate` `{ paymentId, allocations: [{ invoiceId, amount }] }` | `billing.payment.manage` |
@@ -158,7 +159,7 @@ Commands are undoable: allocate ↔ un-allocate, ignore ↔ restore, assign ↔ 
 | Concurrent credit auto-apply (import + post at the same time) double-spends credit | Per-account advisory lock around allocation (reuse the `tenantLock` pattern). `unallocated_amount` is updated with a guarded `UPDATE … WHERE unallocated_amount >= ?`. |
 | Low auto-match rate (customers often omit the invoice number) | Accepted for v1 (C-D1). The PDF prints "Title: <invoice number>". Payer-IBAN learning is a later improvement. |
 | A false-positive invoice match (a token in the title that looks like an invoice number) | Exact match on full invoice number only, currency must match, and every auto allocation can be un-allocated (undoable). |
-| Large files block the request | Hard limit of 5k rows (demo-grade). Real bank import later moves to a worker. |
+| Large files block the request | Hard limit of 5k rows (demo-grade). Done 2026-12-08: the import runs on the `billing-payment-imports` queue worker ([performance spec](2026-12-08-billing-performance-100k.md), Phase 3b). |
 | Allocations drift from the invoice amounts | Always recompute invoice amounts from `Σ allocations` (never increment). Nightly reconcile could reuse the `reconcile-prepaid-balances` worker pattern later. |
 
 ---
@@ -168,6 +169,7 @@ Commands are undoable: allocate ↔ un-allocate, ignore ↔ restore, assign ↔ 
 - 2026-11-14 — C-Q1..C-Q4 resolved → C-D1..C-D4 (invoice-number matching only, prepaid → unmatched + convert to top-up, import batches).
 - 2026-11-14 — Allocation entity generalised to source-typed `BillingAllocation` (Spec D).
 - 2026-11-14 — Amended by Spec 0 (billing-owned invoice ledger).
+- 2026-12-08: C-D4 amended by the performance spec: the CSV import runs as a queued job (202 contract, import status columns, two AI tools).
 
 ---
 
@@ -189,4 +191,5 @@ Verified against main (bafe00d) on 2026-12-01.
 
 - **Sample CSV is a CLI, not a seed.** Umbrella R4.8 asked the demo seed to generate `payments-sample.csv`. The code ships `mercato billing payments-sample [--out <file>]` (`packages/billing/src/modules/billing/cli.ts`), which builds the file from invoices that are really posted, because the seed posts none.
 - **No list page for payment imports.** An import has a detail page (`backend/billing/payments/imports/[id]/page.tsx`), linked from the payment detail page, and a list API (`GET /api/billing/payment-imports`).
-- **AI tools.** Payment allocate / import / assign / ignore have no AI tool (billing skill, "Known gaps").
+- **AI tools.** Payment allocate / assign / ignore have no AI tool (billing skill, "Known gaps"). Import has one since 2026-12-08: `billing.import_payments` (confirm-required mutation, `ai-tools/mutation-pack.ts`) and `billing.get_payment_import` (read, `ai-tools/payments-ledger-pack.ts`).
+- **The import is a queued job (2026-12-08, perf/billing-100k).** The spec's synchronous contract (the upload returns `{ importId, fileName, rowCount, counts, errors[] }` and the dialog shows the counts) no longer holds. `POST /api/billing/payments/import` parses the file (a broken file still answers 400 / 413 at once), stores the batch as `queued` with the file text, opens a framework ProgressJob when `progressService` is in DI (`lib/progressJob.ts`), enqueues it on `billing-payment-imports` and answers **202** `{ ok, importId, progressJobId, fileName, rowCount, status: 'queued' }`. Commands: `billing.payments.import` (upload side; `enqueue: false` stores only) and `billing.payments.import_process` (run by `workers/process-payment-import.ts`, concurrency 1), which emits `billing.payment.created`, the allocation events and `billing.payment_import.completed` after its writes commit. The upload dialog shows the queued batch and opens its page; the import page shows the status and reloads on the progress job's lifecycle events. Duplicate guard unchanged (`source_ref`), now also enforced by `ON CONFLICT` on `billing_payments_source_ref_uq`. Why: a 4,902-row file took 372 s in one request on the 100k load test. Details: [`2026-12-08-billing-performance-100k.md`](2026-12-08-billing-performance-100k.md), Phase 3b and its As-built notes.

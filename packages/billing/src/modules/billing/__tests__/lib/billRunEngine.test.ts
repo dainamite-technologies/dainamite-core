@@ -11,7 +11,7 @@ jest.mock('../../lib/crudListCache', () => {
 import { emitBillingEvent } from '../../events'
 import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
-import { BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
+import { BILL_RUN_CHUNK_SIZE, BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
 import { BILL_RUN_LOCK_NAME, TenantLockBusyError, buildLockKey } from '../../lib/tenantLock'
 import {
@@ -39,6 +39,16 @@ type Captured = {
   persisted: unknown[]
   flushes: number
   findCalls: Array<{ entity: unknown; where: unknown }>
+}
+
+const capturedByEm = new WeakMap<object, Captured>()
+
+/** The outcome rows the run wrote, in account order (the run returns light refs). */
+function rowsOf(em: unknown): Array<{ status: string; warnings: unknown; cycles?: unknown }> {
+  const captured = capturedByEm.get(em as object)
+  return (captured?.persisted ?? []).filter(
+    (p) => typeof p === 'object' && p !== null && 'billRunId' in p && 'cycles' in p,
+  ) as unknown as Array<{ status: string; warnings: unknown; cycles?: unknown }>
 }
 
 function createEnvironment(
@@ -75,7 +85,14 @@ function createEnvironment(
     find: jest.MockedFunction<(entity: unknown, where: unknown) => Promise<unknown[]>>
     findOne: jest.MockedFunction<(entity: unknown, where: unknown) => Promise<unknown>>
     nativeUpdate: jest.MockedFunction<(entity: unknown, where: unknown, data: unknown) => Promise<number>>
+    fork: jest.MockedFunction<() => EmShape>
+    clear: jest.MockedFunction<() => void>
+    merge: jest.MockedFunction<(entity: unknown) => unknown>
   }
+
+  // Failure injection: the first savepoint opened after an account is loaded
+  // is that account's savepoint.
+  let currentAccountId: string | null = null
 
   const em: EmShape = {
     transactional: jest.fn(async function (fn: (tem: EmShape) => Promise<unknown>) {
@@ -135,11 +152,35 @@ function createEnvironment(
     }),
     find: jest.fn(async (entity: unknown, where: unknown) => {
       captured.findCalls.push({ entity, where })
-      if (entity === BillingAccount) return options.accounts as unknown[]
+      // The chunk preload asks with `{ $in: [...] }`; the id selection without an id filter.
+      const idsOf = (value: unknown): string[] | null => {
+        if (typeof value === 'string') return [value]
+        const list = (value as { $in?: string[] } | undefined)?.$in
+        return Array.isArray(list) ? list : null
+      }
+      if (entity === BillingAccount) {
+        const ids = idsOf((where as { id?: unknown }).id)
+        return (ids ? options.accounts.filter((a) => ids.includes(a.id)) : options.accounts) as unknown[]
+      }
       if (entity === BillingItem) {
-        const accountId = (where as { billAccountId?: string }).billAccountId
-        if (!accountId) return []
-        return (options.itemsByAccount.get(accountId) ?? []) as unknown[]
+        const ids = idsOf((where as { billAccountId?: unknown }).billAccountId) ?? []
+        return ids.flatMap((id) => options.itemsByAccount.get(id) ?? []) as unknown[]
+      }
+      // Existing invoices of the chunk: `openDraftIds` blocks every bill date in the range.
+      if (entity === BillingInvoice) {
+        const w = where as { billAccountId?: unknown; billDate?: { $gte?: Date; $lte?: Date } }
+        const ids = idsOf(w.billAccountId) ?? []
+        const from = w.billDate?.$gte ? new Date(w.billDate.$gte) : null
+        const to = w.billDate?.$lte ? new Date(w.billDate.$lte) : null
+        const rows: Array<{ id: string; billAccountId: string; billDate: string }> = []
+        for (const id of ids) {
+          const existing = options.openDraftIds?.get(id)
+          if (!existing || !from || !to) continue
+          for (let d = new Date(from); d <= to; d = new Date(d.getTime() + 86_400_000)) {
+            rows.push({ id: existing, billAccountId: id, billDate: d.toISOString().slice(0, 10) })
+          }
+        }
+        return rows as unknown[]
       }
       if (entity === BillingAccountUsage) {
         const accountId = (where as { billAccountId?: string }).billAccountId
@@ -152,6 +193,11 @@ function createEnvironment(
     }),
     // Dedupe check: an existing billing invoice for (account, bill date).
     findOne: jest.fn(async (entity: unknown, where: unknown) => {
+      if (entity === BillingAccount) {
+        const id = (where as { id?: string }).id
+        currentAccountId = id ?? null
+        return options.accounts.find((a) => a.id === id) ?? null
+      }
       if (entity === BillingInvoice) {
         const accountId = (where as { billAccountId?: string }).billAccountId
         const existing = accountId ? options.openDraftIds?.get(accountId) : undefined
@@ -186,25 +232,27 @@ function createEnvironment(
       }
       return 0
     }),
+    fork: jest.fn(() => em),
+    clear: jest.fn(() => undefined),
+    // Re-attaching the chunk's rows; attaching an account starts its processing.
+    merge: jest.fn((entity: unknown): unknown => {
+      if (options.accounts.includes(entity as unknown as BillingAccount)) {
+        currentAccountId = (entity as unknown as BillingAccount).id
+      }
+      return entity
+    }),
   }
 
-  // For failure injection — wire the per-account hook
+  // For failure injection: fail the savepoint of the accounts in `accountFails`.
   if (options.accountFails && options.accountFails.size > 0) {
-    let accountIdx = 0
-    em.transactional = jest.fn(async function (fn: (tem: EmShape) => Promise<unknown>) {
-      // The FIRST transactional call is the outer (lock) wrap — pass
-      // through. Subsequent calls are per-account savepoints — fail
-      // the ones in `accountFails`.
-      if (accountIdx === 0) {
-        accountIdx += 1
-        return fn(em)
-      }
-      const accountId = options.accounts[accountIdx - 1]?.id
-      accountIdx += 1
+    const passThrough = em.transactional.getMockImplementation()!
+    em.transactional = jest.fn(async function (this: unknown, fn: (tem: EmShape) => Promise<unknown>) {
+      const accountId = currentAccountId
+      currentAccountId = null
       if (accountId && options.accountFails!.has(accountId)) {
         throw new Error(`Synthetic per-account failure: ${accountId}`)
       }
-      return fn(em)
+      return passThrough.call(this, fn)
     })
   }
 
@@ -213,6 +261,7 @@ function createEnvironment(
     return null
   }) }
 
+  capturedByEm.set(em, captured)
   return { em, container, captured, numberGenerator, usageMarkedAs: em.nativeUpdate }
 }
 
@@ -393,7 +442,7 @@ describe('runBillRun — orchestration', () => {
 
     const { outcomes } = await runBillRun(em as never, container as never, params({}))
     expect(outcomes[0].status).toBe('success_with_warnings')
-    expect((outcomes[0].warnings as { currency_mismatch_items?: string[] } | null)
+    expect((rowsOf(em)[0].warnings as { currency_mismatch_items?: string[] } | null)
       ?.currency_mismatch_items).toEqual([item.id])
   })
 
@@ -509,7 +558,7 @@ describe('runBillRun — orchestration', () => {
     const { outcomes } = await runBillRun(em as never, container as never, params({}))
 
     expect(outcomes[0].status).toBe('success_with_warnings')
-    expect((outcomes[0].warnings as { unmatched_usage_uoms?: string[] } | null)
+    expect((rowsOf(em)[0].warnings as { unmatched_usage_uoms?: string[] } | null)
       ?.unmatched_usage_uoms).toEqual(['mystery_meter'])
     // Critically: orphan is NOT marked rated
     expect(orphan.ratedInBillRunId).toBeNull()
@@ -629,7 +678,7 @@ describe('runBillRun — Spec A cycles', () => {
 
     const { billRun, outcomes } = await runBillRun(env.em as never, env.container as never, params({ asOfDate: asOf }))
 
-    expect(cyclesOf(outcomes[0]).map((c) => [c.bill_date, c.period_start, c.period_end, c.status])).toEqual([
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => [c.bill_date, c.period_start, c.period_end, c.status])).toEqual([
       ['2026-11-14', '2026-11-14', '2026-12-13', 'invoiced'],
       ['2026-12-14', '2026-12-14', '2027-01-13', 'invoiced'],
       ['2027-01-14', '2027-01-14', '2027-02-13', 'invoiced'],
@@ -656,7 +705,7 @@ describe('runBillRun — Spec A cycles', () => {
       env.container as never,
       params({ asOfDate: new Date('2027-03-31T00:00:00Z') }),
     )
-    expect(cyclesOf(outcomes[0]).map((c) => c.bill_date)).toEqual(['2027-01-31', '2027-02-28', '2027-03-31'])
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => c.bill_date)).toEqual(['2027-01-31', '2027-02-28', '2027-03-31'])
     expect(day(account.nextBillDate)).toBe('2027-04-30')
     expect(day(item.billedToDate)).toBe('2027-04-29')
   })
@@ -679,7 +728,7 @@ describe('runBillRun — Spec A cycles', () => {
       env.container as never,
       params({ asOfDate: new Date('2027-01-01T00:00:00Z') }),
     )
-    expect(cyclesOf(outcomes[0]).map((c) => c.bill_date)).toEqual(['2026-12-01', '2027-01-01'])
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => c.bill_date)).toEqual(['2026-12-01', '2027-01-01'])
     expect(day(account.lastBillDate)).toBe('2026-12-31')
     expect(day(account.nextBillDate)).toBe('2027-02-01')
     expect(day(item.billedToDate)).toBe('2027-01-31')
@@ -694,7 +743,7 @@ describe('runBillRun — Spec A cycles', () => {
       env.container as never,
       params({ asOfDate: asOf, triggeredBy: 'schedule' }),
     )
-    expect(cyclesOf(outcomes[0])).toHaveLength(3)
+    expect(cyclesOf(rowsOf(env.em)[0])).toHaveLength(3)
   })
 
   it('test: writes a TEST draft per cycle and leaves the account untouched', async () => {
@@ -703,7 +752,7 @@ describe('runBillRun — Spec A cycles', () => {
 
     const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ asOfDate: asOf, mode: 'test' }))
 
-    expect(cyclesOf(outcomes[0]).map((c) => c.status)).toEqual(['invoiced', 'invoiced', 'invoiced'])
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => c.status)).toEqual(['invoiced', 'invoiced', 'invoiced'])
     const invoices = invoicesOf(env.captured.persisted)
     expect(invoices).toHaveLength(3)
     expect(invoices.every((i) => i.number.startsWith('TEST-') && i.testRun === true)).toBe(true)
@@ -718,7 +767,7 @@ describe('runBillRun — Spec A cycles', () => {
 
     const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ asOfDate: asOf, mode: 'dry' }))
 
-    expect(cyclesOf(outcomes[0]).map((c) => [c.status, c.invoice_id])).toEqual([
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => [c.status, c.invoice_id])).toEqual([
       ['previewed', null],
       ['previewed', null],
       ['previewed', null],
@@ -737,7 +786,7 @@ describe('runBillRun — Spec A cycles', () => {
     })
     const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ asOfDate: asOf, mode: 'test' }))
     expect(outcomes[0].status).toBe('success')
-    expect(cyclesOf(outcomes[0]).map((c) => c.status)).toEqual(['skipped_existing', 'skipped_existing', 'skipped_existing'])
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => c.status)).toEqual(['skipped_existing', 'skipped_existing', 'skipped_existing'])
     expect(invoicesOf(env.captured.persisted)).toHaveLength(0)
   })
 
@@ -773,7 +822,7 @@ describe('runBillRun — Spec A cycles', () => {
       params({ asOfDate: new Date('2026-08-01T00:00:00Z'), mode: 'test' }),
     )
 
-    expect(cyclesOf(outcomes[0]).map((c) => c.status)).toEqual(['invoiced', 'empty', 'empty'])
+    expect(cyclesOf(rowsOf(env.em)[0]).map((c) => c.status)).toEqual(['invoiced', 'empty', 'empty'])
     expect(record.ratedInBillRunId).toBeNull()
   })
 
@@ -793,7 +842,7 @@ describe('runBillRun — Spec A cycles', () => {
       ['adv', '2026-06-01', '2026-06-30'],
       ['arr', '2026-05-01', '2026-05-31'],
     ])
-    expect(cyclesOf(outcomes[0])[0]).toMatchObject({ period_start: '2026-05-01', period_end: '2026-06-30' })
+    expect(cyclesOf(rowsOf(env.em)[0])[0]).toMatchObject({ period_start: '2026-05-01', period_end: '2026-06-30' })
   })
 
   it('an item ended after advance billing gets a credit line (negative total warning)', async () => {
@@ -816,15 +865,15 @@ describe('runBillRun — Spec A cycles', () => {
     expect(line.description).toBe('MRC · 2026-06-16 – 2026-06-30')
     expect(day(item.billedToDate)).toBe('2026-06-15')
     expect(outcomes[0].status).toBe('success_with_warnings')
-    expect((outcomes[0].warnings as { negative_total_bill_dates?: string[] }).negative_total_bill_dates).toEqual(['2026-07-01'])
+    expect((rowsOf(env.em)[0].warnings as { negative_total_bill_dates?: string[] }).negative_total_bill_dates).toEqual(['2026-07-01'])
   })
 
   it('stops at the hard cap and warns', async () => {
     const account = makeAccount({ nextBillDate: new Date('2020-01-01T00:00:00Z') })
     const env = createEnvironment({ accounts: [account], itemsByAccount: new Map([[account.id, []]]) })
     const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
-    expect(cyclesOf(outcomes[0])).toHaveLength(60)
-    expect((outcomes[0].warnings as { catch_up_cap_reached?: boolean }).catch_up_cap_reached).toBe(true)
+    expect(cyclesOf(rowsOf(env.em)[0])).toHaveLength(60)
+    expect((rowsOf(env.em)[0].warnings as { catch_up_cap_reached?: boolean }).catch_up_cap_reached).toBe(true)
     expect(outcomes[0].status).toBe('success_with_warnings')
   })
 })
@@ -1013,7 +1062,7 @@ describe('runBillRun - cached billing lists are cleared after commit', () => {
 
   beforeEach(() => clear.mockClear())
 
-  it('clears every list the run writes to (items, accounts, runs, outcomes, ledger, usage, statements), outside the run transaction', async () => {
+  it('clears every list the run writes to (items, accounts, runs, outcomes, ledger, usage, statements) after each chunk commit and at the end', async () => {
     const account = makeAccount({})
     const { em, container } = createEnvironment({
       accounts: [account],
@@ -1037,8 +1086,9 @@ describe('runBillRun - cached billing lists are cleared after commit', () => {
 
     await runBillRun(em as never, container as never, params({ triggeredBy: 'schedule' }))
 
-    expect(clear).toHaveBeenCalledTimes(1)
-    expect(depthAtClear).toEqual([0])
+    // One chunk + the final status write; depth 1 = only the lock transaction is open.
+    expect(clear).toHaveBeenCalledTimes(2)
+    expect(depthAtClear).toEqual([1, 1])
     expect(clear).toHaveBeenCalledWith(
       container,
       ['billing.item', 'billing.account', 'billing.run', 'billing.run.outcome', 'billing.account.transaction', 'billing.usage', 'billing.statement'],
@@ -1052,5 +1102,141 @@ describe('runBillRun - cached billing lists are cleared after commit', () => {
     const busy = createEnvironment({ accounts: [], itemsByAccount: new Map(), lockAcquired: false })
     await expect(runBillRun(busy.em as never, busy.container as never, params({}))).rejects.toBeInstanceOf(TenantLockBusyError)
     expect(clear).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('runBillRun - chunked commits (2026-12-08 billing performance spec)', () => {
+  const emitMock = emitBillingEvent as jest.MockedFunction<typeof emitBillingEvent>
+  const accounts = (n: number) => Array.from({ length: n }, (_, i) => makeAccount({ id: `acc-${String(i).padStart(4, '0')}` }))
+  const runUpdates = (em: unknown) =>
+    ((em as { nativeUpdate: jest.Mock }).nativeUpdate.mock.calls as Array<[unknown, unknown, Record<string, unknown>]>)
+      .filter(([entity]) => entity === BillingRun)
+      .map(([, , data]) => data)
+
+  beforeEach(() => emitMock.mockClear())
+
+  it('commits one transaction per 500 accounts and records progress after each', async () => {
+    const list = accounts(BILL_RUN_CHUNK_SIZE + 1)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const shape = env.em as { transactional: jest.Mock }
+    const inner = shape.transactional.getMockImplementation()!
+    let depth = 0
+    const chunkTransactions: number[] = []
+    shape.transactional.mockImplementation(async function (this: unknown, fn: (tem: unknown) => Promise<unknown>) {
+      depth += 1
+      if (depth === 2) chunkTransactions.push(depth)
+      try {
+        return await inner.call(this, fn)
+      } finally {
+        depth -= 1
+      }
+    })
+
+    const { billRun, outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    expect(chunkTransactions).toHaveLength(2)
+    expect(outcomes).toHaveLength(BILL_RUN_CHUNK_SIZE + 1)
+    const progress = runUpdates(env.em).map((d) => (d.summary as { progress?: unknown }).progress)
+    expect(progress).toEqual([
+      { done: BILL_RUN_CHUNK_SIZE, total: BILL_RUN_CHUNK_SIZE + 1 },
+      { done: BILL_RUN_CHUNK_SIZE + 1, total: BILL_RUN_CHUNK_SIZE + 1 },
+      { done: BILL_RUN_CHUNK_SIZE + 1, total: BILL_RUN_CHUNK_SIZE + 1 },
+    ])
+    expect(billRun.status).toBe('completed')
+    expect(billRun.summary).toMatchObject({ accounts_processed: BILL_RUN_CHUNK_SIZE + 1, progress: { done: BILL_RUN_CHUNK_SIZE + 1 } })
+  })
+
+  it('writes the run row as running before any account, with the total to do', async () => {
+    const env = createEnvironment({ accounts: accounts(2), itemsByAccount: new Map() })
+    await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+    const created = ((env.em as { create: jest.Mock }).create.mock.calls as Array<[unknown, Record<string, unknown>]>)
+      .find(([ctor]) => ctor === BillingRun)![1]
+    expect(created).toMatchObject({ status: 'running', summary: { progress: { done: 0, total: 2 } } })
+  })
+
+  it('forks the work EntityManager before the lock transaction opens', async () => {
+    const env = createEnvironment({ accounts: [], itemsByAccount: new Map() })
+    const shape = env.em as { fork: jest.Mock; transactional: jest.Mock }
+    await runBillRun(env.em as never, env.container as never, params({}))
+    expect(shape.fork.mock.invocationCallOrder[0]).toBeLessThan(shape.transactional.mock.invocationCallOrder[0])
+  })
+
+  it('touches the lock connection once per chunk', async () => {
+    const env = createEnvironment({ accounts: accounts(BILL_RUN_CHUNK_SIZE * 2), itemsByAccount: new Map() })
+    await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+    const pings = ((env.em as { execute: jest.Mock }).execute.mock.calls as Array<[string]>).filter(([sql]) => sql === 'SELECT 1')
+    expect(pings).toHaveLength(2)
+  })
+
+  it('an error outside an account savepoint leaves the run failed with the error and rethrows', async () => {
+    const list = accounts(2)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const shape = env.em as { flush: jest.Mock; nativeUpdate: jest.Mock }
+    // The outcome write of the second account fails (outside its savepoint).
+    let flushes = 0
+    shape.flush.mockImplementation(async () => {
+      flushes += 1
+      if (flushes === 3) throw new Error('db gone')
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))).rejects.toThrow('db gone')
+
+    const last = runUpdates(env.em).at(-1)!
+    expect(last.status).toBe('failed')
+    expect(last.summary).toMatchObject({ error: 'db gone', progress: { done: 1, total: 2 } })
+    expect(emitMock.mock.calls.filter(([id]) => id === 'billing.run.completed')).toHaveLength(0)
+  })
+
+  it('a failed account does not stop the chunk and makes the run partial_failure', async () => {
+    const list = accounts(3)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map(), accountFails: new Set([list[1].id]) })
+    const { billRun, outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+    expect(outcomes.map((o) => o.status)).toEqual(['success', 'failed', 'success'])
+    expect(billRun.status).toBe('partial_failure')
+    expect(billRun.summary).toMatchObject({ accounts_failed: 1 })
+  })
+})
+
+describe('runBillRun - chunk preload (2026-12-08 billing performance spec, Phase 5)', () => {
+  const accounts = (n: number) => Array.from({ length: n }, (_, i) => makeAccount({ id: `acc-${String(i).padStart(4, '0')}` }))
+  const findsOf = (env: { captured: Captured }, entity: unknown) =>
+    env.captured.findCalls.filter((call) => call.entity === entity).map((call) => call.where as Record<string, unknown>)
+
+  it('reads accounts, items and existing invoices once per chunk, not once per account', async () => {
+    const list = accounts(BILL_RUN_CHUNK_SIZE + 2)
+    const items = new Map(list.map((a) => [a.id, [makeRecurringItem(a.id, `item-${a.id}`)]]))
+    const env = createEnvironment({ accounts: list, itemsByAccount: items })
+    const { outcomes } = await runBillRun(env.em as never, env.container as never, params({}))
+
+    expect(outcomes).toHaveLength(list.length)
+    expect(outcomes.every((o) => o.status === 'success')).toBe(true)
+    // The id selection, then one preload per chunk.
+    expect(findsOf(env, BillingAccount)).toHaveLength(3)
+    expect(findsOf(env, BillingItem)).toHaveLength(2)
+    expect(findsOf(env, BillingInvoice)).toHaveLength(2)
+    expect((findsOf(env, BillingItem)[0].billAccountId as { $in: string[] }).$in).toHaveLength(BILL_RUN_CHUNK_SIZE)
+    expect((env.em as { findOne: jest.Mock }).findOne).not.toHaveBeenCalledWith(BillingAccount, expect.anything())
+  })
+
+  it('an account deleted after the id selection is recorded as failed, the others are billed', async () => {
+    const list = accounts(2)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const find = (env.em as { find: jest.Mock }).find
+    const passThrough = find.getMockImplementation()!
+    find.mockImplementation(async (entity: unknown, where: unknown) => {
+      const rows = (await passThrough(entity, where)) as BillingAccount[]
+      // The preload asks by id: the second account is gone by then.
+      if (entity === BillingAccount && (where as { id?: unknown }).id) return rows.filter((a) => a.id !== list[1].id)
+      return rows
+    })
+    const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+    expect(outcomes.map((o) => o.status)).toEqual(['success', 'failed'])
+  })
+
+  it('dry mode reads no existing invoices', async () => {
+    const env = createEnvironment({ accounts: accounts(1), itemsByAccount: new Map() })
+    await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+    expect(findsOf(env, BillingInvoice)).toHaveLength(0)
   })
 })

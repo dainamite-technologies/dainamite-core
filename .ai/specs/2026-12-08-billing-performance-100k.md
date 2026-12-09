@@ -1,0 +1,535 @@
+# Billing performance at 100k accounts
+
+**Status**: Implemented
+**Last synced with code**: 2026-12-09, perf/billing-100k
+
+## TLDR
+
+The 100k-account load test (`scripts/perf/billing/README.md`) found that the
+Bill Run and the payment import cost more per account the more accounts they
+handle (MikroORM nested-transaction forks copy the whole identity map), and
+that a Bill Run holds one transaction for its whole duration. A month-start
+run of 36,560 accounts would take about 15 hours; a prototype that keeps the
+EntityManager small did it in 14 minutes with identical results.
+
+This spec fixes every finding of that test:
+
+1. Bill Run: constant cost per account.
+2. Bill Run: commits in chunks instead of one transaction.
+3. Payment import: constant cost per row, run as a queued job.
+4. Usage: a bulk ingestion command, route and AI tool.
+5. Bill Run: batch loads per chunk where the profile shows round trips.
+6. Indexes for the invoice and payment lists and number / name search.
+7. Posting: PDF freeze moves out of the post request.
+8. Prepaid reconcile: scans every balance, no 10,000 cap.
+
+Then the load test runs again and the report is updated.
+
+## Problem Statement
+
+Measured on a generated tenant of 100,005 accounts, 874,666 invoices,
+820,587 payments and 2.4 M usage records (report: claude.ai artifact
+"Billing 100k: analiza wydajności"):
+
+| Finding | Measured |
+|---|---|
+| Daily Bill Run, 1,902 due accounts | 456 s, 240 ms per account, SQL 12 s |
+| Month-start run, 36,560 due accounts | stopped after 60 min at 2,722 accounts; projected about 15 h; rolled back, nothing saved |
+| Cost per account grows with run size | 12.9 ms (175 accounts) to 46.3 ms (1,824 accounts) |
+| CPU profile | 44% `UnitOfWork.computeChangeSets`, 28% waiting on the DB |
+| Locks | 1,204 accounts row-locked for 24 min by one open transaction |
+| Payment CSV import | 543 rows 8.5 s, 2,784 rows 132 s, 4,902 rows 372 s, one HTTP request |
+| `billing.usage.create` | 21 SQL statements per record (query index and search tokens) |
+| Posting | 43 to 50 ms and 38 SQL per invoice; a month-start batch is about 25 min |
+| Invoice list, first page | 466 ms median (sequential scan and sort on `created_at`) |
+| Invoice search by number | 453 to 989 ms (`ILIKE '%...%'` without a trigram index) |
+| Prepaid reconcile worker | checks at most 10,000 balances a day, newest first |
+
+Root cause of the two quadratic paths: the loop runs on one EntityManager that
+holds every row loaded so far (all due accounts, all imported payments). Each
+`em.transactional` (savepoint) forks it with `clear: false`, so the fork
+copies the identity map, computes change sets over all of it on flush and
+merges it back. Lesson: `.ai/lessons/mikro-orm-zod.md` (2026-12-08).
+
+## Proposed Solution
+
+### Phase 1. Bill Run: constant cost per account
+
+`lib/billRunEngine.ts`:
+
+- Select target account ids with one SQL query (same filter and order as
+  today), not `em.find` of the entities.
+- For each id: `em.clear()`, then load the account by id, process it as today
+  inside its own savepoint, insert its outcome.
+- Keep only plain data across accounts: a running summary (counters and the
+  cycle statistics `buildRunSummary` needs) and, for the return value, a light
+  outcome reference `{ id, billAccountId, status, draftInvoiceId, statementId }`.
+  `RunBillRunResult.outcomes` changes type to these references; the callers
+  read only `length`, `billAccountId`, `status` and `statementId`.
+- Write the run row's final status and summary with `nativeUpdate`.
+
+No behaviour change: drafts, account dates, item watermarks, usage rating and
+the prepaid ledger stay identical (verified by the prototype on the 1,902
+account daily run).
+
+### Phase 2. Bill Run: commits in chunks
+
+Today the whole run is one transaction that also holds the tenant advisory
+lock. New shape:
+
+- **Lock transaction.** `withTenantLock` keeps its transaction-scoped advisory
+  lock, but the transaction does nothing else after the `precheck`: no row
+  locks, no writes, so it holds no snapshot and blocks nothing. It ends after
+  the last chunk. A crash still releases the lock.
+- **Run row** is inserted and committed in its own transaction right after the
+  precheck, with `status = 'running'` and
+  `summary.progress = { done: 0, total: N }`. The Runs list shows it running.
+- **Chunks.** Accounts are processed in chunks of `BILL_RUN_CHUNK_SIZE = 500`
+  (constant, no setting). Each chunk is one transaction on a work
+  EntityManager (another pool connection): every account keeps its savepoint,
+  outcomes are inserted, and the run row's `summary.progress` is updated. The
+  chunk commits before the next starts.
+- **Events.** Prepaid statement and balance events of a chunk are emitted
+  after that chunk commits (today: after the whole run). `billing.run.completed`
+  stays once, after the last chunk.
+- **List caches** are invalidated after each chunk commit.
+- **Failure in code** (an exception outside an account's savepoint): the
+  current chunk rolls back, the run row is set to `failed` with
+  `summary.error` in a new transaction, the error is rethrown. Earlier chunks
+  stay committed.
+- **Crash** (process killed): committed chunks stay, the row stays `running`,
+  and the stale-run reaper marks it `failed` (it already requires the lock to
+  be free and the run to be older than one hour).
+
+Consequences, all safe by the existing guards:
+
+- Accounts left after a failure are still due (`next_bill_date` not
+  advanced). The next manual run, retry or the next day's scheduled run bills
+  them; catch-up bills every missed bill date (Spec A).
+- The scheduled run's once-per-day precheck finds the failed run and skips
+  that day; the next day catches up (as today after a failed scheduled run).
+- Drafts already written are protected by the existing dedupe check and the
+  `billing_invoices_bill_date_uq` backstop.
+- A run is no longer all-or-nothing. The Runs detail shows the outcomes
+  written so far.
+
+### Phase 3. Payment import: constant cost per row
+
+`lib/paymentImport.ts`: after the batch and payments are created and flushed,
+the settle step works from plain data (`paymentId`, `amount`,
+`currencyCode`, decision) on a fresh fork, cleared after each account. The
+allocation helpers already read the payment by id with SQL.
+
+### Phase 3b. Payment import as a queued job
+
+Decided 2026-12-08 (Open question 1): the import leaves the HTTP request.
+
+> As built, the progress lives in the framework ProgressJob (no `progress`
+> column), the 202 body adds `ok` and `progressJobId`, and a failed import
+> keeps its file for the queue retry. See the As-built notes.
+
+- `POST /api/billing/payments/import` (command `billing.payments.import`)
+  parses the file as today, so a broken file still answers 400 at once. It then
+  creates the `BillingPaymentImport` row with `status = 'queued'`, stores the
+  file text on the row, enqueues a job on the new queue
+  `billing-payment-imports` and answers **202**
+  `{ importId, fileName, rowCount, status: 'queued' }`.
+- Worker `workers/process-payment-import.ts` (concurrency 1, so two files never
+  race on the duplicate guard): sets `processing`, runs the import (Phase 3),
+  writes `counts`, `errors`, `progress = { done, total }` per account chunk,
+  then `completed`, and clears the stored file text. On an exception:
+  `failed` with `error_message`, payments already settled stay. Idempotent: a
+  job for an import that is not `queued` or `processing` does nothing; a
+  restarted job skips rows whose `source_ref` already exists (the existing
+  duplicate guard), so a retry never doubles a payment.
+- Events `billing.payment.created`, allocation effects and
+  `billing.payment_import.completed` are emitted by the worker, after the
+  writes commit, as the command does today.
+- `BillingPaymentImport` gains `status` (`queued`, `processing`,
+  `completed`, `failed`; existing rows `completed`), `progress` (jsonb),
+  `error_message` (text) and `source_content` (text, null after processing).
+  Hand-written migration.
+- `GET /api/billing/payment-imports` and `/[id]` return `status`, `progress`
+  and `error_message`.
+- UI: the upload dialog closes on 202 and opens the import page, which shows
+  the status and progress and refreshes until the import is `completed` or
+  `failed`.
+- AI tool `billing_payments_import` (new: the route had none) uploads JSON
+  `{ fileName, content }` and returns the 202 body; the import list tool shows
+  status.
+
+### Phase 4. Usage: bulk ingestion
+
+> As built, the route requires `billing.usage.ingest` (the feature of the
+> single create; `billing.usage.manage` does not exist), the AI tool is
+> `billing.bulk_create_usage`, and the response wraps the per-record results
+> in `{ created, deduplicated, failed, results }`. See the As-built notes.
+
+New command `billing.usage.bulk_create`, route `POST /api/billing/usage/bulk`
+(feature `billing.usage.manage`, same as single create) and AI tool
+`billing_usage_bulk_create`:
+
+- Body: `{ tenantId, organizationId, records: [...] }`, 1 to 1,000 records,
+  each validated by the existing single-record schema.
+- Postpaid records: one query for existing `sourceRef`s of the call, one
+  multi-row insert, query-index side effects queued per record and flushed
+  once per call, one list-cache invalidation.
+- Prepaid records: each goes through the existing atomic consume path, in
+  input order.
+- Response: one result per record in input order
+  `{ index, id, deduplicated, error? }`; a record that fails validation or
+  consume does not stop the others. `openApi` documented.
+
+The single-record command stays as it is. The usage list keeps reading the
+query index, so the index writes stay (decided again 2026-12-09: bulk usage
+costs 4.1 ms and 14 statements per record with indexing on, about 2 minutes
+for 25,000 records a day; dropping the index writes would need the usage list
+to read the table directly, a separate change).
+
+### Phase 5. Bill Run: batch loads per chunk
+
+After phases 1 and 2, profile the month-start run. Load in one query per chunk
+what the profile shows as per-account round trips worth removing; expected:
+the items of the chunk's accounts and the existing drafts for their bill
+dates. Pass the preloaded rows into `processAccount`. Results must stay
+identical.
+
+### Phase 6. Indexes
+
+Hand-written package migration (`packages/billing/src/modules/billing/migrations/`)
+plus snapshot:
+
+- `billing_invoices (tenant_id, organization_id, created_at DESC) WHERE deleted_at IS NULL`
+- `billing_payments (tenant_id, organization_id, created_at DESC) WHERE deleted_at IS NULL`
+- `CREATE EXTENSION IF NOT EXISTS pg_trgm` (the core catalog module already
+  requires it), GIN `gin_trgm_ops` on `billing_invoices.number` and
+  `billing_accounts.name`.
+
+Exact column lists are confirmed with `EXPLAIN` on the 100k database before
+the migration is written. An estimated COUNT for long lists is framework code
+(`makeCrudRoute`), out of scope here.
+
+### Phase 7. Posting: PDF freeze off the request path
+
+`billing.invoices.post` freezes the PDF after the commit, inside the request.
+Measure its share of the 43 to 50 ms first. If it is the main cost, move the
+freeze to a queue worker triggered after the post; `getInvoicePdf` already
+renders and freezes on first download, so a download or the auto-send before
+the worker ran still gets the PDF.
+
+### Phase 8. Prepaid reconcile: no cap
+
+`workers/reconcile-prepaid-balances.ts`: scan balances by keyset on `id` in
+pages of 1,000 until the end, instead of the first 10,000 by `updated_at`.
+
+### Phase 9. Load test again
+
+Harness: a fresh request container per command (as each API request has), so
+long simulations do not grow one EntityManager. Rerun: daily run, month-start
+run, payment imports (543 / 2,784 / 4,902 rows), the 5-day simulation (usage
+through the bulk route), the API benchmark. Update the report and the
+lessons.
+
+## Data Models
+
+One hand-written migration, `Migration20261208000000_billing_performance`
+(`packages/billing/src/modules/billing/migrations/`), mirrored by
+`data/entities.ts`:
+
+- `billing_payment_imports` gains `status text not null default 'completed'`
+  (`queued`, `processing`, `completed`, `failed`; the default backfills
+  existing rows, new rows are written `queued`), `error_message text`,
+  `source_content text` (lazy, never returned by the API, cleared on
+  completion) and `progress_job_id uuid` (the framework ProgressJob). The
+  planned `progress` jsonb column was not built (As-built notes).
+- Indexes (Phase 6): `billing_invoices_created_idx`
+  `(tenant_id, organization_id, created_at desc) where deleted_at is null`;
+  `billing_payments_received_idx`
+  `(tenant_id, organization_id, received_at desc, created_at desc) where deleted_at is null`;
+  GIN `gin_trgm_ops` `billing_invoices_number_trgm_idx` and
+  `billing_accounts_name_trgm_idx`; `pg_trgm` ensured by a guarded
+  `create extension`.
+- `BillingRun.summary` gains `progress: { done, total }` and, on failure,
+  `error` (JSON, no column).
+
+## API Contracts
+
+- New: `POST /api/billing/usage/bulk` (Phase 4, feature `billing.usage.ingest`),
+  with AI tool `billing.bulk_create_usage`.
+- Changed (breaking): `POST /api/billing/payments/import` answers **202** with
+  `{ ok, importId, progressJobId, fileName, rowCount, status: 'queued' }`
+  (`progressJobId` is null without the progress module); 400 / 413 as before;
+  new 503 `billing.payment_import.queue_unavailable` (the batch is stored as
+  `failed`). Counts come from `GET /api/billing/payment-imports` and `/{id}`,
+  which now return `status`, `error_message` and `progress_job_id` (Phase 3b).
+  New AI tools `billing.import_payments` (mutation) and
+  `billing.get_payment_import` (read).
+- Commands: `billing.payments.import` (parse, store, open the progress job,
+  enqueue; `enqueue: false` stores only) and `billing.payments.import_process`
+  (the worker step).
+- Changed behaviour, same contract: `POST /api/billing/runs` and retry still
+  return `{ billRunId, status, outcomesCount }` after the run ends; the run row
+  is visible as `running` with `summary.progress` while it works, and a run
+  stopped by a code error ends `failed` with `summary.error`.
+- Internal, breaking for package consumers: `runBillRun` returns
+  `RunBillRunResult.outcomes` as `RunOutcomeRef`
+  `{ id, billAccountId, status, draftInvoiceId, statementId }` instead of
+  `BillingRunOutcome` entities (Phase 1).
+
+## Acceptance Criteria
+
+- Daily run (1,902 accounts) and month-start run (36,560 accounts) on the
+  100k data produce the same drafts, account dates, item watermarks, rated
+  usage and prepaid ledger as the current code (compared on the daily run;
+  the month-start run is compared with the prototype).
+- Month-start run finishes in under 20 minutes; cost per account does not grow
+  with run size.
+- During a run, no account is row-locked for longer than one chunk.
+- 4,902-row payment import cost per row does not grow with file size; the
+  upload request answers in under 2 s and the job finishes in the background.
+- 1,000 usage records through the bulk route take under 5 s.
+- Invoice list first page and number search under 100 ms median.
+- Reconcile checks every prepaid balance.
+- Unit tests for chunking, failure handling, bulk usage, keyset scan; existing
+  billing tests pass.
+
+## Open questions
+
+None. Resolved: 1. Payment import as a queued job: yes, now (Phase 3b,
+decided 2026-12-08).
+
+## Implementation Status
+
+All phases are in the code with unit tests (Phase 9 is the load test, harness
+in `scripts/perf/billing/`). Checked 2026-12-09: `jest --config
+jest.config.cjs packages/billing` passes, 101 suites, 1,343 tests. The branch
+is not committed and has no PR yet.
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Constant cost per account | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `lib/billRunEngine.ts` (`RunOutcomeRef`, `em.clear()` per account, `nativeUpdate` of the run row); `__tests__/lib/billRunEngine.test.ts` |
+| 2. Chunked commits | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `BILL_RUN_CHUNK_SIZE = 500`, work EM forked before the lock transaction, `SELECT 1` per chunk; `billRunEngine.test.ts` "chunked commits", `__tests__/lib/scheduledBillRun.test.ts` (precheck ignores failed / running) |
+| 3. Payment import | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `lib/paymentImport.ts` (set-based insert, settle per account on a fresh fork); `__tests__/lib/paymentImport.test.ts` |
+| 3b. Import as a queued job | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `commands/payments.ts`, `workers/process-payment-import.ts`, `lib/progressJob.ts`, import page and upload dialog, AI tools; `__tests__/commands/paymentImportCommands.test.ts`, `__tests__/workers/processPaymentImport.test.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts` |
+| 4. Bulk usage | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `api/usage/bulk/route.ts`, `lib/usageBulkInsert.ts`; `__tests__/commands/usageBulk.test.ts` |
+| 5. Batch loads per chunk | Done (unit tests, load test) | perf/billing-100k (uncommitted) | 2026-12-09 | `lib/billRunPreload.ts` (`preloadBillRunChunk`), `loadRecurringSchedules` takes preloaded maps; `__tests__/lib/billRunPreload.test.ts`, `billRunEngine.test.ts` "chunk preload". Month-start run 425.8 s -> 382.2 s and 797,953 -> 585,632 statements; daily 20.5 s -> 18.5 s. Amounts identical, line order now explicit (As-built notes) |
+| 6. Indexes | Done (unit test: migration shape, `__tests__/migrations/billingPerformance.test.ts`) | perf/billing-100k (uncommitted) | 2026-12-08 | `Migration20261208000000_billing_performance`; plans checked with `EXPLAIN` on the 100k database (timings in the migration header) |
+| 7. PDF freeze | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/freeze-invoice-pdf.ts`, `lib/pdf/freezeQueue.ts`; `__tests__/workers/freezeInvoicePdf.test.ts`, `__tests__/commands/invoices.test.ts` |
+| 8. Reconcile scan | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
+| 9. Load test again | Done | perf/billing-100k (uncommitted) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
+
+## As-built notes
+
+- Phase 5 (done 2026-12-09, after first being deferred on 2026-12-08):
+  the 2026-12-08 profile of the month-start run (36,560 accounts,
+  `perf_jan1_seed`, 362 s, 9.9 ms per account) was 75% idle: about 22 SQL
+  round trips per account, ORM no longer the bottleneck. Kamil asked for the
+  batch loads anyway. Built: `preloadBillRunChunk` (`lib/billRunPreload.ts`)
+  reads, once per chunk of 500 accounts, the accounts, their live items
+  (ordered by `bill_account_id`, `created_at`, `id`), the recurring items'
+  price phases and status periods (deleted applied ones included, as before),
+  and, outside dry runs, the invoices on file for `bill_date` from the
+  earliest `next_bill_date` of the chunk to `asOfDate` with the run's test
+  flag. Per account the engine `em.merge`s the account into the cleared chunk
+  EM and the items and status periods into the account's SAVEPOINT EM, so a
+  failed account's rows are never flushed by the outcome write; phases stay
+  detached (read-only). `findExistingDraftForBillDate` is gone; the
+  existing-invoice check reads the preloaded map (same filter: any status,
+  `document_type = 'invoice'`, not deleted). A concurrent writer between the
+  preload and the account's turn is caught by the unique index
+  `billing_invoices_bill_date_uq` (the `writeDraftOnce` conflict path), as
+  before for a writer between the old read and the insert. The prepaid path
+  is unchanged.
+  - Not preloaded: usage. Rating marks records with a predicate UPDATE
+    (`rated_in_bill_run_id IS NULL AND period_end <= ...`), so totals read
+    before the account's transaction could leave a record ingested in
+    between marked rated but not billed. Totals and the UPDATE stay in the
+    account's transaction (34,172 aggregate reads in the peak run).
+  - Line order: the old item read had no `orderBy`, so the order of lines on
+    a draft was whatever plan Postgres chose. It is now `created_at`, `id`.
+    The load test seeds items with equal `created_at`, so 4,966 of 31,143
+    peak drafts (and some daily ones) list the same lines in another order;
+    amounts, periods, line counts and the set of lines are identical on all
+    31,143 peak and 1,590 daily drafts, and accounts, items and transactions
+    are byte-identical.
+  - Measured 2026-12-09 on the same machine and data, Redis queue
+    (baseline = the same code without phase 5, run the same morning): month
+    start 425.8 s -> 382.2 s, 797,953 -> 585,632 statements, peak heap
+    403 -> 453 MB; daily (1,902 accounts) 20.5 s -> 18.5 s, 41,854 -> 30,923
+    statements. Wall time falls less than the statement count because the
+    rest is JS, wire time and writes.
+  - The largest remaining read is the framework's, not billing's: 181,254
+    reads of `encryption_maps` (31% of statements), because the encryption
+    policy memo in Open Mercato 0.9.0 (`@open-mercato/shared`
+    `lib/encryption/policyMemo.ts`) lives one transaction context and one
+    flush, and every per-account SAVEPOINT reads the policies again. Fixed
+    upstream on `main` for issue #8990 (PRs #10675, #11548, #11456:
+    request-scoped memo kept across flushes that write no map, worker jobs run
+    in a request scope), not in a release yet (latest 0.10.1). Not filed
+    again; tracked in Kamil's Open Mercato notes. Measure the peak again
+    after the framework upgrade.
+
+- Phase 7 (done): `billing.invoices.post` (invoices, credit and debit memos)
+  no longer renders the PDF; after the commit it enqueues
+  `{ tenantId, organizationId, invoiceId }` on the new queue
+  `billing-freeze-invoice-pdf` (`FREEZE_INVOICE_PDF_QUEUE` in
+  `lib/billingSchedules.ts`, not a scheduler kind; enqueue in
+  `lib/pdf/freezeQueue.ts`), consumed by `workers/freeze-invoice-pdf.ts`
+  (`billing:freeze-invoice-pdf`, concurrency 2, idempotent). An enqueue
+  failure is logged and never fails the post. The run's "post drafts" goes
+  through the same command, so it enqueues one job per draft. The move was
+  made without the per-post measurement the phase asked for (decided when the
+  phases were assigned). **MIGRATION.md:** the new queue needs a worker
+  process (`mercato queue worker --all`, or
+  `yarn mercato queue worker billing-freeze-invoice-pdf`); without one, PDFs
+  are still frozen on first download or auto-send. Race fix in
+  `freezeInvoicePdf`: the loser of the conditional claim deletes the
+  attachment it stored (`deleteAttachment` in `lib/pdf/attachmentStore.ts`)
+  and returns the winner's id; `getInvoicePdf` then serves the winner's file.
+  `billing.invoice.posted` no longer guarantees a frozen PDF (doc in
+  `events.ts`). The "Post drafts" confirm copy ("frozen PDF") is unchanged:
+  still true, a moment later.
+- Phase 8 (done): `workers/reconcile-prepaid-balances.ts` scans every
+  balance by keyset on `id`, pages of 1,000 (`RECONCILE_PAGE_SIZE`), each
+  page on `em.fork({ clear: true })` and each account on its own fork; the
+  10,000-row cap and its warning are gone. Scope filters unchanged.
+- Phase 4 (done): `POST /api/billing/usage/bulk` requires
+  `billing.usage.ingest` (the feature of the single create), not
+  `billing.usage.manage`, which does not exist; no ACL or setup change. The AI
+  tool is `billing.bulk_create_usage` (registry names must match
+  `^billing\.[a-z_]+$`), a confirm-required mutation in
+  `ai-tools/mutation-pack.ts`, max 1,000 records like the route. Response
+  `{ created, deduplicated, failed, results }`; each result is
+  `{ index, id, deduplicated, error?: { code, message } }`, plus the balance
+  fields for prepaid records (no tier breakdown). The route body parses only
+  the count (1 to 1,000, else 400); each record is parsed in the command with
+  `billingUsageRecordSchema` (extracted from `billingUsageCreateSchema`, which
+  keeps its behaviour). Postpaid: raw SQL in `lib/usageBulkInsert.ts` (one
+  `source_ref` lookup, one insert with app-generated ids and
+  `ON CONFLICT DO NOTHING RETURNING id`; a skipped row is looked up again and
+  reported as `deduplicated` with the winner's id, or
+  `billing.usage.source_ref_conflict` when only a deleted row holds the key).
+  The query-index upsert and persistent `billing.usage.created` stay per
+  created record, queued on the data engine and flushed by the command bus
+  once after the command. Prepaid records run postpaid-first, then one by one
+  in input order through `executePrepaidConsume` on a fresh fork each, with
+  the per-record cache clear switched off; the call clears `billing.usage`
+  (plus `billing.account.transaction` when a prepaid record was consumed) once,
+  by scope.
+- Phase 1 (done): target accounts are read with one `em.find` of `fields:
+  ['id']` and `disableIdentityMap: true`, ordered by `id` (spec: "one SQL
+  query, not `em.find`"; same effect, no managed entities, and the order is
+  now explicit so chunks are deterministic). Before each account the chunk EM
+  is cleared and the account loaded by id. `runBillRun` returns
+  `RunOutcomeRef` `{ id, billAccountId, status, draftInvoiceId, statementId }`
+  (`lib/billRunEngine.ts`), not `BillingRunOutcome` entities.
+- Phase 2 (done): `runBillRun` forks the work EntityManager **before**
+  `withTenantLock` opens the lock transaction (a fork inherits no transaction
+  context, so its writes commit on their own connection). The lock
+  transaction runs only the lock and the `precheck`, and is pinged with
+  `SELECT 1` before each chunk, so `idle_in_transaction_session_timeout`
+  cannot kill it and the run stops if it is gone. The run row is flushed with
+  no open transaction (committed at once) as `running` with
+  `summary.progress = { done: 0, total }`; chunks of `BILL_RUN_CHUNK_SIZE =
+  500` each run in one `em.transactional`, write `summary` with
+  `nativeUpdate` at the end of the chunk, then emit the chunk's prepaid events
+  and clear the list caches. An exception outside an account savepoint
+  writes `failed` with `summary.error` (the message) and rethrows; caches are
+  cleared. The Runs detail page shows "Processing accounts: done of total"
+  for a running run and reloads on `billing.run.completed` (no polling).
+- Phase 2, `billing.run.completed`: still emitted once per real run after the
+  last chunk, with status `completed` or `partial_failure`. A run that ends
+  `failed` on a code error rethrows before the emit, so it emits nothing
+  (like a run the reaper marks `failed`).
+- Phase 2, scheduled-run precheck (differs from "Consequences" above, which
+  says the precheck finds the failed run and skips that day):
+  `findScheduledRunForDay` (`lib/scheduledBillRun.ts`) ignores runs with
+  status `failed` or `running` (`status: { $nin: ['failed', 'running'] }`).
+  Why: a failed run now commits its row, and a crashed one stays `running`
+  until the reaper, so the queue retry of the same day would otherwise report
+  `already_ran` and leave the accounts unbilled until tomorrow. A `running`
+  row seen under the lock belongs to a dead process. The retry is safe
+  because every committed chunk already advanced its accounts' next bill
+  date. Test: `__tests__/lib/scheduledBillRun.test.ts` ("a failed / running
+  run of today does not block the retry").
+- Phase 3b, progress (differs from the plan): progress lives in the
+  framework ProgressJob, not a `progress` jsonb column. The import row holds
+  `progress_job_id uuid`. Billing resolves `progressService` from DI by name
+  (`lib/progressJob.ts`, `resolveProgressService`) with a local type of the
+  methods it calls: no deep import, and `progress` is not added to
+  `metadata.requires` (`index.ts` still requires `auth`, `directory`,
+  `attachments`). Without the service the import runs with no job and
+  `progressJobId: null`. The job is created at upload, started on claim,
+  updated every 25 accounts and at the end, completed with the counts, or
+  failed with the message.
+- Phase 3b, contract: 202 body `{ ok, importId, progressJobId, fileName,
+  rowCount, status }` (spec: `{ importId, fileName, rowCount, status }`).
+  Two commands: `billing.payments.import` (parse, store `queued` with the
+  file, open the job, enqueue; `enqueue: false` stores only, used by the
+  demo_acme seed in `src/modules/demo_acme/seeds/billing.ts`, which then runs
+  the next command itself) and `billing.payments.import_process` (the worker
+  step, events after commit). Queue `billing-payment-imports`
+  (`PAYMENT_IMPORT_QUEUE`), worker `billing:process-payment-import`,
+  concurrency 1. An enqueue failure marks the batch and the job `failed` and
+  answers 503 `billing.payment_import.queue_unavailable`.
+- Phase 3b, retry (differs from the plan): the claim accepts `queued`,
+  `processing` and `failed` (spec: only `queued` or `processing`) when
+  `source_content` is still there. On an exception the batch is set `failed`
+  with `error_message` but keeps `source_content`, and the command rethrows,
+  so the queue retry resumes the same batch (spec: "clears the stored file
+  text" after processing; it is cleared only on completion). Rows a previous
+  attempt stored under the same import are settled, not counted as
+  duplicates.
+- Phase 3, insert and settle: new rows go in with set-based `INSERT ...
+  ON CONFLICT (tenant_id, organization_id, source_ref) WHERE deleted_at IS
+  NULL DO NOTHING RETURNING id` (the partial unique index
+  `billing_payments_source_ref_uq`); a row that loses a concurrent insert is
+  counted as a duplicate. Settling reads the import's payments as plain rows
+  and runs per account inside `withAccountLock` on a fresh `em.fork()`.
+- Phase 3b, UI: the upload dialog shows the queued batch and opens its page
+  (button or Cmd/Ctrl+Enter); the import page shows the status and reloads on
+  the progress job's lifecycle events (`progress.job.*`, ticks ignored), no
+  polling. Live progress shows in the framework top bar.
+- Phase 3b, AI tools: `billing.import_payments` (confirm-required mutation in
+  `ai-tools/mutation-pack.ts`, feature `billing.payment.import`, preview card
+  with line counts and totals per currency) and `billing.get_payment_import`
+  (read, `ai-tools/payments-ledger-pack.ts`, feature `billing.payment.view`),
+  both on the agent allowlist (`ai-agents.ts`). Spec names
+  `billing_payments_import` do not fit the registry pattern
+  `^billing\.[a-z_]+$`.
+- Phase 6 (done): the payment list index is `(tenant_id, organization_id,
+  received_at desc, created_at desc) where deleted_at is null`
+  (`billing_payments_received_idx`), matching the list's
+  `ORDER BY p.received_at DESC, p.created_at DESC` (`api/payments/route.ts`);
+  the spec planned `created_at desc` only. `pg_trgm` is created by a guarded
+  block that raises a clear error with a hint when the role may not create
+  it. No `.snapshot-open-mercato.json` exists for the billing package
+  (`packages/billing/src/modules/billing/migrations/` has migrations only), so
+  no snapshot was updated, despite "plus snapshot" above.
+- Semver: `@dainamite/billing` major (`.changeset/billing-performance-100k.md`):
+  the 202 import contract and the `runBillRun` outcome refs are breaking.
+  Changesets also bumps `@dainamite/cpq-billing-connector`: its peer range
+  `@dainamite/billing: ^1.1.0` goes out of range
+  (`onlyUpdatePeerDependentsWhenOutOfRange` in `.changeset/config.json`).
+- The `scripts/perf/billing/experiments/` prototype patch was removed: the
+  shipped engine supersedes it.
+
+## Changelog
+
+- 2026-12-08: Draft from the 100k load test findings.
+- 2026-12-08: Approved by Kamil; payment import moves to a queued job now.
+- 2026-12-08: Synced with perf/billing-100k: phases 1, 2, 3, 3b, 4, 6, 7, 8
+  built; 5 and 9 in progress. Data Models and API Contracts describe the
+  code; As-built notes for the ProgressJob, the import contract and retry,
+  the scheduled-run precheck, the index shape, semver.
+- 2026-12-09: Phase 5 built after all (batch loads per chunk), load test
+  rerun; usage indexing kept; encryption policy memo fixed upstream, not
+  filed.
+- 2026-12-09: spec-keeper sync with perf/billing-100k: Status Implemented
+  (every phase in the code with tests, billing unit suite green); Phase 5
+  note checked against `lib/billRunPreload.ts`, `lib/billRunEngine.ts` and
+  `lib/itemSchedules.ts`; Phase 4 points to its As-built note; Phase 9 row
+  dated for both load-test runs. Related specs synced: `xd-249-billing-spec.md`,
+  `2026-11-14-billing-payments.md` (already), `2026-11-14-billing-invoice-documents.md`,
+  `2026-11-14-billing-credit-debit-memos.md`, `SPEC-002-2026-06-17-prepaid-billing.md`,
+  `2026-11-14-billing-improvements-requirements.md`.

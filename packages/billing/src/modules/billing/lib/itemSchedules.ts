@@ -184,14 +184,24 @@ export type RecurringSchedules = {
   persist(updates: readonly import('./servicePeriods').StatusAppliedUpdate[], now: Date): void
 }
 
+/**
+ * `preloaded` hands in rows the Bill Run already read for its whole chunk
+ * (`billRunPreload.ts`); the status periods must be managed by `em`, which
+ * flushes their applied ranges.
+ */
 export async function loadRecurringSchedules(
   em: EntityManager,
   scope: Scope,
   items: readonly BillingItem[],
+  preloaded?: {
+    phases: Map<string, BillingItemPhase[]>
+    statuses: Map<string, BillingItemStatusPeriod[]>
+  },
 ): Promise<RecurringSchedules> {
   const ids = items.map((item) => item.id)
-  const phases = await loadPhasesByItem(em, scope, ids)
-  const statuses = await loadStatusPeriodsByItem(em, scope, ids, { includeDeletedApplied: true })
+  const phases = preloaded?.phases ?? (await loadPhasesByItem(em, scope, ids))
+  const statuses =
+    preloaded?.statuses ?? (await loadStatusPeriodsByItem(em, scope, ids, { includeDeletedApplied: true }))
   const rowsById = new Map<string, BillingItemStatusPeriod>()
   for (const list of statuses.values()) for (const row of list) rowsById.set(row.id, row)
   const applied = new Map<string, { appliedFrom: Date | string | null; appliedTo: Date | string | null }>()

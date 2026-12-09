@@ -6,7 +6,7 @@ import { buildBuyerSnapshot } from '../documentParties'
 import { resolveInvoiceLanguage } from '../invoiceLanguages'
 import { buildInvoiceDocumentModel, type DocumentTranslate, type PdfAddress } from './invoiceModel'
 import { renderInvoicePdf, type PdfLogo } from './invoiceTemplate'
-import { attachmentIdFromUrl, readAttachment, storeAttachment } from './attachmentStore'
+import { attachmentIdFromUrl, deleteAttachment, readAttachment, storeAttachment } from './attachmentStore'
 import { parseCreditReason } from '../creditReason'
 
 /**
@@ -14,8 +14,9 @@ import { parseCreditReason } from '../creditReason'
  *
  *   - posted documents are rendered once and frozen as an attachment
  *     (`pdf_attachment_id`); later downloads stream the stored file, so the
- *     document never changes after issue. If freezing failed at post, the
- *     first download renders and freezes it (lazy fallback).
+ *     document never changes after issue. The post enqueues the freeze on
+ *     a queue worker (`workers/freeze-invoice-pdf.ts`); a download or the
+ *     auto-send that comes first renders and freezes it itself.
  *   - drafts and test documents are rendered live with a DRAFT / TEST
  *     watermark and never stored.
  *
@@ -161,7 +162,10 @@ export async function renderBillingDocument(
 /**
  * Renders and stores the PDF of a posted document once. Idempotent: returns
  * the existing attachment id when already frozen. The column is claimed with
- * a conditional update, so concurrent freezes never overwrite each other.
+ * a conditional update (`pdf_attachment_id IS NULL`), so concurrent freezes
+ * (the post's freeze worker racing a download or the auto-send) never
+ * overwrite each other: the loser of the claim deletes the attachment it
+ * stored and returns the winner's id with `bytes: null`.
  */
 export async function freezeInvoicePdf(
   em: EntityManager,
@@ -179,13 +183,26 @@ export async function freezeInvoicePdf(
     mimeType: 'application/pdf',
     bytes,
   })
-  await em.nativeUpdate(
+  const claimed = await em.nativeUpdate(
     BillingInvoice,
     { id: invoice.id, ...scope, pdfAttachmentId: null } as never,
     { pdfAttachmentId: attachmentId } as never,
   )
-  invoice.pdfAttachmentId = attachmentId
-  return { attachmentId, bytes }
+  if (claimed > 0) {
+    invoice.pdfAttachmentId = attachmentId
+    return { attachmentId, bytes }
+  }
+  // Lost the claim: another freeze stored its PDF first. Drop our copy (no
+  // orphan attachment) and hand back the winner's.
+  await deleteAttachment(em, scope, attachmentId)
+  const rows = (await em.execute(
+    `SELECT pdf_attachment_id FROM billing_invoices WHERE id = ? AND tenant_id = ? AND organization_id = ? LIMIT 1`,
+    [invoice.id, scope.tenantId, scope.organizationId],
+  )) as unknown as Array<{ pdf_attachment_id: string | null }>
+  const winner = rows?.[0]?.pdf_attachment_id ?? null
+  if (!winner) throw new Error(`Billing document ${invoice.id} was not found when freezing its PDF`)
+  invoice.pdfAttachmentId = winner
+  return { attachmentId: winner, bytes: null }
 }
 
 /**
@@ -214,8 +231,15 @@ export async function getInvoicePdf(
     return { bytes: await renderBillingDocument(em, invoice, deps), fileName, frozen: true }
   }
   const frozen = await freezeInvoicePdf(em, invoice, deps)
+  if (frozen.bytes) return { bytes: frozen.bytes, fileName, frozen: true }
+  // Lost a concurrent freeze: serve the winner's stored file.
+  const stored = await readAttachment(
+    em,
+    { tenantId: invoice.tenantId, organizationId: invoice.organizationId },
+    frozen.attachmentId,
+  )
   return {
-    bytes: frozen.bytes ?? (await renderBillingDocument(em, invoice, deps)),
+    bytes: stored?.bytes ?? (await renderBillingDocument(em, invoice, deps)),
     fileName,
     frozen: true,
   }

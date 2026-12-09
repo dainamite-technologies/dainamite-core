@@ -23,7 +23,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { id } = await params
     const em = (container.resolve('em') as EntityManager).fork()
     const rows = (await em.execute(
-      `SELECT id, file_name, row_count, counts, errors, user_id, created_at
+      `SELECT id, file_name, row_count, status, error_message, progress_job_id, counts, errors, user_id, created_at, updated_at
          FROM billing_payment_imports
         WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL`,
       [id, auth.tenantId, organizationId],
@@ -41,7 +41,9 @@ export const openApi = {
     GET: {
       tags: ['Billing'],
       summary: 'Get a payment import batch',
-      description: 'Counts per outcome and the row errors (line number + message, capped at 200).',
+      description:
+        'Status (queued, processing, completed, failed), the failure reason, the progress job id, counts per outcome ' +
+        'and the row errors (line number + message, capped at 200). The stored file content is never returned.',
       responses: [{ status: 200, description: '`{ import }`' }],
       errors: [{ status: 404, description: 'Import not found' }],
     },

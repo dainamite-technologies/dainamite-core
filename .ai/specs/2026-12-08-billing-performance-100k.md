@@ -1,7 +1,7 @@
 # Billing performance at 100k accounts
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, perf/billing-100k
+**Last synced with code**: 2026-12-09, perf/billing-100k (Phase 10)
 
 ## TLDR
 
@@ -22,6 +22,7 @@ This spec fixes every finding of that test:
 6. Indexes for the invoice and payment lists and number / name search.
 7. Posting: PDF freeze moves out of the post request.
 8. Prepaid reconcile: scans every balance, no 10,000 cap.
+10. Bulk usage and Bill Run round trips (added 2026-12-09 after the rerun).
 
 Then the load test runs again and the report is updated.
 
@@ -230,6 +231,23 @@ run, payment imports (543 / 2,784 / 4,902 rows), the 5-day simulation (usage
 through the bulk route), the API benchmark. Update the report and the
 lessons.
 
+### Phase 10. Bulk usage indexing and Bill Run round trips
+
+Added 2026-12-09 after the Phase 9 rerun, from its profile:
+
+- Bulk usage: write the query index for the created rows of a call in one
+  batch with the framework's reindexer writer instead of one
+  `query_index.upsert_one` per record; a row the batch cannot index goes
+  through the per-record path. Index rows, search tokens and coverage must
+  match the per-record path.
+- Bill Run: write the outcome rows once per chunk instead of one flush per
+  account.
+- Bill Run: read once per chunk which accounts have unrated usage and skip
+  the usage aggregate query for the others.
+
+Results must stay identical (drafts, account dates, item watermarks, prepaid
+ledger).
+
 ## Data Models
 
 One hand-written migration, `Migration20261208000000_billing_performance`
@@ -287,8 +305,9 @@ One hand-written migration, `Migration20261208000000_billing_performance`
 - During a run, no account is row-locked for longer than one chunk.
 - 4,902-row payment import cost per row does not grow with file size; the
   upload request answers in under 2 s and the job finishes in the background.
-- 1,000 usage records through the bulk route take under 5 s. (Partly met, see
-  As-built notes "Bulk usage timing".)
+- 1,000 usage records through the bulk route take under 5 s. (Met in the
+  harness since Phase 10: 3.2 to 4.7 s per 1,000; see As-built notes "Bulk
+  usage timing" and "Phase 10".)
 - Invoice list first page and number search under 100 ms median.
 - Reconcile checks every prepaid balance.
 - Unit tests for chunking, failure handling, bulk usage, keyset scan; existing
@@ -303,8 +322,8 @@ decided 2026-12-08).
 
 All phases are in the code with unit tests (Phase 9 is the load test, harness
 in `scripts/perf/billing/`). Checked 2026-12-09: `jest --config
-jest.config.cjs packages/billing` passes, 101 suites, 1,343 tests. The branch
-is not committed and has no PR yet.
+jest.config.cjs packages/billing` passes, 107 suites, 1,390 tests (Phase 10
+included). Phases 1 to 9: PR #172; Phase 10 on the same branch.
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
@@ -318,6 +337,7 @@ is not committed and has no PR yet.
 | 7. PDF freeze | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/freeze-invoice-pdf.ts`, `lib/pdf/freezeQueue.ts`; `__tests__/workers/freezeInvoicePdf.test.ts`, `__tests__/commands/invoices.test.ts` |
 | 8. Reconcile scan | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
 | 9. Load test again | Done | perf/billing-100k (uncommitted) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
+| 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
 
 ## As-built notes
 
@@ -370,7 +390,7 @@ is not committed and has no PR yet.
     again; tracked in Kamil's Open Mercato notes. Measure the peak again
     after the framework upgrade.
 
-- Bulk usage timing (2026-12-09): one call of 1,000 records takes 3.8 to
+- Bulk usage timing (2026-12-09, before Phase 10, which batches the index work described here): one call of 1,000 records takes 3.8 to
   5.0 s in the harness with the Redis queue on a quiet machine (2026-12-08),
   7.0 to 7.6 s with the same code on a loaded one (2026-12-09), and 11.8 to
   15.4 s in the ephemeral app, which runs the local file queue (one
@@ -384,6 +404,39 @@ is not committed and has no PR yet.
   (a deployment setting; usage would no longer be found by its source
   reference), or dropping the query index for usage (the usage list would
   read the table directly). Left for a product decision.
+- Phase 10 (2026-12-09, after the user asked for every further speed-up):
+  - Bulk usage indexing: `indexUsageBatch` (`lib/usageBatchIndex.ts`) reads
+    the call's created rows once and writes them with the framework's batch
+    writer `upsertIndexBatch` (the one its reindexer uses), applies one
+    coverage adjustment, and emits the per-record `query_index.vectorize_one`
+    and `search.index_record` events `upsert_one` would have emitted, plus
+    the tenant-wide `query_index.coverage.refresh` at most once per 5 minutes
+    (the data engine's own throttle). The per-record `billing.usage.created`
+    events stay, with the framework's "index managed" payload mark so the
+    query index CRUD bridge skips them. Ids the batch fails or cannot read
+    go through the per-record indexer; a batch error sends all of them; a
+    coverage error after a successful write only logs. These are deep imports
+    of `@open-mercato/core` query index internals, so the module now
+    `requires` `query_index` (MIGRATION.md). Checked on the 100k data:
+    25,841 records give the same 25,841 index rows, 1,633,166 search tokens,
+    the same document keys and coverage as the per-record path, with 2.1
+    statements per record instead of 14.
+  - Outcome rows: `processAndRecord` returns the row; the chunk writes all
+    its outcome rows in one flush after its last account, after a `clear()`
+    (so nothing an account left in the chunk EM is flushed with them).
+  - Unrated usage: `preloadBillRunChunk` reads, in one `SELECT DISTINCT`,
+    which of the chunk's accounts have any unrated live usage;
+    `processUsageForAccount` skips the aggregate query for the others. The
+    read only skips: a record ingested between it and the account's turn is
+    not marked rated and is billed in the next cycle (before, it would have
+    been billed in this run if it arrived before the account's turn).
+  - Measured back to back on one machine and the same datasets (baseline =
+    commit `908d64a9`): month-start 344.7 s -> 286.9 s, daily 23.4 s ->
+    17.8 s, bulk usage 138.7 s -> 82 to 122 s for 25,841 records in 26
+    calls (3.2 to 4.7 s per 1,000). Snapshots of drafts, account dates, item
+    watermarks and ledger identical for both runs. Peak heap of the bulk
+    harness rose from 426 to about 720 MB (no forced GC; the batch builds a
+    call's index documents and tokens at once).
 - Review fixes before the PR (2026-12-09): a failed run now writes the
   summary of the last committed chunk, not counts that include the chunk that
   rolled back; the prepaid statement events of a chunk are emitted under a
@@ -560,3 +613,6 @@ is not committed and has no PR yet.
   `2026-11-14-billing-payments.md` (already), `2026-11-14-billing-invoice-documents.md`,
   `2026-11-14-billing-credit-debit-memos.md`, `SPEC-002-2026-06-17-prepaid-billing.md`,
   `2026-11-14-billing-improvements-requirements.md`.
+- 2026-12-09: Phase 10 (bulk usage index batch, outcome rows per chunk,
+  unrated-usage precheck) built and measured; bulk usage acceptance met in
+  the harness.

@@ -27,6 +27,9 @@ import { loadPhasesByItem, loadStatusPeriodsByItem } from './itemSchedules'
  * (`period_end <= X AND rated_in_bill_run_id IS NULL`), so the aggregate it
  * bills must be read right before that update. Read at the chunk start, a
  * record inserted meanwhile would be marked rated without being billed.
+ * What the chunk does read is WHICH accounts have any unrated usage (Phase
+ * 10): the others skip the aggregate. A record that arrives later for such an
+ * account stays unrated and is billed by the next run, never lost.
  */
 export type ChunkPreload = {
   /** The account, attached to `em`; null when it was deleted since the ids were selected. */
@@ -39,6 +42,8 @@ export type ChunkPreload = {
   attachStatusPeriods(em: EntityManager, itemIds: readonly string[]): Map<string, BillingItemStatusPeriod[]>
   /** Id of an invoice already written for `(account, billDate)` with the run's `test_run` flag, if any. */
   existingInvoiceId(accountId: string, billDate: Date): string | null
+  /** False when the account had no unrated usage at the chunk start: its usage aggregate can be skipped. */
+  hasUnratedUsage(accountId: string): boolean
 }
 
 export type ChunkPreloadParams = {
@@ -65,6 +70,7 @@ export async function preloadBillRunChunk(
   let phases = new Map<string, BillingItemPhase[]>()
   let statuses = new Map<string, BillingItemStatusPeriod[]>()
   const invoices = new Map<string, string>()
+  const withUnratedUsage = new Set<string>()
 
   if (ids.length > 0) {
     const accountRows = (await em.find(BillingAccount, { ...scope, id: { $in: ids } } as never)) as BillingAccount[]
@@ -83,6 +89,14 @@ export async function preloadBillRunChunk(
     const recurringIds = itemRows.filter((it) => it.type === 'recurring').map((it) => it.id)
     phases = await loadPhasesByItem(em, scope, recurringIds)
     statuses = await loadStatusPeriodsByItem(em, scope, recurringIds, { includeDeletedApplied: true })
+
+    const usageRows = (await em.execute(
+      `SELECT DISTINCT bill_account_id FROM billing_account_usage
+        WHERE tenant_id = ? AND organization_id = ? AND deleted_at IS NULL AND rated_in_bill_run_id IS NULL
+          AND bill_account_id IN (${ids.map(() => '?').join(', ')})`,
+      [scope.tenantId, scope.organizationId, ...ids],
+    )) as unknown as Array<{ bill_account_id: string }> | undefined
+    for (const row of usageRows ?? []) withUnratedUsage.add(String(row.bill_account_id))
 
     if (params.mode !== 'dry' && accounts.size > 0) {
       const earliest = [...accounts.values()].reduce<Date | null>((min, account) => {
@@ -135,6 +149,9 @@ export async function preloadBillRunChunk(
     },
     existingInvoiceId(accountId, billDate) {
       return invoices.get(`${accountId}|${dayKey(billDate)}`) ?? null
+    },
+    hasUnratedUsage(accountId) {
+      return withUnratedUsage.has(accountId)
     },
   }
 }

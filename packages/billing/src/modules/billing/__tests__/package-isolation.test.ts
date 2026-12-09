@@ -130,8 +130,8 @@ describe('@dainamite/billing package isolation', () => {
     }
   })
 
-  it('requires only platform modules (Spec 0: no core business modules; Spec B: attachments)', () => {
-    expect(metadata.requires).toEqual(['auth', 'directory', 'attachments'])
+  it('requires only platform modules (Spec 0: no core business modules; Spec B: attachments; perf Phase 10: query_index)', () => {
+    expect(metadata.requires).toEqual(['auth', 'directory', 'attachments', 'query_index'])
   })
 
   it('never imports core sales / configs / dictionaries / payment_gateways (Spec 0)', () => {

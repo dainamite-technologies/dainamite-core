@@ -9,16 +9,21 @@ import {
 
 type Call = { entity: unknown; where: Record<string, unknown>; options?: Record<string, unknown> }
 
-function mockEm(rows: Map<unknown, unknown[]>) {
+function mockEm(rows: Map<unknown, unknown[]>, unratedUsage: string[] = []) {
   const calls: Call[] = []
+  const sql: Array<{ sql: string; params: unknown[] }> = []
   const em = {
+    execute: jest.fn(async (text: string, params: unknown[] = []) => {
+      sql.push({ sql: text, params })
+      return unratedUsage.map((id) => ({ bill_account_id: id }))
+    }),
     find: jest.fn(async (entity: unknown, where: Record<string, unknown>, options?: Record<string, unknown>) => {
       calls.push({ entity, where, options })
       return rows.get(entity) ?? []
     }),
     merge: jest.fn(<T,>(entity: T): T => entity),
   }
-  return { em, calls }
+  return { em, calls, sql }
 }
 
 const scope = { tenantId: 't1', organizationId: 'o1' }
@@ -117,5 +122,15 @@ describe('preloadBillRunChunk', () => {
     const { em, calls } = mockEm(new Map())
     await preloadBillRunChunk(em as never, { ...scope, asOfDate: new Date('2027-01-01'), mode: 'real' }, [])
     expect(calls).toHaveLength(0)
+  })
+  it('reads which accounts have unrated usage once per chunk, scoped to the tenant', async () => {
+    const { em, sql } = mockEm(new Map<unknown, unknown[]>([[BillingAccount, [account('a1', '2027-01-01'), account('a2', '2027-01-01')]]]), ['a2'])
+    const preload = await preloadBillRunChunk(em as never, { ...scope, asOfDate: new Date('2027-01-01'), mode: 'real' }, ['a1', 'a2'])
+    expect(sql).toHaveLength(1)
+    expect(sql[0].sql).toContain('rated_in_bill_run_id IS NULL')
+    expect(sql[0].sql).toContain('deleted_at IS NULL')
+    expect(sql[0].params).toEqual(['t1', 'o1', 'a1', 'a2'])
+    expect(preload.hasUnratedUsage('a1')).toBe(false)
+    expect(preload.hasUnratedUsage('a2')).toBe(true)
   })
 })

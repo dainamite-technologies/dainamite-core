@@ -22,6 +22,7 @@ jest.mock('../../lib/prepaidConsume', () => {
   const actual = jest.requireActual('../../lib/prepaidConsume')
   return { ...actual, consumePrepaidUsage: jest.fn() }
 })
+jest.mock('../../lib/usageBatchIndex', () => ({ indexUsageBatch: jest.fn(async () => []) }))
 jest.mock('../../events', () => {
   const actual = jest.requireActual('../../events')
   return { ...actual, emitBillingEvent: jest.fn(async () => undefined) }
@@ -31,6 +32,8 @@ import { emitCrudSideEffects } from '@open-mercato/shared/lib/commands/helpers'
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { consumePrepaidUsage } from '../../lib/prepaidConsume'
+import { indexUsageBatch } from '../../lib/usageBatchIndex'
+import { CRUD_QUERY_INDEX_MANAGED_PAYLOAD_KEY } from '@open-mercato/shared/lib/crud/types'
 import { bulkCreateUsageCommand, type BulkCreateUsageResult } from '../../commands/usage'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
@@ -46,6 +49,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const sideEffects = emitCrudSideEffects as jest.MockedFunction<typeof emitCrudSideEffects>
 const clearCache = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
 const consume = consumePrepaidUsage as jest.MockedFunction<typeof consumePrepaidUsage>
+const batchIndex = indexUsageBatch as jest.MockedFunction<typeof indexUsageBatch>
 
 type UsageRow = { id: string; tenant_id: string; bill_account_id: string; source_ref: string | null; deleted_at: Date | null }
 
@@ -145,6 +149,7 @@ function consumeOutcome(deduplicated = false) {
 beforeEach(() => {
   sideEffects.mockClear()
   clearCache.mockClear()
+  batchIndex.mockClear()
   consume.mockReset()
   consume.mockImplementation(async () => consumeOutcome())
 })
@@ -341,19 +346,37 @@ describe('billing.usage.bulk_create - prepaid', () => {
 })
 
 describe('billing.usage.bulk_create - side effects', () => {
-  it('queues the query-index upsert and the persistent billing.usage.created per created postpaid record', async () => {
+  it('indexes the created postpaid records in one batch and queues billing.usage.created per record, marked as index-managed', async () => {
     const env = createEnv()
     const result = await run(env, [record({ sourceRef: 'x' }), record({ sourceRef: 'x' }), record()])
+    const createdIds = [result.results[0].id, result.results[2].id]
+    expect(batchIndex).toHaveBeenCalledTimes(1)
+    expect(batchIndex.mock.calls[0][2]).toEqual({ tenantId: TENANT, organizationId: ORG })
+    expect([...batchIndex.mock.calls[0][3]].sort()).toEqual([...createdIds].sort())
     expect(sideEffects).toHaveBeenCalledTimes(2)
     for (const [call] of sideEffects.mock.calls) {
       expect(call).toMatchObject({
         action: 'created',
-        indexer: { entityType: 'billing:billing_account_usage' },
         events: { module: 'billing', entity: 'usage', persistent: true },
         identifiers: { tenantId: TENANT, organizationId: ORG },
       })
+      // No per-record index upsert; the event payload tells the CRUD bridge the index is handled.
+      expect(call.indexer).toBeUndefined()
+      const payload = call.events!.buildPayload!({ action: 'created', entity: {}, identifiers: call.identifiers } as never) as Record<string, unknown>
+      expect(payload).toEqual({ id: call.identifiers.id, organizationId: ORG, tenantId: TENANT })
+      expect(payload[CRUD_QUERY_INDEX_MANAGED_PAYLOAD_KEY]).toBe(true)
     }
-    expect(sideEffects.mock.calls.map(([call]) => call.identifiers.id)).toEqual([result.results[0].id, result.results[2].id])
+    expect(sideEffects.mock.calls.map(([call]) => call.identifiers.id)).toEqual(createdIds)
+  })
+
+  it('sends a record the batch could not index through the per-record index upsert', async () => {
+    const env = createEnv()
+    batchIndex.mockImplementationOnce(async (_em, _container, _scope, ids) => [ids[0]])
+    await run(env, [record(), record()])
+    const indexed = sideEffects.mock.calls.filter(([call]) => call.indexer)
+    expect(indexed).toHaveLength(1)
+    expect(indexed[0][0]).toMatchObject({ indexer: { entityType: 'billing:billing_account_usage' } })
+    expect(indexed[0][0].identifiers.id).toBe(batchIndex.mock.calls[0][3][0])
   })
 
   it('clears the usage list once per call', async () => {

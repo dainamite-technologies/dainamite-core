@@ -9,6 +9,7 @@ import {
 } from '@open-mercato/shared/lib/commands/scope'
 import { emitCrudSideEffects } from '@open-mercato/shared/lib/commands/helpers'
 import { CrudHttpError, isCrudHttpError } from '@open-mercato/shared/lib/crud/errors'
+import { CRUD_QUERY_INDEX_MANAGED_PAYLOAD_KEY, type CrudEventsConfig } from '@open-mercato/shared/lib/crud/types'
 import { createLogger } from '@open-mercato/shared/lib/logger'
 import type { DataEngine } from '@open-mercato/shared/lib/data/engine'
 import { BillingAccount, BillingAccountUsage } from '../data/entities'
@@ -35,6 +36,7 @@ import {
   type UsageInsertRow,
   type UsageScope,
 } from '../lib/usageBulkInsert'
+import { indexUsageBatch } from '../lib/usageBatchIndex'
 
 const logger = createLogger('billing')
 
@@ -54,6 +56,23 @@ const logger = createLogger('billing')
 
 const usageIndexer = { entityType: billingEntityIds.usage } as const
 const usageEvents = { module: 'billing', entity: 'usage', persistent: true } as const
+/**
+ * `billing.usage.created` of a bulk call, whose rows `indexUsageBatch` indexes:
+ * the payload carries the framework's "index managed" mark, as a CRUD event
+ * with an indexer does, so the query index CRUD bridge does not index each
+ * record again.
+ */
+const batchIndexedUsageEvents: CrudEventsConfig = {
+  module: 'billing',
+  entity: 'usage',
+  persistent: true,
+  buildPayload: (ctx) =>
+    Object.defineProperty(
+      { id: ctx.identifiers.id, organizationId: ctx.identifiers.organizationId, tenantId: ctx.identifiers.tenantId },
+      CRUD_QUERY_INDEX_MANAGED_PAYLOAD_KEY,
+      { value: true, enumerable: false },
+    ),
+}
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
   return (ctx.container.resolve('em') as EntityManager).fork()
@@ -316,9 +335,11 @@ async function loadBulkAccounts(
 
 /**
  * Postpaid records: one existing-`sourceRef` query, in-call dedupe in memory,
- * one multi-row insert (`ON CONFLICT DO NOTHING`), then the query-index upsert
- * and the persistent `billing.usage.created` per created record, queued on the
- * data engine (the command bus flushes them once after the command).
+ * one multi-row insert (`ON CONFLICT DO NOTHING`), one batch write to the query
+ * index (`indexUsageBatch`; a row it could not index falls back to the
+ * per-record upsert), and the persistent `billing.usage.created` per created
+ * record, queued on the data engine (the command bus flushes them once after
+ * the command).
  * Returns how many records were created.
  */
 async function createPostpaidUsage(
@@ -411,8 +432,7 @@ async function createPostpaidUsage(
         action: 'created',
         entity: { ...row, ratedInBillRunId: null, isActive: true, deletedAt: null },
         identifiers: { id: row.id, tenantId: row.tenantId, organizationId: row.organizationId },
-        indexer: usageIndexer,
-        events: usageEvents,
+        events: batchIndexedUsageEvents,
       })
       continue
     }
@@ -421,6 +441,21 @@ async function createPostpaidUsage(
     results[index] = winnerId
       ? { index, id: winnerId, deduplicated: true }
       : failedResult(index, 'billing.usage.source_ref_conflict', 'A deleted usage record of this account already uses this sourceRef')
+  }
+  // One batch write to the query index for the rows created; a row it could
+  // not index goes through the per-record path.
+  const notIndexed = await indexUsageBatch(em, ctx.container, scope, [...insertedIds])
+  const rowById = new Map(rows.map((row) => [row.id, row]))
+  for (const id of notIndexed) {
+    const row = rowById.get(id)
+    if (!row) continue
+    await emitCrudSideEffects({
+      dataEngine,
+      action: 'created',
+      entity: { ...row, ratedInBillRunId: null, isActive: true, deletedAt: null },
+      identifiers: { id: row.id, tenantId: row.tenantId, organizationId: row.organizationId },
+      indexer: usageIndexer,
+    })
   }
   for (const { index, first } of repeatsInCall) {
     const id = finalIdByRow.get(first.id) ?? null

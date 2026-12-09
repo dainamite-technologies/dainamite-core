@@ -331,13 +331,19 @@ async function executeRun(
       await keepLock()
       const committedChunk = await em.transactional(async (tem) => {
         const events: DomainEvent[] = []
+        const pending: PendingOutcome[] = []
         const preload = await preloadBillRunChunk(tem, params, chunk)
         for (const accountId of chunk) {
           tem.clear()
           const account = preload.attachAccount(tem, accountId)
-          const ref = await processAndRecord(tem, container, billRun, accountId, account, params, summary, events, preload)
-          outcomes.push(ref)
+          pending.push(await processAndRecord(tem, container, billRun, accountId, account, params, summary, events, preload))
         }
+        // The chunk's outcome rows in one flush (Phase 10), not one per account.
+        tem.clear()
+        const rows = pending.map((entry) => tem.create(BillingRunOutcome, entry.row))
+        tem.persist(rows)
+        await tem.flush()
+        rows.forEach((row, i) => outcomes.push({ id: row.id, ...pending[i].ref }))
         tem.clear()
         const chunkSummary = summary.snapshot()
         await tem.nativeUpdate(
@@ -375,7 +381,26 @@ async function executeRun(
   return { billRun, outcomes }
 }
 
-/** Processes one account inside its savepoint and writes its outcome row. */
+/** An account's outcome row, written with the rest of its chunk. */
+type OutcomeRow = {
+  organizationId: string
+  tenantId: string
+  billRunId: string
+  billAccountId: string
+  status: BillingRunOutcome['status']
+  errorMessage: string | null
+  warnings: Record<string, unknown> | null
+  draftInvoiceId: string | null
+  statementId: string | null
+  cycles: BillingRunOutcome['cycles'] | null
+  isActive: boolean
+  createdAt: Date
+  updatedAt: Date
+}
+
+type PendingOutcome = { row: OutcomeRow; ref: Omit<RunOutcomeRef, 'id'> }
+
+/** Processes one account inside its savepoint; returns its outcome row for the chunk's write. */
 async function processAndRecord(
   em: EntityManager,
   container: AwilixContainer,
@@ -386,13 +411,14 @@ async function processAndRecord(
   summary: RunSummaryAccumulator,
   events: DomainEvent[],
   preload: ChunkPreload,
-): Promise<RunOutcomeRef> {
+): Promise<PendingOutcome> {
   // A row hard-deleted since the ids were selected: recorded, never fatal for the run.
   const processResult: AccountProcessResult = account
     ? await processAccountSafely(em, container, billRun, account, params, preload)
     : { status: 'failed', errorMessage: 'Billing account no longer exists' }
   const failed = processResult.status === 'failed'
-  const outcome = em.create(BillingRunOutcome, {
+  const now = new Date()
+  const row: OutcomeRow = {
     organizationId: params.organizationId,
     tenantId: params.tenantId,
     billRunId: billRun.id,
@@ -404,19 +430,19 @@ async function processAndRecord(
     statementId: failed ? null : (processResult.statementId ?? null),
     cycles: failed ? null : (processResult.cycles ?? null),
     isActive: true,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  })
-  em.persist(outcome)
-  await em.flush()
+    createdAt: now,
+    updatedAt: now,
+  }
   summary.add(processResult)
   if (!failed && processResult.statementEvents) events.push(...processResult.statementEvents)
   return {
-    id: outcome.id,
-    billAccountId: accountId,
-    status: processResult.status,
-    draftInvoiceId: failed ? null : processResult.draftInvoiceId,
-    statementId: failed ? null : (processResult.statementId ?? null),
+    row,
+    ref: {
+      billAccountId: accountId,
+      status: processResult.status,
+      draftInvoiceId: failed ? null : processResult.draftInvoiceId,
+      statementId: failed ? null : (processResult.statementId ?? null),
+    },
   }
 }
 
@@ -632,6 +658,7 @@ async function processPostpaidAccount(
     // ── Usage: always in arrears ──
     const usageResult = await processUsageForAccount(em, account, arrearsPeriod, usageItems, {
       after: usageCountedThrough,
+      hasUnratedUsage: preload.hasUnratedUsage(account.id),
     })
     addWarning('unmatched_usage_uoms', usageResult.unmatchedUoms)
     lines.push(

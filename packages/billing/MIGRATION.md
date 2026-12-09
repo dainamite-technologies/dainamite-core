@@ -77,6 +77,12 @@ feature `billing.usage.ingest`), AI tools `billing.bulk_create_usage`,
 `billing.import_payments` and `billing.get_payment_import`. The prepaid
 reconciliation now checks every balance (no 2,000 cap).
 
+**New required module:** `query_index` (`@open-mercato/core`) is now in the
+billing module's `requires`, because bulk usage writes the query index in one
+batch with the framework's own writer. The standard app template enables it
+already; an app that removed it must add
+`{ id: 'query_index', from: '@open-mercato/core' }` to `src/modules.ts`.
+
 ---
 
 ## Schedule follow-ups and `billing.run.completed` (2026-12-02)

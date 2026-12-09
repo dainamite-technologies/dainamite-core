@@ -111,6 +111,13 @@ function createEnvironment(
       return fn(em)
     }),
     execute: jest.fn(async (sql: string, params?: unknown[]) => {
+      // Chunk preload: which accounts have any unrated usage.
+      if (sql.includes('SELECT DISTINCT bill_account_id FROM billing_account_usage')) {
+        const ids = (params ?? []).slice(2) as string[]
+        return ids
+          .filter((id) => (options.usageByAccount?.get(id) ?? []).some((r) => r.ratedInBillRunId === null))
+          .map((id) => ({ bill_account_id: id })) as unknown
+      }
       // Usage aggregate: SELECT uom_code, SUM(quantity), COUNT(*) FROM
       // billing_account_usage WHERE ... GROUP BY uom_code. Buckets the
       // test fixture records by uom for the runner.
@@ -153,7 +160,7 @@ function createEnvironment(
       id: (data.id as string | undefined) ?? `gen-${captured.persisted.length + 1}`,
     })),
     persist: jest.fn((entity: unknown) => {
-      captured.persisted.push(entity)
+      for (const one of Array.isArray(entity) ? entity : [entity]) captured.persisted.push(one)
     }),
     flush: jest.fn(async () => {
       captured.flushes += 1
@@ -1181,11 +1188,10 @@ describe('runBillRun - chunked commits (2026-12-08 billing performance spec)', (
     const list = accounts(2)
     const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
     const shape = env.em as { flush: jest.Mock; nativeUpdate: jest.Mock }
-    // The outcome write of the second account fails (outside its savepoint).
-    let flushes = 0
+    // The chunk's outcome write fails (outside every account savepoint).
     shape.flush.mockImplementation(async () => {
-      flushes += 1
-      if (flushes === 3) throw new Error('db gone')
+      const last = env.captured.persisted.at(-1) as { cycles?: unknown } | undefined
+      if (last && 'cycles' in last) throw new Error('db gone')
     })
 
     await expect(runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))).rejects.toThrow('db gone')

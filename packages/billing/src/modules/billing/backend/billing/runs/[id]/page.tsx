@@ -162,9 +162,10 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
     }
   }, [runId, t])
 
-  const loadOutcomes = React.useCallback(async () => {
+  // `quiet`: a background refresh (polling) keeps the table on screen instead of flashing the loading state.
+  const loadOutcomes = React.useCallback(async (options?: { quiet?: boolean }) => {
     if (!runId) return
-    setOutcomesLoading(true)
+    if (!options?.quiet) setOutcomesLoading(true)
     try {
       const params = new URLSearchParams({
         billRunId: runId,
@@ -194,7 +195,7 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
     if (!isRunning) return
     const timer = setInterval(() => {
       void loadRun()
-      void loadOutcomes()
+      void loadOutcomes({ quiet: true })
     }, RUNNING_POLL_MS)
     return () => clearInterval(timer)
   }, [isRunning, loadRun, loadOutcomes])

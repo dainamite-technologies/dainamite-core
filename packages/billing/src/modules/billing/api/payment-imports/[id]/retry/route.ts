@@ -4,7 +4,7 @@ import { runCommandRoute } from '../../../../lib/commandRoute'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi/types'
 
 /**
- * `POST /api/billing/payment-imports/{id}/retry` — queue a failed import
+ * `POST /api/billing/payment-imports/{id}/retry`: queue a failed import
  * again (perf spec 2026-12-08, follow-up). Only a `failed` batch whose file
  * is still stored can be retried; processing resumes where it stopped (rows
  * already stored are kept). Answers 202 with the new progress job.

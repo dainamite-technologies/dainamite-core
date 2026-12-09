@@ -46,6 +46,10 @@ import { billingEntityIds } from '../data/entityIds'
 import { asBillingTool, type BillingAiToolDefinition } from './types'
 import { INVOICE_VIEW_FEATURE } from './invoices-pack'
 import { RUN_VIEW_FEATURE } from './runs-pack'
+import { viewContext } from './item-schedule-pack'
+import type { ViewContext } from './itemScheduleView'
+import { billRunName } from '../lib/billRunLabel'
+import { formatBillingDay } from '../lib/displayDate'
 
 export const RUN_TRIGGER_FEATURE = 'billing.run.trigger'
 export const PAYMENT_MANAGE_FEATURE = 'billing.payment.manage'
@@ -526,11 +530,14 @@ const POST_BILL_RUN_DRAFTS = {
   requiredFeatures: [INVOICE_POST_FEATURE, RUN_VIEW_FEATURE, INVOICE_VIEW_FEATURE],
 }
 
-function runModeLabel(run: Record<string, unknown> | undefined): string {
-  if (!run) return 'not found'
-  if (run.dry_run === true) return 'dry (nothing to post)'
-  if (run.test_mode === true) return 'test (nothing to post)'
-  return 'real'
+/** Approval-card mode of the run: only a real run has drafts to post. */
+function runModeLabel({ t }: ViewContext, run: Record<string, unknown> | undefined): string {
+  if (!run) return t('billing.runs.detail.error.not_found', 'Bill Run not found')
+  if (run.dry_run === true || run.test_mode === true) {
+    const mode = run.dry_run === true ? t('billing.runs.mode.dry_run', 'Dry-run') : t('billing.runs.mode.test', 'Test')
+    return t('billing.ai.post_drafts.nothing_to_post', '{mode} (nothing to post)', { mode })
+  }
+  return t('billing.runs.mode.real', 'Real')
 }
 
 export const postBillRunDraftsTool = defineAiTool<PostBillRunDraftsInput, PostBillRunDraftsOutput>({
@@ -567,25 +574,32 @@ export const postBillRunDraftsTool = defineAiTool<PostBillRunDraftsInput, PostBi
       : undefined
     const drafts = draftsResponse.success ? asCount((draftsResponse.data as { total?: unknown } | undefined)?.total) : 0
     const batch = input.limit ?? POST_DRAFTS_DEFAULT_LIMIT
+    const view = await viewContext()
+    const { t, locale } = view
+    const asOf = typeof run?.as_of_date === 'string' ? run.as_of_date : null
     return {
       recordId: input.billRunId,
       entityType: billingEntityIds.run,
       recordVersion: null,
       before: {},
       after: {
-        billRun: run ? `Bill Run as of ${String(run.as_of_date ?? '').slice(0, 10)}` : 'Bill Run not found',
-        mode: runModeLabel(run),
+        billRun: run
+          ? `${billRunName(asOf)} (${formatBillingDay(asOf, locale)})`
+          : t('billing.runs.detail.error.not_found', 'Bill Run not found'),
+        mode: runModeLabel(view, run),
         draftsWaiting: drafts,
         toPost: Math.min(batch, drafts),
-        continuesBatch: input.afterInvoiceId ? 'yes' : 'no (first batch)',
+        continuesBatch: input.afterInvoiceId
+          ? t('billing.ai.post_drafts.next_batch', 'Yes, next batch')
+          : t('billing.ai.post_drafts.first_batch', 'No, first batch'),
       },
       display: {
         fieldLabels: {
-          billRun: 'Bill Run',
-          mode: 'Run mode',
-          draftsWaiting: 'Draft invoices waiting',
-          toPost: 'Invoices to post now (at most)',
-          continuesBatch: 'Continues a previous batch',
+          billRun: t('billing.ai.card.bill_run', 'Bill Run'),
+          mode: t('billing.runs.detail.field.mode', 'Mode'),
+          draftsWaiting: t('billing.ai.card.drafts_waiting', 'Draft invoices waiting'),
+          toPost: t('billing.ai.card.to_post', 'Invoices to post now (at most)'),
+          continuesBatch: t('billing.ai.card.continues_batch', 'Continues a previous batch'),
         },
       },
     }

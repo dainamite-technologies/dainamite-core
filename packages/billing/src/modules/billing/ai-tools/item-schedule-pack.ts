@@ -62,7 +62,8 @@ export const ITEM_MANAGE_FEATURE = 'billing.item.manage'
 export const ACCOUNT_VIEW_FEATURE = 'billing.account.view'
 
 /** The operator's language for cards and results. */
-async function viewContext(): Promise<ViewContext> {
+/** Translator and locale of the current request, for approval cards in the operator's language. */
+export async function viewContext(): Promise<ViewContext> {
   const { translate, locale } = await resolveTranslations()
   return { t: (key, fallback, params) => translate(key, fallback, params), locale }
 }

@@ -26,6 +26,8 @@ jest.mock('@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-api-operation-
 import { aiTools } from '../../ai-tools'
 import { features } from '../../acl'
 import { makeToolContext, readRouteFeatures, routeHasOpenApi } from './helpers'
+import * as i18nServer from '@open-mercato/shared/lib/i18n/server'
+import plMessages from '../../i18n/pl.json'
 
 const ACCOUNT_ID = '44444444-4444-4444-8444-444444444444'
 const RUN_ID = '55555555-5555-4555-8555-555555555555'
@@ -367,7 +369,7 @@ describe('billing.trigger_bill_run', () => {
   it('accepts only dry and test modes and rejects unknown keys', () => {
     expect(triggerTool().inputSchema.safeParse({ mode: 'dry' }).success).toBe(true)
     expect(triggerTool().inputSchema.safeParse({ mode: 'test', asOfDate: '2026-11-30' }).success).toBe(true)
-    expect(triggerTool().inputSchema.safeParse({ mode: 'real' }).success).toBe(false)
+    expect(triggerTool().inputSchema.safeParse({ mode: 'Real' }).success).toBe(false)
     expect(triggerTool().inputSchema.safeParse({}).success).toBe(false)
     expect(triggerTool().inputSchema.safeParse({ mode: 'dry', catchUp: true }).success).toBe(false)
   })
@@ -404,7 +406,7 @@ describe('billing.trigger_bill_run', () => {
 
   it('re-validates the input at execution time (never a real run)', async () => {
     await expect(
-      triggerTool().handler({ mode: 'real' } as never, makeToolContext({ approvedPendingActionId: 'pa-1' })),
+      triggerTool().handler({ mode: 'Real' } as never, makeToolContext({ approvedPendingActionId: 'pa-1' })),
     ).rejects.toThrow()
     expect(mockRun).not.toHaveBeenCalled()
   })
@@ -899,6 +901,35 @@ describe('billing.post_bill_run_drafts', () => {
   const postTool = () => tool('billing.post_bill_run_drafts')
   const NEXT_ID = '99999999-9999-4999-8999-999999999999'
 
+  it('builds the approval card in the operator language (pl)', async () => {
+    const messages = plMessages as Record<string, string>
+    const spy = jest.spyOn(i18nServer, 'resolveTranslations').mockResolvedValue({
+      locale: 'pl',
+      translate: (key: string, fallback?: string, params?: Record<string, unknown>) =>
+        (messages[key] ?? fallback ?? key).replace(/\{(\w+)\}/g, (_m: string, name: string) => String(params?.[name] ?? '')),
+    } as unknown as Awaited<ReturnType<typeof i18nServer.resolveTranslations>>)
+    try {
+      mockRun.mockImplementation(async (request) =>
+        request.path === '/billing/runs'
+          ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: true }], total: 1 })
+          : ok({ items: [], total: 0 }),
+      )
+      const preview = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+      expect(preview?.after).toMatchObject({
+        mode: 'Testowy (nie ma czego księgować)',
+        continuesBatch: 'Nie, pierwsza paczka',
+      })
+      expect(String(preview?.after?.billRun)).toMatch(/^BILL_RUN_2026-12-01 \(.*2026.*\)$/)
+      expect(preview?.display?.fieldLabels).toMatchObject({
+        billRun: 'Przebieg',
+        draftsWaiting: 'Faktury robocze do zaksięgowania',
+        toPost: 'Faktury księgowane teraz (najwyżej)',
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('validates the input: run id, cursor, limit 1..100, no extra keys', () => {
     const schema = postTool().inputSchema
     expect(schema.safeParse({ billRunId: RUN_ID }).success).toBe(true)
@@ -931,11 +962,11 @@ describe('billing.post_bill_run_drafts', () => {
       entityType: 'billing:billing_run',
       before: {},
       after: {
-        billRun: 'Bill Run as of 2026-12-01',
-        mode: 'real',
+        billRun: 'BILL_RUN_2026-12-01 (Dec 1, 2026)',
+        mode: 'Real',
         draftsWaiting: 40,
         toPost: 25,
-        continuesBatch: 'no (first batch)',
+        continuesBatch: 'No, first batch',
       },
     })
   })
@@ -950,12 +981,12 @@ describe('billing.post_bill_run_drafts', () => {
       { billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 10 },
       makeToolContext(),
     )
-    expect(testPreview?.after).toMatchObject({ mode: 'test (nothing to post)', draftsWaiting: 0, toPost: 0, continuesBatch: 'yes' })
+    expect(testPreview?.after).toMatchObject({ mode: 'Test (nothing to post)', draftsWaiting: 0, toPost: 0, continuesBatch: 'Yes, next batch' })
 
     mockRun.mockReset()
     mockRun.mockResolvedValue(fail(404, 'Not found'))
     const missing = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
-    expect(missing?.after).toMatchObject({ billRun: 'Bill Run not found', mode: 'not found', draftsWaiting: 0 })
+    expect(missing?.after).toMatchObject({ billRun: 'Bill Run not found', mode: 'Bill Run not found', draftsWaiting: 0 })
   })
 
   it('fails closed without an approved pending action', async () => {
@@ -998,5 +1029,86 @@ describe('billing.post_bill_run_drafts', () => {
       postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' })),
     ).rejects.toThrow('billing.run.not_real')
     expect(mockRun.mock.calls[0][0]).toEqual({ method: 'POST', path: `/billing/runs/${RUN_ID}/post-drafts`, body: {} })
+  })
+
+  it('requires exactly the post feature of the route plus the view features of the preview reads', async () => {
+    const routeFeatures = new Set<string>([
+      ...(await readRouteFeatures('api/runs/[id]/post-drafts/route.ts', 'POST')),
+      ...(await readRouteFeatures('api/runs/route.ts', 'GET')),
+      ...(await readRouteFeatures('api/invoices/route.ts', 'GET')),
+    ])
+    expect([...(postTool().requiredFeatures ?? [])].sort()).toEqual([...routeFeatures].sort())
+    expect(postTool().requiredFeatures).toEqual(['billing.invoice.post', 'billing.run.view', 'billing.invoice.view'])
+  })
+
+  it('refuses without a tenant scope even when approved, before calling the route', async () => {
+    await expect(
+      postTool().handler(
+        { billRunId: RUN_ID },
+        makeToolContext({ tenantId: null, approvedPendingActionId: 'pa-9' }),
+      ),
+    ).rejects.toThrow(/Tenant context is required/)
+    expect(mockRun).not.toHaveBeenCalled()
+  })
+
+  it('re-validates the input in the handler, so an approved call with limit 101 never reaches the route', async () => {
+    await expect(
+      postTool().handler(
+        { billRunId: RUN_ID, limit: 101 } as never,
+        makeToolContext({ approvedPendingActionId: 'pa-9' }),
+      ),
+    ).rejects.toMatchObject({ name: 'ZodError' })
+    expect(mockRun).not.toHaveBeenCalled()
+  })
+
+  it('maps a sparse route body to safe defaults and drops non-object failed rows', async () => {
+    mockRun.mockResolvedValueOnce(ok({ failed: ['junk', null, { invoiceId: INVOICE_ID, error: 'x' }] }))
+    const result = await postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' }))
+    expect(result).toEqual({
+      posted: 0,
+      failed: [{ invoiceId: INVOICE_ID, error: 'x' }],
+      nextCursor: null,
+      remaining: 0,
+      stoppedReason: null,
+    })
+  })
+
+  it('passes through stoppedReason when seller settings are incomplete', async () => {
+    mockRun.mockResolvedValueOnce(
+      ok({ posted: 0, failed: [], nextCursor: null, remaining: 40, stoppedReason: 'billing.settings.incomplete' }),
+    )
+    const result = await postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' }))
+    expect(result).toEqual({
+      posted: 0,
+      failed: [],
+      nextCursor: null,
+      remaining: 40,
+      stoppedReason: 'billing.settings.incomplete',
+    })
+  })
+
+  it('previews a dry run, caps toPost at the requested limit, and shows 0 drafts when the invoice read fails', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01T00:00:00.000Z', dry_run: true, test_mode: false }], total: 1 })
+        : ok({ items: [], total: 40 }),
+    )
+    const dry = await postTool().loadBeforeRecord!({ billRunId: RUN_ID, limit: 10 }, makeToolContext())
+    expect(dry?.after).toMatchObject({
+      billRun: 'BILL_RUN_2026-12-01 (Dec 1, 2026)',
+      mode: 'Dry-run (nothing to post)',
+      draftsWaiting: 40,
+      toPost: 10,
+    })
+    expect(dry?.display?.fieldLabels).toMatchObject({ draftsWaiting: 'Draft invoices waiting' })
+
+    mockRun.mockReset()
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: false }], total: 1 })
+        : fail(403, 'Forbidden'),
+    )
+    const noInvoices = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(noInvoices?.after).toMatchObject({ mode: 'Real', draftsWaiting: 0, toPost: 0 })
   })
 })

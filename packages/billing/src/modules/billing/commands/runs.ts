@@ -25,6 +25,8 @@ import { runBillRun } from '../lib/billRunEngine'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
 import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { TenantLockBusyError } from '../lib/tenantLock'
+import { getBillingSettings, missingSellerFields } from '../lib/billingSettings'
+import { postDraftsInBulk, singlePostIsIntercepted } from '../lib/bulkPostDrafts'
 
 /**
  * Bill Run trigger commands.
@@ -258,11 +260,13 @@ const deleteRunCommand: CommandHandler<BillingRunDeleteInput, DeleteRunResult> =
 //
 // Posts the draft invoices a REAL run wrote, in bounded batches (ascending
 // id, keyset cursor) so a run with thousands of invoices never becomes one
-// long request. Each invoice goes through `billing.invoices.post` on its own
-// — numbering, frozen PDF, due date, credit auto-apply, auto-send and events
-// stay exactly as for a single post — so one failure never undoes the
-// others. A seller-settings failure would fail every invoice, so the batch
-// stops at the first one and says so.
+// long request. A batch is posted at once by `postDraftsInBulk` (perf spec
+// 2026-12-08 Phase 11): one transaction, one number claim, one flush, with
+// the same fields and events as a single post. When the bulk transaction
+// fails, or a command interceptor targets `billing.invoices.post`, every
+// invoice goes through `billing.invoices.post` on its own, so one failure
+// never undoes the others. A seller-settings failure would fail every
+// invoice, so the batch stops at the first one and says so.
 
 export const POST_DRAFTS_DEFAULT_LIMIT = 25
 
@@ -323,11 +327,23 @@ const postDraftsCommand: CommandHandler<BillingRunPostDraftsInput, PostDraftsRes
     }>
 
     const commandBus = ctx.container.resolve('commandBus') as CommandBus
-    const failed: PostDraftsFailure[] = []
+    let failed: PostDraftsFailure[] = []
     let posted = 0
     let nextCursor: string | null = null
     let stoppedReason: string | null = null
-    for (const draft of drafts ?? []) {
+    const settingsScope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
+    const settings = drafts?.length ? await getBillingSettings(em, settingsScope) : null
+    // Incomplete settings: the one-by-one loop reports it on the first draft and stops.
+    const bulk =
+      settings && missingSellerFields(settings).length === 0 && !singlePostIsIntercepted()
+        ? await postDraftsInBulk(em, settingsScope, drafts, settings)
+        : null
+    if (bulk) {
+      posted = bulk.posted
+      failed = bulk.failed
+      nextCursor = drafts[drafts.length - 1].id
+    }
+    for (const draft of bulk ? [] : (drafts ?? [])) {
       nextCursor = draft.id
       try {
         await commandBus.execute('billing.invoices.post', {

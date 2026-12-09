@@ -1,7 +1,7 @@
 # Billing performance at 100k accounts
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, perf/billing-100k (Phase 10)
+**Last synced with code**: 2026-12-09, perf/billing-100k (Phases 11 and 12)
 
 ## TLDR
 
@@ -23,6 +23,8 @@ This spec fixes every finding of that test:
 7. Posting: PDF freeze moves out of the post request.
 8. Prepaid reconcile: scans every balance, no 10,000 cap.
 10. Bulk usage and Bill Run round trips (added 2026-12-09 after the rerun).
+11. Posting a run's drafts in bulk (added 2026-12-09, user request).
+12. Bill Run: chunks in parallel (added 2026-12-09, user request).
 
 Then the load test runs again and the report is updated.
 
@@ -248,6 +250,44 @@ Added 2026-12-09 after the Phase 9 rerun, from its profile:
 Results must stay identical (drafts, account dates, item watermarks, prepaid
 ledger).
 
+### Phase 11. Posting a run's drafts in bulk
+
+Added 2026-12-09 (the user picked it from the follow-up list). After Phase 7
+a post still costs about 28 statements, a transaction and a new Redis
+connection per invoice; the CPU profile of 500 posts is 64% idle (waiting on
+round trips). `billing.runs.post_drafts` posts each batch (at most 100
+drafts) in one transaction (`lib/bulkPostDrafts.ts`):
+
+- drafts re-read and row-locked in one query, accounts in one query;
+- the per-account locks in one statement, keys sorted (`lockAccounts`);
+- numbers claimed with one upsert (`claimDocumentNumbers`), gap-free, in
+  ascending draft id order like the one-by-one loop;
+- every field of a single post, one flush;
+- after the commit: one queue connection for all PDF freeze jobs, the same
+  events per invoice (`lib/invoicePostEvents.ts`, shared with the single
+  post), the credit crossing per account, checked invoice by invoice in
+  posting order. A failure after the commit is logged per invoice (or
+  account) and never fails the call: the batch is already posted.
+
+When the bulk transaction fails, or a command interceptor targets
+`billing.invoices.post`, the batch is posted one by one through
+`billing.invoices.post` as before. Incomplete seller settings keep the old
+behaviour (first draft fails, the batch stops). The API contract is
+unchanged. Posted invoices must be identical to the one-by-one path.
+
+### Phase 12. Bill Run: chunks in parallel
+
+Added 2026-12-09 (the user picked it from the follow-up list). The run is
+mostly waiting on the database (SQL is about 11% of its time), so up to
+`BILLING_RUN_CONCURRENCY` chunks (default 4, 1 to 8) run at once, each on
+its own fork, connection and transaction. Chunks hold disjoint accounts; the
+only shared row is the run row. Its summary write and the commit of a chunk
+run under an in-process mutex, so the stored summary is always "committed
+chunks + this one". After the first failure no new chunk starts; running
+chunks finish and stay; the run ends `failed` with the committed summary.
+`BILLING_RUN_CONCURRENCY=1` is the Phase 10 behaviour. Results must stay
+identical.
+
 ## Data Models
 
 One hand-written migration, `Migration20261208000000_billing_performance`
@@ -322,8 +362,8 @@ decided 2026-12-08).
 
 All phases are in the code with unit tests (Phase 9 is the load test, harness
 in `scripts/perf/billing/`). Checked 2026-12-09: `jest --config
-jest.config.cjs packages/billing` passes, 107 suites, 1,390 tests (Phase 10
-included). Phases 1 to 9: PR #172; Phase 10 on the same branch.
+jest.config.cjs packages/billing` passes, 111 suites, 1,490 tests (Phases 10
+to 12 included). Phases 1 to 9: PR #172; Phases 10 to 12 on the same branch.
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
@@ -338,6 +378,8 @@ included). Phases 1 to 9: PR #172; Phase 10 on the same branch.
 | 8. Reconcile scan | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
 | 9. Load test again | Done | perf/billing-100k (uncommitted) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
 | 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
+| 11. Bulk post of a run's drafts | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`. Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
+| 12. Parallel chunks | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
 
 ## As-built notes
 
@@ -437,6 +479,58 @@ included). Phases 1 to 9: PR #172; Phase 10 on the same branch.
     watermarks and ledger identical for both runs. Peak heap of the bulk
     harness rose from 426 to about 720 MB (no forced GC; the batch builds a
     call's index documents and tokens at once).
+- Phase 11 (2026-12-09, the user picked it from the follow-up list):
+  - A profile of 500 one-by-one posts was 64% idle: about 28 statements, a
+    transaction and a new Redis connection (`createModuleQueue` + `close`
+    per job) per invoice. `postDraftsInBulk` posts a batch in one
+    transaction (locked re-read, one account read, `lockAccounts` with
+    sorted keys, `claimDocumentNumbers` for the whole batch, one flush) and
+    after the commit queues every PDF freeze on one queue, reads the lines
+    once and fires the same events per invoice (`emitInvoicePostedEvents`,
+    now shared with `billing.invoices.post`).
+  - Failures after the commit never fail the call (the batch is posted):
+    each invoice's events and each account's credit check is logged on
+    error and the rest goes on, like the one-by-one loop that caught every
+    post.
+  - The credit crossing is checked per account, invoice by invoice in
+    posting order (`buildPostpaidCreditCrossingEvents` takes the list of
+    amounts): checking the batch sum once would miss
+    `billing.credit.near_limit` when one invoice crosses the buffer and the
+    next one the limit. The event payload carries the final `creditUsed`.
+  - The bulk path is skipped (one post per draft through
+    `billing.invoices.post`, as before) when the bulk transaction fails, when
+    a command interceptor targets `billing.invoices.post` (it would not see
+    the posts) and when the seller settings are incomplete (the loop reports
+    it on the first draft and stops, as before). The `limit` stays at most
+    100 drafts a call: it also bounds how many account locks one transaction
+    holds.
+  - Measured on the month-start run's 31,143 drafts, same database copy,
+    old code vs new: 462.7 s -> 196.6 s, 873,586 -> 410,486 statements, the
+    same 31,143 PDF freeze jobs, the posted rows identical. Both numbers
+    include the persistent `billing.invoice.posted` subscribers (credit
+    auto-apply, auto-send), which the harness runs inline; in the app they
+    run in the events worker, so the request itself gains more.
+- Phase 12 (2026-12-09, the user picked it from the follow-up list):
+  - Chunks run on `BILLING_RUN_CONCURRENCY` workers (default 4, clamped 1 to
+    8; `1` is the Phase 10 order). Each chunk forks the work EM (own
+    connection and transaction). Chunks hold disjoint accounts: no row is
+    locked by two chunks except the run row, whose summary write is the last
+    statement of a chunk and runs under an in-process mutex held until the
+    commit, so the stored summary is "committed chunks + this one" (a
+    summary computed before waiting would overwrite another chunk's counts).
+    Invoice and outcome inserts take only `FOR KEY SHARE` on the run row,
+    which does not conflict with the summary update.
+  - The lock connection's keep-alive pings are chained so they never run
+    concurrently. After the first chunk failure no new chunk starts; chunks
+    already running finish and commit; the run ends `failed` with the
+    committed summary and rethrows the first error. Outcome refs come back
+    in chunk order.
+  - Measured on the month-start run (36,560 accounts) with the same build:
+    216.0 s with 1 chunk at a time, 61.8 s with 4, 47.3 s with 8 (peak heap
+    462 and 700 MB); daily run 5.2 s with 4. Drafts, account dates, item
+    watermarks and ledger identical to Phase 10 for all three. The default
+    stays 4: 8 gains 14 s on the largest run for twice the connections and
+    1.5 times the heap.
 - Review fixes before the PR (2026-12-09): a failed run now writes the
   summary of the last committed chunk, not counts that include the chunk that
   rolled back; the prepaid statement events of a chunk are emitted under a
@@ -616,3 +710,6 @@ included). Phases 1 to 9: PR #172; Phase 10 on the same branch.
 - 2026-12-09: Phase 10 (bulk usage index batch, outcome rows per chunk,
   unrated-usage precheck) built and measured; bulk usage acceptance met in
   the harness.
+- 2026-12-09: Phases 11 (bulk post of a run's drafts) and 12 (parallel
+  chunks) built and measured; results identical, posting 2.4 times and the
+  month-start run 3.5 times faster.

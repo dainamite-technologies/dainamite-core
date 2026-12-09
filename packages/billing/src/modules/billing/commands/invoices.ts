@@ -15,6 +15,7 @@ import {
   BillingInvoiceLine,
 } from '../data/entities'
 import { emitBillingEvent, type BillingEventId } from '../events'
+import { emitInvoicePostedEvents } from '../lib/invoicePostEvents'
 import { buildPostpaidCreditCrossingEvents } from '../lib/accountStatus'
 import { buildSellerSnapshot, getBillingSettings, missingSellerFields, numberMaskFor, taxRateColumn } from '../lib/billingSettings'
 import { claimDocumentNumber } from '../lib/numbering'
@@ -26,7 +27,7 @@ import { emitAllocationEffects } from '../lib/allocationEvents'
 import { seriesFor } from '../lib/documentTypes'
 import { creditFits, loadCorrectionTotals } from '../lib/memoGuards'
 import { sendInvoice, type SendInvoiceResult } from '../lib/invoiceDelivery'
-import { computeDueDate, resolvePaymentTermsDays } from '../lib/dueDate'
+import { computeDueDate, resolvePaymentTermsDays, todayUtc } from '../lib/dueDate'
 import { lineAmountsFromNet, sumTotals } from '../lib/vat'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
 import {
@@ -74,15 +75,6 @@ type PostResult = {
   invoiceNumber: string
   status: 'posted'
   lineCount: number
-}
-
-function isoDate(date: Date | null | undefined): string | null {
-  return date ? new Date(date).toISOString().slice(0, 10) : null
-}
-
-function todayUtc(): Date {
-  const now = new Date()
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
 }
 
 // Re-exported for existing callers; lives in lib/documentParties.ts (shared with the PDF).
@@ -279,46 +271,8 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
     // observe a "posted" event for an invoice the DB doesn't reflect.
     // `billing.invoice.posted` is for invoices only; memos have their own
     // events with the same payload (Spec D, P-D9).
-    const postedEvent: BillingEventId =
-      invoice.documentType === 'credit_memo'
-        ? 'billing.credit_memo.posted'
-        : invoice.documentType === 'debit_memo'
-          ? 'billing.debit_memo.posted'
-          : 'billing.invoice.posted'
     await emitAllocationEffects(scope, settlement)
-    await emitBillingEvent(postedEvent, {
-      correctsInvoiceId: invoice.correctsInvoiceId ?? null,
-      invoiceId: invoice.id,
-      invoiceNumber: invoice.number,
-      documentType: invoice.documentType,
-      tenantId: invoice.tenantId,
-      organizationId: invoice.organizationId,
-      grandTotalNet: invoice.subtotalNet,
-      grandTotalGross: invoice.totalGross,
-      currencyCode: invoice.currencyCode,
-      billRunId: invoice.billRunId ?? null,
-      billAccountId: invoice.billAccountId,
-      billDate: isoDate(invoice.billDate),
-      billPeriodStart: isoDate(invoice.periodStart),
-      billPeriodEnd: isoDate(invoice.periodEnd),
-      issueDate: isoDate(invoice.issueDate),
-      dueDate: isoDate(invoice.dueDate),
-      lineCount: lines.length,
-    })
-    for (const line of lines) {
-      await emitBillingEvent('billing.invoice.line_posted', {
-        invoiceId: invoice.id,
-        invoiceLineId: line.id,
-        billingItemId: line.billingItemId ?? null,
-        billingType: line.billingType,
-        description: line.description,
-        unitPriceNet: line.unitPriceNet,
-        quantity: line.quantity,
-        totalNetAmount: line.netAmount,
-        tenantId: invoice.tenantId,
-        organizationId: invoice.organizationId,
-      })
-    }
+    await emitInvoicePostedEvents(invoice, lines)
 
     // SPEC-002 P6: a newly-posted invoice raises the account's outstanding
     // exposure — emit billing.credit.over_limit on the upward crossing.

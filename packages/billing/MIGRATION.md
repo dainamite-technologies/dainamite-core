@@ -61,6 +61,20 @@ run `running` until the stale-run reaper marks it failed. `runBillRun`
 returns `outcomes` as light refs `{ id, billAccountId, status,
 draftInvoiceId, statementId }`; load `BillingRunOutcome` rows for the rest.
 
+**Bill Run chunks run in parallel.** Up to 4 chunks are billed at the same
+time, each on its own database connection (plus the run's lock connection).
+Set `BILLING_RUN_CONCURRENCY` (1 to 8) to change it; `1` bills one chunk
+after another. Keep it well below `DB_POOL_MAX` (default 20). Results do not
+depend on it.
+
+**Posting a run's drafts is a bulk operation.** `POST
+/api/billing/runs/{id}/post-drafts` (`billing.runs.post_drafts`) posts each
+batch in one transaction with the same numbers, fields and events as before;
+the request and response are unchanged. It no longer runs
+`billing.invoices.post` once per draft unless the bulk transaction fails or
+a command interceptor targets `billing.invoices.post`: an interceptor on that
+command keeps seeing every post.
+
 **New queues.** If you run queue workers as separate processes (not
 `yarn mercato queue worker --all`), add:
 

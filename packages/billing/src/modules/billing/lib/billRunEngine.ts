@@ -59,7 +59,12 @@ const logger = createLogger('billing')
  *       2. accounts are processed in chunks of `BILL_RUN_CHUNK_SIZE`, one
  *          transaction per chunk; each account keeps its own SAVEPOINT, so a
  *          per-account failure rolls back only that account;
- *       3. after each chunk commits, its prepaid events are emitted and the
+ *       3. up to `resolveBillRunConcurrency()` chunks run at once (Phase 12),
+ *          each on its own fork and connection. Chunks hold disjoint
+ *          accounts; the only shared row is the run row, written last in a
+ *          chunk under an in-process mutex together with the commit, so the
+ *          stored summary is always "committed chunks + this one";
+ *       4. after each chunk commits, its prepaid events are emitted and the
  *          cached lists are cleared.
  *   - The EntityManager is cleared before every account: a savepoint forks
  *     the EM and copies its identity map, so an EM holding every account
@@ -68,9 +73,10 @@ const logger = createLogger('billing')
  *     existing invoices with one query per table (`billRunPreload.ts`); every
  *     account re-attaches its own rows. Usage is still read per account, right
  *     before it is marked rated.
- *   - An exception outside an account's savepoint rolls back the current
- *     chunk, leaves the run `failed` with `summary.error` and is rethrown;
- *     earlier chunks stay. A crash leaves the row `running` until the
+ *   - An exception outside an account's savepoint rolls back its chunk; no
+ *     new chunk starts, chunks already running finish and stay, and the run
+ *     ends `failed` with `summary.error` (the first error is rethrown).
+ *     Earlier chunks stay. A crash leaves the row `running` until the
  *     stale-run reaper marks it `failed`. Accounts not reached are still due
  *     and the next run bills them (catch-up).
  *
@@ -144,6 +150,37 @@ export type RunBillRunResult = {
 
 /** Accounts per committed transaction. Fixed: bounds lock time and lost work on a failure. */
 export const BILL_RUN_CHUNK_SIZE = 500
+
+/**
+ * Chunks billed at the same time, each on its own connection (perf spec
+ * 2026-12-08, Phase 12). A run is mostly waiting on database round trips, so
+ * a few chunks in parallel use the time; each one holds one pool connection
+ * (pool default `DB_POOL_MAX` = 20) next to the lock connection.
+ * `BILLING_RUN_CONCURRENCY` sets it, from 1 (one chunk after another) to 8.
+ */
+export const BILL_RUN_DEFAULT_CONCURRENCY = 4
+export const BILL_RUN_MAX_CONCURRENCY = 8
+
+export function resolveBillRunConcurrency(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number.parseInt(env.BILLING_RUN_CONCURRENCY ?? '', 10)
+  if (!Number.isFinite(raw)) return BILL_RUN_DEFAULT_CONCURRENCY
+  return Math.min(BILL_RUN_MAX_CONCURRENCY, Math.max(1, raw))
+}
+
+/** A promise-chain mutex: `await lock()` resolves to its release function. */
+function createMutex(): () => Promise<() => void> {
+  let tail: Promise<void> = Promise.resolve()
+  return async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const previous = tail
+    tail = previous.then(() => held)
+    await previous
+    return release
+  }
+}
 
 type SkippedItemWarning = {
   item_id: string
@@ -321,64 +358,102 @@ async function executeRun(
   await em.flush() // no open transaction: commits, the run shows as running
   em.clear() // `billRun` is detached from here on; it is written with nativeUpdate
 
-  const summary = new RunSummaryAccumulator(total)
-  const outcomes: RunOutcomeRef[] = []
-  // The summary as of the last committed chunk: a failed run reports only work that stayed.
-  let committedSummary = summary.snapshot()
-  try {
-    for (let start = 0; start < total; start += BILL_RUN_CHUNK_SIZE) {
-      const chunk = accountIds.slice(start, start + BILL_RUN_CHUNK_SIZE)
-      await keepLock()
-      const committedChunk = await em.transactional(async (tem) => {
+  // Committed work only: a chunk is merged after its commit, so a failed run
+  // reports only work that stayed.
+  const committed = new RunSummaryAccumulator(total)
+  const chunks: string[][] = []
+  for (let start = 0; start < total; start += BILL_RUN_CHUNK_SIZE) {
+    chunks.push(accountIds.slice(start, start + BILL_RUN_CHUNK_SIZE))
+  }
+  const chunkOutcomes: RunOutcomeRef[][] = chunks.map(() => [])
+  // One chunk at a time writes the run summary and commits (Phase 12): the
+  // summary it writes is "everything committed so far + this chunk".
+  const finalizeLock = createMutex()
+  // The lock connection is one connection: its keep-alive is never called concurrently.
+  let keepLockChain: Promise<void> = Promise.resolve()
+  const keepLockSerial = () => (keepLockChain = keepLockChain.then(keepLock))
+
+  const runChunk = async (index: number): Promise<void> => {
+    const chunk = chunks[index]
+    await keepLockSerial()
+    // Each chunk has its own fork, so its own connection and transaction.
+    const chunkEm = em.fork()
+    const chunkSummary = new RunSummaryAccumulator(total)
+    let release: (() => void) | null = null
+    let committedChunk: { events: DomainEvent[]; refs: RunOutcomeRef[] }
+    try {
+      committedChunk = await chunkEm.transactional(async (tem) => {
         const events: DomainEvent[] = []
         const pending: PendingOutcome[] = []
         const preload = await preloadBillRunChunk(tem, params, chunk)
         for (const accountId of chunk) {
           tem.clear()
           const account = preload.attachAccount(tem, accountId)
-          pending.push(await processAndRecord(tem, container, billRun, accountId, account, params, summary, events, preload))
+          pending.push(await processAndRecord(tem, container, billRun, accountId, account, params, chunkSummary, events, preload))
         }
         // The chunk's outcome rows in one flush (Phase 10), not one per account.
         tem.clear()
         const rows = pending.map((entry) => tem.create(BillingRunOutcome, entry.row))
         tem.persist(rows)
         await tem.flush()
-        rows.forEach((row, i) => outcomes.push({ id: row.id, ...pending[i].ref }))
+        const refs = rows.map((row, i) => ({ id: row.id, ...pending[i].ref }))
         tem.clear()
-        const chunkSummary = summary.snapshot()
+        release = await finalizeLock()
         await tem.nativeUpdate(
           BillingRun,
           { id: billRun.id } as never,
-          { summary: chunkSummary, updatedAt: new Date() } as never,
+          { summary: committed.snapshotWith(chunkSummary), updatedAt: new Date() } as never,
         )
-        return { events, chunkSummary }
+        return { events, refs }
       })
-      committedSummary = committedChunk.chunkSummary
-      em.clear()
-      // After the chunk commit: a consumer never sees an uncommitted statement.
-      // This code still runs inside the lock transaction's context, so the
-      // events go out under a fresh fork: a subscriber that resolves `em` must
-      // not write into the idle lock transaction (invisible until the run
-      // ends, lost if a later chunk fails).
-      await TransactionContext.create(em.fork(), async () => {
-        for (const ev of committedChunk.events) {
-          await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
-        }
-      })
-      await clearRunCaches(container, params)
+      committed.merge(chunkSummary)
+    } finally {
+      ;(release as (() => void) | null)?.()
     }
-  } catch (err) {
+    chunkOutcomes[index] = committedChunk.refs
+    // After the chunk commit: a consumer never sees an uncommitted statement.
+    // This code still runs inside the lock transaction's context, so the
+    // events go out under a fresh fork: a subscriber that resolves `em` must
+    // not write into the idle lock transaction (invisible until the run
+    // ends, lost if a later chunk fails).
+    await TransactionContext.create(chunkEm.fork(), async () => {
+      for (const ev of committedChunk.events) {
+        await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
+      }
+    })
+    await clearRunCaches(container, params)
+  }
+
+  // Chunks run on `resolveBillRunConcurrency()` workers. After the first
+  // failure no new chunk starts; chunks already running finish and stay.
+  let failure: { err: unknown } | null = null
+  let nextChunk = 0
+  const worker = async () => {
+    while (failure === null && nextChunk < chunks.length) {
+      const index = nextChunk++
+      try {
+        await runChunk(index)
+      } catch (err) {
+        if (failure === null) failure = { err }
+      }
+    }
+  }
+  const workers = Math.min(resolveBillRunConcurrency(), chunks.length)
+  await Promise.all(Array.from({ length: workers }, worker))
+
+  if (failure !== null) {
+    const { err } = failure as { err: unknown }
     await finishRun(em, billRun, 'failed', {
-      ...committedSummary,
+      ...committed.snapshot(),
       error: err instanceof Error ? err.message : String(err),
     })
     await clearRunCaches(container, params)
     throw err
   }
 
-  await finishRun(em, billRun, summary.finalStatus(), summary.snapshot())
+  await finishRun(em, billRun, committed.finalStatus(), committed.snapshot())
   await clearRunCaches(container, params)
-  return { billRun, outcomes }
+  return { billRun, outcomes: chunkOutcomes.flat() }
 }
 
 /** An account's outcome row, written with the rest of its chunk. */
@@ -877,6 +952,27 @@ class RunSummaryAccumulator {
     if (result.status === 'skipped_existing_statement') this.statementsSkippedExisting += 1
     else if ((result.statementId ?? null) !== null) this.statementsCreated += 1
     if (result.status === 'success_with_warnings') this.accountsWithWarnings += 1
+  }
+
+  /** Adds another accumulator's counts (a committed chunk). */
+  merge(other: RunSummaryAccumulator): void {
+    this.done += other.done
+    this.draftsCreated += other.draftsCreated
+    this.cyclesProcessed += other.cyclesProcessed
+    this.draftsSkippedExisting += other.draftsSkippedExisting
+    this.statementsCreated += other.statementsCreated
+    this.statementsSkippedExisting += other.statementsSkippedExisting
+    this.accountsFailed += other.accountsFailed
+    this.accountsWithWarnings += other.accountsWithWarnings
+    this.usageRecordsRated += other.usageRecordsRated
+  }
+
+  /** The snapshot this accumulator would have after merging `other`; changes neither. */
+  snapshotWith(other: RunSummaryAccumulator): Record<string, unknown> {
+    const merged = new RunSummaryAccumulator(this.total)
+    merged.merge(this)
+    merged.merge(other)
+    return merged.snapshot()
   }
 
   /** Any failed account makes the run `partial_failure` (also when every account failed). */

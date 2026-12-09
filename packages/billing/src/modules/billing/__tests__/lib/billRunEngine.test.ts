@@ -19,7 +19,15 @@ import { TransactionContext } from '@mikro-orm/core'
 import { processPrepaidAccount } from '../../lib/prepaidPeriodClose'
 import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
-import { BILL_RUN_CHUNK_SIZE, BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
+import {
+  BILL_RUN_CHUNK_SIZE,
+  BILL_RUN_DEFAULT_CONCURRENCY,
+  BILL_RUN_MAX_CONCURRENCY,
+  BillRunSkippedError,
+  resolveBillRunConcurrency,
+  runBillRun,
+  type RunBillRunParams,
+} from '../../lib/billRunEngine'
 import { __resetInvoiceWriterCacheForTests } from '../../lib/invoiceWriter'
 import { BILL_RUN_LOCK_NAME, TenantLockBusyError, buildLockKey } from '../../lib/tenantLock'
 import {
@@ -1151,6 +1159,14 @@ describe('runBillRun - cached billing lists are cleared after commit', () => {
 
 
 describe('runBillRun - chunked commits (2026-12-08 billing performance spec)', () => {
+  // These pin the one-chunk-after-another order; parallel chunks (Phase 12) have their own tests.
+  beforeEach(() => {
+    process.env.BILLING_RUN_CONCURRENCY = '1'
+  })
+  afterEach(() => {
+    delete process.env.BILLING_RUN_CONCURRENCY
+  })
+
   const emitMock = emitBillingEvent as jest.MockedFunction<typeof emitBillingEvent>
   const accounts = (n: number) => Array.from({ length: n }, (_, i) => makeAccount({ id: `acc-${String(i).padStart(4, '0')}` }))
   const runUpdates = (em: unknown) =>
@@ -1361,6 +1377,14 @@ describe('runBillRun - chunk preload (2026-12-08 billing performance spec, Phase
 })
 
 describe('runBillRun - chunk boundaries and per-chunk side effects (2026-12-08 billing performance spec)', () => {
+  // These pin the one-chunk-after-another order; parallel chunks (Phase 12) have their own tests.
+  beforeEach(() => {
+    process.env.BILLING_RUN_CONCURRENCY = '1'
+  })
+  afterEach(() => {
+    delete process.env.BILLING_RUN_CONCURRENCY
+  })
+
   const emitMock = emitBillingEvent as jest.MockedFunction<typeof emitBillingEvent>
   const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
   const prepaidMock = processPrepaidAccount as jest.MockedFunction<typeof processPrepaidAccount>
@@ -1566,5 +1590,302 @@ describe('runBillRun - chunk boundaries and per-chunk side effects (2026-12-08 b
 
     await expect(runBillRun(env.em as never, env.container as never, params({}))).rejects.toThrow('db gone')
     expect(emitMock.mock.calls.filter(([id]) => id === 'billing.statement.generated')).toHaveLength(0)
+  })
+})
+
+describe('resolveBillRunConcurrency (2026-12-08 billing performance spec, Phase 12)', () => {
+  it('defaults to 4 and caps at 8', () => {
+    expect(BILL_RUN_DEFAULT_CONCURRENCY).toBe(4)
+    expect(BILL_RUN_MAX_CONCURRENCY).toBe(8)
+  })
+
+  it.each([
+    [undefined, 4],
+    ['', 4],
+    ['abc', 4],
+    ['1', 1],
+    ['3', 3],
+    ['8', 8],
+    ['9', 8],
+    ['100', 8],
+    ['0', 1],
+    ['-2', 1],
+    ['2.7', 2],
+    ['5x', 5],
+  ])('BILLING_RUN_CONCURRENCY=%p -> %i', (value, expected) => {
+    const env = value === undefined ? {} : { BILLING_RUN_CONCURRENCY: value }
+    expect(resolveBillRunConcurrency(env as NodeJS.ProcessEnv)).toBe(expected)
+  })
+
+  it('reads process.env by default', () => {
+    const previous = process.env.BILLING_RUN_CONCURRENCY
+    process.env.BILLING_RUN_CONCURRENCY = '6'
+    try {
+      expect(resolveBillRunConcurrency()).toBe(6)
+    } finally {
+      if (previous === undefined) delete process.env.BILLING_RUN_CONCURRENCY
+      else process.env.BILLING_RUN_CONCURRENCY = previous
+    }
+  })
+})
+
+describe('runBillRun - parallel chunks (2026-12-08 billing performance spec, Phase 12)', () => {
+  const emitMock = emitBillingEvent as jest.MockedFunction<typeof emitBillingEvent>
+  const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+  const accounts = (n: number) => Array.from({ length: n }, (_, i) => makeAccount({ id: `acc-${String(i).padStart(4, '0')}` }))
+  const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+  type ChunkHooks = {
+    /** Before the chunk transaction runs its callback (k = start order). */
+    before?: (k: number) => Promise<void>
+    /** After the callback, before the commit returns: throwing here is a failed commit. */
+    commit?: (k: number) => Promise<void>
+  }
+
+  /**
+   * The shared mock EM forks to itself; here every `fork()` returns its own
+   * object (delegating to the mock), and the transaction of a fork is a chunk
+   * transaction. Logs `start:k`, `end:k` (committed) or `fail:k`, and
+   * `write:<done>` for each run summary write.
+   */
+  function withChunkForks(env: { em: unknown }, hooks: ChunkHooks = {}) {
+    const base = env.em as Record<string, jest.Mock>
+    const baseTx = base.transactional.getMockImplementation()!
+    const forks: object[] = []
+    const chunkEms: object[] = []
+    const log: string[] = []
+    let open = 0
+    let maxOpen = 0
+    base.fork = jest.fn(() => {
+      const fork = Object.create(base) as Record<string, unknown>
+      fork.transactional = jest.fn(async function (fn: (tem: unknown) => Promise<unknown>) {
+        const k = chunkEms.length
+        chunkEms.push(fork)
+        log.push(`start:${k}`)
+        open += 1
+        maxOpen = Math.max(maxOpen, open)
+        try {
+          await hooks.before?.(k)
+          const result = await baseTx.call(fork, fn)
+          await hooks.commit?.(k)
+          log.push(`end:${k}`)
+          return result
+        } catch (err) {
+          log.push(`fail:${k}`)
+          throw err
+        } finally {
+          open -= 1
+        }
+      })
+      forks.push(fork)
+      return fork
+    })
+    const nativeUpdate = base.nativeUpdate.getMockImplementation()!
+    base.nativeUpdate.mockImplementation(async (entity: unknown, where: unknown, data: Record<string, unknown>) => {
+      if (entity === BillingRun && data.status === undefined) {
+        log.push(`write:${(data.summary as { progress: { done: number } }).progress.done}`)
+      }
+      return nativeUpdate(entity, where, data)
+    })
+    return { forks, chunkEms, log, maxOpen: () => maxOpen }
+  }
+
+  const runUpdates = (em: unknown) =>
+    ((em as { nativeUpdate: jest.Mock }).nativeUpdate.mock.calls as Array<[unknown, unknown, Record<string, unknown>]>)
+      .filter(([entity]) => entity === BillingRun)
+      .map(([, , data]) => data)
+
+  beforeEach(() => {
+    emitMock.mockClear()
+    emitMock.mockImplementation(async () => undefined)
+    clear.mockClear()
+    clear.mockImplementation(async () => undefined)
+  })
+
+  afterEach(() => {
+    delete process.env.BILLING_RUN_CONCURRENCY
+  })
+
+  it('runs the chunks at the same time, each in a transaction of its own fork', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '3'
+    const list = accounts(BILL_RUN_CHUNK_SIZE * 2 + 1)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const tracked = withChunkForks(env)
+
+    const { billRun } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    expect(billRun.status).toBe('completed')
+    // Chunk 2 starts before chunk 1 commits.
+    expect(tracked.log.indexOf('start:1')).toBeLessThan(tracked.log.indexOf('end:0'))
+    expect(tracked.log.indexOf('start:2')).toBeLessThan(tracked.log.indexOf('end:0'))
+    expect(tracked.maxOpen()).toBe(3)
+    // Three chunk transactions, on three distinct forks, none of them the work EM (the first fork) or the root EM.
+    expect(tracked.chunkEms).toHaveLength(3)
+    expect(new Set(tracked.chunkEms).size).toBe(3)
+    expect(tracked.chunkEms).not.toContain(env.em)
+    expect(tracked.chunkEms).not.toContain(tracked.forks[0])
+  })
+
+  it('never has more chunk transactions open than BILLING_RUN_CONCURRENCY', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '2'
+    const env = createEnvironment({ accounts: accounts(BILL_RUN_CHUNK_SIZE * 2 + 1), itemsByAccount: new Map() })
+    const tracked = withChunkForks(env)
+    const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+    expect(tracked.maxOpen()).toBe(2)
+    expect(tracked.chunkEms).toHaveLength(3)
+    expect(outcomes).toHaveLength(BILL_RUN_CHUNK_SIZE * 2 + 1)
+  })
+
+  it('returns the outcomes in chunk order even when a later chunk commits first', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '3'
+    const list = accounts(BILL_RUN_CHUNK_SIZE * 2 + 1)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const tracked = withChunkForks(env)
+
+    const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    // The one-account chunk commits before the two full ones.
+    expect(tracked.log.indexOf('end:2')).toBeLessThan(tracked.log.indexOf('end:0'))
+    expect(outcomes.map((o) => o.billAccountId)).toEqual(list.map((a) => a.id))
+  })
+
+  it('writes the run summary under a lock with the commit: every write adds one chunk to what is committed, none is lost', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '3'
+    const total = BILL_RUN_CHUNK_SIZE * 2 + 1
+    const env = createEnvironment({ accounts: accounts(total), itemsByAccount: new Map() })
+    // A slow commit: without the lock another chunk would write its summary in between.
+    const tracked = withChunkForks(env, { commit: async () => nextTurn() })
+
+    const { billRun } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    // Every summary write is followed by its own commit before the next write.
+    const events = tracked.log.filter((entry) => entry.startsWith('write:') || entry.startsWith('end:'))
+    for (let i = 0; i < events.length; i += 2) {
+      expect(events[i]).toMatch(/^write:/)
+      expect(events[i + 1]).toMatch(/^end:/)
+    }
+    const progress = runUpdates(env.em).map((d) => (d.summary as { progress: { done: number } }).progress.done)
+    const writes = progress.slice(0, -1)
+    expect(writes).toHaveLength(3)
+    // Monotonic, and each step is exactly one chunk.
+    const steps = writes.map((done, i) => done - (i === 0 ? 0 : writes[i - 1]))
+    expect(steps.every((step) => step > 0)).toBe(true)
+    expect([...steps].sort((a, b) => a - b)).toEqual([1, BILL_RUN_CHUNK_SIZE, BILL_RUN_CHUNK_SIZE])
+    expect(writes.at(-1)).toBe(total)
+    expect(runUpdates(env.em).at(-1)).toMatchObject({ status: 'completed', summary: { accounts_processed: total, progress: { done: total, total } } })
+    expect(billRun.summary).toMatchObject({ progress: { done: total, total } })
+    // Once per chunk commit, once after the final write.
+    expect(clear).toHaveBeenCalledTimes(4)
+  })
+
+  it('pings the lock connection once per chunk, never two pings at once', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '4'
+    const env = createEnvironment({ accounts: accounts(BILL_RUN_CHUNK_SIZE * 2 + 1), itemsByAccount: new Map() })
+    withChunkForks(env)
+    const execute = (env.em as { execute: jest.Mock }).execute
+    const passThrough = execute.getMockImplementation()!
+    let inFlight = 0
+    let maxInFlight = 0
+    let pings = 0
+    execute.mockImplementation(async (sql: string, args?: unknown[]) => {
+      if (sql !== 'SELECT 1') return passThrough(sql, args)
+      pings += 1
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await nextTurn()
+      inFlight -= 1
+      return [{ '?column?': 1 }]
+    })
+
+    await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    expect(pings).toBe(3)
+    expect(maxInFlight).toBe(1)
+  })
+
+  it('after a chunk fails no new chunk starts, a running chunk still commits, and the run ends failed with the committed summary', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '2'
+    const total = BILL_RUN_CHUNK_SIZE * 3 + 1
+    const env = createEnvironment({ accounts: accounts(total), itemsByAccount: new Map() })
+    let chunk0Failed!: () => void
+    const failedSignal = new Promise<void>((resolve) => {
+      chunk0Failed = resolve
+    })
+    const tracked = withChunkForks(env, {
+      // Chunk 1 is open (started) while chunk 0 fails, and goes on afterwards.
+      before: async (k) => {
+        if (k === 1) await failedSignal
+      },
+      commit: async (k) => {
+        if (k === 0) {
+          setImmediate(chunk0Failed)
+          throw new Error('chunk 0 commit lost')
+        }
+      },
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))).rejects.toThrow('chunk 0 commit lost')
+
+    // Chunks 2 and 3 never start; chunk 1, already running, commits.
+    expect(tracked.log.filter((entry) => !entry.startsWith('write:'))).toEqual(['start:0', 'start:1', 'fail:0', 'end:1'])
+    const last = runUpdates(env.em).at(-1)!
+    expect(last).toMatchObject({
+      status: 'failed',
+      summary: { error: 'chunk 0 commit lost', progress: { done: BILL_RUN_CHUNK_SIZE, total } },
+    })
+    expect(last.finishedAt).toBeInstanceOf(Date)
+    // Chunk 1's own summary write counted only chunk 1: chunk 0 never committed.
+    expect(tracked.log.filter((entry) => entry.startsWith('write:'))).toEqual([`write:${BILL_RUN_CHUNK_SIZE}`, `write:${BILL_RUN_CHUNK_SIZE}`])
+    // After chunk 1 commits and after the failure write; none for chunk 0.
+    expect(clear).toHaveBeenCalledTimes(2)
+    expect(emitMock.mock.calls.filter(([id]) => id === 'billing.run.completed')).toHaveLength(0)
+  })
+
+  it('when two running chunks fail, the first error is the one stored and rethrown', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '2'
+    const total = BILL_RUN_CHUNK_SIZE * 2 + 1
+    const env = createEnvironment({ accounts: accounts(total), itemsByAccount: new Map() })
+    let chunk0Failed!: () => void
+    const failedSignal = new Promise<void>((resolve) => {
+      chunk0Failed = resolve
+    })
+    const tracked = withChunkForks(env, {
+      commit: async (k) => {
+        if (k === 0) {
+          setImmediate(chunk0Failed)
+          throw new Error('first failure')
+        }
+        await failedSignal
+        throw new Error('second failure')
+      },
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))).rejects.toThrow('first failure')
+
+    expect(tracked.chunkEms).toHaveLength(2)
+    expect(runUpdates(env.em).at(-1)).toMatchObject({
+      status: 'failed',
+      summary: { error: 'first failure', progress: { done: 0, total } },
+    })
+  })
+
+  it('a failed run keeps the chunks committed before the failure', async () => {
+    process.env.BILLING_RUN_CONCURRENCY = '2'
+    const total = BILL_RUN_CHUNK_SIZE * 2 + 1
+    const env = createEnvironment({ accounts: accounts(total), itemsByAccount: new Map() })
+    // Chunk 2 (the one-account chunk) starts after chunk 0 or 1 is done and fails.
+    const tracked = withChunkForks(env, {
+      commit: async (k) => {
+        if (k === 2) throw new Error('late failure')
+      },
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))).rejects.toThrow('late failure')
+
+    expect(tracked.log.filter((entry) => entry.startsWith('end:'))).toHaveLength(2)
+    expect(runUpdates(env.em).at(-1)).toMatchObject({
+      status: 'failed',
+      summary: { error: 'late failure', progress: { done: BILL_RUN_CHUNK_SIZE * 2, total } },
+    })
   })
 })

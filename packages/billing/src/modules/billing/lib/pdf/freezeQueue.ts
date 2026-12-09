@@ -50,6 +50,36 @@ export async function queueInvoicePdfFreeze(
   }
 }
 
+/**
+ * Bulk post (perf spec 2026-12-08 Phase 11): one queue, so one Redis
+ * connection, for the whole batch instead of one per invoice. Never throws;
+ * a job that could not be queued is logged and frozen on first download.
+ * Returns how many jobs were queued.
+ */
+export async function queueInvoicePdfFreezes(jobs: FreezeInvoicePdfJob[]): Promise<number> {
+  if (jobs.length === 0) return 0
+  let queued = 0
+  try {
+    const { createModuleQueue } = await import('@open-mercato/queue')
+    const queue = createModuleQueue<FreezeInvoicePdfJob>(FREEZE_INVOICE_PDF_QUEUE)
+    try {
+      for (const job of jobs) {
+        try {
+          await queue.enqueue(job)
+          queued += 1
+        } catch (err) {
+          console.error('[billing.runs.post_drafts] PDF freeze could not be queued; it will be rendered on first download', job.invoiceId, err)
+        }
+      }
+    } finally {
+      await queue.close()
+    }
+  } catch (err) {
+    console.error('[billing.runs.post_drafts] PDF freeze queue unavailable; PDFs will be rendered on first download', err)
+  }
+  return queued
+}
+
 export type FreezeInvoicePdfOutcome = 'frozen' | 'already_frozen' | 'not_found' | 'not_posted' | 'invalid_job'
 
 function str(value: unknown): string | null {

@@ -4,9 +4,10 @@ import { readRequestBody, runCommandRoute } from '../../../../lib/commandRoute'
 /**
  * `POST /api/billing/runs/{id}/post-drafts` — post the draft invoices of a
  * REAL Bill Run, one bounded batch per call (ascending id). Call again with
- * `afterInvoiceId = nextCursor` until `remaining` is 0. Each invoice is posted
- * through `billing.invoices.post`; failures are reported per invoice and do
- * not stop the batch, except incomplete seller settings (`stoppedReason`).
+ * `afterInvoiceId = nextCursor` until `remaining` is 0. A batch is posted in
+ * one transaction with the rules of `billing.invoices.post` (falling back to
+ * one post per invoice when that fails); failures are reported per invoice
+ * and do not stop the batch, except incomplete seller settings (`stoppedReason`).
  */
 
 export const metadata = {

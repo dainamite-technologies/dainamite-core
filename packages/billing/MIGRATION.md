@@ -86,6 +86,20 @@ yarn mercato queue worker billing-freeze-invoice-pdf
 Without the first, uploads stay `queued`. Without the second, a posted
 invoice's PDF is rendered and frozen on its first download or send instead.
 
+**Failed imports: retry and file purge.** A failed import whose file is
+still stored can be queued again (`POST
+/api/billing/payment-imports/{id}/retry`, the "Retry import" action on the
+import page, AI tool `billing.retry_payment_import`). A new daily tenant
+schedule clears the stored CSV (payer names and bank accounts) of imports
+failed for more than 30 days, or deleted; such an import can no longer be
+retried. Register the new schedule row once per tenant (setup and
+`seed:defaults` do it; for existing tenants run `yarn mercato billing
+schedule`), and with separate workers add:
+
+```bash
+yarn mercato queue worker billing-purge-payment-import-files
+```
+
 **New, additive:** `POST /api/billing/usage/bulk` (1 to 1,000 records,
 feature `billing.usage.ingest`), AI tools `billing.bulk_create_usage`,
 `billing.import_payments` and `billing.get_payment_import`. The prepaid

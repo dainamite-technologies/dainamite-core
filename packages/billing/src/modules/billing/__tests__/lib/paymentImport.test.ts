@@ -17,11 +17,14 @@ import { BillingPaymentImport } from '../../data/entities'
 import { allocate, applyAccountCredit } from '../../lib/allocation'
 import { withAccountLock } from '../../lib/accountLock'
 import {
+  FAILED_IMPORT_FILE_RETENTION_DAYS,
   PAYMENT_IMPORT_INSERT_BATCH,
   createPaymentImport,
   failPaymentImport,
   parsePaymentImportJob,
   processPaymentImport,
+  purgeFailedImportFiles,
+  requeueFailedImport,
 } from '../../lib/paymentImport'
 import { paymentSourceRef, sourceRefsForRows, parsePaymentCsv } from '../../lib/paymentCsv'
 
@@ -343,5 +346,81 @@ describe('failPaymentImport / parsePaymentImportJob', () => {
     })
     expect(parsePaymentImportJob({ importId: 'i', tenantId: 't' })).toBeNull()
     expect(parsePaymentImportJob(null)).toBeNull()
+  })
+})
+
+describe('requeueFailedImport', () => {
+  function sqlEm(...results: unknown[][]) {
+    const execute = jest.fn()
+    for (const result of results) execute.mockResolvedValueOnce(result)
+    return { execute }
+  }
+
+  it('puts a failed batch whose file is stored back to queued', async () => {
+    const em = sqlEm([{ file_name: 'bank.csv', row_count: '3' }])
+    await expect(requeueFailedImport(em as never, scope, IMPORT_ID)).resolves.toEqual({
+      importId: IMPORT_ID,
+      fileName: 'bank.csv',
+      rowCount: 3,
+      status: 'queued',
+      progressJobId: null,
+    })
+    const [sql, params] = em.execute.mock.calls[0]
+    expect(sql).toContain("SET status = 'queued', error_message = NULL")
+    expect(sql).toContain("status = 'failed' AND source_content IS NOT NULL")
+    expect(sql).toContain('tenant_id = ? AND organization_id = ?')
+    expect(params).toEqual([IMPORT_ID, 't-1', 'o-1'])
+    expect(em.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers 404 for a batch of no such id in the scope', async () => {
+    const em = sqlEm([], [])
+    await expect(requeueFailedImport(em as never, scope, IMPORT_ID)).rejects.toMatchObject({
+      status: 404,
+      body: expect.objectContaining({ code: 'billing.payment_import.not_found' }),
+    })
+  })
+
+  it.each(['queued', 'processing', 'completed'])('answers 409 not_failed for a %s batch', async (status) => {
+    const em = sqlEm([], [{ status, file_stored: true }])
+    await expect(requeueFailedImport(em as never, scope, IMPORT_ID)).rejects.toMatchObject({
+      status: 409,
+      body: expect.objectContaining({ code: 'billing.payment_import.not_failed' }),
+    })
+  })
+
+  it('answers 409 file_purged for a failed batch whose file was cleared', async () => {
+    const em = sqlEm([], [{ status: 'failed', file_stored: false }])
+    await expect(requeueFailedImport(em as never, scope, IMPORT_ID)).rejects.toMatchObject({
+      status: 409,
+      body: expect.objectContaining({ code: 'billing.payment_import.file_purged' }),
+    })
+  })
+})
+
+describe('purgeFailedImportFiles', () => {
+  const now = new Date('2026-12-31T04:00:00.000Z')
+
+  it('clears the file of batches failed before the retention cutoff, or deleted, in one tenant', async () => {
+    const execute = jest.fn().mockResolvedValue([{ id: 'a' }, { id: 'b' }])
+    await expect(purgeFailedImportFiles({ execute } as never, { tenantId: 't-1' }, now)).resolves.toBe(2)
+    const [sql, params] = execute.mock.calls[0]
+    expect(sql).toContain('SET source_content = NULL')
+    expect(sql).toContain('source_content IS NOT NULL')
+    expect(sql).toContain("(status = 'failed' AND updated_at < ?) OR deleted_at IS NOT NULL")
+    expect(sql).toContain('tenant_id = ?')
+    expect(sql).not.toContain('organization_id = ?')
+    const cutoff = params[0] as Date
+    expect(now.getTime() - cutoff.getTime()).toBe(FAILED_IMPORT_FILE_RETENTION_DAYS * 24 * 60 * 60 * 1000)
+    expect(params.slice(1)).toEqual(['t-1'])
+  })
+
+  it('narrows to one organization when given, and covers every tenant without a scope', async () => {
+    const execute = jest.fn().mockResolvedValue([])
+    await expect(purgeFailedImportFiles({ execute } as never, { tenantId: 't-1', organizationId: 'o-1' }, now)).resolves.toBe(0)
+    expect(execute.mock.calls[0][1].slice(1)).toEqual(['t-1', 'o-1'])
+    await purgeFailedImportFiles({ execute } as never, {}, now)
+    expect(execute.mock.calls[1][0]).not.toContain('tenant_id = ?')
+    expect(execute.mock.calls[1][1]).toHaveLength(1)
   })
 })

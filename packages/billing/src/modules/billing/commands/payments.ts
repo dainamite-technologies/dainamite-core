@@ -13,6 +13,7 @@ import {
   billingPaymentIdSchema,
   billingPaymentImportSchema,
   billingPaymentImportProcessSchema,
+  billingPaymentImportRetrySchema,
   type BillingAllocationRemoveInput,
   type BillingPaymentAllocateInput,
   type BillingPaymentAssignInput,
@@ -21,6 +22,7 @@ import {
   type BillingPaymentIdInput,
   type BillingPaymentImportInput,
   type BillingPaymentImportProcessInput,
+  type BillingPaymentImportRetryInput,
 } from '../data/validators'
 import { emitBillingEvent } from '../events'
 import { withAccountLock } from '../lib/accountLock'
@@ -42,6 +44,7 @@ import {
   failPaymentImport,
   PAYMENT_IMPORT_JOB_TYPE,
   processPaymentImport,
+  requeueFailedImport,
   setPaymentImportProgressJob,
   type ImportSummary,
   type QueuedPaymentImport,
@@ -125,33 +128,66 @@ const importPaymentsCommand: CommandHandler<BillingPaymentImportInput, PaymentIm
     const userId = userIdOf(ctx)
     const queued = await createPaymentImport(em, { scope, fileName: parsed.fileName, content: parsed.content, userId })
     if (parsed.enqueue === false) return { ok: true, ...queued }
+    return queueImportProcessing(ctx, em, scope, queued, userId)
+  },
+}
 
-    const progress = resolveProgressService(ctx.container)
-    const progressCtx = { ...scope, userId }
-    let progressJobId: string | null = null
-    if (progress) {
-      const job = await progress.createJob(
-        {
-          jobType: PAYMENT_IMPORT_JOB_TYPE,
-          name: `Payment import: ${queued.fileName}`.slice(0, 255),
-          description: `${queued.rowCount} rows`,
-          cancellable: false,
-          meta: { importId: queued.importId },
-        },
-        progressCtx,
-      )
-      progressJobId = job.id
-      await setPaymentImportProgressJob(em, scope, queued.importId, progressJobId)
-    }
-    try {
-      await enqueuePaymentImport({ importId: queued.importId, progressJobId, ...scope, userId })
-    } catch (err) {
-      console.error('[billing.payments.import] could not queue the import', queued.importId, err)
-      await failPaymentImport(em, scope, queued.importId, 'The import could not be queued')
-      if (progress && progressJobId) await progress.failJob(progressJobId, { errorMessage: 'The import could not be queued' }, progressCtx)
-      throw new CrudHttpError(503, { error: 'The import could not be queued, try again', code: 'billing.payment_import.queue_unavailable' })
-    }
-    return { ok: true, ...queued, progressJobId }
+/**
+ * Opens the batch's progress job and enqueues its processing. When the queue
+ * is unavailable the batch and the job end `failed` (the file stays, so the
+ * operator can retry) and the call answers 503.
+ */
+async function queueImportProcessing(
+  ctx: CommandRuntimeContext,
+  em: EntityManager,
+  scope: ArScope,
+  queued: QueuedPaymentImport,
+  userId: string | null,
+): Promise<PaymentImportQueuedResult> {
+  const progress = resolveProgressService(ctx.container)
+  const progressCtx = { ...scope, userId }
+  let progressJobId: string | null = null
+  if (progress) {
+    const job = await progress.createJob(
+      {
+        jobType: PAYMENT_IMPORT_JOB_TYPE,
+        name: `Payment import: ${queued.fileName}`.slice(0, 255),
+        description: `${queued.rowCount} rows`,
+        cancellable: false,
+        meta: { importId: queued.importId },
+      },
+      progressCtx,
+    )
+    progressJobId = job.id
+    await setPaymentImportProgressJob(em, scope, queued.importId, progressJobId)
+  }
+  try {
+    await enqueuePaymentImport({ importId: queued.importId, progressJobId, ...scope, userId })
+  } catch (err) {
+    console.error('[billing.payments.import] could not queue the import', queued.importId, err)
+    await failPaymentImport(em, scope, queued.importId, 'The import could not be queued')
+    if (progress && progressJobId) await progress.failJob(progressJobId, { errorMessage: 'The import could not be queued' }, progressCtx)
+    throw new CrudHttpError(503, { error: 'The import could not be queued, try again', code: 'billing.payment_import.queue_unavailable' })
+  }
+  return { ok: true, ...queued, progressJobId }
+}
+
+/**
+ * Operator retry of a failed import (perf spec 2026-12-08, follow-up): the
+ * batch goes back to `queued` with a new progress job and is processed again
+ * by the worker, resuming where it stopped. Only a failed batch whose file is
+ * still stored can be retried (`requeueFailedImport`).
+ */
+const retryPaymentImportCommand: CommandHandler<BillingPaymentImportRetryInput, PaymentImportQueuedResult> = {
+  id: 'billing.payments.import_retry',
+  async execute(rawInput, ctx) {
+    const parsed = billingPaymentImportRetrySchema.parse(rawInput)
+    ensureTenantScope(ctx, parsed.tenantId)
+    ensureOrganizationScope(ctx, parsed.organizationId)
+    const scope = scopeOf(parsed)
+    const em = getEm(ctx)
+    const queued = await requeueFailedImport(em, scope, parsed.importId)
+    return queueImportProcessing(ctx, em, scope, queued, userIdOf(ctx))
   },
 }
 
@@ -497,6 +533,7 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
 
 registerCommand(importPaymentsCommand)
 registerCommand(processPaymentImportCommand)
+registerCommand(retryPaymentImportCommand)
 registerCommand(createPaymentCommand)
 registerCommand(assignPaymentCommand)
 registerCommand(unassignPaymentCommand)
@@ -509,6 +546,7 @@ registerCommand(convertToTopupCommand)
 export {
   importPaymentsCommand,
   processPaymentImportCommand,
+  retryPaymentImportCommand,
   createPaymentCommand,
   assignPaymentCommand,
   unassignPaymentCommand,

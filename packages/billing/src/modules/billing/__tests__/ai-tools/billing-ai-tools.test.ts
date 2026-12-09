@@ -79,6 +79,10 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.record_payment', [['POST', 'api/payments/route.ts']]],
   ['billing.bulk_create_usage', [['POST', 'api/usage/bulk/route.ts']]],
   ['billing.import_payments', [['POST', 'api/payments/import/route.ts']]],
+  ['billing.retry_payment_import', [
+    ['POST', 'api/payment-imports/[id]/retry/route.ts'],
+    ['GET', 'api/payment-imports/[id]/route.ts'],
+  ]],
   ['billing.post_bill_run_drafts', [
     ['POST', 'api/runs/[id]/post-drafts/route.ts'],
     ['GET', 'api/runs/route.ts'],
@@ -132,6 +136,7 @@ describe('billing AI tool registry', () => {
       'billing.import_payments',
       'billing.post_bill_run_drafts',
       'billing.record_payment',
+      'billing.retry_payment_import',
       'billing.set_account_lines_status',
       'billing.set_item_status',
       'billing.trigger_bill_run',
@@ -567,6 +572,100 @@ describe('billing.import_payments', () => {
     mockRun.mockResolvedValueOnce(fail(400, 'Missing header'))
     const input = importTool().inputSchema.parse({ fileName: 'bank.csv', content: 'nope' })
     await expect(importTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-6' }))).rejects.toThrow('Missing header')
+  })
+})
+
+describe('billing.retry_payment_import', () => {
+  const retryTool = () => tool('billing.retry_payment_import')
+  const IMPORT_ID = '88888888-8888-4888-8888-888888888888'
+  const failedImport = {
+    id: IMPORT_ID,
+    file_name: 'bank.csv',
+    row_count: 120,
+    status: 'failed',
+    error_message: 'Worker stopped',
+    file_stored: true,
+  }
+
+  it('accepts only an import uuid', () => {
+    const schema = retryTool().inputSchema
+    expect(schema.safeParse({ importId: IMPORT_ID }).success).toBe(true)
+    expect(schema.safeParse({ importId: 'imp-1' }).success).toBe(false)
+    expect(schema.safeParse({ importId: IMPORT_ID, tenantId: ACCOUNT_ID }).success).toBe(false)
+  })
+
+  it('previews the failed import: file, rows, failure reason and that it can be retried', async () => {
+    mockRun.mockResolvedValueOnce(ok({ import: failedImport }))
+    const preview = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: `/billing/payment-imports/${IMPORT_ID}` })
+    expect(preview).toMatchObject({
+      recordId: IMPORT_ID,
+      entityType: 'billing:billing_payment_import',
+      before: { status: 'Failed' },
+      after: { fileName: 'bank.csv', status: 'Queued', rows: 120, failureReason: 'Worker stopped', retryable: 'Yes' },
+    })
+  })
+
+  it('says on the card when the import cannot be retried', async () => {
+    mockRun.mockResolvedValueOnce(ok({ import: { ...failedImport, file_stored: false } }))
+    const purged = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(purged?.after).toMatchObject({ retryable: 'No, the file is no longer stored; upload it again' })
+
+    mockRun.mockResolvedValueOnce(ok({ import: { ...failedImport, status: 'completed', error_message: null } }))
+    const completed = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(completed?.after).toMatchObject({ retryable: 'No, only a failed import can be retried', failureReason: '' })
+  })
+
+  it('tells a missing import from one that could not be loaded', async () => {
+    mockRun.mockResolvedValueOnce(fail(404, 'Import not found'))
+    const missing = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(missing?.after).toEqual({ fileName: 'Import not found' })
+
+    mockRun.mockResolvedValueOnce(fail(500, 'Internal error'))
+    const broken = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(broken?.after).toEqual({ fileName: 'Could not load the import' })
+  })
+
+  it('builds the approval card in the operator language (pl)', async () => {
+    const messages = plMessages as Record<string, string>
+    const spy = jest.spyOn(i18nServer, 'resolveTranslations').mockResolvedValue({
+      locale: 'pl',
+      translate: (key: string, fallback?: string, params?: Record<string, unknown>) =>
+        (messages[key] ?? fallback ?? key).replace(/\{(\w+)\}/g, (_m: string, name: string) => String(params?.[name] ?? '')),
+    } as unknown as Awaited<ReturnType<typeof i18nServer.resolveTranslations>>)
+    try {
+      mockRun.mockResolvedValueOnce(ok({ import: failedImport }))
+      const preview = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+      expect(preview?.after).toMatchObject({ retryable: 'Tak' })
+      expect(preview?.display?.fieldLabels).toMatchObject({
+        fileName: 'Import płatności',
+        rows: 'Wiersze płatności',
+        failureReason: 'Przyczyna błędu',
+        retryable: 'Można ponowić',
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('fails closed without approval and queues the import once approved', async () => {
+    await expect(retryTool().handler({ importId: IMPORT_ID }, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(
+      ok({ ok: true, importId: IMPORT_ID, progressJobId: null, fileName: 'bank.csv', rowCount: 120, status: 'queued' }, 202),
+    )
+    const result = await retryTool().handler({ importId: IMPORT_ID }, makeToolContext({ approvedPendingActionId: 'pa-7' }))
+    expect(mockRun).toHaveBeenCalledWith({ method: 'POST', path: `/billing/payment-imports/${IMPORT_ID}/retry`, body: {} })
+    expect(result).toEqual({ importId: IMPORT_ID, status: 'queued', rowCount: 120 })
+    expect(mockRunnerContexts[0]?.tool?.name).toBe('billing.retry_payment_import')
+  })
+
+  it('surfaces a refused retry', async () => {
+    mockRun.mockResolvedValueOnce(fail(409, 'The file of this import is no longer stored; upload it again'))
+    await expect(
+      retryTool().handler({ importId: IMPORT_ID }, makeToolContext({ approvedPendingActionId: 'pa-8' })),
+    ).rejects.toThrow('no longer stored')
   })
 })
 

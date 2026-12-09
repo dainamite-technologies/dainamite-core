@@ -91,6 +91,9 @@ type ListResponse<T> = {
   totalPages: number
 }
 
+/** How often a `running` run is re-read on its page. */
+const RUNNING_POLL_MS = 5_000
+
 function runStatusVariant(
   status: BillRun['status'],
 ): 'default' | 'success' | 'warning' | 'error' {
@@ -182,8 +185,19 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   React.useEffect(() => {
     void loadRun()
   }, [loadRun])
-  // A running run commits per chunk: reload when it finishes (no polling;
-  // the Refresh button shows the progress in between).
+  // A running run commits per chunk. Only a finished REAL run emits
+  // `billing.run.completed`; test, dry and failed runs emit nothing, so while
+  // the run is `running` the page re-reads it every few seconds (progress and
+  // outcomes so far) and stops once it has finished.
+  const isRunning = run?.status === 'running'
+  React.useEffect(() => {
+    if (!isRunning) return
+    const timer = setInterval(() => {
+      void loadRun()
+      void loadOutcomes()
+    }, RUNNING_POLL_MS)
+    return () => clearInterval(timer)
+  }, [isRunning, loadRun, loadOutcomes])
   useAppEvent(
     'billing.run.completed',
     (event) => {

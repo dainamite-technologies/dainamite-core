@@ -41,6 +41,9 @@ describe('GET /api/billing/payment-imports/[id]', () => {
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ import: { id, status: 'completed' } })
     expect(execute.mock.calls[0][1]).toEqual([id, 't-1', 'o-1'])
+    // Says whether the file is kept (retry), never returns the file itself.
+    expect(execute.mock.calls[0][0]).toContain('(source_content IS NOT NULL) AS file_stored')
+    expect(execute.mock.calls[0][0]).not.toMatch(/SELECT[^]*\bsource_content,/)
   })
 
   it('answers 404 when no batch matches', async () => {

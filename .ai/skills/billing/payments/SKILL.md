@@ -31,7 +31,7 @@ automatically on open receivables.
 | Subscribers | `BL/subscribers/payment-captured-to-paid.ts`, `invoice-apply-credit.ts`, `debit-memo-apply-credit.ts` |
 | UI | `BL/backend/billing/payments/` (list, `[id]`, `imports/[id]`), `BL/components/PaymentsTable.tsx`, `AllocatePaymentDialog.tsx`, `ManualPaymentDialog.tsx`, `PaymentUploadDialog.tsx`, `AccountPaymentsSection.tsx` |
 | Sample data CLI | `yarn mercato billing payments-sample` (`BL/cli.ts`, `BL/lib/seeds/paymentsSample.ts`), built from real posted invoices |
-| AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_payments`, `billing.get_payment`, `billing.get_payment_import`), `BL/ai-tools/mutation-pack.ts` (`billing.record_payment`, `billing.import_payments`) |
+| AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_payments`, `billing.get_payment`, `billing.get_payment_import`), `BL/ai-tools/mutation-pack.ts` (`billing.record_payment`, `billing.import_payments`, `billing.retry_payment_import`) |
 
 ## Invariants
 
@@ -44,7 +44,9 @@ automatically on open receivables.
 - **Matching is strict.** Only exact, full, case-insensitive invoice numbers from the reference count. A false positive is worse than a miss.
 - **Import is a queued job** (perf spec 2026-12-08, Phase 3b). `POST /api/billing/payments/import` (feature `billing.payment.import`) runs `billing.payments.import`: parses the file (a fatal file error is 400; row errors are reported, never fatal), stores the batch `queued` with the file text in `source_content`, opens a `ProgressJob` when `progressService` is in DI, enqueues on `billing-payment-imports`, and answers **202** `{ ok, importId, progressJobId, fileName, rowCount, status: 'queued' }`. An enqueue failure marks the batch and the job `failed` and answers 503 `billing.payment_import.queue_unavailable`. `enqueue: false` (command input only, not part of the route body) stores the batch without queueing; the caller then runs `billing.payments.import_process` itself (demo seed `src/modules/demo_acme/seeds/billing.ts`).
 - **Processing** (`billing.payments.import_process` `{ importId }`, `processPaymentImport`): claims the batch (`queued | processing | failed` to `processing`), so a queue retry resumes it; rows this import already stored are resumed, not counted as duplicates. One duplicate-guard query and one batched number lookup per file, set-based multi-row INSERT with `ON CONFLICT` on the `source_ref` unique index (no per-row queries), then settles each account inside `withAccountLock` on a fresh fork, then writes counts, sets `completed` and clears `source_content`. Events after commit: `billing.payment.created` per payment, the allocation events, `billing.payment_import.completed` (client broadcast); then the progress job completes. A failure marks the batch `failed` with `error_message` (file kept), fails the job and rethrows for the queue retry.
-- **Import reads** (`GET /api/billing/payment-imports[/{id}]`) return `status` (`queued`, `processing`, `completed`, `failed`), `error_message`, `progress_job_id` and the counts (final only when `completed`), never `source_content`.
+- **Import reads** (`GET /api/billing/payment-imports[/{id}]`) return `status` (`queued`, `processing`, `completed`, `failed`), `error_message`, `progress_job_id` and the counts (final only when `completed`), never `source_content`. The detail adds `file_stored` (whether `source_content` is still kept).
+- **Retry** (perf spec Phase 13): `POST /api/billing/payment-imports/{id}/retry` (feature `billing.payment.import`, no body) runs `billing.payments.import_retry`: `requeueFailedImport` moves a `failed` batch with its file back to `queued` in one guarded UPDATE (else 404, 409 `billing.payment_import.not_failed` or `billing.payment_import.file_purged`), then the same progress-job-and-enqueue helper as the upload (`queueImportProcessing`, 503 on a dead queue). Processing resumes the batch. UI: "Retry import" on the import page; AI tool `billing.retry_payment_import`.
+- **File retention**: a daily tenant schedule (`purge-import-files`, queue `billing-purge-payment-import-files`, `workers/purge-payment-import-files.ts`) runs `purgeFailedImportFiles`: clears `source_content` (payer names and bank accounts) of batches failed for more than `FAILED_IMPORT_FILE_RETENTION_DAYS` (30) days, and of deleted batches. After that a retry answers 409 `file_purged`.
 - **Gateway capture is the single path to "paid"** from a gateway: it becomes a `BillingPayment` (`source = gateway`) allocated through the service, never a status flip.
 
 ## Traps
@@ -67,6 +69,8 @@ yarn test packages/billing/src/modules/billing/__tests__/lib/iban.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/payments.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/paymentImportCommands.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/workers/processPaymentImport.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/workers/purgePaymentImportFiles.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/api/queuedCommandRoutes.test.ts
 ```
 
 Integration: `TC-BILL-009` (queued import polled to `completed`, auto-matching, allocation, credit; needs a queue worker) and

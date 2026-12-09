@@ -187,7 +187,8 @@ export async function setPaymentImportProgressJob(em: EntityManager, scope: ArSc
 
 /**
  * Marks a batch `failed` with the reason. The file stays in `source_content`
- * so a queue retry can resume it (the claim accepts `failed`).
+ * so a queue retry or the operator's retry (`requeueFailedImport`) can resume
+ * it (the claim accepts `failed`), until `purgeFailedImportFiles` clears it.
  */
 export async function failPaymentImport(em: EntityManager, scope: ArScope, importId: string, message: string): Promise<void> {
   await em.execute(
@@ -195,6 +196,85 @@ export async function failPaymentImport(em: EntityManager, scope: ArScope, impor
       WHERE id = ? AND tenant_id = ? AND organization_id = ? AND status IN ('queued', 'processing')`,
     [message.slice(0, 2000), importId, scope.tenantId, scope.organizationId],
   )
+}
+
+/**
+ * Operator retry of a `failed` batch (perf spec 2026-12-08, follow-up):
+ * back to `queued` when its file is still stored; the caller opens a progress
+ * job and enqueues it. Processing resumes the batch (rows already stored are
+ * kept, not counted as duplicates). Errors: 404 no such batch, 409
+ * `billing.payment_import.not_failed` (only a failed batch is retried) or
+ * `billing.payment_import.file_purged` (upload the file again).
+ */
+export async function requeueFailedImport(
+  em: EntityManager,
+  scope: ArScope,
+  importId: string,
+): Promise<QueuedPaymentImport> {
+  const rows = (await em.execute(
+    `UPDATE billing_payment_imports SET status = 'queued', error_message = NULL, updated_at = now()
+      WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL
+        AND status = 'failed' AND source_content IS NOT NULL
+      RETURNING file_name, row_count`,
+    [importId, scope.tenantId, scope.organizationId],
+  )) as unknown as Array<{ file_name: string; row_count: number }>
+  const row = rows?.[0]
+  if (row) {
+    return { importId, fileName: row.file_name, rowCount: Number(row.row_count), status: 'queued', progressJobId: null }
+  }
+  const current = (await em.execute(
+    `SELECT status, (source_content IS NOT NULL) AS file_stored FROM billing_payment_imports
+      WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL`,
+    [importId, scope.tenantId, scope.organizationId],
+  )) as unknown as Array<{ status: string; file_stored: boolean }>
+  const found = current?.[0]
+  if (!found) throw new CrudHttpError(404, { error: 'Import not found', code: 'billing.payment_import.not_found' })
+  if (found.status !== 'failed') {
+    throw new CrudHttpError(409, { error: 'Only a failed import can be retried', code: 'billing.payment_import.not_failed' })
+  }
+  throw new CrudHttpError(409, {
+    error: 'The file of this import is no longer stored; upload it again',
+    code: 'billing.payment_import.file_purged',
+  })
+}
+
+/** Days a failed import keeps its file (payer bank data) for a retry. */
+export const FAILED_IMPORT_FILE_RETENTION_DAYS = 30
+
+/**
+ * Clears the stored file (`source_content`, payer names and bank accounts) of
+ * imports that will not be processed any more: failed for longer than
+ * `FAILED_IMPORT_FILE_RETENTION_DAYS`, or deleted. A completed import clears
+ * its file itself; queued and processing batches keep it. Run daily per
+ * tenant (`workers/purge-payment-import-files.ts`). Returns how many files
+ * were cleared.
+ */
+export async function purgeFailedImportFiles(
+  em: EntityManager,
+  scope: { tenantId?: string | null; organizationId?: string | null },
+  now: Date = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - FAILED_IMPORT_FILE_RETENTION_DAYS * 24 * 60 * 60 * 1000)
+  const where: string[] = [
+    'source_content IS NOT NULL',
+    `((status = 'failed' AND updated_at < ?) OR deleted_at IS NOT NULL)`,
+  ]
+  const params: unknown[] = [cutoff]
+  if (scope.tenantId) {
+    where.push('tenant_id = ?')
+    params.push(scope.tenantId)
+  }
+  if (scope.organizationId) {
+    where.push('organization_id = ?')
+    params.push(scope.organizationId)
+  }
+  const rows = (await em.execute(
+    `UPDATE billing_payment_imports SET source_content = NULL, updated_at = now()
+      WHERE ${where.join(' AND ')}
+      RETURNING id`,
+    params,
+  )) as unknown as Array<{ id: string }>
+  return rows?.length ?? 0
 }
 
 // ─── Worker side ─────────────────────────────────────────────────

@@ -1281,6 +1281,11 @@ export const billingPaymentImportProcessSchema = scopedSchema.extend({
 })
 export type BillingPaymentImportProcessInput = z.infer<typeof billingPaymentImportProcessSchema>
 
+export const billingPaymentImportRetrySchema = scopedSchema.extend({
+  importId: z.string().uuid(),
+})
+export type BillingPaymentImportRetryInput = z.infer<typeof billingPaymentImportRetrySchema>
+
 export const PAYMENT_IMPORT_STATUSES = ['queued', 'processing', 'completed', 'failed'] as const
 
 export const billingPaymentListQuerySchema = z

@@ -1,7 +1,7 @@
 /**
  * Billing mutation tools: `billing.trigger_bill_run`, `billing.record_payment`,
- * `billing.bulk_create_usage`, `billing.import_payments` and
- * `billing.post_bill_run_drafts`.
+ * `billing.bulk_create_usage`, `billing.import_payments`,
+ * `billing.retry_payment_import` and `billing.post_bill_run_drafts`.
  *
  * Both follow the framework mutation approval contract (same shape as the core
  * catalog mutation pack):
@@ -49,6 +49,7 @@ import { billingEntityIds } from '../data/entityIds'
 import { asBillingTool, type BillingAiToolDefinition } from './types'
 import { INVOICE_VIEW_FEATURE } from './invoices-pack'
 import { RUN_VIEW_FEATURE } from './runs-pack'
+import { PAYMENT_VIEW_FEATURE } from './payments-ledger-pack'
 import { billRunName } from '../lib/billRunLabel'
 import { formatBillingDay } from '../lib/displayDate'
 
@@ -488,6 +489,143 @@ export const importPaymentsTool = defineAiTool<ImportPaymentsInput, ImportPaymen
 })
 
 /* ------------------------------------------------------------------------ */
+/*  billing.retry_payment_import                                             */
+/* ------------------------------------------------------------------------ */
+
+export const retryPaymentImportInput = z
+  .object({
+    importId: z
+      .string()
+      .uuid()
+      .describe('The failed payment import to queue again (from billing.import_payments or billing.get_payment_import).'),
+  })
+  .strict()
+
+export type RetryPaymentImportInput = z.infer<typeof retryPaymentImportInput>
+
+export type RetryPaymentImportOutput = ImportPaymentsOutput
+
+const RETRY_PAYMENT_IMPORT = {
+  name: 'billing.retry_payment_import',
+  // payment.import for the write; payment.view for the approval-card preview read.
+  requiredFeatures: [PAYMENT_IMPORT_FEATURE, PAYMENT_VIEW_FEATURE],
+}
+
+type ImportPreviewRecord = {
+  file_name?: unknown
+  row_count?: unknown
+  status?: unknown
+  error_message?: unknown
+  file_stored?: unknown
+}
+
+/** Operator label of an import status (same keys as the import page). */
+function importStatusLabel({ t }: ViewContext, status: unknown): string {
+  switch (status) {
+    case 'queued':
+      return t('billing.payments.import.status.queued', 'Queued')
+    case 'processing':
+      return t('billing.payments.import.status.processing', 'Processing')
+    case 'completed':
+      return t('billing.payments.import.status.completed', 'Completed')
+    case 'failed':
+      return t('billing.payments.import.status.failed', 'Failed')
+    default:
+      return typeof status === 'string' ? status : ''
+  }
+}
+
+/** Approval-card answer to "can it be retried": only a failed batch whose file is still stored. */
+function retryableLabel({ t }: ViewContext, record: ImportPreviewRecord): string {
+  if (record.status !== 'failed') {
+    return t('billing.ai.retry_import.not_failed', 'No, only a failed import can be retried')
+  }
+  if (record.file_stored !== true) {
+    return t('billing.ai.retry_import.file_purged', 'No, the file is no longer stored; upload it again')
+  }
+  return t('billing.ai.retry_import.yes', 'Yes')
+}
+
+export const retryPaymentImportTool = defineAiTool<RetryPaymentImportInput, RetryPaymentImportOutput>({
+  name: RETRY_PAYMENT_IMPORT.name,
+  displayName: 'Retry a failed payment import',
+  description:
+    'Queue a FAILED bank payment import again: its stored file is processed in the background, resuming where it ' +
+    'stopped (rows already imported are kept and not counted twice). Only a failed import whose file is still ' +
+    'stored can be retried; the file of a failed import is cleared after 30 days (then the CSV must be uploaded ' +
+    'again with billing.import_payments). Requires the operator to approve the preview card. Returns { importId, ' +
+    'status, rowCount } with status queued. Check the result with billing.get_payment_import.',
+  inputSchema: retryPaymentImportInput,
+  requiredFeatures: [...RETRY_PAYMENT_IMPORT.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput, ctx): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = retryPaymentImportInput.parse(rawInput)
+    const response = await runBillingOperation<{ import?: ImportPreviewRecord }>(ctx, RETRY_PAYMENT_IMPORT, {
+      method: 'GET',
+      path: `/billing/payment-imports/${input.importId}`,
+    })
+    const view = await viewContext()
+    const { t } = view
+    const record = response.success ? response.data?.import : undefined
+    const fieldLabels = {
+      fileName: t('billing.ai.card.payment_import', 'Payment import'),
+      status: t('billing.payments.import.status.label', 'Status'),
+      rows: t('billing.ai.card.payment_lines', 'Payment lines'),
+      failureReason: t('billing.ai.card.failure_reason', 'Failure reason'),
+      retryable: t('billing.ai.card.can_retry', 'Can be retried'),
+    }
+    if (!record) {
+      // A 403 / 5xx on the read is not "not found": say the import could not be loaded.
+      const missing = isNotFound(response)
+        ? t('billing.payments.import.not_found', 'Import not found')
+        : t('billing.payments.import.load_error', 'Could not load the import')
+      return {
+        recordId: input.importId,
+        entityType: billingEntityIds.paymentImport,
+        recordVersion: null,
+        before: {},
+        after: { fileName: missing },
+        display: { fieldLabels },
+      }
+    }
+    return {
+      recordId: input.importId,
+      entityType: billingEntityIds.paymentImport,
+      recordVersion: null,
+      before: { status: importStatusLabel(view, record.status) },
+      after: {
+        fileName: typeof record.file_name === 'string' ? record.file_name : '',
+        status: importStatusLabel(view, 'queued'),
+        rows: asCount(record.row_count),
+        failureReason: typeof record.error_message === 'string' ? record.error_message : '',
+        retryable: retryableLabel(view, record),
+      },
+      display: { fieldLabels },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, RETRY_PAYMENT_IMPORT.name)
+    const input = retryPaymentImportInput.parse(rawInput)
+    const response = await runBillingOperation<{ importId?: string; status?: string; rowCount?: number }>(
+      ctx,
+      RETRY_PAYMENT_IMPORT,
+      { method: 'POST', path: `/billing/payment-imports/${input.importId}/retry`, body: {} },
+    )
+    if (!response.success) {
+      throw new Error(failureMessage(response, 'Failed to retry the payment import'))
+    }
+    return {
+      importId: response.data?.importId ?? input.importId,
+      status: response.data?.status ?? null,
+      rowCount: asCount(response.data?.rowCount),
+    }
+  },
+})
+
+/* ------------------------------------------------------------------------ */
 /*  billing.post_bill_run_drafts                                             */
 /* ------------------------------------------------------------------------ */
 
@@ -645,6 +783,7 @@ export const mutationAiTools: BillingAiToolDefinition[] = [
   asBillingTool(recordPaymentTool),
   asBillingTool(bulkCreateUsageTool),
   asBillingTool(importPaymentsTool),
+  asBillingTool(retryPaymentImportTool),
   asBillingTool(postBillRunDraftsTool),
 ]
 

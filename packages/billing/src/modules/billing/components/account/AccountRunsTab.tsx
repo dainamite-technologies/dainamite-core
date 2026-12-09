@@ -4,6 +4,7 @@ import Link from 'next/link'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../lib/displayDate'
+import { billRunOutcomeStatusLabel } from '../../lib/runStatusLabel'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
@@ -116,7 +117,9 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
       {
         accessorKey: 'status',
         header: t('billing.runs.outcomes.columns.status', 'Status'),
-        cell: ({ row }) => <Tag variant={statusVariant(row.original.status)}>{row.original.status}</Tag>,
+        cell: ({ row }) => (
+          <Tag variant={statusVariant(row.original.status)}>{billRunOutcomeStatusLabel(row.original.status, t)}</Tag>
+        ),
       },
       {
         id: 'cycles',

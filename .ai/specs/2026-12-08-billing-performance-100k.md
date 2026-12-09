@@ -1,7 +1,7 @@
 # Billing performance at 100k accounts
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, perf/billing-100k (PR #172, `e4cf343f`)
+**Last synced with code**: 2026-12-09, perf/billing-100k (PR #172, Phase 13 follow-ups)
 
 ## TLDR
 
@@ -360,6 +360,15 @@ One hand-written migration, `Migration20261208000000_billing_performance`
   date, mode, drafts waiting, how many this batch posts). One approved batch
   per call; the agent asks before the next one. In the billing agent's
   `allowedTools`.
+- New (Phase 13): `POST /api/billing/payment-imports/{id}/retry` (feature
+  `billing.payment.import`, no body, 202 with the queued batch like the
+  upload; 404 / 409 `not_failed` / 409 `file_purged` / 503), command
+  `billing.payments.import_retry`, AI tool `billing.retry_payment_import`
+  (mutation, destructive; features `billing.payment.import` plus
+  `billing.payment.view` for the card; in the agent's `allowedTools`).
+  `GET /api/billing/payment-imports/{id}` gains `file_stored` (boolean). New
+  tenant schedule row `purge-import-files` on queue
+  `billing-purge-payment-import-files`.
 - New deployment setting (Phase 12): `BILLING_RUN_CONCURRENCY` (default 4,
   clamped 1 to 8, a value that is not a number means 4), documented in
   `.env.example` and `packages/billing/MIGRATION.md`.
@@ -402,6 +411,38 @@ One hand-written migration, `Migration20261208000000_billing_performance`
 - Unit tests for chunking, failure handling, bulk usage, keyset scan, bulk
   post and parallel chunks; existing billing tests pass.
 
+### Phase 13. Review follow-ups: import retry, file purge, run page
+
+Added 2026-12-09 (the user picked them from the PR #172 bot review):
+
+- **Retry a failed import.** `POST /api/billing/payment-imports/{id}/retry`
+  (command `billing.payments.import_retry`, feature `billing.payment.import`)
+  puts a `failed` batch whose file is still stored back to `queued`
+  (`requeueFailedImport`, one guarded UPDATE), opens a new progress job and
+  enqueues it (the same helper as the upload). Processing resumes: rows already
+  stored are kept and not counted twice. 404 no batch, 409
+  `billing.payment_import.not_failed` or `billing.payment_import.file_purged`,
+  503 when the queue is down (the batch is failed again, the file stays).
+  `GET /api/billing/payment-imports/{id}` gains `file_stored`. The import page
+  shows "Retry import" (confirm dialog) for a failed batch with its file, and
+  says to upload the file again when it is gone. AI tool
+  `billing.retry_payment_import` (approval card: file, rows, failure reason,
+  whether it can be retried).
+- **Clear the files of dead imports.** A failed batch kept its CSV (payer
+  names and bank accounts) forever. A daily tenant schedule
+  (`purge-import-files`, queue `billing-purge-payment-import-files`, 04:00
+  UTC, worker `workers/purge-payment-import-files.ts`) clears
+  `source_content` of batches failed for more than
+  `FAILED_IMPORT_FILE_RETENTION_DAYS` (30) days, and of deleted batches
+  (`purgeFailedImportFiles`, one UPDATE). Such a batch can no longer be
+  retried. Deleting a tenant now removes every tenant row billing registers
+  (the list comes from `tenantScheduleRegistrations`, not a fixed pair).
+- **Run page.** The Bill Run detail page refreshes every 5 s while the run is
+  `running` (besides `billing.run.completed`, which a failed, test or dry run
+  does not emit), so it no longer stays "running" after such a run ends.
+- **Account Runs tab.** The run outcome status shows its label
+  (`billRunOutcomeStatusLabel`) instead of the raw code.
+
 ## Open questions
 
 None. Resolved: 1. Payment import as a queued job: yes, now (Phase 3b,
@@ -429,6 +470,7 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 | 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | PR #172 (`43b1238e`, tests `1fd317d1`) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
 | 11. Bulk post of a run's drafts | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`; AI tool `billing.post_bill_run_drafts` (`ai-tools/mutation-pack.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts`). Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
 | 12. Parallel chunks | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
+| 13. Review follow-ups | Done (unit tests) | PR #172 | 2026-12-09 | `requeueFailedImport` / `purgeFailedImportFiles` in `lib/paymentImport.ts`, `retryPaymentImportCommand` in `commands/payments.ts`, `api/payment-imports/[id]/retry/route.ts`, `workers/purge-payment-import-files.ts`, `lib/billingSchedules.ts` (third tenant row), import page Retry button, run page polling, `AccountRunsTab.tsx`; AI tool `billing.retry_payment_import`. Tests: `lib/paymentImport.test.ts`, `commands/paymentImportCommands.test.ts`, `api/queuedCommandRoutes.test.ts`, `api/paymentImportDetailRoute.test.ts`, `workers/purgePaymentImportFiles.test.ts`, schedule tests, `ai-tools/billing-ai-tools.test.ts` |
 
 ## As-built notes
 
@@ -810,3 +852,8 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
   failed run's status write can no longer mask the run error, PDF freeze
   queue logs through the module logger, typed `openApi` on the payment
   import and post-drafts routes, AI card says "Failed to load run" on a 5xx.
+- 2026-12-09: Phase 13 (bot review follow-ups picked by the user): retry of
+  a failed payment import (route, command, page action, AI tool), daily purge
+  of the files of imports failed for 30 days or deleted (third tenant
+  schedule row; tenant delete removes every tenant row), Bill Run page polls
+  while running, account Runs tab shows the outcome status label.

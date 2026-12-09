@@ -44,6 +44,7 @@ export const BILLING_AGENT_MUTATION_TOOLS: readonly string[] = [
   'billing.set_account_lines_status',
   'billing.bulk_create_usage',
   'billing.import_payments',
+  'billing.retry_payment_import',
   'billing.post_bill_run_drafts',
 ]
 
@@ -95,6 +96,9 @@ const SYSTEM_PROMPT = [
   '  Documents are invoice, credit_memo, debit_memo or',
   '  receipt (prepaid top-up). Statuses: draft, posted, partially_paid, paid, credited. outstanding and days_overdue',
   '  say what is still owed. Payments are allocated to invoices; credit memos reduce what is owed.',
+  '- Payment imports: a bank CSV is processed in the background (billing.get_payment_import shows the status). A',
+  '  failed import whose file is still stored (file_stored) can be queued again with billing.retry_payment_import;',
+  '  it resumes where it stopped. The file of a failed import is cleared after 30 days: then upload the CSV again.',
   '',
   'TOOLS',
   'Use only the billing.* tools and the general search / attachments / meta tools you are given. List tools page with',
@@ -108,7 +112,7 @@ const SYSTEM_PROMPT = [
   '3. To check what a Bill Run would do, prefer reading past runs; when a fresh simulation is needed, propose a dry',
   '   run (or a test run when the operator wants draft documents to review). Never propose a real run: real runs are',
   '   started by a human on the Bill Runs page.',
-  '4. Any write (triggering a run, posting a run\'s drafts, recording a payment, ingesting usage, changing an item schedule or line status) needs the operator\'s explicit go-ahead first, then goes through',
+  '4. Any write (triggering a run, posting a run\'s drafts, recording or importing payments, retrying an import, ingesting usage, changing an item schedule or line status) needs the operator\'s explicit go-ahead first, then goes through',
   '   the approval card. Never claim a write happened until the tool result confirms it. Post drafts one batch per',
   '   approved call; after each batch report posted, failed and remaining, and ask before the next batch. If the write tools are not',
   '   available to you, explain what the operator can do in the Billing back office instead.',

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi/types'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
@@ -28,7 +29,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     }
     const em = (container.resolve('em') as EntityManager).fork()
     const rows = (await em.execute(
-      `SELECT id, file_name, row_count, status, error_message, progress_job_id, counts, errors, user_id, created_at, updated_at
+      `SELECT id, file_name, row_count, status, error_message, progress_job_id, counts, errors, user_id, created_at, updated_at,
+              (source_content IS NOT NULL) AS file_stored
          FROM billing_payment_imports
         WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL`,
       [id, auth.tenantId, organizationId],
@@ -41,14 +43,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   }
 }
 
-export const openApi = {
+export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       tags: ['Billing'],
       summary: 'Get a payment import batch',
       description:
         'Status (queued, processing, completed, failed), the failure reason, the progress job id, counts per outcome ' +
-        'and the row errors (line number + message, capped at 200). The stored file content is never returned.',
+        'and the row errors (line number + message, capped at 200). The stored file content is never returned; ' +
+        '`file_stored` says whether it is still kept, so a failed batch can be retried ' +
+        '(`POST /api/billing/payment-imports/{id}/retry`).',
       responses: [{ status: 200, description: '`{ import }`' }],
       errors: [{ status: 404, description: 'Import not found' }],
     },

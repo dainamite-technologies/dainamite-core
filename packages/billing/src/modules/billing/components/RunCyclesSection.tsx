@@ -35,6 +35,8 @@ export type RunCycle = {
 export type RunCycleOutcome = {
   bill_account_id: string
   bill_account_name: string | null
+  /** Descriptions of the items the warnings name, by id. */
+  item_names?: Record<string, string> | null
   cycles?: RunCycle[] | null
   warnings: Record<string, unknown> | null
 }
@@ -46,6 +48,7 @@ type SkippedRow = {
   accountId: string
   accountName: string
   itemId: string
+  itemName: string
   reason: string
   periodStart: string | null
   periodEnd: string | null
@@ -103,12 +106,13 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
           accountId: outcome.bill_account_id,
           accountName: outcome.bill_account_name ?? outcome.bill_account_id,
           itemId: String(entry.item_id ?? ''),
+          itemName: outcome.item_names?.[String(entry.item_id ?? '')] ?? t('billing.runs.skipped.unknown_item', 'Item'),
           reason: String(entry.reason ?? ''),
           periodStart: typeof entry.service_period_start === 'string' ? entry.service_period_start : null,
           periodEnd: typeof entry.service_period_end === 'string' ? entry.service_period_end : null,
         }))
       }),
-    [outcomes],
+    [outcomes, t],
   )
 
   const hasPrepaid = React.useMemo(() => cycleRows.some((row) => row.total_debit !== undefined), [cycleRows])
@@ -229,7 +233,7 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
         header: t('billing.runs.skipped.columns.item', 'Item'),
         cell: ({ row }) => (
           <Link href={`/backend/billing/items/${row.original.itemId}`} className="text-sm text-primary hover:underline">
-            {row.original.itemId}
+            {row.original.itemName}
           </Link>
         ),
       },

@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { ApplyBreadcrumb } from '@open-mercato/ui/backend/AppShell'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tabs, TabsList, TabsTrigger } from '@open-mercato/ui/primitives/tabs'
@@ -258,6 +259,19 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
     }
   }
 
+  // The trail ends with the account's name, not the generic page title.
+  const accountName = row?.name ?? null
+  const breadcrumb = React.useMemo(
+    () =>
+      accountName
+        ? [
+            { label: t('billing.accounts.title', 'Billing Accounts'), href: '/backend/billing/accounts' },
+            { label: accountName },
+          ]
+        : undefined,
+    [accountName, t],
+  )
+
   if (error) {
     return (
       <Page>
@@ -284,6 +298,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
 
   return (
     <Page>
+      {breadcrumb ? <ApplyBreadcrumb breadcrumb={breadcrumb} /> : null}
       <FormHeader
         mode="detail"
         backHref="/backend/billing/accounts"

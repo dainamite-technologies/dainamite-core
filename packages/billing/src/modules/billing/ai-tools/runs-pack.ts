@@ -38,7 +38,8 @@ const RUN_FIELDS_DESCRIPTION =
   'and totals). Mode: dry_run=true is a dry run, test_mode=true a test run, both false a real run.'
 
 const OUTCOME_FIELDS_DESCRIPTION =
-  'id, billRunId, billAccountId, bill_account_name, status, errorMessage, warnings, draftInvoiceId, invoice_number, ' +
+  'id, billRunId, billAccountId, bill_account_name, status, errorMessage, warnings, item_names (description of each ' +
+  'item id the warnings name), draftInvoiceId, invoice_number, ' +
   'run_mode, run_as_of_date and cycles[] (one entry per bill date: bill_date, period_start, period_end, status ' +
   'invoiced / charged / previewed / empty / skipped_existing, line_count, total_net, invoice_id, invoice_number, ' +
   'total_debit, statement_id)'

@@ -18,6 +18,7 @@ import {
 } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { billRunName } from '../../../../lib/billRunLabel'
+import { describeRunWarnings } from '../../../../lib/runWarnings'
 import { billRunOutcomeStatusLabel, billRunStatusLabel } from '../../../../lib/runStatusLabel'
 import { RunCyclesSection, type RunCycle } from '../../../../components/RunCyclesSection'
 import { TestRunActions, billRunMode } from '../../../../components/TestRunActions'
@@ -74,6 +75,8 @@ type BillRunOutcome = {
   status: 'success' | 'success_with_warnings' | 'skipped_existing_draft' | 'failed'
   error_message: string | null
   warnings: Record<string, unknown> | null
+  /** Descriptions of the items the warnings name, by id. */
+  item_names?: Record<string, string> | null
   draft_invoice_id: string | null
   invoice_number: string | null
   cycles: RunCycle[] | null
@@ -261,14 +264,20 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
         accessorKey: 'warnings',
         header: t('billing.runs.outcomes.columns.warnings', 'Warnings'),
         cell: ({ row }) => {
-          // Skipped items get their own table below; show the rest inline.
-          const { skipped_items: _skipped, ...rest } = row.original.warnings ?? {}
-          if (Object.keys(rest).length === 0) return '—'
-          return <span className="font-mono text-xs">{JSON.stringify(rest)}</span>
+          // Skipped items get their own table below; the rest as readable lines.
+          const lines = describeRunWarnings(row.original.warnings, row.original.item_names, t, locale)
+          if (lines.length === 0) return '—'
+          return (
+            <ul className="space-y-0.5 text-xs">
+              {lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )
         },
       },
     ],
-    [t],
+    [t, locale],
   )
 
   if (runError) {

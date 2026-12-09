@@ -259,8 +259,12 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
     }
   }
 
-  // The trail ends with the account's name, not the generic page title.
+  // The trail ends with the account's name, not the generic page title. A tab
+  // change (`router.replace`) re-renders the catch-all page, whose own
+  // ApplyBreadcrumb puts the static trail back without remounting this page:
+  // the URL is a dependency so this trail is applied again after it.
   const accountName = row?.name ?? null
+  const urlState = searchParams?.toString() ?? ''
   const breadcrumb = React.useMemo(
     () =>
       accountName
@@ -269,7 +273,8 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
             { label: accountName },
           ]
         : undefined,
-    [accountName, t],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- urlState re-applies the trail after the catch-all's
+    [accountName, t, urlState],
   )
 
   if (error) {

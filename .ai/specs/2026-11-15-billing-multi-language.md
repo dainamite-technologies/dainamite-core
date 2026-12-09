@@ -1,7 +1,7 @@
 # Billing — Spanish and German UI and Invoice Documents
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
 
 **Date**: 2026-11-15
 **Package**: `@dainamite/billing` (`packages/billing/src/modules/billing/`)
@@ -229,6 +229,7 @@ Until Phase 2 lands the registry still contains only en/pl. This phase is a beha
 - 2026-11-15 — Skeleton from user request (Spanish UI and invoice template, plus FR/DE alongside EN/PL). Open questions Q1–Q3 raised.
 - 2026-11-15 — Answers applied: French and Korean skipped, agent-drafted translations with no sign-off, one neutral wording per language. Added glossary, design, API contract and phases. Dropped the "PL identical-to-EN" tidy-up: all 29 cases are legitimate.
 - 2026-11-15 — Implemented Phases 1–4. Glossary amended: DE PDF `Anz.` and `USt. %`, so headers fit their columns.
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): note on the keys added by PR #172.
 
 ## Implementation Status
 
@@ -249,8 +250,9 @@ Until Phase 2 lands the registry still contains only en/pl. This phase is a beha
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01.
 
 - **The connector now has dictionaries.** The implementation note above ("`cpq-billing-connector` has no i18n dictionaries") was true on 2026-11-15. The order billing setup work added `packages/cpq-billing-connector/src/modules/cpq_billing_connector/i18n/{en,es,de,pl}.json` (PR #102, `a4fb34b`).
 - **Key counts grew** with later specs (bill cycle day, credit reasons, operator polish). Parity across `en`, `es`, `de`, `pl` is enforced by `packages/billing/src/modules/billing/__tests__/i18n/dictionaries.test.ts`, not by the counts in this spec.
 - **Out of scope item still open:** per-organization narrowing (`BillingSettings.enabled_invoice_languages`) was deferred to Spec 0 and was not built (see the As-built notes of [Spec E](2026-11-14-billing-account-workspace.md)).
+- **Keys added in billing 2.0.0 (PR #172)** exist in all four dictionaries: payment import statuses, queue and retry texts (`billing.payments.import.*`), Bill Run progress and failure (`billing.runs.detail.progress`, `.refresh`, `.failed_reason`), invoice status labels (`billing.invoices.status.*`, `lib/invoiceStatusLabel.ts`) and the AI approval cards (`billing.ai.card.*`, `billing.ai.post_drafts.*`, `billing.ai.retry_import.*`). Parity is still enforced by `__tests__/i18n/dictionaries.test.ts`.

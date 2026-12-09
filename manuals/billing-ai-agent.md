@@ -18,7 +18,8 @@ Operators can ask about live billing data in plain language, for example:
 - "Why did the run for account Acme fail?"
 - "Show the balance and latest transactions of prepaid account Beta."
 - "Which payments are still unmatched?"
-- "Import this bank statement" (CSV pasted in the chat), then "How did the import go?"
+- "Import this bank statement" (CSV pasted in the chat), then "How did the import go?", and "Retry it" when it failed
+- "Post the drafts of yesterday's run" (one approved batch at a time)
 - "How will CPQ order X be billed?" (needs the connector)
 
 The agent knows the billing concepts: accounts (postpaid / prepaid), items (one-time, recurring, usage), charge timing (in advance / in arrears), proration, Bill Run modes (real / test / dry), catch-up cycles (one draft per missed bill date) and the invoice lifecycle (draft, posted, paid, credited).
@@ -113,7 +114,7 @@ The same tools are exposed by the MCP server (`yarn mcp:dev` for local clients w
 
 ## For developers
 
-- Tool packs: `packages/billing/src/modules/billing/ai-tools/` (`accounts-pack`, `items-usage-pack`, `invoices-pack`, `payments-ledger-pack`, `runs-pack`, `mutation-pack`, shared helpers in `_shared.ts`).
+- Tool packs: `packages/billing/src/modules/billing/ai-tools/` (`accounts-pack`, `items-usage-pack`, `item-schedule-pack` (line schedule and status tools, view helpers in `itemScheduleView.ts`), `invoices-pack`, `payments-ledger-pack`, `runs-pack`, `mutation-pack`, shared helpers in `_shared.ts`).
 - Agent: `packages/billing/src/modules/billing/ai-agents.ts`.
 - Connector tool and agent extension: `packages/cpq-billing-connector/src/modules/cpq_billing_connector/ai-tools.ts` and `ai-agents.ts` (`aiAgentExtensions`, appends the order setup tool to the billing agent). Billing never imports the connector.
 - Tests: `__tests__/ai-tools/` in both packages. They check each tool's request and response mapping, that tool permissions cover the backing route's `requireFeatures`, the write gate, and that every `billing.*` tool on the agent's allowlist exists.

@@ -1,7 +1,7 @@
 # CPQ → Billing Connector — Order Billing Setup (account choice, account defaults, per-item bill start)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0, connector 6.0.0)
 
 **Date**: 2026-11-15
 **Packages**:
@@ -297,6 +297,7 @@ markApplied(setup, account.id)                              // also creates a ro
   - Q5: ARC in Phase 2.
   - Q6: no repair of existing data.
   - Full design, API, data model, phases and risks written.
+- 2026-12-09: spec-keeper sync with main `f2607504`: status block; the Step 9 note no longer says the connector has no `__integration__` folder.
 
 ## Implementation Status
 
@@ -337,11 +338,12 @@ markApplied(setup, account.id)                              // also creates a ro
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01.
 
-- **Step 9 still open.** No Playwright scenario covers the Billing tab or `GET` / `PUT /api/cpq_billing_connector/order-setups/[orderId]`: `packages/cpq-billing-connector` has no `__integration__` folder, and no CPQ `TC-CPQ-*` spec calls the route.
+- **Step 9 still open.** No Playwright scenario covers the Billing tab or `GET` / `PUT /api/cpq_billing_connector/order-setups/[orderId]`. The connector got an `__integration__` folder with PR #153 (`TC-CONN-001.spec.ts`: CPQ phases, annual period and line status reaching billing), but it does not call the order-setups route, and no CPQ `TC-CPQ-*` spec does either.
 - **Invoice language.** The linked default-invoice-language spec was never written as a file. The behaviour exists: the account seed takes the language from the order defaults and falls back to `en` only when the value is not supported (`resolveInvoiceLanguage` in `lib/orderSetupResolution.ts`, from `@dainamite/billing` `lib/invoiceLanguages.ts`).
 - **The order-setup GET returns more than this spec lists.** `earliestActivationDate` and `earliestActivationReason` were added by [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) Part 2 (PR #117), with the activation mutation guard in `data/guards.ts`.
 - **Account cycle fields changed.** `billCycleAnchor` and `quarterly` are rejected by the connector's `accountOverridesSchema`; the account defaults use `billCycle` x `billCycleInterval` on `billCycleDay` (same spec, Part 1). A legacy `quarterly` default is read as monthly x 3 (`lib/orderSetupResolution.ts`).
 - **Later subscriber changes outside this spec:** items whose recurring price changed at renewal or amendment are re-rated (`lib/arcRerate.ts`, PR #126), and items dropped at renewal end the day before the new term (PR #147, covered by `packages/cpq/src/modules/cpq/__integration__/TC-CPQ-ARC-014.spec.ts`).
 - **Merge renewal gap unchanged.** `subscribers/cpq-subscription-merged.ts` only relinks items to the merged subscription; its payload has no added items, so lines added by a merge renewal still get no Billing Items.
+- **Connector 6.0.0 (2026-12-09)** is a peer range bump for `@dainamite/billing` 2.0.0 only (`packages/cpq-billing-connector/CHANGELOG.md`); PR #172 changed no connector code, so nothing in this spec changed.

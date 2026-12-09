@@ -1,7 +1,7 @@
 # Billing — Standalone Invoice Ledger: Decouple from Core Sales (Spec 0)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -165,6 +165,7 @@ Routes keep their paths (`/api/billing/invoices…`). Response field names move 
 - 2026-11-14 — E-Q1..E-Q3 resolved → E-D1..E-D3 (optional gateway, prepaid settings → BillingSettings, receipts as billing documents). `BillingSettings` entity introduced here.
 - 2026-11-14 — Execution plan: `.ai/runs/2026-11-14-billing-invoice-ledger/PLAN.md`. Spec D stays separate; its data groundwork (document types, correction columns, series, `credited` status) is built here. Open items P-Q1..P-Q3 in the plan.
 - 2026-11-14 — E-D4..E-D6: drop `billing.uom` dictionary, settings page now, number masks with scoped sequence tokens.
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): `requires` now includes `query_index`; batch number claim and bill-date posting order for a Bill Run's drafts; list / search indexes on `billing_invoices`; the stale code comment note closed.
 
 ## Implementation Status
 
@@ -181,8 +182,10 @@ Deviations: invoice list/detail remain hand-written SQL (no query-index entries 
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01.
 
-- **`requires`.** Phase 4 says `requires: ['auth','directory']`. The code has `requires: ['auth', 'directory', 'attachments']` (`packages/billing/src/modules/billing/index.ts`). `attachments` was added with the frozen invoice PDF in Spec B (PR #97, `c8a1bf7`).
+- **`requires`.** Phase 4 says `requires: ['auth','directory']`. The code has `requires: ['auth', 'directory', 'attachments', 'query_index']` (`packages/billing/src/modules/billing/index.ts`). `attachments` was added with the frozen invoice PDF in Spec B (PR #97, `c8a1bf7`); `query_index` with the batched usage indexing of the performance spec (Phase 10, PR #172, billing 2.0.0), which deep-imports the framework's query index batch writer.
 - **`lib/invoiceStatus.ts` deleted** and no dictionary is seeded; `setup.ts` seeds only `billing_settings` and role features.
-- **Stale comments in code, not in this spec:** `lib/creditStatus.ts` and `api/accounts/[id]/credit-status/route.ts` still say postpaid outstanding comes "from core/sales". The query reads `billing_invoices` (`lib/accountStatus.ts`).
+- **Stale comments fixed.** `lib/creditStatus.ts` and `api/accounts/[id]/credit-status/route.ts` said postpaid outstanding comes "from core/sales"; fixed in `5859a151` (2026-12-01). The query reads `billing_invoices` (`lib/accountStatus.ts`).
+- **Numbers for a Bill Run's drafts are claimed per batch (2026-12-09, PR #172; billing 2.0.0).** The counter rule is unchanged (one `INSERT ... ON CONFLICT DO UPDATE ... RETURNING` inside the post transaction, gap-free). `claimDocumentNumbers` (`lib/numbering.ts`) claims `count` consecutive numbers in one upsert; `claimDocumentNumber` calls it with 1. `POST /api/billing/runs/{id}/post-drafts` posts up to 100 drafts in one transaction with it (`lib/bulkPostDrafts.ts`) and takes a run's drafts by bill date, then id, so one account's numbers follow its bill dates (before: by id). Details: [Spec B As-built notes](2026-11-14-billing-invoice-documents.md#as-built-notes), [performance spec](2026-12-08-billing-performance-100k.md) Phase 11.
+- **Indexes added by `Migration20261208000000_billing_performance` (billing 2.0.0)** besides the ones listed above: `billing_invoices_created_idx` `(tenant_id, organization_id, created_at desc) where deleted_at is null` (invoice list first page) and the GIN `gin_trgm_ops` index `billing_invoices_number_trgm_idx` on `number` (number search); the migration ensures `pg_trgm`.

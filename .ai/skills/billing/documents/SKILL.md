@@ -24,7 +24,8 @@ drafts, operators edit and post them, and corrections are memos.
 | Numbering, masks, gap-free claim at post (`claimDocumentNumber`, bulk `claimDocumentNumbers`) | `BL/lib/numbering.ts` |
 | Bulk post of a run's drafts, events of a post (shared with the single post) | `BL/lib/bulkPostDrafts.ts`, `BL/lib/invoicePostEvents.ts` |
 | Document types and parties | `BL/lib/documentTypes.ts`, `BL/lib/documentParties.ts` |
-| Due date, overdue | `BL/lib/dueDate.ts`, `BL/lib/overdue.ts` |
+| Due date, overdue, issue date of a post (`todayUtc`) | `BL/lib/dueDate.ts`, `BL/lib/overdue.ts` |
+| Translated invoice status (invoice list, detail header; literal i18n keys `billing.invoices.status.*`, an unknown value humanised, never raw) | `BL/lib/invoiceStatusLabel.ts` (`invoiceStatusLabel`) |
 | Settings resolution | `BL/lib/billingSettings.ts`, seed `BL/lib/seeds/sellerSettings.ts` |
 | PDF model, template, frozen attachment | `BL/lib/pdf/invoiceModel.ts`, `BL/lib/pdf/invoiceTemplate.ts`, `BL/lib/pdf/invoicePdf.ts`, `BL/lib/pdf/attachmentStore.ts`, fonts in `BL/lib/pdf/fonts/` |
 | PDF freeze queue (`queueInvoicePdfFreeze`, batch `queueInvoicePdfFreezes` on one queue connection) and worker | `BL/lib/pdf/freezeQueue.ts`, `BL/workers/freeze-invoice-pdf.ts` (queue `billing-freeze-invoice-pdf`) |
@@ -49,7 +50,7 @@ drafts, operators edit and post them, and corrections are memos.
 - **VAT.** `tax_rate` is snapshotted from the item. `price_basis = gross` keeps the typed gross exact on the document. Tiered usage rates are always net. Rounding is per line, and totals are sums of rounded lines.
 - **Auto-send** is persistent and idempotent: a redelivered event finds the `sent` entry in `metadata.deliveries` and does nothing. Receipts, test documents and placeholder emails are skipped. Failures are logged as `failed` and not retried automatically.
 - **Credit auto-apply on post** spends the account's unapplied credit on open receivables, oldest due date first (see [`payments`](../payments/SKILL.md)).
-- **Invoice list and detail use hand-written SQL.** Engine-written documents have no query-index entries. The list sorts by `created_at DESC` (index `billing_invoices_created_idx`) and searches the number with `ILIKE` (GIN trigram index `billing_invoices_number_trgm_idx`), both from `BL/migrations/Migration20261208000000_billing_performance.ts`, which needs the `pg_trgm` extension. A new sort or filter on this list needs its own index: at 100k accounts the table holds close to a million rows.
+- **Invoice list and detail use hand-written SQL.** Engine-written documents have no query-index entries. The list sorts by `created_at DESC` (index `billing_invoices_created_idx`) and searches the number with `ILIKE` (GIN trigram index `billing_invoices_number_trgm_idx`), both from `BL/migrations/Migration20261208000000_billing_performance.ts`, which needs the `pg_trgm` extension. A new sort or filter on this list needs its own index: at 100k accounts the table holds close to a million rows. An invalid query (for example `pageSize` over 100) answers 400 `Invalid query` with the Zod issues, not 500.
 - **Languages** come from `invoiceLanguages.ts` (`en`, `es`, `de`, `pl` today; `MIGRATION.md` Spec E still says `en`, `pl`). Unsupported codes are rejected. The connector falls back to `en`.
 
 ## Traps
@@ -70,6 +71,8 @@ yarn test packages/billing/src/modules/billing/__tests__/commands/runsPostDrafts
 yarn test packages/billing/src/modules/billing/__tests__/lib/accountLock.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/accountStatus.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/vat.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/invoiceStatusLabel.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/dueDate.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/lineAmounts.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/invoiceDelivery.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/pdf
@@ -78,8 +81,10 @@ yarn test packages/billing/src/modules/billing/__tests__/workers/freezeInvoicePd
 
 Integration: `TC-BILL-006` (ledger), `TC-BILL-007` (VAT, due date, PDF),
 `TC-BILL-008` (email), `TC-BILL-010` (memos), `TC-BILL-013` (gross basis).
-Missing: unit tests for `commands/settings.ts`, `lib/documentParties.ts`, the
-memo auto-send and debit-memo credit subscribers.
+Missing: unit tests for `commands/settings.ts` (beyond the schedule part),
+`lib/documentParties.ts` (only used as the expected value in
+`bulkPostDrafts.test.ts`), the memo auto-send and debit-memo credit
+subscribers, and a Playwright test of "Post invoices" on a run.
 
 ## Related docs
 

@@ -1,7 +1,7 @@
 # Billing — Operator Polish & Bill Cycle Day (incl. every-N cycles)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
 
 **Date**: 2026-11-16
 **Package**: `@dainamite/billing` 0.22 → 0.23 (minor), plus `@dainamite/cpq-billing-connector` (it creates accounts and prorates on the cycle grid)
@@ -302,6 +302,7 @@ All changes are on `/api/billing/accounts` (`GET`, `POST`, `PUT`). The ACL is un
   - Q7: required only when a credit results;
   - Q8: generated reasons rendered in the invoice language;
   - Q9: hard stop on activation, plus an earliest-activation-date hint in the Billing tab. CPQ's activate route gets the mutation-guard wiring.
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): status block only; PR #172 changed none of this spec's contracts.
 
 ## Part 2: Credit reasons & item date guards (added 2026-11-16)
 
@@ -494,7 +495,7 @@ previewCredit(item: { type, prorate, billedToDate, billStartDate, billEndDate },
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01. No change to this spec's contracts: the Bill Run engine now runs in chunks ([`2026-11-14-billing-cycle-semantics.md`](2026-11-14-billing-cycle-semantics.md) As-built notes), with the same cycle-day advance and credit reasons.
 
 - **No API alias, no `quarterly` input in billing.** The Part 1 "API Contracts" section above describes a deprecated `billCycleAnchor` alias, a `bill_cycle_anchor` field in GET responses and `quarterly` as a legacy input. D7 dropped all three, and the code follows D7: `BILL_CYCLES` is `daily, weekly, monthly, annually` (`packages/billing/src/modules/billing/lib/billCycle.ts`), nothing in billing reads `billCycleAnchor`, and errors come back as 400 `billing.account.invalid_bill_cycle` (`commands/accounts.ts`). The connector rejects `quarterly` and `billCycleAnchor` in its overrides and maps a legacy `quarterly` default to monthly x 3 (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/lib/orderSetupResolution.ts`).
 - **Migration does backfill data**, despite D7 "no data backfill". After PR review (`35e1985`), `Migration20261121000000_billing_cycle_day` renames the column, turns `quarterly` rows into monthly x 3 and pins `bill_cycle_day` to the day (or weekday) of `next_bill_date`, so no schedule moves. It was hand-written, not generated, and it does not copy the old anchor into `metadata`.

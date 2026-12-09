@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **`createLogger(namespace)` returns one cached logger per namespace: in tests spy on that instance, never `jest.mock` the logger module.** (2026-12-09, perf/billing-100k, `74503eeb`)
+  `@open-mercato/shared/lib/logger` keeps a registry (`createLogger` returns the same object for the same namespace until `resetLoggerRegistry()`), so `jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)` in the test sees every call the module under test makes. A `jest.mock('@open-mercato/shared/lib/logger', ...)` replaces the logger for every module the test loads: framework code that calls `createLogger('queue').child(...)` at import (`@open-mercato/queue` `worker/runner.ts`, `worker/registry.ts`) then breaks unless the mock also implements `child`. Billing tests use the spy (`freezeQueue.test.ts`, `billRunEngine.test.ts`, `scheduleSync.test.ts`).
+
 - **`createModuleQueue(name)` opens its own Redis connection on the first `enqueue`; creating and closing a queue per job is a connect and a disconnect per job.** (2026-12-09, perf/billing-100k Phase 11)
   The async strategy (`@open-mercato/queue`, `strategies/async.ts`) builds a new BullMQ `Queue` with the configured connection lazily in `getQueue()`, and `close()` tears it down. A helper that does `createModuleQueue(...)`, `enqueue`, `close()` per call is fine for one job, but in a loop (posting a run's drafts queued one PDF freeze per invoice) the CPU profile shows `internalConnectMultiple` and ioredis `defineCommand` per job and the post was mostly idle. For a batch, create one queue, enqueue every job, close it once (billing `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`). There is no bulk `enqueue` in the `Queue` interface.
 

@@ -1,6 +1,6 @@
 ---
 name: billing
-description: Top-level orientation for Dainamite recurring billing (`@dainamite/billing`, XD-249) and the CPQ to billing glue (`@dainamite/cpq-billing-connector`). Load for any task touching `packages/billing/` or `packages/cpq-billing-connector/`, or when the user talks about billing accounts, billing items, bill runs (real / test / dry), catch-up, bill cycle / bill cycle day, charge timing (in advance / in arrears), proration, usage rating, draft or posted invoices, invoice numbering, VAT, invoice PDF or email, credit / debit memos, payments, CSV payment import, allocation, account credit, prepaid balance, top-ups, statements, credit limit, item price change, item dates, credit reason, or CPQ subscription activation / amend / renew / cancel reaching billing. Routes to the right sub-skill and lists canonical files, invariants and known gaps.
+description: Top-level orientation for Dainamite recurring billing (`@dainamite/billing`, XD-249) and the CPQ to billing glue (`@dainamite/cpq-billing-connector`). Load for any task touching `packages/billing/` or `packages/cpq-billing-connector/`, or when the user talks about billing accounts, billing items, bill runs (real / test / dry), chunked or parallel bill runs, catch-up, bill cycle / bill cycle day, charge timing (in advance / in arrears), proration, usage rating, bulk usage ingest, draft or posted invoices, posting a run's drafts, invoice numbering, VAT, invoice PDF or email, credit / debit memos, payments, CSV payment import (queued job, retry, file purge), allocation, account credit, prepaid balance, top-ups, statements, credit limit, item price change, item dates, own billing period, line status (pause / suspend / grace), price phases, credit reason, billing performance at 100k accounts, or CPQ subscription activation / amend / renew / cancel / item status reaching billing. Routes to the right sub-skill and lists canonical files, invariants and known gaps.
 paths:
   - "packages/billing/**"
   - "packages/cpq-billing-connector/**"
@@ -17,6 +17,12 @@ Two packages, both L2 (`@dainamite/*`, see
 |---|---|---|
 | `@dainamite/billing` | `billing` | `packages/billing/src/modules/billing/` (called `BL/` below) |
 | `@dainamite/cpq-billing-connector` | `cpq_billing_connector` | `packages/cpq-billing-connector/src/modules/cpq_billing_connector/` (called `CN/` below) |
+
+Released versions (2026-12-09, on npm): `@dainamite/billing` **2.0.0**
+(major: the queued payment import, see `MIGRATION.md` "Performance at 100k
+accounts"), `@dainamite/cpq-billing-connector` **6.0.0** (peer
+`@dainamite/billing ^2.0.0`; no connector code change, the billing major
+pushed it). Check `packages/*/package.json` before quoting a version.
 
 Both are registered in `src/modules.ts` after `cpq`, connector last. Billing
 does not import CPQ. The connector is the only place where CPQ and billing
@@ -65,7 +71,7 @@ meet, and it writes to billing only through billing's command bus
 12. **Events fire after commit.** Declare every `(entity, action)` a command emits in `BL/events.ts`, or `BL/__tests__/events.test.ts` fails. The same test fails when a declared lifecycle event has no emitter in the source (`billing.run.completed` had none until 2026-12-02).
 13. **The connector is idempotent** through deterministic `source_ref` keys `cpq-<subId>-<subItemId>-<chargeType>` (`CN/lib/chargeMapper.ts`).
 14. **During `mercato init`, persistent subscribers (the connector) do not run inline** (lessons, "CPQ"). Seeds call the handler inline.
-15. **Background work needs a queue worker.** The bank CSV import (queue `billing-payment-imports`, upload answers 202, [`payments`](payments/SKILL.md)) and the PDF freeze after post (`billing-freeze-invoice-pdf`) run in queue workers, besides the scheduler queues. `mercato queue worker --all` covers them; separate worker processes must list each queue.
+15. **Background work needs a queue worker.** The bank CSV import (queue `billing-payment-imports`, upload answers 202, [`payments`](payments/SKILL.md)) and the PDF freeze after post (`billing-freeze-invoice-pdf`) run in queue workers, besides the scheduler queues (`billing-scheduled-bill-run`, `billing-reap-stale-runs`, `billing-reconcile-prepaid-balances`, `billing-purge-payment-import-files`) and the directory sync retries (`billing-schedule-sync`). `mercato queue worker --all` covers them; separate worker processes must list each queue (`MIGRATION.md` lists the commands).
 16. **Scale to 100k accounts.** Loops over accounts or rows keep the EntityManager small (ids first, `em.clear()` or a fresh fork per account, chunked commits, plain data between steps) and read in keyset pages, never one transaction or one identity map for everything (lessons, "Billing"). Hand-written list SQL needs an index per sort and search: `Migration20261208000000_billing_performance` adds invoices by `created_at` and number trigram, payments by `received_at`, account name trigram (requires the `pg_trgm` extension; the migration raises a hint when the role cannot create it). Measure with the perf kit [`scripts/perf/billing/`](../../../scripts/perf/billing/README.md).
 
 ## ACL feature prefixes
@@ -88,8 +94,9 @@ After adding a feature, add it to `setup.ts` `defaultRoleFeatures` and run
 | Typecheck one package | `yarn workspace @dainamite/billing typecheck` (or `@dainamite/cpq-billing-connector`). It excludes tests; CI runs the root `yarn typecheck`, which includes them. |
 | Billing unit tests | `yarn test packages/billing` |
 | Connector unit tests | `yarn test packages/cpq-billing-connector` |
-| Integration tests | `yarn test:integration` (discovers `__integration__/TC-*.spec.ts`). Billing specs: `BL/__integration__/TC-BILL-*.spec.ts` (001 to 013); the connector has none on `main`. A single spec: `npx playwright test --config .ai/qa/tests/playwright.config.ts <path>` |
+| Integration tests | `yarn test:integration` (discovers `__integration__/TC-*.spec.ts`). Billing specs: `BL/__integration__/TC-BILL-*.spec.ts` (001 to 013); connector: `CN/__integration__/TC-CONN-001.spec.ts` (phases, own period, line status, terminate, Bill Run). TC-BILL-009 needs a queue worker (queued import). A single spec: `npx playwright test --config .ai/qa/tests/playwright.config.ts <path>` |
 | Demo data | `yarn mercato billing seed [--reset]` (`BL/cli.ts`) |
+| Register billing scheduler rows for existing tenants and organizations (after an upgrade that adds a row kind, e.g. the import file purge in 2.0.0) | `yarn mercato billing schedule [--run] [--tenant <id>] [--org <id>]` |
 | Performance at scale (throwaway Postgres only) | [`scripts/perf/billing/README.md`](../../../scripts/perf/billing/README.md): 100k-account dataset (`generate-history.sql`), in-process `harness.mjs`, `api-bench.mjs` |
 
 ## Migrations for `@dainamite/*` packages
@@ -120,22 +127,26 @@ has none on `main` today; CPQ does). A shape test under `BL/__tests__/migrations
 |---|---|
 | Bill runs, cycles, catch-up, proration, usage rating, test / dry runs, scheduled runs, reaper, scheduler entries | [`bill-runs`](bill-runs/SKILL.md) |
 | Invoices, drafts, posting, numbering, VAT, PDF, email, credit / debit memos, settings | [`documents`](documents/SKILL.md) |
-| Payments, CSV import, matching, allocation, account credit | [`payments`](payments/SKILL.md) |
+| Payments, CSV import (queued job, retry, file purge), matching, allocation, account credit | [`payments`](payments/SKILL.md) |
 | Prepaid balance, usage consume, top-ups, statements, credit limit | [`prepaid`](prepaid/SKILL.md) |
-| Item dates, price change, credit reason, line periods on invoices, item billing state | [`item-schedules`](item-schedules/SKILL.md) |
-| CPQ subscription events to billing, order billing setup tab | [`connector`](connector/SKILL.md) |
+| Item dates, price change, credit reason, own billing period, line status periods, price phases, line periods on invoices, item billing state | [`item-schedules`](item-schedules/SKILL.md) |
+| CPQ subscription events (incl. item status and terminate) to billing, order billing setup tab | [`connector`](connector/SKILL.md) |
+| Performance at 100k accounts (measure before and after) | [`scripts/perf/billing/README.md`](../../../scripts/perf/billing/README.md), [perf spec](../../specs/2026-12-08-billing-performance-100k.md), invariant 16 |
 | AI tools and agent | [`mcp-tools`](../mcp-tools/SKILL.md), `BL/ai-tools/`, `BL/ai-agents.ts`, `manuals/billing-ai-agent.md` |
 
 ## Known gaps (do not trust the docs listed here)
 
-**Untested code** (no unit test imports it):
-- lib: `usageRunner.ts` (201 lines), `commandRoute.ts`, `balanceEvents.ts`, `paymentGateway.ts`, `prepaidConfig.ts`, `allocationEvents.ts`, `documentParties.ts`, `billRunLabel.ts`, `progressJob.ts`.
-- commands: `settings.ts` (only the scheduled-run part is tested, `__tests__/commands/settingsSchedule.test.ts`), `statements.ts`, `usage.ts` (tested: `billing.usage.bulk_create` in `__tests__/commands/usageBulk.test.ts`, and only the list-cache clearing of the single create in `usageListCache.test.ts`).
-- subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`, the four `prepaid-topup-*`. Connector: `cpq-subscription-merged`.
-- API routes: none has a direct test.
-- No Playwright coverage for top-ups, statements, item price change, account export, convert-to-topup, or the connector (`CN` has no `__integration__`).
+**Untested code** (no unit test of its own; checked 2026-12-09):
+- lib: `balanceEvents.ts`, `paymentGateway.ts`, `billRunLabel.ts`; only mocked: `allocationEvents.ts`, `prepaidConfig.ts`; only through a caller's test: `usageBulkInsert.ts` (`usageBulk.test.ts`), `invoicePostEvents.ts` (post tests), `itemStatusPeriods.ts` (`commands/itemStatusPeriods.test.ts`), `commandRoute.ts` (`api/queuedCommandRoutes.test.ts`), `documentParties.ts` (the oracle in `bulkPostDrafts.test.ts`). `usageRunner.ts` (203 lines): only the unrated-usage skip is tested (`usageRunner.test.ts`), not the aggregate and the rated UPDATE.
+- commands: `settings.ts` (only the scheduled-run part, `settingsSchedule.test.ts`), `statements.ts`, the single `billing.usage.create` in `usage.ts` (only its list-cache clearing, `usageListCache.test.ts`; `billing.usage.bulk_create` has `usageBulk.test.ts`).
+- subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`; the four `prepaid-topup-*` only for their cache wiring (`prepaidTopupListCache.test.ts`). Connector: `cpq-subscription-merged`, `lib/arcBillStart.ts` and `lib/orderReference.ts` only through the subscriber tests.
+- API routes: only `payment-imports` (list, `[id]`), `payments/import`, `payment-imports/[id]/retry` and `usage/bulk` have route tests (`BL/__tests__/api/`); every other route is tested only through its command.
+- No Playwright coverage for top-ups, statements, item price change, account export, convert-to-topup, payment import retry, bulk usage or posting a run's drafts. The connector has one spec (`TC-CONN-001`).
 
-**Routes without an AI tool:** invoice post / send / memos / draft line edits,
+**Routes without an AI tool:** single invoice post (a real run's drafts have
+`billing.post_bill_run_drafts`) / send / memos / draft line edits, the single
+usage create (ingest goes through `billing.bulk_create_usage`), account create /
+update, item create / delete / change price, run retry-failed / delete,
 payment allocate / assign / ignore, top-ups, statements generate,
 settings (deliberately: the scheduled Bill Run switch must not be agent-writable,
 see `manuals/billing-ai-agent.md`), export, transaction adjust.
@@ -145,11 +156,5 @@ see `manuals/billing-ai-agent.md`), export, transaction adjust.
 - `schedulerService.register()` (`@open-mercato/scheduler` 0.9.0) skips the side effects of the scheduler's CRUD commands, so every billing registration clears the cached scheduled-jobs list pages itself (`invalidateScheduledJobListCache`, CRUD API cache) and pushes the row to the query index (`refreshScheduledJobIndex`), both in `BL/lib/billingSchedules.ts` (lessons, "framework"). The scheduler's own worker updates `last_run_at` / `next_run_at` without clearing the cache either, so with the CRUD API cache on those columns can lag in the list.
 
 **Docs that disagree with the code:**
-- Six `.ai/specs/2026-11-14-billing-*.md` specs and `SPEC-002-2026-06-17-prepaid-billing.md` say "Draft" in the header, but their Implementation Status tables (or the code) show them done.
-- `2026-11-14-billing-improvements-requirements.md` says "Specs A/B/C to be written". They are written.
-- `2026-11-16-billing-operator-polish-and-bill-cycle-day.md` says "Part 2 ready to implement". It is implemented (`Migration20261121000000_billing_cycle_day.ts`).
-- `2026-11-15-billing-operator-feedback.md` says integration tests are pending. TC-BILL-011 to 013 exist.
 - `xd-249-billing-spec.md` says invoices reuse core `sales` and runs follow a per-tenant cron expression. Billing owns `billing_invoices` (Spec 0), and the schedule is an opt-in daily time per organization (`billing_settings.scheduled_run_enabled` / `scheduled_run_time`), see its As-built notes.
-- `packages/billing/README.md` says draft invoices go to `@open-mercato/core/sales` and that `sales` and a "Bill Run worker" are required. `BL/index.ts` requires `auth`, `directory`, `attachments`. `payment_gateways` is optional (`BL/lib/paymentGateway.ts`), although the SPEC-002 section of `MIGRATION.md` says it is required.
-- `packages/cpq-billing-connector/README.md` says proration math lives in the connector via `cycleContaining`. No such call exists; billing prorates.
-- Both READMEs say "not yet on npm" while the packages are at 1.1.2 / 5.3.0 with changesets. Check before quoting.
+- The SPEC-002 section of `packages/billing/MIGRATION.md` says `payment_gateways` is required. It is optional (`BL/lib/paymentGateway.ts`); `BL/index.ts` requires `auth`, `directory`, `attachments`, `query_index` (the last since 2.0.0).

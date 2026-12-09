@@ -1,7 +1,7 @@
 # Billing — Billing Account Workspace, B2C Accounts, Invoice Language, Navigation (Spec E)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -156,6 +156,7 @@ Invoices tab with Spec 0/B. Payments tab + Record payment with Spec C. Memos in 
 - 2026-11-14 — Draft from user requests: account workspace UI, B2C person accounts, invoice language picklist, return-to-account navigation.
 - 2026-11-14 — E2-Q1..E2-Q3 resolved: keep "Billing Account", prefill name/email/primary address, "Run billing" per account.
 - 2026-11-14 — Phase 1 plan: `.ai/runs/2026-11-14-billing-account-workspace-phase1/PLAN.md`. Tax-ID prefill dropped (no core field). Breadcrumbs stay static.
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): status block, Runs tab status label.
 
 ## Implementation Status
 
@@ -180,9 +181,10 @@ Invoices tab with Spec 0/B. Payments tab + Record payment with Spec C. Memos in 
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01.
 
 - The spec put the Phase 2 and 3 workspace in this spec; it shipped with Spec F (F-D5). The tab set in code is `overview, items, usage, invoices, payments, balance, statements, runs` (`lib/navigation.ts`), each tab a component under `components/account/`.
 - Later work on the account page that this spec does not describe: the billing-state pill and the bill cycle day fields (`components/account/AccountBillingPill.tsx`, `BillCycleFields.tsx`, see [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md)).
 - Invoice languages grew from `en, pl` to `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
 - Not implemented: per-organization narrowing of the language picklist. The spec adds `BillingSettings.enabled_invoice_languages` and `default_invoice_language`; neither column exists on `BillingSettings` (`packages/billing/src/modules/billing/data/entities.ts`). Every language in `SUPPORTED_INVOICE_LANGUAGES` is selectable and account create defaults to `en`. The deferral is recorded in `lib/invoiceLanguages.ts` ("arrives with the standalone-ledger spec") and in the multi-language spec, but Spec 0 did not build it.
+- **Runs tab status label (2026-12-09, PR #172, billing 2.0.0).** The account Runs tab (`components/account/AccountRunsTab.tsx`) shows each outcome's status translated (`billRunOutcomeStatusLabel`, `lib/runStatusLabel.ts`), no longer the raw code. Nothing else in this spec changed with 2.0.0.

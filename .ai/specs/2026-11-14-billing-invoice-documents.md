@@ -1,7 +1,7 @@
 # Billing — Invoice Documents: VAT, Numbering, Due Date, Overdue, Account Invoices, PDF and Email (Spec B)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, perf/billing-100k
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -201,6 +201,7 @@ Every route exports `openApi`. New ACL features are added in `acl.ts` and grante
 - 2026-11-14 — Amended by Spec 0 (billing-owned invoice ledger).
 - 2026-11-14 — B-D4 (draft numbers, real number at post) delivered by Spec 0 with configurable masks; Spec B keeps VAT, due date, PDF, email and seller settings.
 - 2026-12-09: As-built note: the posted PDF is frozen by a queue worker after the post (performance spec, Phase 7).
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): As-built notes on the bulk post of a Bill Run's drafts (numbering order by bill date, batch number claim) and the translated invoice status label.
 
 ---
 
@@ -225,9 +226,11 @@ Deviations from the text above (all agreed in the plan, P-D1..P-D5):
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01; the posting notes re-verified against main `f2607504` (billing 2.0.0) on 2026-12-09.
 
 - **Connector tax rate passthrough is a no-op.** The spec says the connector passes the CPQ charge's tax rate. CPQ subscription items carry no tax rate, so the connector sends none and billing applies `billing_settings.default_tax_rate`. Only an optional `taxRate` field exists on the connector's item payload (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/lib/billingApiClient.ts`); `lib/chargeMapper.ts` never sets it. Recorded in `.ai/runs/2026-11-14-billing-invoice-documents/PLAN.md` step 1.4.
 - **PDF and email languages** grew from `en, pl` to `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
 - **The PDF is frozen by a queue worker, not at post (2026-12-08, perf/billing-100k; [performance spec](2026-12-08-billing-performance-100k.md), Phase 7).** Phase 3 froze the attachment inside the post request. Now `billing.invoices.post` (invoices and memos) queues `{ tenantId, organizationId, invoiceId }` on `billing-freeze-invoice-pdf` after the commit (`lib/pdf/freezeQueue.ts`), and `workers/freeze-invoice-pdf.ts` (concurrency 2, idempotent) calls `freezeInvoicePdf`. `GET /api/billing/invoices/{id}/pdf` and the send / auto-send still get the frozen file: `getInvoicePdf` (`lib/pdf/invoicePdf.ts`) renders and freezes it when the worker has not run yet; the loser of a concurrent freeze deletes its own attachment and the winner's file is served. An enqueue failure is logged and never fails the post. Why: posting cost 43 to 50 ms and 38 SQL per invoice on the 100k load test. Deployments with separate queue workers must run `billing-freeze-invoice-pdf` (`packages/billing/MIGRATION.md`). Tests: `__tests__/workers/freezeInvoicePdf.test.ts`, `__tests__/commands/invoices.test.ts`, `__tests__/lib/pdf/invoicePdfService.test.ts`.
 - **Invoice lines show the service period** on every recurring and usage line, from the stored columns (`lib/linePeriod.ts`; [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) Phase 1, later fixes in PR #141). Credit lines can print a reason (same spec, Part 2).
+- **A Bill Run's drafts are posted in bulk, by bill date (2026-12-09, PR #172; released in billing 2.0.0; [performance spec](2026-12-08-billing-performance-100k.md), Phase 11 and the As-built note "Numbering order").** §4 describes one post. The single post (`POST /api/billing/invoices/post`, `billing.invoices.post`) is unchanged. `POST /api/billing/runs/{id}/post-drafts` (`billing.runs.post_drafts`, `commands/runs.ts`) now posts each batch of at most 100 drafts in one transaction (`postDraftsInBulk`, `lib/bulkPostDrafts.ts`): the same fields as a single post (number, `metadata.draft_number`, issue date, due date, buyer / seller snapshots, `paid_total = 0`, `outstanding = total_gross`, status `posted`), numbers claimed with one upsert (`claimDocumentNumbers`, `lib/numbering.ts`; still gap-free, a rollback releases them all), then the same `billing.invoice.posted` / `line_posted` events per invoice and one PDF freeze job each. **Numbering order:** a run's drafts are taken by `COALESCE(bill_date, '0001-01-01')`, then `id` (before 2.0.0: by `id` alone, so a catch-up account's later bill date could get the lower number); rows are locked in id order and numbered in that bill-date order. The request and response are unchanged (`{ afterInvoiceId?, limit? }` -> `{ posted, failed[], nextCursor, remaining, stoppedReason }`). The bulk path falls back to one post per draft through `billing.invoices.post` when its transaction fails or a command interceptor targets `billing.invoices.post`; incomplete seller settings still stop the batch on the first draft (`stoppedReason: 'billing.settings.incomplete'`). AI tool: `billing.post_bill_run_drafts` (one approved batch per call). Tests: `__tests__/lib/bulkPostDrafts.test.ts`, `__tests__/commands/runsPostDrafts.test.ts`, `__tests__/lib/numbering.test.ts`.
+- **Invoice status is shown translated** on the invoice list and the invoice detail header (`lib/invoiceStatusLabel.ts`, `components/InvoicesTable.tsx`, `backend/billing/invoices/[id]/page.tsx`; keys `billing.invoices.status.*` in en / es / de / pl), never as the raw code (2026-12-09, PR #172).

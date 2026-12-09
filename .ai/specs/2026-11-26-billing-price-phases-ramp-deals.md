@@ -1,7 +1,11 @@
 # Billing + CPQ — Price Phases: Trials, Promotions and Ramp Deals
 
 **Date**: 2026-11-26
-**Status**: Business spec, internal questions resolved (D1–D10). Waiting for Walix's answers (§6), then the technical design (§8)
+**Status**: Implemented
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
+
+> Status until 2026-12-09 read: "Business spec, internal questions resolved (D1 to D10). Waiting for Walix's answers (§6), then the technical design (§8)". The three phases were built on 2026-11-27 with the proposed defaults of §6 and the contracts C1 to C3 of the run plan [`.ai/runs/2026-11-26-billing-cpq-flex/PLAN.md`](../runs/2026-11-26-billing-cpq-flex/PLAN.md), merged to main in PR #153 (2026-12-01). See Implementation Status and As-built notes.
+
 **Owner**: Mac
 **Packages**:
 - `@dainamite/billing`: phases on billing items, the engine, UI, API and AI tools (Phase 1)
@@ -209,6 +213,8 @@ A rep can therefore cancel a catalog promotion for a deal by setting the regular
 - **W7.** "First 3 months": calendar months from installation (our proposal), or the first 3 invoices?
 - **W5** *(asked in the sibling spec)*. Does pausing a line extend its trial or promotion? Proposal: no, phases follow the calendar.
 
+> **As built (2026-11-27):** no answers from Walix are recorded in the repo. The code implements the proposed defaults: a free phase prints a 0.00 line (W6); "first 3 months" are calendar months from the item's bill start date, each phase counted from its own start (W7, `lib/pricePhases.ts`); a pause does not extend a phase (W5). See [`manuals/billing-line-period-status-phases.md`](../../manuals/billing-line-period-status-phases.md).
+
 ## 7. Implementation plan (outline; sized after sign-off)
 
 **Phase 1 — Billing.** Delivers Walix.
@@ -234,6 +240,8 @@ A rep can therefore cancel a catalog promotion for a deal by setting the regular
 2. End-to-end integration test: quote with a trial and a promotion → activate → Bill Runs → invoices as in Example A.
 
 ## 8. Technical design *(after business sign-off)*
+
+> **As built:** `billing_item_phases` (entity `BillingItemPhase`) plus `billing_items.phases_enabled` (`Migration20261126000000_billing_item_period_status_phases`); a phase stores either a duration or an inclusive until-date (column `end_date`, returned as `untilDate` on item reads, next to the computed `startDate` / `endDate`). CPQ: `cpq_price_rules.from_month` / `to_month` / `valid_from` / `valid_until` and `cpq_quote_price_adjustments.phase_name` (`Migration20261127100000_cpq_price_phases`). Payload and mapping contracts: C1 to C3 in the run plan.
 
 - `BillingItemPhase`:
   - `id`, `organization_id`, `tenant_id`, `billing_item_id` (FK string), `sequence`, `name`;
@@ -269,3 +277,21 @@ A rep can therefore cancel a catalog promotion for a deal by setting the regular
 | 2026-11-26 | P-Q1–P-Q3 resolved: above-standard manual prices allowed in general (D6), months in CPQ (D7), new ramps on existing lines through ARC postponed (D8) |
 | 2026-11-26 | Price rules get phases (D9); the per-month waterfall (rule phases → standard, manual phases → offer). D6 moved to the new CPQ manual pricing flexibility spec, which Phase 2 depends on. New open question R-Q1 (campaign dates) |
 | 2026-11-26 | R-Q1 → D10 (campaign dates Valid from / Valid until on price rules) |
+| 2026-12-09 | spec-keeper sync with main `f2607504`: status block (Implemented), §6 and §8 as-built pointers, Implementation Status, As-built notes |
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Billing | Done | PR #153 (T2 merge `650a9575`: `1d6bccf0`, `86a38e58`, `0b509747`, `36c09169`, `53a89155`, `b400a7f0`; review `5d34439e`) | 2026-11-27 | `lib/pricePhases.ts` (resolution, 12-phase cap, `billing.item.phase_edit_billed`), lines split in `lib/servicePeriods.ts`, editor rows `lib/phaseEditorRows.ts`, item form, AI tools `billing.get_item_schedule` / `billing.update_item_schedule`, manual `manuals/billing-line-period-status-phases.md`. Tests: `__tests__/lib/servicePeriodsFlex.test.ts`, `__tests__/lib/invoiceWriterFlex.test.ts`, `__tests__/commands/itemPhasesPeriod.test.ts`, `__tests__/lib/phaseEditorRows.test.ts` |
+| Phase 2: CPQ | Done | PR #153 (T4: `6408cc5b`, `445389cf`, `f47e5f6c`, `ce32edc8`, `c700d474`; review `f87bdb23`, `37ddb613`, `65fdb00e`) | 2026-11-27 | Month ranges on adjustments and price rules, campaign dates, schedule on the charge (`lib/priceSchedule.ts`, `lib/payloadPhases.ts`), quote Phases editor (replaced by the Price dialog of [`2026-11-27-cpq-billing-phases-ux-feedback.md`](2026-11-27-cpq-billing-phases-ux-feedback.md)). Tests: `packages/cpq/src/modules/cpq/services/__tests__/pricePhases.test.ts` |
+| Phase 3: Connector | Done | PR #153 (`8be0963c`, `54f848a6`; review `39157253`) | 2026-11-27, 2026-12-01 | `mapPhases` in `lib/chargeMapper.ts`. Tests: `__tests__/lib/chargeMapperPeriodPhases.test.ts`; end-to-end `__integration__/TC-CONN-001.spec.ts` (quote with phases, activate, Bill Run) |
+
+## As-built notes
+
+Verified against main `f2607504` (billing 2.0.0) on 2026-12-09. Merge-time deviations are in the run plan's "As built" section ([`.ai/runs/2026-11-26-billing-cpq-flex/PLAN.md`](../runs/2026-11-26-billing-cpq-flex/PLAN.md)); the main ones:
+
+- **`phasesEnabled`** defaults to true when phases are sent. `phases[].endDate` on read is the computed end; the stored until-date (column `end_date`) is returned as `untilDate` (`api/items/route.ts`).
+- **CPQ payload:** `charges[].phases` rides on activation and on ARC `addedItems` **and** `changedItems` recurring charges; `value` is per the charge's billing period and `unitPrice` is the regular price after the last phase. The Phases editor saved steps as sequential undoable commands; since 2026-11-27 the Price dialog saves a target in one write (UX feedback spec, D4).
+- **More than 12 phases from CPQ:** a merged schedule can exceed billing's cap. The connector refuses the whole charge (`too_many_phases`) instead of trimming it, creates the item's other charges and reports the refusal with names and an in-app notification (`lib/billingSyncProblems.ts`, notification `cpq_billing_connector.charge_refused`; `39157253`).
+- **2.0.0 (PR #172):** the Bill Run reads a chunk's price phases in one query (`preloadBillRunChunk`, `lib/billRunPreload.ts`); phases stay detached, read-only. The rules of this spec are unchanged.

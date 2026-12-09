@@ -52,7 +52,7 @@ non-fiscal **statement**.
 
 - Do not compute a historical balance from the cache row. Sum the ledger by bill date.
 - The reconciliation worker only logs drift, never fixes it. It checks every balance in scope (no row cap since perf spec 2026-12-08, Phase 8): a keyset scan on `id` in pages of 1,000, each page read on a fresh fork and each account reconciled on its own fork, so memory stays flat at 100k balances. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule` for existing tenants; setup and the `directory.*.created` subscribers for new ones); unit tests stay the real guard.
-- `prepaidConfig.ts`, `balanceEvents.ts`, `commands/statements.ts`, the single `billing.usage.create` in `commands/usage.ts` (only its list-cache clearing is tested, `usageListCache.test.ts`; `billing.usage.bulk_create` has `usageBulk.test.ts`) and the four `prepaid-topup-*` subscribers have no unit tests (`topupTransition.ts` is covered through `topupCapture.test.ts`). There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
+- `prepaidConfig.ts`, `balanceEvents.ts`, `commands/statements.ts`, the single `billing.usage.create` in `commands/usage.ts` (only its list-cache clearing is tested, `usageListCache.test.ts`; `billing.usage.bulk_create` has `usageBulk.test.ts`) and the four `prepaid-topup-*` subscribers (only their cache wiring, `prepaidTopupListCache.test.ts`) have no unit tests (`topupTransition.ts` is covered through `topupCapture.test.ts`). There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
 
 ## Tests to run
 
@@ -74,6 +74,6 @@ Mock EM helper: `BL/__tests__/helpers/prepaidMockEm.ts`. Integration: `TC-BILL-0
 
 ## Related docs
 
-- [`.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md`](../../../specs/SPEC-002-2026-06-17-prepaid-billing.md) (header says Draft; it is implemented)
+- [`.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md`](../../../specs/SPEC-002-2026-06-17-prepaid-billing.md)
 - [`.ai/specs/2026-11-15-billing-operator-feedback.md`](../../../specs/2026-11-15-billing-operator-feedback.md) (Spec F: F4 / F4b period close, F5 tax point)
 - [`packages/billing/MIGRATION.md`](../../../../packages/billing/MIGRATION.md) "SPEC-002" section (its claim that `payment_gateways` is required is out of date)

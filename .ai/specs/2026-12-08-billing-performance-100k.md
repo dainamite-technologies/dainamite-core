@@ -275,6 +275,11 @@ When the bulk transaction fails, or a command interceptor targets
 behaviour (first draft fails, the batch stops). The API contract is
 unchanged. Posted invoices must be identical to the one-by-one path.
 
+The route gets its AI tool `billing.post_bill_run_drafts` in the same PR
+(`ai-tools/mutation-pack.ts`, agent allowlist, `manuals/billing-ai-agent.md`):
+one approved batch per call, the approval card shows the run date, its mode
+and the drafts waiting.
+
 > As built, a draft deleted while the call runs is reported as
 > `billing.invoice.not_draft` (the one-by-one path answered "Invoice not
 > found" with `code: null`). See the As-built notes.
@@ -344,8 +349,15 @@ One hand-written migration, `Migration20261208000000_billing_performance`
   (`lib/invoicePostEvents.ts`) and queues one PDF freeze job. The
   `billing.credit.over_limit` / `near_limit` events are the same crossings,
   but one check per account and batch: at most one of each, carrying the
-  account's final `creditUsed` (As-built notes, Phase 11). The route has no
-  AI tool before or after this change.
+  account's final `creditUsed` (As-built notes, Phase 11). New AI tool
+  `billing.post_bill_run_drafts` (Phase 11, added 2026-12-09; the route had
+  none before): input `{ billRunId, afterInvoiceId?, limit? }` (strict, limit
+  1 to 100), output the route response, `isMutation` + `isDestructive`, runs
+  only with an approved pending action; features `billing.invoice.post` plus
+  `billing.run.view` and `billing.invoice.view` for the approval card (run
+  date, mode, drafts waiting, how many this batch posts). One approved batch
+  per call; the agent asks before the next one. In the billing agent's
+  `allowedTools`.
 - New deployment setting (Phase 12): `BILLING_RUN_CONCURRENCY` (default 4,
   clamped 1 to 8, a value that is not a number means 4), documented in
   `.env.example` and `packages/billing/MIGRATION.md`.
@@ -413,7 +425,7 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 | 8. Reconcile scan | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
 | 9. Load test again | Done | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
 | 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | PR #172 (`43b1238e`, tests `1fd317d1`) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
-| 11. Bulk post of a run's drafts | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`. Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
+| 11. Bulk post of a run's drafts | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`; AI tool `billing.post_bill_run_drafts` (`ai-tools/mutation-pack.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts`). Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
 | 12. Parallel chunks | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
 
 ## As-built notes
@@ -772,3 +784,6 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
   11 and 12, As-built notes on the `not_draft` report of a deleted draft,
   chunk commit order and the Phase 7 freeze path. Related: `xd-249-billing-spec.md`
   no longer says chunks run one at a time.
+- 2026-12-09: AI tool `billing.post_bill_run_drafts` for
+  `POST /api/billing/runs/{id}/post-drafts` (the user asked for it in PR #172):
+  approval card, one batch per call, billing agent allowlist and manual.

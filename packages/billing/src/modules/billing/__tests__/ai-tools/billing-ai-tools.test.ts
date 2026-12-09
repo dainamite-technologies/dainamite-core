@@ -77,6 +77,11 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.record_payment', [['POST', 'api/payments/route.ts']]],
   ['billing.bulk_create_usage', [['POST', 'api/usage/bulk/route.ts']]],
   ['billing.import_payments', [['POST', 'api/payments/import/route.ts']]],
+  ['billing.post_bill_run_drafts', [
+    ['POST', 'api/runs/[id]/post-drafts/route.ts'],
+    ['GET', 'api/runs/route.ts'],
+    ['GET', 'api/invoices/route.ts'],
+  ]],
   ['billing.list_item_status_periods', [['GET', 'api/items/status-periods/route.ts']]],
   ['billing.get_item_schedule', [['GET', 'api/items/route.ts']]],
   ['billing.update_item_schedule', [['PUT', 'api/items/route.ts'], ['GET', 'api/items/route.ts']]],
@@ -123,6 +128,7 @@ describe('billing AI tool registry', () => {
       'billing.bulk_create_usage',
       'billing.end_item_status',
       'billing.import_payments',
+      'billing.post_bill_run_drafts',
       'billing.record_payment',
       'billing.set_account_lines_status',
       'billing.set_item_status',
@@ -886,5 +892,111 @@ describe('billing line status write tools', () => {
       path: '/billing/items/status-periods/bulk',
       body: { billAccountId: ACCOUNT_ID, status: 'suspended', fromDate: '2027-02-01', chargeBehavior: 'no_charge' },
     })
+  })
+})
+
+describe('billing.post_bill_run_drafts', () => {
+  const postTool = () => tool('billing.post_bill_run_drafts')
+  const NEXT_ID = '99999999-9999-4999-8999-999999999999'
+
+  it('validates the input: run id, cursor, limit 1..100, no extra keys', () => {
+    const schema = postTool().inputSchema
+    expect(schema.safeParse({ billRunId: RUN_ID }).success).toBe(true)
+    expect(schema.safeParse({ billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 100 }).success).toBe(true)
+    expect(schema.safeParse({ billRunId: 'run-1' }).success).toBe(false)
+    expect(schema.safeParse({ billRunId: RUN_ID, limit: 101 }).success).toBe(false)
+    expect(schema.safeParse({ billRunId: RUN_ID, limit: 0 }).success).toBe(false)
+    expect(schema.safeParse({ billRunId: RUN_ID, tenantId: ACCOUNT_ID }).success).toBe(false)
+  })
+
+  it('previews the run date, mode and drafts waiting from the run and invoice lists', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: false }], total: 1 })
+        : ok({ items: [], total: 40, page: 1, pageSize: 1, totalPages: 40 }),
+    )
+    const preview = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/billing/runs',
+      query: { id: RUN_ID, page: 1, pageSize: 1 },
+    })
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/billing/invoices',
+      query: { billRunId: RUN_ID, status: 'draft', documentType: 'invoice', page: 1, pageSize: 1 },
+    })
+    expect(preview).toMatchObject({
+      recordId: RUN_ID,
+      entityType: 'billing:billing_run',
+      before: {},
+      after: {
+        billRun: 'Bill Run as of 2026-12-01',
+        mode: 'real',
+        draftsWaiting: 40,
+        toPost: 25,
+        continuesBatch: 'no (first batch)',
+      },
+    })
+  })
+
+  it('previews a test run and a missing run without throwing', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: true }], total: 1 })
+        : ok({ items: [], total: 0 }),
+    )
+    const testPreview = await postTool().loadBeforeRecord!(
+      { billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 10 },
+      makeToolContext(),
+    )
+    expect(testPreview?.after).toMatchObject({ mode: 'test (nothing to post)', draftsWaiting: 0, toPost: 0, continuesBatch: 'yes' })
+
+    mockRun.mockReset()
+    mockRun.mockResolvedValue(fail(404, 'Not found'))
+    const missing = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(missing?.after).toMatchObject({ billRun: 'Bill Run not found', mode: 'not found', draftsWaiting: 0 })
+  })
+
+  it('fails closed without an approved pending action', async () => {
+    await expect(postTool().handler({ billRunId: RUN_ID }, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+  })
+
+  it('posts one batch through the route once approved and maps the result', async () => {
+    mockRun.mockResolvedValueOnce(
+      ok({
+        posted: 9,
+        failed: [{ invoiceId: INVOICE_ID, number: 'DRAFT-1', error: 'Account missing', code: 'billing.invoice.account_missing' }],
+        nextCursor: NEXT_ID,
+        remaining: 30,
+        stoppedReason: null,
+      }),
+    )
+    const result = await postTool().handler(
+      { billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 10 },
+      makeToolContext({ approvedPendingActionId: 'pa-9' }),
+    )
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/runs/${RUN_ID}/post-drafts`,
+      body: { afterInvoiceId: INVOICE_ID, limit: 10 },
+    })
+    expect(result).toEqual({
+      posted: 9,
+      failed: [{ invoiceId: INVOICE_ID, number: 'DRAFT-1', error: 'Account missing', code: 'billing.invoice.account_missing' }],
+      nextCursor: NEXT_ID,
+      remaining: 30,
+      stoppedReason: null,
+    })
+    expect(mockRunnerContexts[0]?.tool?.name).toBe('billing.post_bill_run_drafts')
+  })
+
+  it('sends an empty body for the first default batch and surfaces route errors', async () => {
+    mockRun.mockResolvedValueOnce(fail(422, 'billing.run.not_real'))
+    await expect(
+      postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' })),
+    ).rejects.toThrow('billing.run.not_real')
+    expect(mockRun.mock.calls[0][0]).toEqual({ method: 'POST', path: `/billing/runs/${RUN_ID}/post-drafts`, body: {} })
   })
 })

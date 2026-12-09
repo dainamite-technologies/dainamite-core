@@ -37,7 +37,7 @@ date (postpaid) or one ledger charge set per bill date (prepaid, see
 | Commands (trigger, retry, delete, post drafts) | `BL/commands/runs.ts` |
 | Routes | `BL/api/runs/route.ts` (GET list, POST trigger), `BL/api/runs/[id]/route.ts` (DELETE test / dry run), `BL/api/runs/[id]/post-drafts/route.ts`, `BL/api/runs/retry-failed/route.ts`, `BL/api/run-outcomes/route.ts`, `BL/api/test-invoices/wipe/route.ts` |
 | UI | `BL/backend/billing/runs/` (list + `[id]`; the detail shows progress of a `running` run with a Refresh button and the `summary.error` of a `failed` one), `BL/components/RunCyclesSection.tsx`, `BL/components/TestRunActions.tsx`, `BL/components/PostRunDraftsButton.tsx` |
-| AI tools | `BL/ai-tools/runs-pack.ts` (`billing.trigger_bill_run`, `list_bill_runs`, `get_bill_run`, `list_run_outcomes`) |
+| AI tools | `BL/ai-tools/runs-pack.ts` (`billing.trigger_bill_run`, `list_bill_runs`, `get_bill_run`, `list_run_outcomes`), `BL/ai-tools/mutation-pack.ts` (`billing.post_bill_run_drafts`: one approved batch of a real run's drafts) |
 | Stale-run reaper (every 15 min, lock-checked) and prepaid reconciliation (daily) | `BL/workers/reap-stale-bill-runs.ts`, `BL/workers/reconcile-prepaid-balances.ts` |
 | Tenant rows for tenants / organizations created in the admin UI; row removal when they are deleted | `BL/subscribers/directory-{tenant,organization}-{created,deleted}-schedules.ts` |
 | Retries of that sync (queue `billing-schedule-sync`, 1 / 5 / 15 / 60 min, then a logged error) | `BL/lib/scheduleSync.ts`, `BL/workers/sync-directory-schedules.ts` |

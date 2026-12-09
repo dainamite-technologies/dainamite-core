@@ -1,6 +1,7 @@
 /**
  * Billing mutation tools: `billing.trigger_bill_run`, `billing.record_payment`,
- * `billing.bulk_create_usage` and `billing.import_payments`.
+ * `billing.bulk_create_usage`, `billing.import_payments` and
+ * `billing.post_bill_run_drafts`.
  *
  * Both follow the framework mutation approval contract (same shape as the core
  * catalog mutation pack):
@@ -23,6 +24,9 @@
  * `billing.trigger_bill_run` accepts only `mode: 'dry' | 'test'`. A real run
  * advances account billing state and creates real draft invoices; the agent
  * can preview and test, a human triggers real runs from the Bill Runs page.
+ *
+ * `billing.post_bill_run_drafts` posts one batch of a real run's drafts per
+ * approved call (cursor paging, like the Bill Run page's "Post all drafts").
  */
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
@@ -40,11 +44,14 @@ import { BILLING_USAGE_BULK_MAX_RECORDS, PAYMENT_IMPORT_MAX_BYTES } from '../dat
 import { parsePaymentCsv } from '../lib/paymentCsv'
 import { billingEntityIds } from '../data/entityIds'
 import { asBillingTool, type BillingAiToolDefinition } from './types'
+import { INVOICE_VIEW_FEATURE } from './invoices-pack'
+import { RUN_VIEW_FEATURE } from './runs-pack'
 
 export const RUN_TRIGGER_FEATURE = 'billing.run.trigger'
 export const PAYMENT_MANAGE_FEATURE = 'billing.payment.manage'
 export const USAGE_INGEST_FEATURE = 'billing.usage.ingest'
 export const PAYMENT_IMPORT_FEATURE = 'billing.payment.import'
+export const INVOICE_POST_FEATURE = 'billing.invoice.post'
 
 /** Run modes the agent may request. `real` is intentionally absent. */
 export const AGENT_BILL_RUN_MODES = ['dry', 'test'] as const
@@ -475,11 +482,151 @@ export const importPaymentsTool = defineAiTool<ImportPaymentsInput, ImportPaymen
   },
 })
 
+/* ------------------------------------------------------------------------ */
+/*  billing.post_bill_run_drafts                                             */
+/* ------------------------------------------------------------------------ */
+
+/** Default batch of `POST /api/billing/runs/{id}/post-drafts` when `limit` is omitted. */
+export const POST_DRAFTS_DEFAULT_LIMIT = 25
+
+export const postBillRunDraftsInput = z
+  .object({
+    billRunId: z
+      .string()
+      .uuid()
+      .describe('The REAL Bill Run whose draft invoices to post (find it with billing.list_bill_runs).'),
+    afterInvoiceId: z
+      .string()
+      .uuid()
+      .optional()
+      .describe('Cursor: the nextCursor of the previous batch. Omit for the first batch.'),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_LIST_LIMIT)
+      .optional()
+      .describe(`Drafts to post in this batch (default ${POST_DRAFTS_DEFAULT_LIMIT}, max ${MAX_LIST_LIMIT}).`),
+  })
+  .strict()
+
+export type PostBillRunDraftsInput = z.infer<typeof postBillRunDraftsInput>
+
+export type PostBillRunDraftsOutput = {
+  posted: number
+  failed: Array<Record<string, unknown>>
+  nextCursor: string | null
+  remaining: number
+  stoppedReason: string | null
+}
+
+const POST_BILL_RUN_DRAFTS = {
+  name: 'billing.post_bill_run_drafts',
+  // invoice.post for the write; run.view and invoice.view for the approval-card preview reads.
+  requiredFeatures: [INVOICE_POST_FEATURE, RUN_VIEW_FEATURE, INVOICE_VIEW_FEATURE],
+}
+
+function runModeLabel(run: Record<string, unknown> | undefined): string {
+  if (!run) return 'not found'
+  if (run.dry_run === true) return 'dry (nothing to post)'
+  if (run.test_mode === true) return 'test (nothing to post)'
+  return 'real'
+}
+
+export const postBillRunDraftsTool = defineAiTool<PostBillRunDraftsInput, PostBillRunDraftsOutput>({
+  name: POST_BILL_RUN_DRAFTS.name,
+  displayName: "Post a Bill Run's draft invoices",
+  description:
+    'Post the draft invoices of a REAL Bill Run, one batch per call (default 25, max 100): each gets its final ' +
+    'number, issue and due date. Posting cannot be undone (correct with a credit memo). Requires the operator to ' +
+    'approve the preview card for every batch. Returns { posted, failed, nextCursor, remaining, stoppedReason }; ' +
+    'failed lists { invoiceId, number, error, code } per draft that was not posted. When remaining > 0 and the ' +
+    'operator wants to continue, call again with afterInvoiceId = nextCursor. stoppedReason ' +
+    'billing.settings.incomplete means the seller settings must be completed in the back office first.',
+  inputSchema: postBillRunDraftsInput,
+  requiredFeatures: [...POST_BILL_RUN_DRAFTS.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput, ctx): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = postBillRunDraftsInput.parse(rawInput)
+    const [runResponse, draftsResponse] = await Promise.all([
+      runBillingOperation(ctx, POST_BILL_RUN_DRAFTS, {
+        method: 'GET',
+        path: '/billing/runs',
+        query: { id: input.billRunId, page: 1, pageSize: 1 },
+      }),
+      runBillingOperation(ctx, POST_BILL_RUN_DRAFTS, {
+        method: 'GET',
+        path: '/billing/invoices',
+        query: { billRunId: input.billRunId, status: 'draft', documentType: 'invoice', page: 1, pageSize: 1 },
+      }),
+    ])
+    const run = runResponse.success
+      ? asRecordArray((runResponse.data as { items?: unknown } | undefined)?.items)[0]
+      : undefined
+    const drafts = draftsResponse.success ? asCount((draftsResponse.data as { total?: unknown } | undefined)?.total) : 0
+    const batch = input.limit ?? POST_DRAFTS_DEFAULT_LIMIT
+    return {
+      recordId: input.billRunId,
+      entityType: billingEntityIds.run,
+      recordVersion: null,
+      before: {},
+      after: {
+        billRun: run ? `Bill Run as of ${String(run.as_of_date ?? '').slice(0, 10)}` : 'Bill Run not found',
+        mode: runModeLabel(run),
+        draftsWaiting: drafts,
+        toPost: Math.min(batch, drafts),
+        continuesBatch: input.afterInvoiceId ? 'yes' : 'no (first batch)',
+      },
+      display: {
+        fieldLabels: {
+          billRun: 'Bill Run',
+          mode: 'Run mode',
+          draftsWaiting: 'Draft invoices waiting',
+          toPost: 'Invoices to post now (at most)',
+          continuesBatch: 'Continues a previous batch',
+        },
+      },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, POST_BILL_RUN_DRAFTS.name)
+    const input = postBillRunDraftsInput.parse(rawInput)
+    const body: Record<string, unknown> = {}
+    if (input.afterInvoiceId) body.afterInvoiceId = input.afterInvoiceId
+    if (input.limit !== undefined) body.limit = input.limit
+    const response = await runBillingOperation<{
+      posted?: number
+      failed?: unknown
+      nextCursor?: string | null
+      remaining?: number
+      stoppedReason?: string | null
+    }>(ctx, POST_BILL_RUN_DRAFTS, {
+      method: 'POST',
+      path: `/billing/runs/${input.billRunId}/post-drafts`,
+      body,
+    })
+    if (!response.success) {
+      throw new Error(failureMessage(response, 'Failed to post the draft invoices of the Bill Run'))
+    }
+    return {
+      posted: asCount(response.data?.posted),
+      failed: asRecordArray(response.data?.failed),
+      nextCursor: response.data?.nextCursor ?? null,
+      remaining: asCount(response.data?.remaining),
+      stoppedReason: response.data?.stoppedReason ?? null,
+    }
+  },
+})
+
 export const mutationAiTools: BillingAiToolDefinition[] = [
   asBillingTool(triggerBillRunTool),
   asBillingTool(recordPaymentTool),
   asBillingTool(bulkCreateUsageTool),
   asBillingTool(importPaymentsTool),
+  asBillingTool(postBillRunDraftsTool),
 ]
 
 export default mutationAiTools

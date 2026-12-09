@@ -29,7 +29,8 @@ const logger = createLogger('billing')
  *   2. the accounts are read once; a missing account is `account_missing`;
  *   3. the per-account locks are taken in one sorted statement;
  *   4. the numbers are claimed with one upsert (gap-free: a rollback releases
- *      them all), in ascending draft id order, like the one-by-one loop;
+ *      them all), in the order of `drafts` (bill date, then id), like the
+ *      one-by-one loop; rows are locked in id order;
  *   5. every field the single post sets is set here, and one flush writes them.
  *
  * After the commit: one Redis connection queues every PDF freeze, then each
@@ -69,6 +70,7 @@ export async function postDraftsInBulk(
   const mask = numberMaskFor(settings, 'invoice')
   const failed: BulkPostFailure[] = []
   let posted: BillingInvoice[] = []
+  const order = new Map(drafts.map((draft, index) => [draft.id, index]))
   const accountsById = new Map<string, BillingAccount>()
 
   try {
@@ -86,6 +88,8 @@ export async function postDraftsInBulk(
         { lockMode: LockMode.PESSIMISTIC_WRITE, orderBy: { id: 'ASC' } } as never,
       )
       const found = new Set(targets.map((target) => target.id))
+      // Locked in id order (no lock-order deadlocks); numbered in the caller's order.
+      targets.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
       for (const draft of drafts) {
         if (!found.has(draft.id)) {
           failed.push({
@@ -147,8 +151,7 @@ export async function postDraftsInBulk(
   }
 
   if (posted.length > 0) await afterBulkCommit(em, scope, posted, accountsById)
-  // Failures in draft order (ascending id), like the one-by-one loop reports them.
-  const order = new Map(drafts.map((draft, index) => [draft.id, index]))
+  // Failures in draft order, like the one-by-one loop reports them.
   failed.sort((a, b) => (order.get(a.invoiceId) ?? 0) - (order.get(b.invoiceId) ?? 0))
   return { posted: posted.length, failed }
 }

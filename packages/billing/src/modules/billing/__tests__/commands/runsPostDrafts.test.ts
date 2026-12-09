@@ -31,6 +31,8 @@ function createEnv(opts: {
   failOn?: Record<string, { code: string; error: string }>
   /** Billing settings row; without it the settings lookup returns the run row (seller fields missing). */
   settings?: Record<string, unknown>
+  /** Bill date of a cursor draft; an id missing here reads as a draft that no longer exists. Default: every id, 2026-12-01. */
+  cursorDates?: Record<string, string>
 }) {
   const posted: string[] = []
   const executed: Array<{ sql: string; params: unknown[] }> = []
@@ -39,6 +41,11 @@ function createEnv(opts: {
     execute: jest.fn(async (sql: string, params: unknown[] = []) => {
       executed.push({ sql, params })
       if (sql.includes('COUNT(*)')) return [{ remaining: opts.remaining ?? 0 }]
+      if (sql.includes('AS bill_date')) {
+        const id = String(params[2])
+        const billDate = opts.cursorDates ? opts.cursorDates[id] : '2026-12-01'
+        return billDate ? [{ bill_date: billDate }] : []
+      }
       return opts.drafts
     }),
     fork: jest.fn((): unknown => em),
@@ -77,7 +84,30 @@ describe('postDraftsCommand', () => {
     const select = env.executed[0]
     expect(select.sql).toContain("status = 'draft'")
     expect(select.sql).toContain('test_run = false')
-    expect(select.params).toEqual([TENANT, ORG, RUN_ID, null, null, 2])
+    expect(select.params).toEqual([TENANT, ORG, RUN_ID, null, null, null, 2])
+    // Bill date order, then id, so one account's numbers follow its bill dates.
+    expect(select.sql).toMatch(/ORDER BY COALESCE\(bill_date, DATE '0001-01-01'\), id/)
+  })
+
+  it('continues after the cursor draft by its (bill date, id) key', async () => {
+    const env = createEnv({ run: realRun, drafts: [{ id: C, number: 'DRAFT-C' }], cursorDates: { [A]: '2026-11-01', [C]: '2026-12-01' } })
+    const result = await postDraftsCommand.execute({ ...input, afterInvoiceId: A }, env.ctx as never)
+    const keyRead = env.executed[0]
+    expect(keyRead.sql).toContain('AS bill_date')
+    expect(keyRead.params).toEqual([TENANT, ORG, A])
+    const select = env.executed[1]
+    expect(select.sql).toContain("(COALESCE(bill_date, DATE '0001-01-01'), id) > (?::date, ?::uuid)")
+    expect(select.params).toEqual([TENANT, ORG, RUN_ID, '2026-11-01', '2026-11-01', A, 25])
+    const remainingQuery = env.executed.find((call) => call.sql.includes('COUNT(*)'))!
+    expect(remainingQuery.params).toEqual([TENANT, ORG, RUN_ID, '2026-12-01', '2026-12-01', C])
+    expect(result.nextCursor).toBe(C)
+  })
+
+  it('starts over from the first draft when the cursor draft no longer exists', async () => {
+    const env = createEnv({ run: realRun, drafts: [{ id: B, number: 'DRAFT-B' }], cursorDates: { [B]: '2026-12-01' } })
+    await postDraftsCommand.execute({ ...input, afterInvoiceId: A }, env.ctx as never)
+    const select = env.executed[1]
+    expect(select.params).toEqual([TENANT, ORG, RUN_ID, null, null, null, 25])
   })
 
   it('reports a failing invoice and carries on with the rest', async () => {
@@ -160,7 +190,7 @@ describe('postDraftsCommand - bulk post path (perf spec 2026-12-08, Phase 11)', 
     // The cursor is the last draft of the batch, failed or not.
     expect(result).toEqual({ posted: 2, failed: [failure], nextCursor: C, remaining: 4, stoppedReason: null })
     const remainingQuery = env.executed.find((call) => call.sql.includes('COUNT(*)'))!
-    expect(remainingQuery.params).toEqual([TENANT, ORG, RUN_ID, C, C])
+    expect(remainingQuery.params).toEqual([TENANT, ORG, RUN_ID, '2026-12-01', '2026-12-01', C])
   })
 
   it('loads the settings once for the whole batch', async () => {
@@ -225,7 +255,8 @@ describe('postDraftsCommand - bulk post path (perf spec 2026-12-08, Phase 11)', 
       stoppedReason: 'billing.settings.incomplete',
     })
     const remainingQuery = env.executed.find((call) => call.sql.includes('COUNT(*)'))!
-    expect(remainingQuery.params.slice(3)).toEqual(['00000000-0000-4000-8000-000000000000', '00000000-0000-4000-8000-000000000000'])
+    // The remaining count starts from the starting cursor's key, not from the stopped draft.
+    expect(remainingQuery.params.slice(3)).toEqual(['2026-12-01', '2026-12-01', '00000000-0000-4000-8000-000000000000'])
   })
 
   it('reads no settings and posts nothing when the run has no drafts left', async () => {

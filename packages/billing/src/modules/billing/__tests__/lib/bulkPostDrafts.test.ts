@@ -210,6 +210,22 @@ describe('postDraftsInBulk', () => {
     expect(accountWhere).toEqual({ id: { $in: ['acc-a'] }, tenantId: TENANT, organizationId: ORG })
   })
 
+  it('numbers the drafts in the order given (bill date order), not in the id order the rows are locked in', async () => {
+    const acc = account('acc-a')
+    // The caller passes the drafts by bill date: inv-9 (November) before inv-1 (December).
+    const november = invoice('inv-9', 'acc-a')
+    const december = invoice('inv-1', 'acc-a')
+    const env = createEnv({ invoices: [december, november], accounts: [acc], seq: 41 })
+
+    const result = await postDraftsInBulk(env.em as never, scope, drafts(november, december), settings)
+
+    expect(result).toEqual({ posted: 2, failed: [] })
+    // Locked in id order...
+    expect((env.tem.find.mock.calls[0] as [unknown, Row, Row])[2]).toMatchObject({ orderBy: { id: 'ASC' } })
+    // ...numbered in the caller's order: the earlier bill date gets the lower number.
+    expect([november.number, december.number]).toEqual(['INV/2026/12/0041', 'INV/2026/12/0042'])
+  })
+
   it('posts in ascending id with consecutive numbers and sets every field a single post sets, in one flush', async () => {
     const accA = account('acc-a', { paymentTermsDays: 30 })
     const accB = account('acc-b', { paymentTermsDays: null })

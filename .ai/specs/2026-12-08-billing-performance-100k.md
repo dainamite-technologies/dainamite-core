@@ -261,7 +261,8 @@ drafts) in one transaction (`lib/bulkPostDrafts.ts`):
 - drafts re-read and row-locked in one query, accounts in one query;
 - the per-account locks in one statement, keys sorted (`lockAccounts`);
 - numbers claimed with one upsert (`claimDocumentNumbers`), gap-free, in
-  ascending draft id order like the one-by-one loop;
+  the order of the batch (bill date, then id; see the As-built note on
+  numbering order) like the one-by-one loop;
 - every field of a single post, one flush;
 - after the commit: one queue connection for all PDF freeze jobs, the same
   events per invoice (`lib/invoicePostEvents.ts`, shared with the single
@@ -429,6 +430,18 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 | 12. Parallel chunks | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
 
 ## As-built notes
+
+- Numbering order (2026-12-09, decided by Kamil in PR #172): a run's drafts
+  are posted by bill date, then id (`commands/runs.ts`, keyset on
+  `(COALESCE(bill_date, '0001-01-01'), id)`; the cursor stays
+  `afterInvoiceId`, its key is read first, and a cursor draft that no
+  longer exists starts the scan over). Before, they went by id alone, so a
+  catch-up account's December draft could get a lower number than its
+  November one. In a batch the rows are still locked in id order (no
+  lock-order deadlocks) and numbered in the batch order
+  (`lib/bulkPostDrafts.ts`). No index added: the run filter
+  (`billing_invoices_run_idx`) sorted by id before too. Request and
+  response unchanged.
 
 - Phase 5 (done 2026-12-09, after first being deferred on 2026-12-08):
   the 2026-12-08 profile of the month-start run (36,560 accounts,
@@ -787,3 +800,6 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 - 2026-12-09: AI tool `billing.post_bill_run_drafts` for
   `POST /api/billing/runs/{id}/post-drafts` (the user asked for it in PR #172):
   approval card, one batch per call, billing agent allowlist and manual.
+- 2026-12-09: posting order of a run's drafts is bill date, then id (one
+  account's numbers follow its bill dates); invoice status badge on the
+  invoice detail translated (`lib/invoiceStatusLabel.ts`).

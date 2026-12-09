@@ -12,6 +12,7 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { invoiceDetailHref, invoicePdfHref } from '../lib/navigation'
 import { displaySign } from '../lib/documentTypes'
+import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
 
 /**
  * Billing documents table (Spec B) — shared by the global Invoices list and
@@ -99,14 +100,7 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
   const [error, setError] = React.useState<string | null>(null)
 
   const statusLabel = React.useCallback(
-    (status: BillingInvoiceRow['status']) =>
-      ({
-        draft: t('billing.invoices.status.draft', 'Draft'),
-        posted: t('billing.invoices.status.posted', 'Posted'),
-        partially_paid: t('billing.invoices.status.partially_paid', 'Partially paid'),
-        paid: t('billing.invoices.status.paid', 'Paid'),
-        credited: t('billing.invoices.status.credited', 'Credited'),
-      })[status] ?? status,
+    (status: BillingInvoiceRow['status']) => invoiceStatusLabel(status, t),
     [t],
   )
 

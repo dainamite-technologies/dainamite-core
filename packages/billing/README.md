@@ -2,49 +2,62 @@
 
 Lightweight recurring-billing engine for Open Mercato applications.
 
-Collects items to charge (`one_time`, `recurring`, `usage`), runs a scheduled
-**Bill Run** that calculates totals and produces **draft invoices** in
-`@open-mercato/core/sales`, and waits for human approval before posting. It
-does **not** replace your accounting system — it prepares billing data and
+Collects items to charge (`one_time`, `recurring`, `usage`), runs a **Bill
+Run** (on demand, or as an opt-in daily schedule) that calculates totals and
+writes **draft invoices** into billing's own invoice ledger
+(`billing_invoices`), and waits for human approval before posting. It does
+**not** replace your accounting system: it prepares billing documents and
 hands drafts to a human.
 
 ## Status
 
-**Built — publishing soon.** Schema, ACL, tenant setup, the Bill Run engine,
-usage rating, the full admin UI, and the `@dainamite/cpq-billing-connector`
-companion are all in place. The package is not yet on npm; until it publishes
-it is available inside the `dainamite-core` monorepo.
+Published on npm; versions and changes in [`CHANGELOG.md`](CHANGELOG.md),
+upgrade steps in [`MIGRATION.md`](MIGRATION.md) (2.0.0 made the bank CSV
+import a queued job: read it before upgrading).
 
 See [`specs/implementation/xd-249-billing-spec.md`](../../specs/implementation/xd-249-billing-spec.md)
 for the full implementation plan.
 
 ## What's inside
 
-- **Billing Items** — the charge backlog (`one_time`, `recurring`, `usage`),
+- **Billing Items**: the charge backlog (`one_time`, `recurring`, `usage`),
   each scoped to a Billing Account with a bill start/end window.
-- **Bill Runs** — a background worker (`@open-mercato/queue`) that, on a
-  schedule or on demand, rates usage, sums the due items for the period, and
-  writes **draft invoices into `@open-mercato/core/sales`**. Runs are
-  idempotent and tenant-locked; stale runs are reaped by a worker. The daily
-  scheduled run is opt-in per organization (billing settings page); run
-  `yarn mercato billing schedule` once after upgrading to register the
-  scheduler entries for existing tenants (new tenants and organizations get
-  them automatically).
-- **Draft invoice approval** — invoices land in `draft`; a human reviews and
-  **posts** them (a guarded ACL action) before they leave draft.
-- **Usage rating** — metered items are rated at run time from ingested usage.
+- **Bill Runs**: on demand or on a schedule, a run rates usage, catches up
+  every due bill date and writes one **draft invoice** per account and bill
+  date (prepaid accounts get ledger charges and a statement instead). Runs
+  are tenant-locked and idempotent, commit in chunks of 500 accounts (the run
+  shows its progress while `running`), and bill up to
+  `BILLING_RUN_CONCURRENCY` chunks in parallel (default 4, 1 to 8). Stale runs
+  are reaped by a worker. The daily scheduled run is opt-in per organization
+  (billing settings page); run `yarn mercato billing schedule` once after
+  upgrading to register the scheduler entries for existing tenants (new
+  tenants and organizations get them automatically).
+- **Draft invoice approval**: invoices land in `draft`; a human reviews and
+  **posts** them (a guarded ACL action, one by one or all drafts of a run in
+  batches). Posting assigns a gap-free number; the PDF is frozen by a queue
+  worker. Corrections are credit / debit memos.
+- **Usage rating**: metered items are rated at run time from ingested usage
+  (`POST /api/billing/usage`, or up to 1,000 records per call on
+  `POST /api/billing/usage/bulk`).
+- **Payments**: manual payments and bank CSV import (a queued job with
+  progress, retry of a failed import, failed files purged after 30 days),
+  invoice-number matching, allocation, account credit.
+- **Prepaid**: balance ledger, top-ups with receipts, statements, credit
+  limit.
 - **Line period, status and price phases**: a recurring line can bill on its
   own period (yearly mobile on a monthly account), be paused / suspended / in
   grace for dated periods, and carry price phases (trials, promotions, ramps).
   See [`manuals/billing-line-period-status-phases.md`](../../manuals/billing-line-period-status-phases.md).
-- **Admin UI** under `/backend/billing/*` — Accounts, Items, Bill Runs,
-  Invoices (list + detail pages).
-- **Commands** for every write (accounts / items / runs / invoices / usage),
-  validated with Zod.
+- **Admin UI** under `/backend/billing/*`: Accounts, Items, Bill Runs,
+  Invoices, Payments, Top-ups, Statements, Transactions (list + detail
+  pages), a usage upload page, settings at `/backend/config/billing`.
+- **Commands** for every write (accounts, items, runs, invoices, memos,
+  payments, usage, top-ups, statements), validated with Zod.
 - **AI tools and agent** for the Open Mercato AI assistant (in-app chat and
-  MCP): read tools over the billing API, dry / test Bill Runs and manual
-  payments behind the approval card, and the
-  `billing.operator_assistant` agent (writes need confirmation). See
+  MCP): read tools over the billing API; dry / test Bill Runs, manual
+  payments, bulk usage, bank CSV import and its retry, line schedules and
+  statuses, and posting a real run's drafts, all behind the approval card;
+  the `billing.operator_assistant` agent (writes need confirmation). See
   [`manuals/billing-ai-agent.md`](../../manuals/billing-ai-agent.md).
 
 ## Installation
@@ -53,7 +66,7 @@ for the full implementation plan.
 your host app's `src/modules.ts`:
 
 ```bash
-yarn mercato module add @dainamite/billing   # installs + registers (once published to npm)
+yarn mercato module add @dainamite/billing   # installs + registers
 # …or: yarn add @dainamite/billing  then add { id: 'billing', from: '@dainamite/billing' }
 ```
 
@@ -64,25 +77,30 @@ yarn mercato db migrate
 
 ### Required Open Mercato modules
 
-`sales` (draft invoices are written there), `@open-mercato/queue` (Bill Run
-worker), and `@open-mercato/events` (lifecycle events consumed by the
-connector). Engines: **Node ≥ 24**. The AI tools and agent import
-`@open-mercato/ai-assistant` (peer dependency, enable the `ai_assistant` module).
+`metadata.requires`: `auth`, `directory`, `attachments` (frozen invoice PDFs
+and the document logo) and `query_index` (bulk usage writes the query index
+in one batch; since 2.0.0). Optional, resolved at runtime: `scheduler`
+(scheduled Bill Run and maintenance jobs), `payment_gateways` (online
+top-ups), `progress` (progress bar of a payment import). Billing does not use
+`sales`. Background work runs on queue workers (`yarn mercato queue worker
+--all`, or one process per queue as listed in `MIGRATION.md`). Engines:
+**Node ≥ 24**. The AI tools and agent import `@open-mercato/ai-assistant`
+(peer dependency, enable the `ai_assistant` module).
 
 ## CPQ integration
 
 To bill subscriptions sold through CPQ, add
-[`@dainamite/cpq-billing-connector`](../cpq-billing-connector) — it subscribes
+[`@dainamite/cpq-billing-connector`](../cpq-billing-connector): it subscribes
 to CPQ subscription lifecycle events and creates/updates Billing Accounts and
 Items automatically. Register it **after** both `cpq` and `billing`.
 
 ## Distribution rules (per SPEC-001)
 
 - **`peerDependencies`, never `dependencies`** for `@open-mercato/*` and
-  sibling `@dainamite/*` — one shared instance in `node_modules`.
-- **No ORM relations across packages** — cross-module references are FK
-  strings; draft invoices are created through the sales service / events, not
-  a direct relation.
+  sibling `@dainamite/*`: one shared instance in `node_modules`.
+- **No ORM relations across packages**: cross-module references are FK
+  strings (`customer_id`, the connector's subscription ids); CPQ and billing
+  talk only through events and the connector.
 - **Ships its own migrations** under `src/modules/billing/migrations/`.
 - Ships `src/` (types) + `dist/` (runtime JS); no `.d.ts` emitted.
 - **Ships its entity-id registry** in `generated/` (see below).

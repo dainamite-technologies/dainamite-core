@@ -1,7 +1,8 @@
 # Billing performance at 100k accounts
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, perf/billing-100k (PR #172, Phase 13 follow-ups)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
+**Released**: PR #172 merged 2026-12-09 (`a7b254aa`); published in `@dainamite/billing` 2.0.0 and `@dainamite/cpq-billing-connector` 6.0.0 (peer range bump only, no connector code change) by Version Packages PR #158 (`f2607504`)
 
 ## TLDR
 
@@ -453,7 +454,10 @@ decided 2026-12-08).
 All phases are in the code with unit tests (Phase 9 is the load test, harness
 in `scripts/perf/billing/`). Checked 2026-12-09: `jest --config
 jest.config.cjs packages/billing` passes, 111 suites, 1,490 tests (Phases 10
-to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
+to 12 included). Every phase merged to main with PR #172 on 2026-12-09
+(`a7b254aa`) and shipped in `@dainamite/billing` 2.0.0 (PR #158, `f2607504`;
+`packages/billing/CHANGELOG.md` "2.0.0", `packages/billing/MIGRATION.md`
+"Performance at 100k accounts (2026-12-08, 2.0.0)").
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
@@ -468,9 +472,9 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 | 8. Reconcile scan | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
 | 9. Load test again | Done | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
 | 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | PR #172 (`43b1238e`, tests `1fd317d1`) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
-| 11. Bulk post of a run's drafts | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`; AI tool `billing.post_bill_run_drafts` (`ai-tools/mutation-pack.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts`). Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
+| 11. Bulk post of a run's drafts | Done (unit tests, load test) | PR #172 (`e4cf343f`; AI tool `b2ea9dd0`, `529cc459`; bill-date order `907f062b`; review fixes `74503eeb`, `9c5794b1`) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`; AI tool `billing.post_bill_run_drafts` (`ai-tools/mutation-pack.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts`). Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
 | 12. Parallel chunks | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
-| 13. Review follow-ups | Done (unit tests) | PR #172 | 2026-12-09 | `requeueFailedImport` / `purgeFailedImportFiles` in `lib/paymentImport.ts`, `retryPaymentImportCommand` in `commands/payments.ts`, `api/payment-imports/[id]/retry/route.ts`, `workers/purge-payment-import-files.ts`, `lib/billingSchedules.ts` (third tenant row), import page Retry button, run page polling, `AccountRunsTab.tsx`; AI tool `billing.retry_payment_import`. Tests: `lib/paymentImport.test.ts`, `commands/paymentImportCommands.test.ts`, `api/queuedCommandRoutes.test.ts`, `api/paymentImportDetailRoute.test.ts`, `workers/purgePaymentImportFiles.test.ts`, schedule tests, `ai-tools/billing-ai-tools.test.ts` |
+| 13. Review follow-ups | Done (unit tests) | PR #172 (`72ebd773`, `db660f2f`, `130efd1f`) | 2026-12-09 | `requeueFailedImport` / `purgeFailedImportFiles` in `lib/paymentImport.ts`, `retryPaymentImportCommand` in `commands/payments.ts`, `api/payment-imports/[id]/retry/route.ts`, `workers/purge-payment-import-files.ts`, `lib/billingSchedules.ts` (third tenant row), import page Retry button, run page polling, `AccountRunsTab.tsx`; AI tool `billing.retry_payment_import`. Tests: `lib/paymentImport.test.ts`, `commands/paymentImportCommands.test.ts`, `api/queuedCommandRoutes.test.ts`, `api/paymentImportDetailRoute.test.ts`, `workers/purgePaymentImportFiles.test.ts`, schedule tests, `ai-tools/billing-ai-tools.test.ts` |
 
 ## As-built notes
 
@@ -733,7 +737,10 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
   and clear the list caches. An exception outside an account savepoint
   writes `failed` with `summary.error` (the message) and rethrows; caches are
   cleared. The Runs detail page shows "Processing accounts: done of total"
-  for a running run and reloads on `billing.run.completed` (no polling).
+  for a running run and reloads on `billing.run.completed`. Since Phase 13 it
+  also re-reads the run and its outcomes every 5 s while the run is `running`
+  (`RUNNING_POLL_MS` in `backend/billing/runs/[id]/page.tsx`), because a
+  failed, test or dry run emits no `billing.run.completed`.
 - Phase 2, `billing.run.completed`: still emitted once per real run after the
   last chunk, with status `completed` or `partial_failure`. A run that ends
   `failed` on a code error rethrows before the emit, so it emits nothing
@@ -863,3 +870,12 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 - 2026-12-09: a failure to open the import's progress job (upload or
   retry) now fails the batch with its file kept and answers 503, like a dead
   queue (bot note: the batch stayed `queued` with no job and no retry).
+- 2026-12-09: spec-keeper sync with main `f2607504`: PR #172 merged
+  (`a7b254aa`) and released in `@dainamite/billing` 2.0.0 (PR #158); status
+  block, Implementation Status (commits of Phases 11 and 13), Phase 2 note on
+  the run page (it polls while running since Phase 13). Related specs synced
+  on the same day: `2026-11-14-billing-payments.md`,
+  `2026-11-14-billing-invoice-documents.md`,
+  `2026-11-14-billing-standalone-invoice-ledger.md`,
+  `SPEC-002-2026-06-17-prepaid-billing.md`, `xd-249-billing-spec.md` and
+  the other billing specs (status blocks).

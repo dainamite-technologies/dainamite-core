@@ -114,16 +114,21 @@ wszystkich pól fakturowych) — uzupełnij je przed pierwszą fakturą.
 
 Szczegóły UI: [`billing-ui-testing.md`](billing-ui-testing.md) sekcje 3–4.
 
-1. **Uruchom przebieg** — w UI nie ma jeszcze przycisku; przez API:
+1. **Uruchom przebieg**: **Billing → Bill Runs → New run**, tryb **Real**,
+   *As-of date* (szczegóły w `billing-ui-testing.md` 4b). Albo przez API:
 
    ```bash
    POST http://localhost:3000/api/billing/runs
    { "mode": "real", "asOfDate": "2026-05-20" }
    ```
 
-2. **Billing → Bill Runs** — otwórz przebieg, sprawdź **outcomes**.
-3. **Billing → Billing Invoices** — otwórz fakturę roboczą.
-4. **„Post invoice"** — status `draft → posted`.
+   Organizacja może też włączyć codzienny przebieg w **Billing settings**
+   (opt-in, 4c).
+2. **Billing → Bill Runs**: otwórz przebieg, sprawdź **outcomes** (przebieg
+   w toku odświeża się sam).
+3. **Billing → Billing Invoices**: otwórz fakturę roboczą.
+4. **„Post invoice"**: status `draft → posted`. Wszystkie szkice przebiegu
+   naraz: **„Post invoices (N)"** na stronie przebiegu.
 
 ---
 
@@ -165,7 +170,7 @@ płyną do billingu **same**:
 | Uzupełnienie danych fakturowych na koncie | ✍️ ręcznie (Część 2) |
 | Amend / Renew / Cancel / Merge → aktualizacja billingu | ✅ **automatycznie** |
 | Wstrzymanie / zawieszenie / wznowienie / zakończenie w inwentarzu CPQ → status i daty końca w billingu | ✅ **automatycznie** |
-| Przebieg rozliczeniowy (bill run) | ⚙️ API / cron |
+| Przebieg rozliczeniowy (bill run) | ✍️ UI (*New run*) / API, albo ⚙️ codziennie po włączeniu w ustawieniach |
 | Przegląd i zaksięgowanie faktury | ✅ w UI billingu |
 
 ---

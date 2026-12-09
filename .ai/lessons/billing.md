@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Every list of tenant-scoped billing schedule rows must come from `tenantScheduleRegistrations`, never a hand-written list of kinds.** (2026-12-09, perf/billing-100k Phase 13, `lib/billingSchedules.ts`)
+  Tenant delete (`unregisterSchedulesForDeletedDirectoryRecord`) removed a hard-coded `['reap-stale-runs', 'reconcile-prepaid']`; adding the third row (`purge-import-files`) would have left an orphaned scheduler row per deleted tenant, with no error. It now maps `tenantScheduleRegistrations(tenantId)` (ids and queues), the same list setup, the CLI and the `directory.*.created` subscribers register. A new tenant row kind needs only an entry there plus its queue in `KIND_BY_QUEUE`.
+
 - **Parallel Bill Run chunks: write the run summary and commit the chunk under one mutex, and merge only committed counts.** (2026-12-09, perf/billing-100k Phase 12, `lib/billRunEngine.ts`)
   The run row is the one row every chunk writes. With a shared running accumulator, or a summary write outside the commit's critical section, chunk B can write its total, then chunk A commits a write computed earlier, and the stored summary loses B's counts (or counts a chunk that later rolls back). `executeRun` takes `finalizeLock` right before the `nativeUpdate`, releases it after the commit and after `committed.merge(chunkSummary)`, and writes `committed.snapshotWith(chunkSummary)`. Any new row shared between chunks needs the same treatment or an atomic SQL increment.
 

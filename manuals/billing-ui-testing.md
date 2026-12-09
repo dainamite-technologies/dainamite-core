@@ -254,13 +254,23 @@ należnych pozycji faktury robocze.
 6. Przebieg zapisuje konta partiami po 500, więc jest widoczny już w
    trakcie: ma status **Running**, a strona szczegółów pokazuje
    *Processing accounts: X of Y* z przyciskiem **Refresh** (wyniki
-   zapisanych partii są już w tabeli). Strona sama przeładowuje się, gdy
-   przebieg się skończy; nie odpytuje serwera co chwilę.
+   zapisanych partii są już w tabeli). Dopóki przebieg ma status
+   **Running**, strona sama odświeża postęp i tabelę wyników co 5 sekund
+   (bez migania ekranu ładowania) i przestaje, gdy przebieg się skończy.
 7. Przebieg przerwany błędem ma status **Failed** i komunikat *The run
    stopped: <powód>*. Partie zapisane przed błędem zostają (ich faktury
    robocze istnieją), a pozostałe konta rozliczy następny przebieg
    (catch-up). Przebieg, którego proces padł, zostaje w **Running**; po
    godzinie sprzątanie zawieszonych przebiegów oznacza go jako **Failed**.
+8. Zakończony przebieg **Real** z fakturami roboczymi ma w nagłówku przycisk
+   **Post invoices (N)** (N = liczba szkiców). Po potwierdzeniu księguje
+   wszystkie szkice przebiegu partiami (na przycisku postęp *Posting… X/Y*):
+   każda faktura dostaje numer, datę wystawienia i termin płatności, a PDF
+   zapisuje w tle worker. Numery idą po dacie rozliczenia, więc faktury jednego
+   konta z kilku zaległych cykli mają numery w kolejności tych dat. Przy
+   niepełnych danych sprzedawcy księgowanie staje z komunikatem; faktury,
+   których nie dało się zaksięgować, są wymienione w komunikacie (numer i
+   powód).
 
 ### 4b. Nowy przebieg
 1. Na liście **Bill Runs** kliknij **New run** (prawy górny róg).
@@ -317,9 +327,10 @@ Organizacja może włączyć codzienny przebieg w trybie `real`. Domyślnie jest
 
 Skąd biorą się wpisy w harmonogramie zadań (**Scheduled jobs**):
 
-- Są dwa zadania techniczne, po jednym na tenanta (obejmują wszystkie jego
-  organizacje): sprzątanie zawieszonych przebiegów co 15 minut i codzienne
-  uzgadnianie sald prepaid. Zaplanowany Bill Run to jeden wpis na
+- Są trzy zadania techniczne, po jednym na tenanta (obejmują wszystkie jego
+  organizacje): sprzątanie zawieszonych przebiegów co 15 minut, codzienne
+  uzgadnianie sald prepaid (03:30 UTC) i codzienne czyszczenie plików
+  nieudanych importów płatności (04:00 UTC, patrz 8b). Zaplanowany Bill Run to jeden wpis na
   organizację, tylko gdy włączyła go w ustawieniach.
 - `mercato init`, `seed:defaults` i dane demo rejestrują je przy zakładaniu
   tenanta.
@@ -329,9 +340,9 @@ Skąd biorą się wpisy w harmonogramie zadań (**Scheduled jobs**):
   przebieg tam, gdzie jest włączony; `--tenant` / `--org` zawęża zakres).
 - Zapis przełącznika lub godziny w **Billing settings** tworzy albo
   aktualizuje wpis Bill Run organizacji.
-- Tenant albo organizacja założona w panelu (**Directory**) dostaje dwa
+- Tenant albo organizacja założona w panelu (**Directory**) dostaje trzy
   zadania techniczne tenanta od razu, bez komendy.
-- Usunięcie tenanta usuwa jego dwa zadania i wpisy Bill Run wszystkich jego
+- Usunięcie tenanta usuwa jego trzy zadania i wpisy Bill Run wszystkich jego
   organizacji; usunięcie organizacji usuwa jej wpis Bill Run (zadania
   tenanta zostają). Zaplanowany przebieg usuniętej organizacji lub tenanta
   niczego nie rozlicza.
@@ -679,6 +690,12 @@ faktur po **numerze faktury w tytule przelewu**.
    *Duplicates*, *Rejected rows* (z numerem wiersza i powodem) oraz
    płatności z tego importu. Import nieudany ma status **Failed** z powodem;
    kolejka ponawia go od miejsca przerwania (bez duplikatów).
+   Przy imporcie w statusie **Failed** jest przycisk **Retry import** (z
+   potwierdzeniem; przydaje się, gdy ponowienia kolejki się wyczerpały): plik wraca do kolejki,
+   import rusza od miejsca przerwania, a wiersze już zaimportowane nie
+   liczą się drugi raz. Plik nieudanego importu jest przechowywany 30 dni
+   (zawiera nazwy płatników i numery kont); potem codzienne zadanie go
+   usuwa, przycisku już nie ma, a strona prosi o ponowne wgranie pliku.
 4. Lista płatności (odświeża się sama po zakończeniu importu): status,
    nierozliczona kwota, konto, tytuł. Filtr *Status*.
 5. Wgraj ten sam plik ponownie → po zakończeniu wszystkie wiersze to

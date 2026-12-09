@@ -133,14 +133,13 @@ always did — CPQ never references billing.
 
 ## Status
 
-**Built — publishing soon** (alongside `@dainamite/billing`; not yet on npm).
-All eight subscribers are wired end-to-end: `@dainamite/cpq` emits the
-matching events (`cpq.subscription.activated` on new-sale activation,
-the ARC events on amend / renew / cancel / merge, the status and terminate
-events from the CPQ inventory). Proration math lives
-in this package: the `amended` subscriber derives the bill cycle from
-the billing account via billing's `cycleContaining` (CPQ stays neutral
-on billing-calendar semantics).
+Published on npm; versions in `CHANGELOG.md`. A `@dainamite/billing` major
+moves the peer range, so upgrade the two together. All eight subscribers are wired end-to-end: `@dainamite/cpq`
+emits the matching events (`cpq.subscription.activated` on new-sale
+activation, the ARC events on amend / renew / cancel / merge, the status and
+terminate events from the CPQ inventory). Proration is billing's job: the
+connector only sets dates, prices, periods and phases, and the Bill Run
+prorates and credits (CPQ stays neutral on billing-calendar semantics).
 
 See [`specs/implementation/xd-249-billing-spec.md`](../../specs/implementation/xd-249-billing-spec.md)
 § CPQ Integration for the full design.

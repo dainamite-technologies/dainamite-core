@@ -84,9 +84,12 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
   const selectTab = React.useCallback(
     (next: string) => {
       if (!isAccountTab(next) || !accountId) return
+      // Already on it: a navigation to the same URL would refetch the page and
+      // put the static breadcrumb back over the account's name.
+      if (next === activeTab) return
       router.replace(accountHref(accountId, next), { scroll: false })
     },
-    [accountId, router],
+    [accountId, activeTab, router],
   )
 
   const { confirm, ConfirmDialogElement } = useConfirmDialog()

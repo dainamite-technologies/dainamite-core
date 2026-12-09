@@ -133,9 +133,10 @@ const importPaymentsCommand: CommandHandler<BillingPaymentImportInput, PaymentIm
 }
 
 /**
- * Opens the batch's progress job and enqueues its processing. When the queue
- * is unavailable the batch and the job end `failed` (the file stays, so the
- * operator can retry) and the call answers 503.
+ * Opens the batch's progress job and enqueues its processing. When either
+ * step fails (queue or progress store unavailable) the batch and the job end
+ * `failed` (the file stays, so the operator can retry; a batch left `queued`
+ * with no job could never be retried) and the call answers 503.
  */
 async function queueImportProcessing(
   ctx: CommandRuntimeContext,
@@ -147,21 +148,21 @@ async function queueImportProcessing(
   const progress = resolveProgressService(ctx.container)
   const progressCtx = { ...scope, userId }
   let progressJobId: string | null = null
-  if (progress) {
-    const job = await progress.createJob(
-      {
-        jobType: PAYMENT_IMPORT_JOB_TYPE,
-        name: `Payment import: ${queued.fileName}`.slice(0, 255),
-        description: `${queued.rowCount} rows`,
-        cancellable: false,
-        meta: { importId: queued.importId },
-      },
-      progressCtx,
-    )
-    progressJobId = job.id
-    await setPaymentImportProgressJob(em, scope, queued.importId, progressJobId)
-  }
   try {
+    if (progress) {
+      const job = await progress.createJob(
+        {
+          jobType: PAYMENT_IMPORT_JOB_TYPE,
+          name: `Payment import: ${queued.fileName}`.slice(0, 255),
+          description: `${queued.rowCount} rows`,
+          cancellable: false,
+          meta: { importId: queued.importId },
+        },
+        progressCtx,
+      )
+      progressJobId = job.id
+      await setPaymentImportProgressJob(em, scope, queued.importId, progressJobId)
+    }
     await enqueuePaymentImport({ importId: queued.importId, progressJobId, ...scope, userId })
   } catch (err) {
     console.error('[billing.payments.import] could not queue the import', queued.importId, err)

@@ -860,3 +860,6 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 - 2026-12-09: post-drafts cursor key read scoped to the run (bot note): an
   `afterInvoiceId` that is not an invoice of this run starts over, like a
   deleted cursor draft, instead of shifting the keyset.
+- 2026-12-09: a failure to open the import's progress job (upload or
+  retry) now fails the batch with its file kept and answers 503, like a dead
+  queue (bot note: the batch stayed `queued` with no job and no retry).

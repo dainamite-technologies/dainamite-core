@@ -227,6 +227,19 @@ describe('billing.payments.import_retry', () => {
     expect(fail).toHaveBeenCalledWith(expect.anything(), { tenantId: TENANT, organizationId: ORG }, IMPORT_ID, expect.any(String))
   })
 
+  it('fails the batch again (file kept) when the progress job cannot be opened, so it can be retried', async () => {
+    const progress = makeProgress()
+    progress.createJob.mockRejectedValueOnce(new Error('db busy'))
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    await expect(retryPaymentImportCommand.execute(input as never, makeCtx(progress) as never)).rejects.toMatchObject({
+      status: 503,
+      body: expect.objectContaining({ code: 'billing.payment_import.queue_unavailable' }),
+    })
+    expect(fail).toHaveBeenCalledWith(expect.anything(), { tenantId: TENANT, organizationId: ORG }, IMPORT_ID, expect.any(String))
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(progress.failJob).not.toHaveBeenCalled()
+  })
+
   it('refuses an input without a uuid import id', async () => {
     await expect(
       retryPaymentImportCommand.execute({ ...input, importId: 'nope' } as never, makeCtx(makeProgress()) as never),

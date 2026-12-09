@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
 import { makeCrudRoute } from '@open-mercato/shared/lib/crud/factory'
-import { BillingAccount, BillingRun, BillingRunOutcome, BillingInvoice } from '../../data/entities'
+import { BillingAccount, BillingItem, BillingRun, BillingRunOutcome, BillingInvoice } from '../../data/entities'
 import { toIsoDate } from '../../lib/dateOnly'
 import { billingEntityIds } from '../../data/entityIds'
 import {
@@ -65,6 +65,8 @@ const billRunOutcomeListItemSchema = z.object({
     )
     .nullable(),
   bill_account_name: z.string().nullable(),
+  /** Item descriptions by id, for the items the warnings name (`currency_mismatch_items`, `skipped_items[].item_id`). */
+  item_names: z.record(z.string(), z.string()),
   invoice_number: z.string().nullable(),
   /** Spec F: mode and as-of date of the run this outcome belongs to. */
   run_mode: z.enum(['real', 'test', 'dry']).nullable(),
@@ -115,8 +117,8 @@ const crud = makeCrudRoute({
     },
   },
   hooks: {
-    // Outcomes reference account + draft invoice by FK id only. The
-    // run detail UI wants names — resolve both in two bounded queries.
+    // Outcomes reference account, draft invoice and warned items by FK id
+    // only. The run detail UI wants names: resolve them in bounded queries.
     afterList: async (payload: unknown, ctx: unknown) => {
       const items = ((payload as { items?: unknown[] } | null)?.items ?? []) as Array<
         Record<string, unknown>
@@ -141,10 +143,25 @@ const crud = makeCrudRoute({
             .filter((v): v is string => typeof v === 'string' && v.length > 0),
         ),
       )
+      const warningItemIds = (row: Record<string, unknown>): unknown[] => {
+        const warnings = (row.warnings ?? {}) as Record<string, unknown>
+        const mismatched = Array.isArray(warnings.currency_mismatch_items) ? warnings.currency_mismatch_items : []
+        const skipped = Array.isArray(warnings.skipped_items)
+          ? (warnings.skipped_items as Array<Record<string, unknown>>).map((entry) => entry?.item_id)
+          : []
+        return [...mismatched, ...skipped]
+      }
+      const itemIds = Array.from(
+        new Set(
+          items
+            .flatMap(warningItemIds)
+            .filter((v): v is string => typeof v === 'string' && v.length > 0),
+        ),
+      )
       const runIds = Array.from(
         new Set(items.map((row) => row.bill_run_id).filter((v): v is string => typeof v === 'string' && v.length > 0)),
       )
-      const [accounts, invoices, runs] = await Promise.all([
+      const [accounts, invoices, runs, warnedItems] = await Promise.all([
         accountIds.length
           ? em.find(BillingAccount, { id: { $in: accountIds } })
           : [],
@@ -153,7 +170,9 @@ const crud = makeCrudRoute({
           : [],
         // Spec F: the run's mode and as-of date (account Bill runs tab).
         runIds.length ? em.find(BillingRun, { id: { $in: runIds } }) : [],
+        itemIds.length ? em.find(BillingItem, { id: { $in: itemIds } }) : [],
       ])
+      const itemName = new Map(warnedItems.map((item) => [String(item.id), item.description] as const))
       const runById = new Map(runs.map((run) => [String(run.id), run] as const))
       const accountName = new Map(
         accounts.map((a) => [String(a.id), a.name] as [string, unknown]),
@@ -163,6 +182,12 @@ const crud = makeCrudRoute({
       )
       for (const row of items) {
         row.bill_account_name = accountName.get(String(row.bill_account_id)) ?? null
+        const names: Record<string, string> = {}
+        for (const id of warningItemIds(row)) {
+          const name = typeof id === 'string' ? itemName.get(id) : undefined
+          if (name) names[id as string] = name
+        }
+        row.item_names = names
         const run = runById.get(String(row.bill_run_id))
         row.run_mode = run ? (run.dryRun ? 'dry' : run.testMode ? 'test' : 'real') : null
         row.run_as_of_date = run?.asOfDate ? toIsoDate(run.asOfDate) : null

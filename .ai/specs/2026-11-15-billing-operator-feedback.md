@@ -1,7 +1,7 @@
 # Billing — Operator Feedback Round 1 (Spec F)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, fix/billing-run-warnings-account-breadcrumb
 
 **Date**: 2026-11-15
 **Owner**: Mac
@@ -177,6 +177,7 @@ Migrations are hand-written as for earlier billing migrations (the generator dif
 | `DELETE /api/billing/runs/{id}` | **new**. Test/dry only. `200 { ok, invoicesRemoved }`. 422 for real, 409 for running. `billing.run.delete` |
 | `POST /api/billing/test-invoices/wipe` | unchanged contract. Also removes draft-edit audit rows |
 | `GET /api/billing/runs` | + `mode=real\|test\|dry` filter |
+| `GET /api/billing/run-outcomes` | + `item_names` (2026-12-09): description by item id for the items the warnings name (`currency_mismatch_items`, `skipped_items[].item_id`) |
 | `POST/PUT /api/billing/items` | + `priceBasis` (`net` default). 422 `billing.item.gross_tiered_unsupported` |
 | `GET /api/billing/items[/{id}]` | + `price_basis` |
 | `GET /api/billing/accounts` | + `balance_due`, `overdue_amount`, `hasOverdue` filter |
@@ -244,6 +245,7 @@ All routes export `openApi`. Writes go through commands, with mutation guards on
 - 2026-11-15 — F-D3 revised: prepaid tax point becomes an org setting (`topup` default / `consumption`). In `topup` mode item VAT + NET/GROSS are disabled for prepaid accounts. `topup_tax_rate` kept.
 - 2026-11-15 — Implemented phases 1–5 and the docs; see Implementation Status for deviations.
 - 2026-11-15 — Operator tweaks: account Items tab shows rate, term, billed-through and a billing state vs today (`lib/itemBillingState.ts`); Postpaid / Prepaid pill in the account header; account Bill runs tab shows run mode + as-of date (`run_mode`, `run_as_of_date` on run outcomes) with wipe / delete row actions; Run billing dialog closes on success and opens the Bill runs tab (fixes the dialog re-appearing after the account reload — the reload is now silent); prepaid statement ledger window is `(previous bill date, bill date]`, so a top-up on the bill date funds the statement whose charges are taken that day.
+- 2026-12-09: run detail warnings as text and items by name (`item_names` on run outcomes); account breadcrumb with the account name. See As-built notes.
 
 ## Implementation Status
 
@@ -274,3 +276,4 @@ Verified against main (bafe00d) on 2026-12-01.
 - **`run_mode` and `run_as_of_date`** are computed fields of `GET /api/billing/run-outcomes` (from the parent run), not columns on `billing_run_outcomes` (`api/run-outcomes/route.ts`).
 - **Prepaid statements changed after this spec** (issue #138, PR #139): a statement period never starts before the billing start, the first opening counts earlier charges by `bill_date`, and the anti-duplicate keys on `period_end`. Recorded in the SPEC-002 changelog.
 - **Later fixes touching this spec's UI:** billing dates formatted like DataTable in the app locale (PR #136), service period shown on balance transactions (PR #137).
+- **Run detail warnings and skipped items by name** (2026-12-09, `fix/billing-run-warnings-account-breadcrumb`): the run detail's Warnings column showed the outcome's `warnings` as raw JSON and the Skipped table showed item ids. `lib/runWarnings.ts` now turns each warning into a translated line (usage with no matching item, item currency differs from the account, draft total below zero, catch-up limit reached; an unknown key as text), and `GET /api/billing/run-outcomes` returns `item_names`, resolved in `afterList` with one query per page, so both show item descriptions. The billing account detail breadcrumb ends with the account's name (`ApplyBreadcrumb`, applied again on every URL change because the catch-all page puts its static trail back on each server render; `selectTab` skips a navigation to the tab already open).

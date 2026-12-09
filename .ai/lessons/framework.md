@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A page's own `ApplyBreadcrumb` loses to the catch-all's static trail on every server render of the page, and the page does not remount on a `?query` change.** (2026-12-09, fix/billing-run-warnings-account-breadcrumb)
+  `src/app/(backend)/backend/[...slug]/page.tsx` renders `<ApplyBreadcrumb breadcrumb={route.breadcrumb}>` from `page.meta.ts` before the page. It is `force-dynamic`, so every `router.replace`, `router.push` or `router.refresh` that reaches the server (including a navigation to the URL already open, which Next 16 always refetches) gives it a new array and its effect puts the static trail back. The page itself is not remounted (the segment key has no search params), so a page `ApplyBreadcrumb` whose memoized trail did not change never runs again and the record's name disappears. Make the page trail depend on the URL (`useSearchParams().toString()`) so its effect runs after the catch-all's in the same commit, and do not navigate to the URL already open. Billing: `backend/billing/accounts/[id]/page.tsx`.
+
 - **Injected tab labels (`placement.groupLabel`) are translated as i18n keys by the hosts that own the `detail:customers.*:tabs` and sales document tab spots; the legacy v1 customer pages use other spots.** (2026-12-02, fix/cpq-inventory-i18n)
   companies-v2 / people-v2 render `t(groupLabel, groupLabel)` and the sales document page `t(groupLabel, metadata.title)`, so put a module key in `groupLabel` (and in every dictionary; the CPQ source scan counts `groupLabel` as a used key). The v1 pages (`customers/companies/[id]`, `customers/people/[id]`) listen on `customers.company.detail:tabs` / `customers.person.detail:tabs` and render `groupLabel` verbatim, but a widget on the v2 spots never shows there. Check which spot the host page passes to `useInjectionWidgets` before deciding a label stays English.
 

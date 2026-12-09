@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { ApplyBreadcrumb } from '@open-mercato/ui/backend/AppShell'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tabs, TabsList, TabsTrigger } from '@open-mercato/ui/primitives/tabs'
@@ -83,9 +84,12 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
   const selectTab = React.useCallback(
     (next: string) => {
       if (!isAccountTab(next) || !accountId) return
+      // Already on it: a navigation to the same URL would refetch the page and
+      // put the static breadcrumb back over the account's name.
+      if (next === activeTab) return
       router.replace(accountHref(accountId, next), { scroll: false })
     },
-    [accountId, router],
+    [accountId, activeTab, router],
   )
 
   const { confirm, ConfirmDialogElement } = useConfirmDialog()
@@ -258,6 +262,24 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
     }
   }
 
+  // The trail ends with the account's name, not the generic page title. A tab
+  // change (`router.replace`) re-renders the catch-all page, whose own
+  // ApplyBreadcrumb puts the static trail back without remounting this page:
+  // the URL is a dependency so this trail is applied again after it.
+  const accountName = row?.name ?? null
+  const urlState = searchParams?.toString() ?? ''
+  const breadcrumb = React.useMemo(
+    () =>
+      accountName
+        ? [
+            { label: t('billing.accounts.title', 'Billing Accounts'), href: '/backend/billing/accounts' },
+            { label: accountName },
+          ]
+        : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- urlState re-applies the trail after the catch-all's
+    [accountName, t, urlState],
+  )
+
   if (error) {
     return (
       <Page>
@@ -284,6 +306,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
 
   return (
     <Page>
+      {breadcrumb ? <ApplyBreadcrumb breadcrumb={breadcrumb} /> : null}
       <FormHeader
         mode="detail"
         backHref="/backend/billing/accounts"

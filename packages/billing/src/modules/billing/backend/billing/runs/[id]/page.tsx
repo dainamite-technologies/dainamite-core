@@ -269,8 +269,8 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
           if (lines.length === 0) return '—'
           return (
             <ul className="space-y-0.5 text-xs">
-              {lines.map((line) => (
-                <li key={line}>{line}</li>
+              {lines.map((line, index) => (
+                <li key={index}>{line}</li>
               ))}
             </ul>
           )

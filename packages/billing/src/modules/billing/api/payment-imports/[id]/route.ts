@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
@@ -21,6 +22,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const organizationId = resolveActiveOrganizationId(auth)
     if (!organizationId) return organizationScopeRequiredResponse()
     const { id } = await params
+    // Not a uuid: no such import (Postgres would reject the cast with a 500).
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json({ error: 'Import not found' }, { status: 404 })
+    }
     const em = (container.resolve('em') as EntityManager).fork()
     const rows = (await em.execute(
       `SELECT id, file_name, row_count, status, error_message, progress_job_id, counts, errors, user_id, created_at, updated_at

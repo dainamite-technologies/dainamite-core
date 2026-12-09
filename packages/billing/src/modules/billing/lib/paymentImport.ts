@@ -343,7 +343,9 @@ export async function processPaymentImport(
     [scope.tenantId, scope.organizationId, importId],
   )) as unknown as Array<SettleRow & { status: string }>
   const byAccount = new Map<string, SettleRow[]>()
+  const settledEarlier: string[] = []
   for (const payment of payments ?? []) {
+    if (payment.status === 'allocated' || payment.status === 'partially_allocated') settledEarlier.push(payment.id)
     if (payment.status !== 'matched' || !payment.bill_account_id) continue
     const list = byAccount.get(payment.bill_account_id) ?? []
     list.push(payment)
@@ -353,7 +355,9 @@ export async function processPaymentImport(
   // Settle per account, one lock per account (operations queue per account).
   // A fresh fork per account keeps the identity map, and so the cost per
   // account, constant however large the file is.
-  const effects = emptyEffects()
+  // A resumed batch: accounts settled by an earlier attempt committed, but that
+  // attempt never emitted their events. Rebuild them from the stored rows.
+  const effects = settledEarlier.length ? await loadSettledEffects(em, scope, settledEarlier) : emptyEffects()
   const total = byAccount.size
   let done = 0
   await params.onProgress?.(0, total)
@@ -393,6 +397,31 @@ export async function processPaymentImport(
     paymentIds: (payments ?? []).map((p) => p.id),
     progressJobId: claimed.progress_job_id,
   }
+}
+
+/**
+ * Allocation effects of payments an earlier attempt of the batch settled:
+ * their live allocations and the current status of the invoices they paid.
+ */
+async function loadSettledEffects(em: EntityManager, scope: ArScope, paymentIds: string[]): Promise<AllocationEffects> {
+  const effects = emptyEffects()
+  for (let start = 0; start < paymentIds.length; start += PAYMENT_IMPORT_INSERT_BATCH) {
+    const ids = paymentIds.slice(start, start + PAYMENT_IMPORT_INSERT_BATCH)
+    const rows = (await em.execute(
+      `SELECT a.id, a.source_id, a.invoice_id, a.amount::text AS amount, i.status AS invoice_status
+         FROM billing_allocations a
+         JOIN billing_invoices i ON i.id = a.invoice_id AND i.tenant_id = a.tenant_id AND i.organization_id = a.organization_id
+        WHERE a.tenant_id = ? AND a.organization_id = ? AND a.source_type = 'payment'
+          AND a.source_id IN (${ids.map(() => '?').join(', ')}) AND a.deleted_at IS NULL
+        ORDER BY a.created_at, a.id`,
+      [scope.tenantId, scope.organizationId, ...ids],
+    )) as unknown as Array<{ id: string; source_id: string; invoice_id: string; amount: string; invoice_status: string }>
+    for (const row of rows ?? []) {
+      effects.created.push({ allocationId: row.id, sourceType: 'payment', sourceId: row.source_id, invoiceId: row.invoice_id, amount: row.amount })
+      effects.invoiceStatusChanges.push({ invoiceId: row.invoice_id, from: row.invoice_status, to: row.invoice_status })
+    }
+  }
+  return effects
 }
 
 /** Enqueues one batch on the payment import queue (the runtime port). */

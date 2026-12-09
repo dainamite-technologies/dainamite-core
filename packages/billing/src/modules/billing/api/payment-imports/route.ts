@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
@@ -40,6 +41,7 @@ export async function GET(req: Request) {
     )
     return NextResponse.json({ items, total, page: query.page, pageSize: query.pageSize, totalPages: total === 0 ? 1 : Math.ceil(total / query.pageSize) })
   } catch (err) {
+    if (err instanceof z.ZodError) return NextResponse.json({ error: 'Invalid query', issues: err.issues }, { status: 400 })
     console.error('[billing/payment-imports.GET]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -55,6 +57,7 @@ export const openApi = {
         '`progress_job_id`, and counts per outcome (allocated, partially_allocated, matched, unmatched, duplicate, rejected) ' +
         'once completed. The stored file content is never returned.',
       query: billingPaymentImportListQuerySchema,
+      errors: [{ status: 400, description: 'Invalid query (for example pageSize over 100)' }],
     },
   },
 }

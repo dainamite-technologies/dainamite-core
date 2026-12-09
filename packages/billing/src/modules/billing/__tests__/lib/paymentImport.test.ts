@@ -17,6 +17,7 @@ import { BillingPaymentImport } from '../../data/entities'
 import { allocate, applyAccountCredit } from '../../lib/allocation'
 import { withAccountLock } from '../../lib/accountLock'
 import {
+  PAYMENT_IMPORT_INSERT_BATCH,
   createPaymentImport,
   failPaymentImport,
   parsePaymentImportJob,
@@ -222,6 +223,43 @@ describe('processPaymentImport', () => {
     expect(result!.paymentIds).toEqual(['pay-old', 'pay-1'])
   })
 
+  it('resumes an attempt that settled some accounts: their allocation effects are rebuilt for the events', async () => {
+    const content = [HEADER, '2026-11-20,100.00,PLN,Payment INV/2026/11/0001,ACME,'].join('\n')
+    const refs = sourceRefsForRows(scope, parsePaymentCsv(content).rows)
+    const { em } = makeEm({
+      content,
+      existing: [{ source_ref: refs[0], import_id: IMPORT_ID }],
+      stored: [
+        { id: 'pay-old', bill_account_id: 'acc-1', reference: 'Payment INV/2026/11/0001', currency_code: 'PLN', unallocated_amount: '0.0000', status: 'allocated', match_reason: null, source_ref: refs[0] },
+      ],
+    })
+    const execute = em.execute as jest.Mock
+    const inner = execute.getMockImplementation()!
+    execute.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM billing_allocations')) {
+        expect(params).toEqual([scope.tenantId, scope.organizationId, 'pay-old'])
+        return [{ id: 'alloc-1', source_id: 'pay-old', invoice_id: 'inv-1', amount: '100.0000', invoice_status: 'paid' }]
+      }
+      return inner(sql, params)
+    })
+
+    const result = await processPaymentImport(em as never, { scope, importId: IMPORT_ID })
+
+    // Settled before: not settled again, but its effects are reported.
+    expect(withAccountLock).not.toHaveBeenCalled()
+    expect(result!.effects.created).toEqual([
+      { allocationId: 'alloc-1', sourceType: 'payment', sourceId: 'pay-old', invoiceId: 'inv-1', amount: '100.0000' },
+    ])
+    expect(result!.effects.invoiceStatusChanges).toEqual([{ invoiceId: 'inv-1', from: 'paid', to: 'paid' }])
+  })
+
+  it('reads no allocations on a first attempt', async () => {
+    const { em } = makeEm()
+    await processPaymentImport(em as never, { scope, importId: IMPORT_ID })
+    const sqls = (em.execute as jest.Mock).mock.calls.map(([sql]) => sql as string)
+    expect(sqls.some((sql) => sql.includes('FROM billing_allocations'))).toBe(false)
+  })
+
   it('counts a row that lost a concurrent insert as a duplicate', async () => {
     const content = [HEADER, '2026-11-22,15.00,PLN,thanks,Unknown,'].join('\n')
     const refs = sourceRefsForRows(scope, parsePaymentCsv(content).rows)
@@ -229,6 +267,53 @@ describe('processPaymentImport', () => {
     const result = await processPaymentImport(em as never, { scope, importId: IMPORT_ID })
     expect(stored).toHaveLength(0)
     expect(result!.summary.counts.duplicate).toBe(1)
+  })
+
+  it('inserts a large file in batches of PAYMENT_IMPORT_INSERT_BATCH rows', async () => {
+    const lines = Array.from({ length: PAYMENT_IMPORT_INSERT_BATCH * 2 + 1 }, (_, i) => `2026-11-20,${i + 1}.00,PLN,thanks ${i},Payer,`)
+    const { em, stored } = makeEm({ content: [HEADER, ...lines].join('\n') })
+    const result = await processPaymentImport(em as never, { scope, importId: IMPORT_ID })
+    const inserts = em.execute.mock.calls.filter(([sql]) => String(sql).includes('INSERT INTO billing_payments'))
+    expect(inserts.map(([, params]) => (params as unknown[]).length / PARAMS_PER_PAYMENT)).toEqual([
+      PAYMENT_IMPORT_INSERT_BATCH,
+      PAYMENT_IMPORT_INSERT_BATCH,
+      1,
+    ])
+    expect(stored).toHaveLength(PAYMENT_IMPORT_INSERT_BATCH * 2 + 1)
+    expect(result!.summary.counts.duplicate).toBe(0)
+  })
+
+  it('reports settle progress at the start, every 25 accounts and at the end', async () => {
+    const content = [HEADER, '2026-11-22,15.00,PLN,thanks,Unknown,'].join('\n')
+    // 30 matched payments on 30 accounts, stored by an earlier attempt of this import.
+    const earlier: StoredPayment[] = Array.from({ length: 30 }, (_, i) => ({
+      id: `pay-old-${i}`,
+      bill_account_id: `acc-${i}`,
+      reference: null,
+      currency_code: 'PLN',
+      unallocated_amount: '10.00',
+      status: 'matched',
+      match_reason: null,
+      source_ref: `ref-${i}`,
+    }))
+    const { em } = makeEm({ content, stored: earlier })
+    const progress: Array<[number, number]> = []
+    await processPaymentImport(em as never, {
+      scope,
+      importId: IMPORT_ID,
+      onProgress: (done, total) => {
+        progress.push([done, total])
+      },
+    })
+    expect(withAccountLock).toHaveBeenCalledTimes(30)
+    expect(progress).toEqual([[0, 30], [25, 30], [30, 30]])
+  })
+
+  it('throws when the stored file no longer parses, before writing any payment', async () => {
+    const { em, stored, updates } = makeEm({ content: 'not a payment file' })
+    await expect(processPaymentImport(em as never, { scope, importId: IMPORT_ID })).rejects.toThrow('Stored payment file is invalid')
+    expect(stored).toHaveLength(0)
+    expect(updates.find((u) => u.sql.includes("SET status = 'completed'"))).toBeUndefined()
   })
 
   it('is a no-op for a batch that cannot be claimed (completed, unknown or without its file)', async () => {

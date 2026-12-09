@@ -8,7 +8,15 @@ jest.mock('../../lib/crudListCache', () => {
   return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
 })
 
+// Pass-through by default; the per-chunk statement event tests stub it.
+jest.mock('../../lib/prepaidPeriodClose', () => {
+  const actual = jest.requireActual('../../lib/prepaidPeriodClose')
+  return { ...actual, processPrepaidAccount: jest.fn(actual.processPrepaidAccount) }
+})
+
 import { emitBillingEvent } from '../../events'
+import { TransactionContext } from '@mikro-orm/core'
+import { processPrepaidAccount } from '../../lib/prepaidPeriodClose'
 import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BILL_RUN_CHUNK_SIZE, BillRunSkippedError, runBillRun, type RunBillRunParams } from '../../lib/billRunEngine'
@@ -1184,7 +1192,8 @@ describe('runBillRun - chunked commits (2026-12-08 billing performance spec)', (
 
     const last = runUpdates(env.em).at(-1)!
     expect(last.status).toBe('failed')
-    expect(last.summary).toMatchObject({ error: 'db gone', progress: { done: 1, total: 2 } })
+    // Nothing committed: the first account's work rolled back with the chunk.
+    expect(last.summary).toMatchObject({ error: 'db gone', progress: { done: 0, total: 2 } })
     expect(emitMock.mock.calls.filter(([id]) => id === 'billing.run.completed')).toHaveLength(0)
   })
 
@@ -1238,5 +1247,214 @@ describe('runBillRun - chunk preload (2026-12-08 billing performance spec, Phase
     const env = createEnvironment({ accounts: accounts(1), itemsByAccount: new Map() })
     await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
     expect(findsOf(env, BillingInvoice)).toHaveLength(0)
+  })
+})
+
+describe('runBillRun - chunk boundaries and per-chunk side effects (2026-12-08 billing performance spec)', () => {
+  const emitMock = emitBillingEvent as jest.MockedFunction<typeof emitBillingEvent>
+  const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+  const prepaidMock = processPrepaidAccount as jest.MockedFunction<typeof processPrepaidAccount>
+  const accounts = (n: number) => Array.from({ length: n }, (_, i) => makeAccount({ id: `acc-${String(i).padStart(4, '0')}` }))
+  const runUpdates = (em: unknown) =>
+    ((em as { nativeUpdate: jest.Mock }).nativeUpdate.mock.calls as Array<[unknown, unknown, Record<string, unknown>]>)
+      .filter(([entity]) => entity === BillingRun)
+      .map(([, , data]) => data)
+
+  /** Logs `chunk-start` / `chunk-end` for every depth-2 transaction (lock = 1, chunk = 2, account savepoint = 3). */
+  function trackChunks(em: unknown, log: string[]): void {
+    const shape = em as { transactional: jest.Mock }
+    const inner = shape.transactional.getMockImplementation()!
+    let depth = 0
+    shape.transactional.mockImplementation(async function (this: unknown, fn: (tem: unknown) => Promise<unknown>) {
+      depth += 1
+      const isChunk = depth === 2
+      if (isChunk) log.push('chunk-start')
+      try {
+        return await inner.call(this, fn)
+      } finally {
+        if (isChunk) log.push('chunk-end')
+        depth -= 1
+      }
+    })
+  }
+
+  beforeEach(() => {
+    emitMock.mockClear()
+    emitMock.mockImplementation(async () => undefined)
+    clear.mockClear()
+    clear.mockImplementation(async () => undefined)
+  })
+
+  afterEach(() => {
+    prepaidMock.mockImplementation(jest.requireActual('../../lib/prepaidPeriodClose').processPrepaidAccount)
+  })
+
+  it.each([
+    [BILL_RUN_CHUNK_SIZE - 1, [BILL_RUN_CHUNK_SIZE - 1]],
+    [BILL_RUN_CHUNK_SIZE, [BILL_RUN_CHUNK_SIZE]],
+    [BILL_RUN_CHUNK_SIZE + 1, [BILL_RUN_CHUNK_SIZE, BILL_RUN_CHUNK_SIZE + 1]],
+    [BILL_RUN_CHUNK_SIZE * 2 + 1, [BILL_RUN_CHUNK_SIZE, BILL_RUN_CHUNK_SIZE * 2, BILL_RUN_CHUNK_SIZE * 2 + 1]],
+  ])('%i accounts: one chunk transaction, one lock ping and one progress write per chunk', async (n, chunkDone) => {
+    const env = createEnvironment({ accounts: accounts(n), itemsByAccount: new Map() })
+    const log: string[] = []
+    trackChunks(env.em, log)
+
+    const { billRun, outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    expect(log.filter((entry) => entry === 'chunk-start')).toHaveLength(chunkDone.length)
+    const pings = ((env.em as { execute: jest.Mock }).execute.mock.calls as Array<[string]>).filter(([sql]) => sql === 'SELECT 1')
+    expect(pings).toHaveLength(chunkDone.length)
+    const updates = runUpdates(env.em)
+    // One progress write per chunk, then the final status write.
+    expect(updates.map((d) => (d.summary as { progress: { done: number } }).progress.done)).toEqual([...chunkDone, n])
+    expect(updates.slice(0, -1).every((d) => d.status === undefined)).toBe(true)
+    expect(updates.at(-1)).toMatchObject({ status: 'completed', summary: { accounts_processed: n, progress: { done: n, total: n } } })
+    expect(outcomes).toHaveLength(n)
+    expect(billRun.status).toBe('completed')
+    // Caches: once after each chunk commit, once after the final write.
+    expect(clear).toHaveBeenCalledTimes(chunkDone.length + 1)
+  })
+
+  it('an error in the second chunk keeps the first chunk progress, writes failed with the error, clears caches and rethrows', async () => {
+    const list = accounts(BILL_RUN_CHUNK_SIZE + 1)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const failing = list[BILL_RUN_CHUNK_SIZE].id
+    const shape = env.em as { flush: jest.Mock }
+    // The outcome write of the first account of chunk 2 fails (outside its savepoint).
+    shape.flush.mockImplementation(async () => {
+      const last = env.captured.persisted.at(-1) as { billAccountId?: string; cycles?: unknown } | undefined
+      if (last && 'cycles' in last && last.billAccountId === failing) throw new Error('db gone')
+    })
+    const log: string[] = []
+    trackChunks(env.em, log)
+
+    await expect(runBillRun(env.em as never, env.container as never, params({}))).rejects.toThrow('db gone')
+
+    // Chunk 1 committed (its transaction ended normally), chunk 2 started and threw.
+    expect(log).toEqual(['chunk-start', 'chunk-end', 'chunk-start', 'chunk-end'])
+    const updates = runUpdates(env.em)
+    expect(updates).toHaveLength(2)
+    expect(updates[0]).toMatchObject({ summary: { progress: { done: BILL_RUN_CHUNK_SIZE, total: BILL_RUN_CHUNK_SIZE + 1 } } })
+    expect(updates[0].status).toBeUndefined()
+    expect(updates[1]).toMatchObject({
+      status: 'failed',
+      summary: { error: 'db gone', progress: { done: BILL_RUN_CHUNK_SIZE, total: BILL_RUN_CHUNK_SIZE + 1 } },
+    })
+    expect(updates[1].finishedAt).toBeInstanceOf(Date)
+    // After chunk 1 and after the failure write.
+    expect(clear).toHaveBeenCalledTimes(2)
+    expect(emitMock.mock.calls.filter(([id]) => id === 'billing.run.completed')).toHaveLength(0)
+  })
+
+  it('a failed run reports the summary of the last committed chunk, not the accounts of the chunk that rolled back', async () => {
+    const list = accounts(BILL_RUN_CHUNK_SIZE + 3)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const failing = list[BILL_RUN_CHUNK_SIZE + 2].id
+    const shape = env.em as { flush: jest.Mock }
+    // Two accounts of chunk 2 succeed, then the third one's outcome write fails.
+    shape.flush.mockImplementation(async () => {
+      const last = env.captured.persisted.at(-1) as { billAccountId?: string; cycles?: unknown } | undefined
+      if (last && 'cycles' in last && last.billAccountId === failing) throw new Error('db gone')
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({}))).rejects.toThrow('db gone')
+
+    const last = runUpdates(env.em).at(-1)!
+    expect(last.status).toBe('failed')
+    expect(last.summary).toMatchObject({
+      error: 'db gone',
+      cycles_processed: BILL_RUN_CHUNK_SIZE,
+      progress: { done: BILL_RUN_CHUNK_SIZE, total: BILL_RUN_CHUNK_SIZE + 3 },
+    })
+  })
+
+  it('emits the chunk events outside the lock transaction context, so subscribers never write into the lock transaction', async () => {
+    const list = accounts(1).map((a) => Object.assign(a, { billingMode: 'prepaid' }))
+    prepaidMock.mockImplementation(async (_em, account) => ({
+      status: 'success',
+      warnings: null,
+      statementId: `st-${account.id}`,
+      cyclesEmitted: 1,
+      cycles: [],
+      statementEvents: [{ id: 'billing.statement.generated', payload: { billAccountId: account.id } }],
+    }))
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    Object.assign(env.em as object, { name: 'default' })
+    // The first transaction is the tenant lock: run it inside its own context, like MikroORM does.
+    const lockEm = { name: 'default' }
+    const shape = env.em as unknown as { transactional: jest.Mock }
+    const inner = shape.transactional.getMockImplementation()!
+    let first = true
+    shape.transactional.mockImplementation(async function (this: unknown, fn: (tem: unknown) => Promise<unknown>) {
+      if (!first) return inner.call(this, fn)
+      first = false
+      return TransactionContext.create(lockEm as never, () => inner.call(this, fn))
+    })
+    const contextAtEmit: unknown[] = []
+    emitMock.mockImplementation(async (id) => {
+      if (id === 'billing.statement.generated') contextAtEmit.push(TransactionContext.getEntityManager())
+    })
+
+    await runBillRun(env.em as never, env.container as never, params({}))
+
+    expect(contextAtEmit).toHaveLength(1)
+    expect(contextAtEmit[0]).not.toBe(lockEm)
+    expect(contextAtEmit[0]).toBe(env.em) // the mock's fork()
+  })
+
+  it('emits the prepaid statement events of a chunk right after that chunk commits, before the next chunk starts', async () => {
+    const list = accounts(BILL_RUN_CHUNK_SIZE + 1).map((a) => Object.assign(a, { billingMode: 'prepaid' }))
+    prepaidMock.mockImplementation(async (_em, account) => ({
+      status: 'success',
+      warnings: null,
+      statementId: `st-${account.id}`,
+      cyclesEmitted: 1,
+      cycles: [],
+      statementEvents: [{ id: 'billing.statement.generated', payload: { billAccountId: account.id } }],
+    }))
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const log: string[] = []
+    trackChunks(env.em, log)
+    emitMock.mockImplementation(async (id, payload) => {
+      if (id === 'billing.statement.generated') log.push(`emit:${(payload as { billAccountId: string }).billAccountId}`)
+      if (id === 'billing.run.completed') log.push('run-completed')
+    })
+
+    const { billRun } = await runBillRun(env.em as never, env.container as never, params({}))
+
+    const chunk1 = list.slice(0, BILL_RUN_CHUNK_SIZE).map((a) => `emit:${a.id}`)
+    expect(log).toEqual([
+      'chunk-start',
+      'chunk-end',
+      ...chunk1,
+      'chunk-start',
+      'chunk-end',
+      `emit:${list[BILL_RUN_CHUNK_SIZE].id}`,
+      'run-completed',
+    ])
+    const statementCall = emitMock.mock.calls.find(([id]) => id === 'billing.statement.generated')!
+    expect(statementCall[2]).toEqual({ persistent: true })
+    expect(billRun.summary).toMatchObject({ statements_created: BILL_RUN_CHUNK_SIZE + 1, drafts_created: 0 })
+  })
+
+  it('emits no statement event for a chunk that rolled back', async () => {
+    const list = accounts(2).map((a) => Object.assign(a, { billingMode: 'prepaid' }))
+    prepaidMock.mockImplementation(async (_em, account) => ({
+      status: 'success',
+      warnings: null,
+      statementId: `st-${account.id}`,
+      cyclesEmitted: 1,
+      cycles: [],
+      statementEvents: [{ id: 'billing.statement.generated', payload: { billAccountId: account.id } }],
+    }))
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const shape = env.em as { flush: jest.Mock }
+    shape.flush.mockImplementation(async () => {
+      const last = env.captured.persisted.at(-1) as { billAccountId?: string; cycles?: unknown } | undefined
+      if (last && 'cycles' in last && last.billAccountId === list[1].id) throw new Error('db gone')
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({}))).rejects.toThrow('db gone')
+    expect(emitMock.mock.calls.filter(([id]) => id === 'billing.statement.generated')).toHaveLength(0)
   })
 })

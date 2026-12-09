@@ -287,7 +287,8 @@ One hand-written migration, `Migration20261208000000_billing_performance`
 - During a run, no account is row-locked for longer than one chunk.
 - 4,902-row payment import cost per row does not grow with file size; the
   upload request answers in under 2 s and the job finishes in the background.
-- 1,000 usage records through the bulk route take under 5 s.
+- 1,000 usage records through the bulk route take under 5 s. (Partly met, see
+  As-built notes "Bulk usage timing".)
 - Invoice list first page and number search under 100 ms median.
 - Reconcile checks every prepaid balance.
 - Unit tests for chunking, failure handling, bulk usage, keyset scan; existing
@@ -368,6 +369,32 @@ is not committed and has no PR yet.
     in a request scope), not in a release yet (latest 0.10.1). Not filed
     again; tracked in Kamil's Open Mercato notes. Measure the peak again
     after the framework upgrade.
+
+- Bulk usage timing (2026-12-09): one call of 1,000 records takes 3.8 to
+  5.0 s in the harness with the Redis queue on a quiet machine (2026-12-08),
+  7.0 to 7.6 s with the same code on a loaded one (2026-12-09), and 11.8 to
+  15.4 s in the ephemeral app, which runs the local file queue (one
+  persistent `billing.usage.created` per record rewrites the queue file). The
+  billing part is 3 statements per call (dedupe read, account read, one
+  insert); the rest is the framework's per-record query index work, about 14
+  statements per record, and 70% of its SQL time is search tokens (25,841
+  records wrote 1.1 million `search_tokens` rows, mostly `search_text` and
+  `source_ref`). Billing cannot batch that from inside the package. Levers,
+  not applied: `OM_SEARCH_FIELD_BLOCKLIST=billing:billing_account_usage@source_ref`
+  (a deployment setting; usage would no longer be found by its source
+  reference), or dropping the query index for usage (the usage list would
+  read the table directly). Left for a product decision.
+- Review fixes before the PR (2026-12-09): a failed run now writes the
+  summary of the last committed chunk, not counts that include the chunk that
+  rolled back; the prepaid statement events of a chunk are emitted under a
+  fresh fork's `TransactionContext`, so an inline subscriber that resolves
+  `em` never writes into the idle lock transaction; a resumed payment import
+  rebuilds the allocation effects of payments an earlier attempt settled (from
+  `billing_allocations` and the invoices' current status), so their
+  `billing.payment.allocated` / `billing.invoice.paid` events are not lost;
+  `GET /api/billing/payment-imports/{id}` answers 404 for an id that is not a
+  uuid, and the payment import and invoice lists answer 400 (not 500) for an
+  invalid query such as `pageSize=500`.
 
 - Phase 7 (done): `billing.invoices.post` (invoices, credit and debit memos)
   no longer renders the PDF; after the commit it enqueues

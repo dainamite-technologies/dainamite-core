@@ -1,6 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
-import { UniqueConstraintViolationException } from '@mikro-orm/core'
+import { TransactionContext, UniqueConstraintViolationException } from '@mikro-orm/core'
 import {
   BillingAccount,
   BillingAccountUsage,
@@ -323,11 +323,13 @@ async function executeRun(
 
   const summary = new RunSummaryAccumulator(total)
   const outcomes: RunOutcomeRef[] = []
+  // The summary as of the last committed chunk: a failed run reports only work that stayed.
+  let committedSummary = summary.snapshot()
   try {
     for (let start = 0; start < total; start += BILL_RUN_CHUNK_SIZE) {
       const chunk = accountIds.slice(start, start + BILL_RUN_CHUNK_SIZE)
       await keepLock()
-      const chunkEvents = await em.transactional(async (tem) => {
+      const committedChunk = await em.transactional(async (tem) => {
         const events: DomainEvent[] = []
         const preload = await preloadBillRunChunk(tem, params, chunk)
         for (const accountId of chunk) {
@@ -337,23 +339,31 @@ async function executeRun(
           outcomes.push(ref)
         }
         tem.clear()
+        const chunkSummary = summary.snapshot()
         await tem.nativeUpdate(
           BillingRun,
           { id: billRun.id } as never,
-          { summary: summary.snapshot(), updatedAt: new Date() } as never,
+          { summary: chunkSummary, updatedAt: new Date() } as never,
         )
-        return events
+        return { events, chunkSummary }
       })
+      committedSummary = committedChunk.chunkSummary
       em.clear()
       // After the chunk commit: a consumer never sees an uncommitted statement.
-      for (const ev of chunkEvents) {
-        await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
-      }
+      // This code still runs inside the lock transaction's context, so the
+      // events go out under a fresh fork: a subscriber that resolves `em` must
+      // not write into the idle lock transaction (invisible until the run
+      // ends, lost if a later chunk fails).
+      await TransactionContext.create(em.fork(), async () => {
+        for (const ev of committedChunk.events) {
+          await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
+        }
+      })
       await clearRunCaches(container, params)
     }
   } catch (err) {
     await finishRun(em, billRun, 'failed', {
-      ...summary.snapshot(),
+      ...committedSummary,
       error: err instanceof Error ? err.message : String(err),
     })
     await clearRunCaches(container, params)

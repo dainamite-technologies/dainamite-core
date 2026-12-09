@@ -1,6 +1,6 @@
 {
   "name": "@dainamite/cpq-billing-connector",
-  "version": "5.4.0",
+  "version": "6.0.0",
   "description": "Wires @dainamite/cpq subscription lifecycle events to @dainamite/billing API calls (activated / amended / renewed / cancelled / merged / superseded).",
   "type": "module",
   "main": "./dist/modules/cpq_billing_connector/index.js",
@@ -93,7 +93,7 @@
     }
   },
   "peerDependencies": {
-    "@dainamite/billing": "^1.1.0",
+    "@dainamite/billing": "^2.0.0",
     "@dainamite/cpq": "^1.1.0",
     "@mikro-orm/core": "^7.1.14",
     "@mikro-orm/decorators": "^7.1.14",

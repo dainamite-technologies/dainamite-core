@@ -1,7 +1,7 @@
 # Billing performance at 100k accounts
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, perf/billing-100k (Phases 11 and 12)
+**Last synced with code**: 2026-12-09, perf/billing-100k (PR #172, `e4cf343f`)
 
 ## TLDR
 
@@ -275,6 +275,10 @@ When the bulk transaction fails, or a command interceptor targets
 behaviour (first draft fails, the batch stops). The API contract is
 unchanged. Posted invoices must be identical to the one-by-one path.
 
+> As built, a draft deleted while the call runs is reported as
+> `billing.invoice.not_draft` (the one-by-one path answered "Invoice not
+> found" with `code: null`). See the As-built notes.
+
 ### Phase 12. Bill Run: chunks in parallel
 
 Added 2026-12-09 (the user picked it from the follow-up list). The run is
@@ -329,6 +333,29 @@ One hand-written migration, `Migration20261208000000_billing_performance`
   return `{ billRunId, status, outcomesCount }` after the run ends; the run row
   is visible as `running` with `summary.progress` while it works, and a run
   stopped by a code error ends `failed` with `summary.error`.
+- Unchanged contract, changed behaviour (Phase 11):
+  `POST /api/billing/runs/{id}/post-drafts` (command `billing.runs.post_drafts`,
+  feature `billing.invoice.post`). Body `{ afterInvoiceId?, limit? }` (limit 1
+  to 100, default 25), response `{ posted, failed[], nextCursor, remaining,
+  stoppedReason }`, errors 404 / 409 / 422 and the `openApi` in
+  `api/runs/[id]/post-drafts/route.ts` are as before; only the route's doc
+  comment changed. Each posted invoice fires the same `billing.invoice.posted`
+  and `billing.invoice.line_posted` events with the same payloads
+  (`lib/invoicePostEvents.ts`) and queues one PDF freeze job. The
+  `billing.credit.over_limit` / `near_limit` events are the same crossings,
+  but one check per account and batch: at most one of each, carrying the
+  account's final `creditUsed` (As-built notes, Phase 11). The route has no
+  AI tool before or after this change.
+- New deployment setting (Phase 12): `BILLING_RUN_CONCURRENCY` (default 4,
+  clamped 1 to 8, a value that is not a number means 4), documented in
+  `.env.example` and `packages/billing/MIGRATION.md`.
+- Internal, additive: `buildPostpaidCreditCrossingEvents` (`lib/accountStatus.ts`)
+  also accepts a list of amounts; new helpers `claimDocumentNumbers`
+  (`lib/numbering.ts`, `claimDocumentNumber` now calls it with 1),
+  `lockAccounts` (`lib/accountLock.ts`), `queueInvoicePdfFreezes`
+  (`lib/pdf/freezeQueue.ts`), `emitInvoicePostedEvents` / `postedEventId`
+  (`lib/invoicePostEvents.ts`), `postDraftsInBulk` / `singlePostIsIntercepted`
+  (`lib/bulkPostDrafts.ts`), `resolveBillRunConcurrency` (`lib/billRunEngine.ts`).
 - Internal, breaking for package consumers: `runBillRun` returns
   `RunBillRunResult.outcomes` as `RunOutcomeRef`
   `{ id, billAccountId, status, draftInvoiceId, statementId }` instead of
@@ -350,8 +377,16 @@ One hand-written migration, `Migration20261208000000_billing_performance`
   usage timing" and "Phase 10".)
 - Invoice list first page and number search under 100 ms median.
 - Reconcile checks every prepaid balance.
-- Unit tests for chunking, failure handling, bulk usage, keyset scan; existing
-  billing tests pass.
+- Posting a run's drafts in bulk gives the same posted invoices (numbers,
+  dates, snapshots, metadata), posted / line_posted events and PDF freeze
+  jobs as the one-by-one path. (Met on the 31,143 month-start drafts, 462.7 s -> 196.6 s; Phase 11
+  row.)
+- Parallel chunks give the same drafts, account dates, item watermarks and
+  ledger for `BILLING_RUN_CONCURRENCY` 1, 4 and 8, and the stored summary of
+  a failed run counts only committed chunks. (Met: month-start run 216.0 s
+  -> 61.8 s with 4; Phase 12 row.)
+- Unit tests for chunking, failure handling, bulk usage, keyset scan, bulk
+  post and parallel chunks; existing billing tests pass.
 
 ## Open questions
 
@@ -363,23 +398,23 @@ decided 2026-12-08).
 All phases are in the code with unit tests (Phase 9 is the load test, harness
 in `scripts/perf/billing/`). Checked 2026-12-09: `jest --config
 jest.config.cjs packages/billing` passes, 111 suites, 1,490 tests (Phases 10
-to 12 included). Phases 1 to 9: PR #172; Phases 10 to 12 on the same branch.
+to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| 1. Constant cost per account | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `lib/billRunEngine.ts` (`RunOutcomeRef`, `em.clear()` per account, `nativeUpdate` of the run row); `__tests__/lib/billRunEngine.test.ts` |
-| 2. Chunked commits | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `BILL_RUN_CHUNK_SIZE = 500`, work EM forked before the lock transaction, `SELECT 1` per chunk; `billRunEngine.test.ts` "chunked commits", `__tests__/lib/scheduledBillRun.test.ts` (precheck ignores failed / running) |
-| 3. Payment import | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `lib/paymentImport.ts` (set-based insert, settle per account on a fresh fork); `__tests__/lib/paymentImport.test.ts` |
-| 3b. Import as a queued job | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `commands/payments.ts`, `workers/process-payment-import.ts`, `lib/progressJob.ts`, import page and upload dialog, AI tools; `__tests__/commands/paymentImportCommands.test.ts`, `__tests__/workers/processPaymentImport.test.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts` |
-| 4. Bulk usage | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `api/usage/bulk/route.ts`, `lib/usageBulkInsert.ts`; `__tests__/commands/usageBulk.test.ts` |
-| 5. Batch loads per chunk | Done (unit tests, load test) | perf/billing-100k (uncommitted) | 2026-12-09 | `lib/billRunPreload.ts` (`preloadBillRunChunk`), `loadRecurringSchedules` takes preloaded maps; `__tests__/lib/billRunPreload.test.ts`, `billRunEngine.test.ts` "chunk preload". Month-start run 425.8 s -> 382.2 s and 797,953 -> 585,632 statements; daily 20.5 s -> 18.5 s. Amounts identical, line order now explicit (As-built notes) |
-| 6. Indexes | Done (unit test: migration shape, `__tests__/migrations/billingPerformance.test.ts`) | perf/billing-100k (uncommitted) | 2026-12-08 | `Migration20261208000000_billing_performance`; plans checked with `EXPLAIN` on the 100k database (timings in the migration header) |
-| 7. PDF freeze | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/freeze-invoice-pdf.ts`, `lib/pdf/freezeQueue.ts`; `__tests__/workers/freezeInvoicePdf.test.ts`, `__tests__/commands/invoices.test.ts` |
-| 8. Reconcile scan | Done (unit tests) | perf/billing-100k (uncommitted) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
-| 9. Load test again | Done | perf/billing-100k (uncommitted) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
-| 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
-| 11. Bulk post of a run's drafts | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`. Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
-| 12. Parallel chunks | Done (unit tests, load test) | perf/billing-100k (PR #172) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
+| 1. Constant cost per account | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `lib/billRunEngine.ts` (`RunOutcomeRef`, `em.clear()` per account, `nativeUpdate` of the run row); `__tests__/lib/billRunEngine.test.ts` |
+| 2. Chunked commits | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `BILL_RUN_CHUNK_SIZE = 500`, work EM forked before the lock transaction, `SELECT 1` per chunk; `billRunEngine.test.ts` "chunked commits", `__tests__/lib/scheduledBillRun.test.ts` (precheck ignores failed / running) |
+| 3. Payment import | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `lib/paymentImport.ts` (set-based insert, settle per account on a fresh fork); `__tests__/lib/paymentImport.test.ts` |
+| 3b. Import as a queued job | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `commands/payments.ts`, `workers/process-payment-import.ts`, `lib/progressJob.ts`, import page and upload dialog, AI tools; `__tests__/commands/paymentImportCommands.test.ts`, `__tests__/workers/processPaymentImport.test.ts`, `__tests__/ai-tools/billing-ai-tools.test.ts` |
+| 4. Bulk usage | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `api/usage/bulk/route.ts`, `lib/usageBulkInsert.ts`; `__tests__/commands/usageBulk.test.ts` |
+| 5. Batch loads per chunk | Done (unit tests, load test) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-09 | `lib/billRunPreload.ts` (`preloadBillRunChunk`), `loadRecurringSchedules` takes preloaded maps; `__tests__/lib/billRunPreload.test.ts`, `billRunEngine.test.ts` "chunk preload". Month-start run 425.8 s -> 382.2 s and 797,953 -> 585,632 statements; daily 20.5 s -> 18.5 s. Amounts identical, line order now explicit (As-built notes) |
+| 6. Indexes | Done (unit test: migration shape, `__tests__/migrations/billingPerformance.test.ts`) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `Migration20261208000000_billing_performance`; plans checked with `EXPLAIN` on the 100k database (timings in the migration header) |
+| 7. PDF freeze | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `workers/freeze-invoice-pdf.ts`, `lib/pdf/freezeQueue.ts`; `__tests__/workers/freezeInvoicePdf.test.ts`, `__tests__/commands/invoices.test.ts` |
+| 8. Reconcile scan | Done (unit tests) | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08 | `workers/reconcile-prepaid-balances.ts`; `__tests__/workers/reconcilePrepaidBalances.test.ts` |
+| 9. Load test again | Done | PR #172 (`1ed96127`, review fixes `908d64a9`) | 2026-12-08, 2026-12-09 | Numbers of the 2026-12-08 run (before Phase 5; the 2026-12-09 rerun with Phase 5 is in the Phase 5 row and its As-built note). 100k database, Redis queue: daily run 456 s -> 20.5 s, month-start peak (36,560 accounts) never finished (>= 14.8 h projected) -> 362 s, payment import of 4,911 rows 372 s -> 28.9 s (upload answers in 65 ms), 5-day simulation 12.4 -> 3.0 min per day, invoice list first page 466 -> 75 ms, number search 453 -> 64 ms. Drafts identical to the original code. Harness in `scripts/perf/billing/` |
+| 10. Bulk usage indexing, Bill Run round trips | Done (unit tests, load test) | PR #172 (`43b1238e`, tests `1fd317d1`) | 2026-12-09 | `lib/usageBatchIndex.ts` (`indexUsageBatch`), `commands/usage.ts` (`batchIndexedUsageEvents`), outcome rows per chunk in `lib/billRunEngine.ts`, `hasUnratedUsage` in `lib/billRunPreload.ts` / `lib/usageRunner.ts`; `__tests__/lib/usageBatchIndex.test.ts`, `usageBulk.test.ts`, `billRunEngine.test.ts`, `billRunPreload.test.ts`. Same machine, same data, before / after: month-start run 344.7 s -> 286.9 s (585,632 -> 488,172 statements), daily 23.4 s -> 17.8 s (30,923 -> 25,856), bulk usage of 25,841 records 138.7 s -> 82 to 122 s (361,927 -> 55,316 statements). Drafts, accounts, items, ledger identical |
+| 11. Bulk post of a run's drafts | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `lib/bulkPostDrafts.ts`, `commands/runs.ts` (`postDraftsCommand`), `claimDocumentNumbers` in `lib/numbering.ts`, `lockAccounts` in `lib/accountLock.ts`, `queueInvoicePdfFreezes` in `lib/pdf/freezeQueue.ts`, `lib/invoicePostEvents.ts`, `buildPostpaidCreditCrossingEvents` takes per-invoice amounts; `__tests__/lib/bulkPostDrafts.test.ts`, `commands/runsPostDrafts.test.ts`, `lib/accountLock.test.ts`, `lib/pdf/freezeQueue.test.ts`, `numbering.test.ts`, `accountStatus.test.ts`. Posting the 31,143 drafts of the month-start run: 462.7 s -> 196.6 s (873,586 -> 410,486 statements); the 31,143 posted invoices identical (numbers, dates, snapshots, metadata) |
+| 12. Parallel chunks | Done (unit tests, load test) | PR #172 (`e4cf343f`) | 2026-12-09 | `executeRun` in `lib/billRunEngine.ts` (`resolveBillRunConcurrency`, `BILLING_RUN_CONCURRENCY`, mutex, `RunSummaryAccumulator.merge` / `snapshotWith`); `billRunEngine.test.ts` "parallel chunks". Month-start run 216.0 s (1 chunk at a time) -> 61.8 s (4) -> 47.3 s (8); daily 5.2 s (4). Drafts, accounts, items, ledger identical for 1, 4 and 8 |
 
 ## As-built notes
 
@@ -496,14 +531,22 @@ to 12 included). Phases 1 to 9: PR #172; Phases 10 to 12 on the same branch.
     posting order (`buildPostpaidCreditCrossingEvents` takes the list of
     amounts): checking the batch sum once would miss
     `billing.credit.near_limit` when one invoice crosses the buffer and the
-    next one the limit. The event payload carries the final `creditUsed`.
+    next one the limit. The event payload carries the final `creditUsed`
+    (one-by-one, each event carried the total after its own invoice), and an
+    account gets at most one event of each kind per batch.
   - The bulk path is skipped (one post per draft through
     `billing.invoices.post`, as before) when the bulk transaction fails, when
     a command interceptor targets `billing.invoices.post` (it would not see
     the posts) and when the seller settings are incomplete (the loop reports
     it on the first draft and stops, as before). The `limit` stays at most
     100 drafts a call: it also bounds how many account locks one transaction
-    holds.
+    holds. `billing.runs.post_drafts` reads the billing settings once per
+    call to make that choice.
+  - A draft posted or deleted by someone else between the call's draft read
+    and the locked re-read is reported as `billing.invoice.not_draft`
+    ("Only draft invoices can be posted"); the one-by-one path reported a
+    deleted draft as "Invoice not found" with `code: null`. The response
+    shape is unchanged. Failures are listed in draft order, as before.
   - Measured on the month-start run's 31,143 drafts, same database copy,
     old code vs new: 462.7 s -> 196.6 s, 873,586 -> 410,486 statements, the
     same 31,143 PDF freeze jobs, the posted rows identical. Both numbers
@@ -525,6 +568,14 @@ to 12 included). Phases 1 to 9: PR #172; Phases 10 to 12 on the same branch.
     already running finish and commit; the run ends `failed` with the
     committed summary and rethrows the first error. Outcome refs come back
     in chunk order.
+  - With more than one chunk at a time, chunks commit in any order: the
+    prepaid statement and balance events of a later chunk can go out before
+    those of an earlier one, and after a failure the accounts left due are
+    the failed chunk's and the unstarted ones, not only a tail of the id
+    order. Both were already allowed by Phase 2 (events per chunk, catch-up
+    of every account still due).
+  - A `BILLING_RUN_CONCURRENCY` that is not a number falls back to 4
+    (`resolveBillRunConcurrency`).
   - Measured on the month-start run (36,560 accounts) with the same build:
     216.0 s with 1 chunk at a time, 61.8 s with 4, 47.3 s with 8 (peak heap
     462 and 700 MB); daily run 5.2 s with 4. Drafts, account dates, item
@@ -550,8 +601,10 @@ to 12 included). Phases 1 to 9: PR #172; Phases 10 to 12 on the same branch.
   `lib/billingSchedules.ts`, not a scheduler kind; enqueue in
   `lib/pdf/freezeQueue.ts`), consumed by `workers/freeze-invoice-pdf.ts`
   (`billing:freeze-invoice-pdf`, concurrency 2, idempotent). An enqueue
-  failure is logged and never fails the post. The run's "post drafts" goes
-  through the same command, so it enqueues one job per draft. The move was
+  failure is logged and never fails the post. The run's "post drafts" still
+  enqueues one job per draft: since Phase 11 its bulk path queues them all on
+  one queue connection (`queueInvoicePdfFreezes`), its fallback goes through
+  the same command. The move was
   made without the per-post measurement the phase asked for (decided when the
   phases were assigned). **MIGRATION.md:** the new queue needs a worker
   process (`mercato queue worker --all`, or
@@ -713,3 +766,9 @@ to 12 included). Phases 1 to 9: PR #172; Phases 10 to 12 on the same branch.
 - 2026-12-09: Phases 11 (bulk post of a run's drafts) and 12 (parallel
   chunks) built and measured; results identical, posting 2.4 times and the
   month-start run 3.5 times faster.
+- 2026-12-09: spec-keeper sync with `e4cf343f`: commits in the
+  Implementation Status table, post-drafts contract (unchanged) and
+  `BILLING_RUN_CONCURRENCY` in API Contracts, acceptance criteria for Phases
+  11 and 12, As-built notes on the `not_draft` report of a deleted draft,
+  chunk commit order and the Phase 7 freeze path. Related: `xd-249-billing-spec.md`
+  no longer says chunks run one at a time.

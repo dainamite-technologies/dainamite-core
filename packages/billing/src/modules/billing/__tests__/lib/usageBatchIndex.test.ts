@@ -109,6 +109,58 @@ describe('indexUsageBatch', () => {
     )
   })
 
+  it('emits the follow-up events only for the rows it wrote, not for the ones handed back', async () => {
+    const e = env([{ id: 'u1' }, { id: 'u2' }])
+    upsert.mockResolvedValueOnce({ attempted: 2, written: 1, failedRecordIds: ['u2'], searchTokenFailures: 0 })
+
+    await indexUsageBatch(e.em as never, e.container as never, scope, ['u1', 'u2', 'u3'])
+
+    const perRecord = e.emitted.filter(([event]) => event !== 'query_index.coverage.refresh')
+    expect(perRecord).toEqual([
+      ['query_index.vectorize_one', { entityType: ENTITY, recordId: 'u1', organizationId: 'o-1', tenantId: 't-1' }],
+      ['search.index_record', { entityId: ENTITY, recordId: 'u1', organizationId: 'o-1', tenantId: 't-1' }],
+    ])
+  })
+
+  it('hands every id back when reading the rows fails, before any write', async () => {
+    const e = env([])
+    ;(e.db.selectFrom as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('connection reset')
+    })
+    await expect(indexUsageBatch(e.em as never, e.container as never, scope, ['u1', 'u2'])).resolves.toEqual(['u1', 'u2'])
+    expect(upsert).not.toHaveBeenCalled()
+    expect(applyCoverageAdjustments).not.toHaveBeenCalled()
+  })
+
+  it('keeps the rows indexed when no event bus is registered', async () => {
+    const e = env([{ id: 'u1' }])
+    upsert.mockResolvedValueOnce({ attempted: 1, written: 1, failedRecordIds: [], searchTokenFailures: 0 })
+    const noBus = {
+      resolve: () => {
+        throw new Error('eventBus not registered')
+      },
+    }
+    await expect(indexUsageBatch(e.em as never, noBus as never, scope, ['u1'])).resolves.toEqual([])
+    expect(applyCoverageAdjustments).toHaveBeenCalledTimes(1)
+  })
+
+  it('a follow-up event that fails to emit does not hand the row back', async () => {
+    const e = env([{ id: 'u1' }])
+    upsert.mockResolvedValueOnce({ attempted: 1, written: 1, failedRecordIds: [], searchTokenFailures: 0 })
+    const attempted: string[] = []
+    const failingBus = {
+      resolve: () => ({
+        emitEvent: async (event: string) => {
+          attempted.push(event)
+          throw new Error('bus down')
+        },
+      }),
+    }
+    const other = { tenantId: 't-bus-down', organizationId: 'o-1' }
+    await expect(indexUsageBatch(e.em as never, failingBus as never, other, ['u1'])).resolves.toEqual([])
+    expect(attempted).toEqual(['query_index.vectorize_one', 'search.index_record', 'query_index.coverage.refresh'])
+  })
+
   it('does nothing for an empty call', async () => {
     const e = env([])
     await expect(indexUsageBatch(e.em as never, e.container as never, scope, [])).resolves.toEqual([])

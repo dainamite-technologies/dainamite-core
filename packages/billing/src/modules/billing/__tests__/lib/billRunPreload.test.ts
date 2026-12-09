@@ -133,4 +133,20 @@ describe('preloadBillRunChunk', () => {
     expect(preload.hasUnratedUsage('a1')).toBe(false)
     expect(preload.hasUnratedUsage('a2')).toBe(true)
   })
+
+  it('an empty chunk reads no usage and reports no unrated usage', async () => {
+    const { em, sql } = mockEm(new Map(), ['a1'])
+    const preload = await preloadBillRunChunk(em as never, { ...scope, asOfDate: new Date('2027-01-01'), mode: 'real' }, [])
+    expect(sql).toHaveLength(0)
+    expect(preload.hasUnratedUsage('a1')).toBe(false)
+  })
+
+  it('reads the unrated-usage accounts in dry mode too, and treats an undefined result as none', async () => {
+    const { em } = mockEm(new Map<unknown, unknown[]>([[BillingAccount, [account('a1', '2027-01-01')]]]))
+    em.execute.mockResolvedValueOnce(undefined as never)
+    const preload = await preloadBillRunChunk(em as never, { ...scope, asOfDate: new Date('2027-01-01'), mode: 'dry' }, ['a1'])
+    expect(em.execute).toHaveBeenCalledTimes(1)
+    expect(em.execute.mock.calls[0][0]).toContain('SELECT DISTINCT bill_account_id FROM billing_account_usage')
+    expect(preload.hasUnratedUsage('a1')).toBe(false)
+  })
 })

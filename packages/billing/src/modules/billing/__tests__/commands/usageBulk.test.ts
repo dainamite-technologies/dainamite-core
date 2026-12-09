@@ -379,6 +379,39 @@ describe('billing.usage.bulk_create - side effects', () => {
     expect(indexed[0][0].identifiers.id).toBe(batchIndex.mock.calls[0][3][0])
   })
 
+  it('the per-record fallback only indexes: billing.usage.created stays one per record', async () => {
+    const env = createEnv()
+    // The whole batch failed: every created id comes back.
+    batchIndex.mockImplementationOnce(async (_em, _container, _scope, ids) => [...ids])
+    const result = await run(env, [record(), record()])
+    const fallback = sideEffects.mock.calls.filter(([call]) => call.indexer)
+    const withEvents = sideEffects.mock.calls.filter(([call]) => call.events)
+    expect(fallback).toHaveLength(2)
+    expect(fallback.every(([call]) => call.events === undefined)).toBe(true)
+    expect(withEvents.map(([call]) => call.identifiers.id)).toEqual([result.results[0].id, result.results[1].id])
+    expect(fallback.map(([call]) => call.identifiers.id).sort()).toEqual([result.results[0].id, result.results[1].id].sort())
+  })
+
+  it('indexes with the command EntityManager and container, only the rows this call inserted (not a concurrent winner)', async () => {
+    const winner = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const env = createEnv({
+      concurrent: [{ id: winner, tenant_id: TENANT, bill_account_id: POSTPAID, source_ref: 'race', deleted_at: null }],
+    })
+    const result = await run(env, [record({ sourceRef: 'race' }), record({ sourceRef: 'free' })])
+    expect(batchIndex).toHaveBeenCalledTimes(1)
+    const [em, container, , ids] = batchIndex.mock.calls[0]
+    expect(em).toBe(env.em)
+    expect(container).toBe(env.container)
+    expect([...ids]).toEqual([result.results[1].id])
+    expect(ids).not.toContain(winner)
+  })
+
+  it('does not call the batch index when the insert failed', async () => {
+    const env = createEnv({ failInsert: true })
+    await run(env, [record(), record()])
+    expect(batchIndex).not.toHaveBeenCalled()
+  })
+
   it('clears the usage list once per call', async () => {
     const env = createEnv()
     await run(env, [record(), record(), record()])

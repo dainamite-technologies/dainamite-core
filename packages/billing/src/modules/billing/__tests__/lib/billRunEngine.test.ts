@@ -661,6 +661,35 @@ describe('runBillRun — orchestration', () => {
       accounts_failed: 0,
     })
   })
+
+  it('skips the usage aggregate for an account the chunk preload found without unrated usage (perf Phase 10)', async () => {
+    const withUsage = makeAccount({ id: 'a-usage' })
+    const allRated = makeAccount({ id: 'a-rated' })
+    const unrated = makeUsageRecord('u1', withUsage.id, 'api_request', 1000)
+    const rated = Object.assign(makeUsageRecord('u2', allRated.id, 'api_request', 5000), { ratedInBillRunId: 'old-run' })
+    const { em, container } = createEnvironment({
+      accounts: [withUsage, allRated],
+      itemsByAccount: new Map([
+        [withUsage.id, [makeUsageItem(withUsage.id, 'api_request', { unit_price: 0.001 })]],
+        [allRated.id, [makeUsageItem(allRated.id, 'api_request', { unit_price: 0.001 })]],
+      ]),
+      usageByAccount: new Map([
+        [withUsage.id, [unrated]],
+        [allRated.id, [rated]],
+      ]),
+    })
+
+    const { billRun, outcomes } = await runBillRun(em as never, container as never, params({}))
+
+    const aggregateAccounts = ((em as { execute: jest.Mock }).execute.mock.calls as Array<[string, unknown[]?]>)
+      .filter(([sql]) => sql.includes('GROUP BY uom_code'))
+      .map(([, sqlParams]) => sqlParams?.[2])
+    expect(aggregateAccounts).toEqual([withUsage.id])
+    expect(outcomes.map((o) => o.status)).not.toContain('failed')
+    expect(unrated.ratedInBillRunId).toBe(billRun.id)
+    expect(rated.ratedInBillRunId).toBe('old-run')
+    expect(billRun.summary).toMatchObject({ usage_records_rated: 1 })
+  })
 })
 
 // ─── Spec A — cycle semantics ────────────────────────────────────
@@ -1211,6 +1240,81 @@ describe('runBillRun - chunked commits (2026-12-08 billing performance spec)', (
     expect(billRun.status).toBe('partial_failure')
     expect(billRun.summary).toMatchObject({ accounts_failed: 1 })
   })
+
+  it('writes the outcome rows of a chunk in one persist after its last account, the failed account included (Phase 10)', async () => {
+    const list = accounts(3)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map(), accountFails: new Set([list[1].id]) })
+    const shape = env.em as { persist: jest.Mock; create: jest.Mock; clear: jest.Mock; merge: jest.Mock }
+
+    const { billRun, outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    const outcomePersists = (shape.persist.mock.calls as Array<[unknown]>).filter(
+      ([arg]) => Array.isArray(arg) && arg.some((row) => typeof row === 'object' && row !== null && 'cycles' in row),
+    )
+    expect(outcomePersists).toHaveLength(1)
+    const rows = outcomePersists[0][0] as Array<Record<string, unknown>>
+    expect(rows.map((row) => row.billAccountId)).toEqual(list.map((a) => a.id))
+    expect(rows.every((row) => row.billRunId === billRun.id && row.tenantId === 'tenant-1' && row.organizationId === 'org-1')).toBe(true)
+    // The failed account's row: the error, nothing else.
+    expect(rows[1]).toMatchObject({
+      status: 'failed',
+      errorMessage: `Synthetic per-account failure: ${list[1].id}`,
+      warnings: null,
+      draftInvoiceId: null,
+      statementId: null,
+      cycles: null,
+      isActive: true,
+    })
+    expect(rows[0]).toMatchObject({ status: 'success', errorMessage: null })
+    // The refs carry the ids of the rows written, in account order.
+    expect(outcomes.map((o) => o.id)).toEqual(rows.map((row) => row.id))
+    expect(outcomes.map((o) => o.billAccountId)).toEqual(list.map((a) => a.id))
+    expect(outcomes[1]).toMatchObject({ status: 'failed', draftInvoiceId: null, statementId: null })
+    // Built on a cleared unit of work: after the last account, before the first outcome row.
+    const lastAttach = Math.max(
+      ...shape.merge.mock.calls
+        .map((call, i) => [call[0], shape.merge.mock.invocationCallOrder[i]] as const)
+        .filter(([entity]) => list.includes(entity as BillingAccount))
+        .map(([, order]) => order),
+    )
+    const firstOutcomeCreate = Math.min(
+      ...shape.create.mock.calls
+        .map((call, i) => [call[0], shape.create.mock.invocationCallOrder[i]] as const)
+        .filter(([ctor]) => ctor === BillingRunOutcome)
+        .map(([, order]) => order),
+    )
+    expect(shape.create.mock.calls.filter(([ctor]) => ctor === BillingRunOutcome)).toHaveLength(3)
+    expect(shape.clear.mock.invocationCallOrder.some((order) => order > lastAttach && order < firstOutcomeCreate)).toBe(true)
+  })
+
+  it('writes one outcome batch per chunk across chunk boundaries', async () => {
+    const list = accounts(BILL_RUN_CHUNK_SIZE + 2)
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const shape = env.em as { persist: jest.Mock; create: jest.Mock; flush: jest.Mock }
+    // As in production (`defaultRaw: gen_random_uuid()`): an outcome row gets its id at the flush, not at create.
+    const create = shape.create.getMockImplementation()!
+    shape.create.mockImplementation((ctor: unknown, data: Record<string, unknown>) =>
+      ctor === BillingRunOutcome ? { ...data } : create(ctor, data),
+    )
+    let dbIds = 0
+    shape.flush.mockImplementation(async () => {
+      for (const row of env.captured.persisted as Array<{ id?: string; cycles?: unknown }>) {
+        if ('cycles' in row && !row.id) row.id = `db-${++dbIds}`
+      }
+    })
+
+    const { outcomes } = await runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))
+
+    expect(new Set(outcomes.map((o) => o.id)).size).toBe(list.length)
+    expect(outcomes.every((o) => /^db-\d+$/.test(o.id))).toBe(true)
+    const batches = (shape.persist.mock.calls as Array<[unknown]>)
+      .filter(([arg]) => Array.isArray(arg))
+      .map(([arg]) => arg as Array<{ id: string; billAccountId: string }>)
+    expect(batches.map((rows) => rows.length)).toEqual([BILL_RUN_CHUNK_SIZE, 2])
+    expect(outcomes.map((o) => o.billAccountId)).toEqual(list.map((a) => a.id))
+    // The refs take the ids the rows got at the flush (the DB default in production).
+    expect(outcomes.map((o) => o.id)).toEqual(batches.flat().map((row) => row.id))
+  })
 })
 
 describe('runBillRun - chunk preload (2026-12-08 billing performance spec, Phase 5)', () => {
@@ -1326,7 +1430,7 @@ describe('runBillRun - chunk boundaries and per-chunk side effects (2026-12-08 b
     const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
     const failing = list[BILL_RUN_CHUNK_SIZE].id
     const shape = env.em as { flush: jest.Mock }
-    // The outcome write of the first account of chunk 2 fails (outside its savepoint).
+    // Chunk 2's outcome write (its only account) fails, outside every account savepoint.
     shape.flush.mockImplementation(async () => {
       const last = env.captured.persisted.at(-1) as { billAccountId?: string; cycles?: unknown } | undefined
       if (last && 'cycles' in last && last.billAccountId === failing) throw new Error('db gone')
@@ -1357,7 +1461,7 @@ describe('runBillRun - chunk boundaries and per-chunk side effects (2026-12-08 b
     const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
     const failing = list[BILL_RUN_CHUNK_SIZE + 2].id
     const shape = env.em as { flush: jest.Mock }
-    // Two accounts of chunk 2 succeed, then the third one's outcome write fails.
+    // Three accounts of chunk 2 are processed, then the chunk's outcome write fails.
     shape.flush.mockImplementation(async () => {
       const last = env.captured.persisted.at(-1) as { billAccountId?: string; cycles?: unknown } | undefined
       if (last && 'cycles' in last && last.billAccountId === failing) throw new Error('db gone')

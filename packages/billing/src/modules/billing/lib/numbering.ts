@@ -155,20 +155,42 @@ export async function claimDocumentNumber(
   mask: string,
   issueDate: Date,
 ): Promise<{ number: string; seq: number; scopeKey: string }> {
+  const claimed = await claimDocumentNumbers(em, scope, series, mask, issueDate, 1)
+  return { number: claimed.numbers[0], seq: claimed.firstSeq, scopeKey: claimed.scopeKey }
+}
+
+/**
+ * Claims `count` consecutive numbers of a series with one upsert (bulk post
+ * of a run's drafts, perf spec 2026-12-08 Phase 11). Same rules as
+ * `claimDocumentNumber`: inside the caller's transaction, released by a
+ * rollback, so the series stays gap-free.
+ */
+export async function claimDocumentNumbers(
+  em: EntityManager,
+  scope: NumberScope,
+  series: DocumentSeries,
+  mask: string,
+  issueDate: Date,
+  count: number,
+): Promise<{ numbers: string[]; firstSeq: number; scopeKey: string }> {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new Error(`Cannot claim ${count} ${series} numbers`)
+  }
   const scopeKey = sequenceScopeKey(mask, issueDate)
   const now = new Date()
   const rows = (await em.execute(
     `INSERT INTO billing_document_sequences
        (tenant_id, organization_id, series, scope_key, next_value, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 2, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (tenant_id, organization_id, series, scope_key)
-     DO UPDATE SET next_value = billing_document_sequences.next_value + 1, updated_at = EXCLUDED.updated_at
-     RETURNING next_value - 1 AS seq`,
-    [scope.tenantId, scope.organizationId, series, scopeKey, now, now],
+     DO UPDATE SET next_value = billing_document_sequences.next_value + ?, updated_at = EXCLUDED.updated_at
+     RETURNING next_value - ? AS seq`,
+    [scope.tenantId, scope.organizationId, series, scopeKey, count + 1, now, now, count, count],
   )) as unknown as Array<{ seq: number | string }> | undefined
-  const seq = Number(rows?.[0]?.seq)
-  if (!Number.isFinite(seq) || seq < 1) {
+  const firstSeq = Number(rows?.[0]?.seq)
+  if (!Number.isFinite(firstSeq) || firstSeq < 1) {
     throw new Error(`Failed to claim a ${series} number`)
   }
-  return { number: renderNumber(mask, { seq, issueDate }), seq, scopeKey }
+  const numbers = Array.from({ length: count }, (_, i) => renderNumber(mask, { seq: firstSeq + i, issueDate }))
+  return { numbers, firstSeq, scopeKey }
 }

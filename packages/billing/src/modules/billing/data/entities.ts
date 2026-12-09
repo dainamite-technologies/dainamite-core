@@ -15,6 +15,11 @@ import { Entity, Index, PrimaryKey, Property, Unique } from '@mikro-orm/decorato
 
 @Entity({ tableName: 'billing_accounts' })
 @Index({
+  name: 'billing_accounts_name_trgm_idx',
+  properties: ['name'],
+  expression: 'CREATE INDEX "billing_accounts_name_trgm_idx" ON "billing_accounts" USING gin ("name" gin_trgm_ops)',
+})
+@Index({
   name: 'billing_accounts_next_bill_date_idx',
   properties: ['organizationId', 'tenantId', 'nextBillDate'],
   expression:
@@ -1181,6 +1186,17 @@ export type DraftInvoiceEdit = BillingDraftInvoiceEdit
   properties: ['billAccountId', 'status', 'dueDate'],
 })
 @Index({ name: 'billing_invoices_run_idx', properties: ['billRunId'] })
+@Index({
+  name: 'billing_invoices_created_idx',
+  properties: ['tenantId', 'organizationId', 'createdAt'],
+  expression:
+    'CREATE INDEX "billing_invoices_created_idx" ON "billing_invoices" ("tenant_id", "organization_id", "created_at" DESC) WHERE "deleted_at" IS NULL',
+})
+@Index({
+  name: 'billing_invoices_number_trgm_idx',
+  properties: ['number'],
+  expression: 'CREATE INDEX "billing_invoices_number_trgm_idx" ON "billing_invoices" USING gin ("number" gin_trgm_ops)',
+})
 @Index({ name: 'billing_invoices_corrects_idx', properties: ['correctsInvoiceId'] })
 @Index({ name: 'billing_invoices_topup_idx', properties: ['topupId'] })
 export class BillingInvoice {
@@ -1578,6 +1594,12 @@ export class BillingSettings {
 @Index({ name: 'billing_payments_status_idx', properties: ['tenantId', 'organizationId', 'status'] })
 @Index({ name: 'billing_payments_account_idx', properties: ['billAccountId', 'status'] })
 @Index({ name: 'billing_payments_import_idx', properties: ['importId'] })
+@Index({
+  name: 'billing_payments_received_idx',
+  properties: ['tenantId', 'organizationId', 'receivedAt', 'createdAt'],
+  expression:
+    'CREATE INDEX "billing_payments_received_idx" ON "billing_payments" ("tenant_id", "organization_id", "received_at" DESC, "created_at" DESC) WHERE "deleted_at" IS NULL',
+})
 export class BillingPayment {
   [OptionalProps]?:
     | 'reference'
@@ -1728,10 +1750,22 @@ export class BillingAllocation {
 }
 
 // One CSV upload (C-D4): counts per outcome + row errors.
+export type PaymentImportStatus = 'queued' | 'processing' | 'completed' | 'failed'
+
 @Entity({ tableName: 'billing_payment_imports' })
 @Index({ name: 'billing_payment_imports_scope_idx', properties: ['tenantId', 'organizationId', 'createdAt'] })
 export class BillingPaymentImport {
-  [OptionalProps]?: 'userId' | 'counts' | 'errors' | 'createdAt' | 'updatedAt' | 'deletedAt'
+  [OptionalProps]?:
+    | 'userId'
+    | 'counts'
+    | 'errors'
+    | 'status'
+    | 'errorMessage'
+    | 'sourceContent'
+    | 'progressJobId'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'deletedAt'
 
   @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
   id!: string
@@ -1758,6 +1792,22 @@ export class BillingPaymentImport {
 
   @Property({ name: 'user_id', type: 'uuid', nullable: true })
   userId?: string | null
+
+  // queued -> processing -> completed | failed (the import runs as a queued job)
+  @Property({ type: 'text', default: 'completed' })
+  status: PaymentImportStatus = 'queued'
+
+  @Property({ name: 'error_message', type: 'text', nullable: true })
+  errorMessage?: string | null
+
+  // The uploaded file text (bank data), kept until the batch completes so a
+  // failed batch can be retried; never returned by the API.
+  @Property({ name: 'source_content', type: 'text', nullable: true, lazy: true })
+  sourceContent?: string | null
+
+  // Framework ProgressJob that shows the import in the progress bar.
+  @Property({ name: 'progress_job_id', type: 'uuid', nullable: true })
+  progressJobId?: string | null
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

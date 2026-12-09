@@ -94,10 +94,14 @@ export async function seedAcmeBilling(
   let payments = 0
   const { content, rows } = buildAcmePaymentsCsv(PAYMENT_CSV_HEADER.join(','), isoDay(anchor), posted)
   if (rows.length > 0) {
+    // Store the batch without queueing it, then process it here: the seed
+    // needs the payments before it assigns them.
     const summary = await exec<{ importId: string }>('billing.payments.import', {
       fileName: ACME_PAYMENT_FILE_NAME,
       content,
+      enqueue: false,
     })
+    await exec('billing.payments.import_process', { importId: summary.importId })
     payments = rows.length
     const imported = await fresh().find(
       BillingPayment,

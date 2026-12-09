@@ -53,10 +53,10 @@ meet, and it writes to billing only through billing's command bus
 
 1. **Every run catches up.** A run bills every due bill date up to `asOfDate`, one draft per bill date, capped at `CATCH_UP_HARD_CAP = 60` per account (`BL/lib/billRunEngine.ts`, `BL/lib/prepaidPeriodClose.ts`).
 2. **Only `real` runs advance state** (`next_bill_date`, `billed_to_date`, usage marked rated). `test` persists drafts with `test_run = true` and can be repeated. `dry` persists nothing.
-3. **Anti-duplicate guards:** an open draft for the same `(account, bill_date, test_run)`, plus the per-item `billed_to_date` watermark. Items and usage are idempotent on `source_ref` (`BL/lib/idempotency.ts`).
+3. **Anti-duplicate guards:** an open draft for the same `(account, bill_date, test_run)`, plus the per-item `billed_to_date` watermark. Items and usage are idempotent on `source_ref` (`BL/lib/idempotency.ts`). Bulk usage (`POST /api/billing/usage/bulk`, `billing.usage.bulk_create`, 1 to 1,000 records, feature `billing.usage.ingest`) keeps that per record: one query for stored keys, dedupe inside the call, one multi-row insert with `ON CONFLICT DO NOTHING` (a lost race reports the winner as `deduplicated`, `BL/lib/usageBulkInsert.ts`); prepaid records go through the single consume one by one in input order. The created postpaid rows are written to the query index in one batch (`BL/lib/usageBatchIndex.ts`, the framework's reindexer writer; their `billing.usage.created` payloads carry the framework's "index managed" mark so the CRUD bridge does not index them again); a row the batch could not index goes through the per-record indexer. This is why `index.ts` requires `query_index`. Each record gets its own result; a bad one never fails the call.
 4. **`next_bill_date` is the START of the period billed in advance**, not the day after an arrears period (`packages/billing/MIGRATION.md`, Spec A).
-5. **Concurrency:** one run per tenant (`BL/lib/tenantLock.ts`, busy maps to HTTP 409), one SAVEPOINT per account. Posting and allocation take the per-account advisory lock (`BL/lib/accountLock.ts`).
-6. **Post is one transaction:** it claims a gap-free number (`BL/lib/numbering.ts`), freezes buyer and seller snapshots, sets issue and due dates. After commit it freezes the PDF (`BL/lib/pdf/invoicePdf.ts`) and emits `billing.invoice.posted`. Test-run drafts and incomplete seller settings are refused (`BL/commands/invoices.ts`).
+5. **Concurrency:** one run per tenant (`BL/lib/tenantLock.ts`, busy maps to HTTP 409), one SAVEPOINT per account. A run commits in chunks of 500 accounts, so its `running` row, progress and finished chunks are visible while it runs, and a run stopped by an error ends `failed` keeping them. Up to `BILLING_RUN_CONCURRENCY` chunks (default 4, 1..8; `1` = one after another) run at once, each on its own fork and connection: chunks hold disjoint accounts and the run row is the only shared row, written under an in-process mutex together with the chunk commit ([`bill-runs`](bill-runs/SKILL.md)). Posting and allocation take the per-account advisory lock (`BL/lib/accountLock.ts`; the bulk post takes all of a batch's keys sorted in one statement, `lockAccounts`).
+6. **Post is one transaction:** it claims a gap-free number (`BL/lib/numbering.ts`), freezes buyer and seller snapshots, sets issue and due dates. After commit it enqueues the PDF freeze (queue `billing-freeze-invoice-pdf`, worker `BL/workers/freeze-invoice-pdf.ts`; the first download or auto-send freezes it if it comes first, `BL/lib/pdf/invoicePdf.ts`) and emits `billing.invoice.posted`. Test-run drafts and incomplete seller settings are refused (`BL/commands/invoices.ts`). Posting a run's drafts (`billing.runs.post_drafts`) does the same for a whole batch in one transaction (`BL/lib/bulkPostDrafts.ts`, one number claim `claimDocumentNumbers`, same fields and events) and falls back to one `billing.invoices.post` per draft when that transaction fails or a command interceptor targets `billing.invoices.post`; a change to the single post must be mirrored there ([`documents`](documents/SKILL.md)).
 7. **Posted documents are immutable.** Corrections are credit or debit memos, never edits.
 8. **Receivable totals are recomputed** from active allocations, never incremented (`BL/lib/allocation.ts`). Money is handled as integer cents internally.
 9. **Prepaid ledger is append-only:** `balance == SUM(amount) == latest.balance_after` (`BL/lib/balanceLedger.ts`). `billing_mode` cannot change after create.
@@ -65,6 +65,8 @@ meet, and it writes to billing only through billing's command bus
 12. **Events fire after commit.** Declare every `(entity, action)` a command emits in `BL/events.ts`, or `BL/__tests__/events.test.ts` fails. The same test fails when a declared lifecycle event has no emitter in the source (`billing.run.completed` had none until 2026-12-02).
 13. **The connector is idempotent** through deterministic `source_ref` keys `cpq-<subId>-<subItemId>-<chargeType>` (`CN/lib/chargeMapper.ts`).
 14. **During `mercato init`, persistent subscribers (the connector) do not run inline** (lessons, "CPQ"). Seeds call the handler inline.
+15. **Background work needs a queue worker.** The bank CSV import (queue `billing-payment-imports`, upload answers 202, [`payments`](payments/SKILL.md)) and the PDF freeze after post (`billing-freeze-invoice-pdf`) run in queue workers, besides the scheduler queues. `mercato queue worker --all` covers them; separate worker processes must list each queue.
+16. **Scale to 100k accounts.** Loops over accounts or rows keep the EntityManager small (ids first, `em.clear()` or a fresh fork per account, chunked commits, plain data between steps) and read in keyset pages, never one transaction or one identity map for everything (lessons, "Billing"). Hand-written list SQL needs an index per sort and search: `Migration20261208000000_billing_performance` adds invoices by `created_at` and number trigram, payments by `received_at`, account name trigram (requires the `pg_trgm` extension; the migration raises a hint when the role cannot create it). Measure with the perf kit [`scripts/perf/billing/`](../../../scripts/perf/billing/README.md).
 
 ## ACL feature prefixes
 
@@ -88,6 +90,7 @@ After adding a feature, add it to `setup.ts` `defaultRoleFeatures` and run
 | Connector unit tests | `yarn test packages/cpq-billing-connector` |
 | Integration tests | `yarn test:integration` (discovers `__integration__/TC-*.spec.ts`). Billing specs: `BL/__integration__/TC-BILL-*.spec.ts` (001 to 013); the connector has none on `main`. A single spec: `npx playwright test --config .ai/qa/tests/playwright.config.ts <path>` |
 | Demo data | `yarn mercato billing seed [--reset]` (`BL/cli.ts`) |
+| Performance at scale (throwaway Postgres only) | [`scripts/perf/billing/README.md`](../../../scripts/perf/billing/README.md): 100k-account dataset (`generate-history.sql`), in-process `harness.mjs`, `api-bench.mjs` |
 
 ## Migrations for `@dainamite/*` packages
 
@@ -96,7 +99,7 @@ after a build (lessons, "Packaging and release"). Hand-write the migration in
 `BL/migrations/` (or `CN/migrations/`) in the generator's style, mirroring
 `data/entities.ts` 1:1, and update the module's
 `migrations/.snapshot-open-mercato.json` in the same PR if it has one (billing
-has none on `main` today; CPQ does). Confirm with the user before
+has none on `main` today; CPQ does). A shape test under `BL/__tests__/migrations/` (additive, `if not exists`, `down()` mirrors `up()`) pins a hand-written migration (`billingPerformance.test.ts`). Confirm with the user before
 `yarn mercato db migrate`. Add a section to `packages/billing/MIGRATION.md`.
 
 ## Definition of Done (billing additions)
@@ -126,19 +129,19 @@ has none on `main` today; CPQ does). Confirm with the user before
 ## Known gaps (do not trust the docs listed here)
 
 **Untested code** (no unit test imports it):
-- lib: `usageRunner.ts` (201 lines), `commandRoute.ts`, `balanceEvents.ts`, `paymentGateway.ts`, `prepaidConfig.ts`, `topupTransition.ts`, `allocationEvents.ts`, `documentParties.ts`, `billRunLabel.ts`.
-- commands: `settings.ts` (only the scheduled-run part is tested, `__tests__/commands/settingsSchedule.test.ts`), `statements.ts`, `usage.ts`.
+- lib: `usageRunner.ts` (201 lines), `commandRoute.ts`, `balanceEvents.ts`, `paymentGateway.ts`, `prepaidConfig.ts`, `allocationEvents.ts`, `documentParties.ts`, `billRunLabel.ts`, `progressJob.ts`.
+- commands: `settings.ts` (only the scheduled-run part is tested, `__tests__/commands/settingsSchedule.test.ts`), `statements.ts`, `usage.ts` (tested: `billing.usage.bulk_create` in `__tests__/commands/usageBulk.test.ts`, and only the list-cache clearing of the single create in `usageListCache.test.ts`).
 - subscribers: `credit-memo-auto-send`, `debit-memo-auto-send`, `debit-memo-apply-credit`, the four `prepaid-topup-*`. Connector: `cpq-subscription-merged`.
 - API routes: none has a direct test.
 - No Playwright coverage for top-ups, statements, item price change, account export, convert-to-topup, or the connector (`CN` has no `__integration__`).
 
 **Routes without an AI tool:** invoice post / send / memos / draft line edits,
-payment allocate / import / assign / ignore, top-ups, statements generate,
+payment allocate / assign / ignore, top-ups, statements generate,
 settings (deliberately: the scheduled Bill Run switch must not be agent-writable,
 see `manuals/billing-ai-agent.md`), export, transaction adjust.
 
 **Framework workarounds (keep until upstream is fixed):**
-- Billing's commands have no `buildLog`, so the command bus never clears the CRUD API list cache for them. Every write that changes a cached billing list outside its `makeCrudRoute` handler clears the affected lists through `invalidateBillingListCache` (`BL/lib/crudListCache.ts`, keys in `BILLING_CACHE_RESOURCES`): item and account commands, `runBillRun` after commit (`BILL_RUN_CACHE_RESOURCES`), `billing.runs.delete`, the stale-run reaper, `billing.transactions.adjust`, `billing.usage.create`, `captureTopup` / `transitionTopupByPaymentId` (top-up subscribers, convert to top-up). A new write path (connector, action route, worker, AI tool, raw SQL) must do the same, or its list shows the old row while the cache is on. Columns added in `afterList` (accounts' balance due, items' account name) are recomputed on each cache hit and need nothing (lessons, "framework"; TC-CPQ-ARC-014).
+- Billing's commands have no `buildLog`, so the command bus never clears the CRUD API list cache for them. Every write that changes a cached billing list outside its `makeCrudRoute` handler clears the affected lists through `invalidateBillingListCache` (`BL/lib/crudListCache.ts`, keys in `BILLING_CACHE_RESOURCES`): item and account commands, `runBillRun` after each chunk commit and when the run ends (`BILL_RUN_CACHE_RESOURCES`), `billing.runs.delete`, the stale-run reaper, `billing.transactions.adjust`, `billing.usage.create`, `billing.usage.bulk_create` (once per call, scope only), `captureTopup` / `transitionTopupByPaymentId` (top-up subscribers, convert to top-up). A new write path (connector, action route, worker, AI tool, raw SQL) must do the same, or its list shows the old row while the cache is on. Columns added in `afterList` (accounts' balance due, items' account name) are recomputed on each cache hit and need nothing (lessons, "framework"; TC-CPQ-ARC-014).
 - `schedulerService.register()` (`@open-mercato/scheduler` 0.9.0) skips the side effects of the scheduler's CRUD commands, so every billing registration clears the cached scheduled-jobs list pages itself (`invalidateScheduledJobListCache`, CRUD API cache) and pushes the row to the query index (`refreshScheduledJobIndex`), both in `BL/lib/billingSchedules.ts` (lessons, "framework"). The scheduler's own worker updates `last_run_at` / `next_run_at` without clearing the cache either, so with the CRUD API cache on those columns can lag in the list.
 
 **Docs that disagree with the code:**

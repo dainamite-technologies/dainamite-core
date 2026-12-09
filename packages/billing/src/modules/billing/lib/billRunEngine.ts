@@ -1,10 +1,9 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
-import { UniqueConstraintViolationException } from '@mikro-orm/core'
+import { TransactionContext, UniqueConstraintViolationException } from '@mikro-orm/core'
 import {
   BillingAccount,
   BillingAccountUsage,
-  BillingInvoice,
   BillingItem,
   BillingRun,
   BillingRunOutcome,
@@ -32,6 +31,7 @@ import { loadRecurringSchedules } from './itemSchedules'
 import { loadDocumentLabelTranslator } from './documentTranslator'
 import { BILL_RUN_LOCK_NAME, withTenantLock } from './tenantLock'
 import { processUsageForAccount } from './usageRunner'
+import { preloadBillRunChunk, type ChunkPreload } from './billRunPreload'
 import { accountCycleSpec } from './accountCycle'
 import { processPrepaidAccount } from './prepaidPeriodClose'
 import type { DomainEvent } from './balanceEvents'
@@ -45,15 +45,40 @@ const logger = createLogger('billing')
  * Bill Run engine — orchestrates one execution of the billing cycle for
  * a single tenant.
  *
- * Concurrency / locking:
- *   - The whole run is wrapped in `withTenantLock(...)`, which holds a
- *     transaction-scoped Postgres advisory lock keyed by
- *     `hash(tenant_id || ':billing-run')`. A second trigger fired while a
- *     run is in flight short-circuits with `TenantLockBusyError` (the
- *     command layer maps that to HTTP 409).
- *   - Within the outer transaction, every account is processed inside a
- *     nested `em.transactional(...)` (PG SAVEPOINT). A per-account failure
- *     rolls back only that account's work, leaving siblings unaffected.
+ * Concurrency / locking / commits (2026-12-08 billing performance spec):
+ *   - `withTenantLock(...)` holds a transaction-scoped Postgres advisory
+ *     lock keyed by `hash(tenant_id || ':billing-run')` for the whole run.
+ *     That lock transaction runs the `precheck` and nothing else: no row
+ *     locks, no writes. A second trigger fired while a run is in flight
+ *     short-circuits with `TenantLockBusyError` (HTTP 409).
+ *   - The work runs on another EntityManager, forked BEFORE the lock
+ *     transaction opens (a fork inherits no transaction context), so it uses
+ *     its own pool connection and its transactions really commit:
+ *       1. the run row is committed at once as `running`, with
+ *          `summary.progress = { done, total }`;
+ *       2. accounts are processed in chunks of `BILL_RUN_CHUNK_SIZE`, one
+ *          transaction per chunk; each account keeps its own SAVEPOINT, so a
+ *          per-account failure rolls back only that account;
+ *       3. up to `resolveBillRunConcurrency()` chunks run at once (Phase 12),
+ *          each on its own fork and connection. Chunks hold disjoint
+ *          accounts; the only shared row is the run row, written last in a
+ *          chunk under an in-process mutex together with the commit, so the
+ *          stored summary is always "committed chunks + this one";
+ *       4. after each chunk commits, its prepaid events are emitted and the
+ *          cached lists are cleared.
+ *   - The EntityManager is cleared before every account: a savepoint forks
+ *     the EM and copies its identity map, so an EM holding every account
+ *     made the run quadratic (lessons, "MikroORM / Zod").
+ *   - Each chunk reads its accounts, items, phases, status periods and
+ *     existing invoices with one query per table (`billRunPreload.ts`); every
+ *     account re-attaches its own rows. Usage is still read per account, right
+ *     before it is marked rated.
+ *   - An exception outside an account's savepoint rolls back its chunk; no
+ *     new chunk starts, chunks already running finish and stay, and the run
+ *     ends `failed` with `summary.error` (the first error is rethrown).
+ *     Earlier chunks stay. A crash leaves the row `running` until the
+ *     stale-run reaper marks it `failed`. Accounts not reached are still due
+ *     and the next run bills them (catch-up).
  *
  * Cycles (Spec A): every run — manual or scheduled, any mode — bills ALL
  * due bill dates up to `asOfDate`, one draft per bill date (never
@@ -86,11 +111,11 @@ export type RunBillRunParams = {
   scopedAccountIds?: string[]
   parentRunId?: string | null
   /**
-   * Runs inside the run's transaction right after the tenant advisory lock
-   * is taken, before anything is written. Throw `BillRunSkippedError` to
-   * abort without creating a run (the transaction rolls back). The scheduled
-   * run uses it for its once-per-day check: only under the lock is a run
-   * that just finished elsewhere guaranteed to be visible.
+   * Runs inside the lock transaction right after the tenant advisory lock is
+   * taken, before anything is written. Throw `BillRunSkippedError` to abort
+   * without creating a run. The scheduled run uses it for its once-per-day
+   * check: under the lock no other run can be starting, so the check and the
+   * new run row cannot race.
    */
   precheck?: (tem: EntityManager) => Promise<void>
 }
@@ -108,14 +133,53 @@ export class BillRunSkippedError extends Error {
   }
 }
 
-export type RunBillRunResult = {
-  billRun: BillingRun
-  outcomes: BillingRunOutcome[]
+/** What a run returns per account: the outcome row's key fields, not the entity. */
+export type RunOutcomeRef = {
+  id: string
+  billAccountId: string
+  status: AccountProcessResult['status']
+  draftInvoiceId: string | null
+  statementId: string | null
 }
 
-type RunOutput = RunBillRunResult & {
-  /** Prepaid statement / crossing events to emit AFTER the outer tx commits. */
-  pendingEvents: DomainEvent[]
+export type RunBillRunResult = {
+  /** Detached; `status`, `finishedAt` and `summary` hold the final values. */
+  billRun: BillingRun
+  outcomes: RunOutcomeRef[]
+}
+
+/** Accounts per committed transaction. Fixed: bounds lock time and lost work on a failure. */
+export const BILL_RUN_CHUNK_SIZE = 500
+
+/**
+ * Chunks billed at the same time, each on its own connection (perf spec
+ * 2026-12-08, Phase 12). A run is mostly waiting on database round trips, so
+ * a few chunks in parallel use the time; each one holds one pool connection
+ * (pool default `DB_POOL_MAX` = 20) next to the lock connection.
+ * `BILLING_RUN_CONCURRENCY` sets it, from 1 (one chunk after another) to 8.
+ */
+export const BILL_RUN_DEFAULT_CONCURRENCY = 4
+export const BILL_RUN_MAX_CONCURRENCY = 8
+
+export function resolveBillRunConcurrency(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = Number.parseInt(env.BILLING_RUN_CONCURRENCY ?? '', 10)
+  if (!Number.isFinite(raw)) return BILL_RUN_DEFAULT_CONCURRENCY
+  return Math.min(BILL_RUN_MAX_CONCURRENCY, Math.max(1, raw))
+}
+
+/** A promise-chain mutex: `await lock()` resolves to its release function. */
+function createMutex(): () => Promise<() => void> {
+  let tail: Promise<void> = Promise.resolve()
+  return async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const previous = tail
+    tail = previous.then(() => held)
+    await previous
+    return release
+  }
 }
 
 type SkippedItemWarning = {
@@ -186,29 +250,40 @@ export async function runBillRun(
   container: AwilixContainer,
   params: RunBillRunParams,
 ): Promise<RunBillRunResult> {
-  const output = await withTenantLock(
+  // Forked before the lock transaction opens, so the chunks below commit on
+  // their own connection instead of becoming savepoints of the lock transaction.
+  const workEm = em.fork()
+  const result = await withTenantLock(
     em,
     { tenantId: params.tenantId, lockName: BILL_RUN_LOCK_NAME },
-    async (tem) => executeRunWithinLock(tem, container, params),
+    async (lockEm) => {
+      if (params.precheck) await params.precheck(lockEm)
+      // Touching the idle lock connection once per chunk keeps an
+      // `idle_in_transaction_session_timeout` from killing it, and stops the
+      // run if the lock transaction is gone (the lock would be free).
+      const keepLock = async () => {
+        await lockEm.execute('SELECT 1')
+      }
+      return executeRun(workEm, container, params, keepLock)
+    },
   )
-  // Emit prepaid statement / crossing events ONLY after the outer transaction
-  // (held by withTenantLock) has committed — emitting inside the lock would let
-  // a consumer observe an uncommitted statement or a phantom event on rollback.
-  for (const ev of output.pendingEvents) {
-    await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
-  }
-  // The run writes items (`billed_to_date`), accounts, ledger rows, usage
-  // (`rated_in_bill_run_id`), prepaid statements, its run row and outcomes
-  // directly, so their cached list pages are cleared here (a scheduled run has
-  // no CRUD route to do it; `lib/crudListCache.ts`).
+  if (params.mode === 'real') await emitRunCompleted(result.billRun)
+  return result
+}
+
+/**
+ * The run writes items (`billed_to_date`), accounts, ledger rows, usage
+ * (`rated_in_bill_run_id`), prepaid statements, its run row and outcomes
+ * directly, so their cached list pages are cleared after each commit (a
+ * scheduled run has no CRUD route to do it; `lib/crudListCache.ts`).
+ */
+async function clearRunCaches(container: AwilixContainer, params: RunBillRunParams): Promise<void> {
   await invalidateBillingListCache(
     container,
     BILL_RUN_CACHE_RESOURCES,
     [{ tenantId: params.tenantId, organizationId: params.organizationId }],
     'bill_run',
   )
-  if (params.mode === 'real') await emitRunCompleted(output.billRun)
-  return { billRun: output.billRun, outcomes: output.outcomes }
 }
 
 /** Payload of `billing.run.completed` (see `events.ts`). */
@@ -254,12 +329,14 @@ async function emitRunCompleted(billRun: BillingRun): Promise<void> {
   }
 }
 
-async function executeRunWithinLock(
+async function executeRun(
   em: EntityManager,
   container: AwilixContainer,
   params: RunBillRunParams,
-): Promise<RunOutput> {
-  if (params.precheck) await params.precheck(em)
+  keepLock: () => Promise<void>,
+): Promise<RunBillRunResult> {
+  const accountIds = await selectTargetAccountIds(em, params)
+  const total = accountIds.length
   const now = new Date()
   const billRun = em.create(BillingRun, {
     organizationId: params.organizationId,
@@ -272,66 +349,204 @@ async function executeRunWithinLock(
     asOfDate: params.asOfDate,
     startedAt: now,
     status: 'running',
-    summary: null,
+    summary: { progress: { done: 0, total } },
     isActive: true,
     createdAt: now,
     updatedAt: now,
   })
   em.persist(billRun)
-  await em.flush()
+  await em.flush() // no open transaction: commits, the run shows as running
+  em.clear() // `billRun` is detached from here on; it is written with nativeUpdate
 
-  const accounts = await selectTargetAccounts(em, params)
-  const outcomes: BillingRunOutcome[] = []
-  const pendingEvents: DomainEvent[] = []
-  let totalUsageRecordsRated = 0
+  // Committed work only: a chunk is merged after its commit, so a failed run
+  // reports only work that stayed.
+  const committed = new RunSummaryAccumulator(total)
+  const chunks: string[][] = []
+  for (let start = 0; start < total; start += BILL_RUN_CHUNK_SIZE) {
+    chunks.push(accountIds.slice(start, start + BILL_RUN_CHUNK_SIZE))
+  }
+  const chunkOutcomes: RunOutcomeRef[][] = chunks.map(() => [])
+  // One chunk at a time writes the run summary and commits (Phase 12): the
+  // summary it writes is "everything committed so far + this chunk".
+  const finalizeLock = createMutex()
+  // The lock connection is one connection: its keep-alive is never called concurrently.
+  let keepLockChain: Promise<void> = Promise.resolve()
+  const keepLockSerial = () => (keepLockChain = keepLockChain.then(keepLock))
 
-  for (const account of accounts) {
-    const processResult = await processAccountSafely(em, container, billRun, account, params)
-    if (processResult.status !== 'failed') {
-      totalUsageRecordsRated += processResult.usageRecordsRated
+  const runChunk = async (index: number): Promise<void> => {
+    const chunk = chunks[index]
+    await keepLockSerial()
+    // Each chunk has its own fork, so its own connection and transaction.
+    const chunkEm = em.fork()
+    const chunkSummary = new RunSummaryAccumulator(total)
+    let release: (() => void) | null = null
+    let committedChunk: { events: DomainEvent[]; refs: RunOutcomeRef[] }
+    try {
+      committedChunk = await chunkEm.transactional(async (tem) => {
+        const events: DomainEvent[] = []
+        const pending: PendingOutcome[] = []
+        const preload = await preloadBillRunChunk(tem, params, chunk)
+        for (const accountId of chunk) {
+          tem.clear()
+          const account = preload.attachAccount(tem, accountId)
+          pending.push(await processAndRecord(tem, container, billRun, accountId, account, params, chunkSummary, events, preload))
+        }
+        // The chunk's outcome rows in one flush (Phase 10), not one per account.
+        tem.clear()
+        const rows = pending.map((entry) => tem.create(BillingRunOutcome, entry.row))
+        tem.persist(rows)
+        await tem.flush()
+        const refs = rows.map((row, i) => ({ id: row.id, ...pending[i].ref }))
+        tem.clear()
+        release = await finalizeLock()
+        await tem.nativeUpdate(
+          BillingRun,
+          { id: billRun.id } as never,
+          { summary: committed.snapshotWith(chunkSummary), updatedAt: new Date() } as never,
+        )
+        return { events, refs }
+      })
+      committed.merge(chunkSummary)
+    } finally {
+      ;(release as (() => void) | null)?.()
     }
-    const outcome = em.create(BillingRunOutcome, {
-      organizationId: params.organizationId,
-      tenantId: params.tenantId,
-      billRunId: billRun.id,
-      billAccountId: account.id,
-      status: processResult.status,
-      errorMessage: processResult.status === 'failed' ? processResult.errorMessage : null,
-      warnings:
-        processResult.status === 'failed'
-          ? null
-          : (processResult.warnings as Record<string, unknown> | null),
-      draftInvoiceId: processResult.status === 'failed' ? null : processResult.draftInvoiceId,
-      statementId: processResult.status === 'failed' ? null : (processResult.statementId ?? null),
-      cycles: processResult.status === 'failed' ? null : (processResult.cycles ?? null),
-      isActive: true,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+    chunkOutcomes[index] = committedChunk.refs
+    // After the chunk commit: a consumer never sees an uncommitted statement.
+    // This code still runs inside the lock transaction's context, so the
+    // events go out under a fresh fork: a subscriber that resolves `em` must
+    // not write into the idle lock transaction (invisible until the run
+    // ends, lost if a later chunk fails).
+    await TransactionContext.create(chunkEm.fork(), async () => {
+      for (const ev of committedChunk.events) {
+        await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
+      }
     })
-    em.persist(outcome)
-    await em.flush()
-    outcomes.push(outcome)
-
-    // Collect statement / crossing events — runBillRun emits them AFTER the
-    // outer tx commits (see runBillRun), never from inside the lock.
-    if (processResult.status !== 'failed' && processResult.statementEvents) {
-      pendingEvents.push(...processResult.statementEvents)
-    }
+    await clearRunCaches(container, params)
   }
 
-  billRun.status = computeFinalRunStatus(outcomes)
-  billRun.finishedAt = new Date()
-  billRun.updatedAt = billRun.finishedAt
-  billRun.summary = buildRunSummary(outcomes, accounts.length, totalUsageRecordsRated)
-  await em.flush()
+  // Chunks run on `resolveBillRunConcurrency()` workers. After the first
+  // failure no new chunk starts; chunks already running finish and stay.
+  let failure: { err: unknown } | null = null
+  let nextChunk = 0
+  const worker = async () => {
+    while (failure === null && nextChunk < chunks.length) {
+      const index = nextChunk++
+      try {
+        await runChunk(index)
+      } catch (err) {
+        if (failure === null) failure = { err }
+      }
+    }
+  }
+  const workers = Math.min(resolveBillRunConcurrency(), chunks.length)
+  await Promise.all(Array.from({ length: workers }, worker))
 
-  return { billRun, outcomes, pendingEvents }
+  if (failure !== null) {
+    const { err } = failure as { err: unknown }
+    try {
+      await finishRun(em, billRun, 'failed', {
+        ...committed.snapshot(),
+        error: err instanceof Error ? err.message : String(err),
+      })
+    } catch (finishErr) {
+      // Never mask the run's own error: the caller and the logs must see it.
+      logger.error('Bill Run failed and its failed status could not be stored', { billRunId: billRun.id, err: finishErr })
+    }
+    await clearRunCaches(container, params)
+    throw err
+  }
+
+  await finishRun(em, billRun, committed.finalStatus(), committed.snapshot())
+  await clearRunCaches(container, params)
+  return { billRun, outcomes: chunkOutcomes.flat() }
 }
 
-async function selectTargetAccounts(
+/** An account's outcome row, written with the rest of its chunk. */
+type OutcomeRow = {
+  organizationId: string
+  tenantId: string
+  billRunId: string
+  billAccountId: string
+  status: BillingRunOutcome['status']
+  errorMessage: string | null
+  warnings: Record<string, unknown> | null
+  draftInvoiceId: string | null
+  statementId: string | null
+  cycles: BillingRunOutcome['cycles'] | null
+  isActive: boolean
+  createdAt: Date
+  updatedAt: Date
+}
+
+type PendingOutcome = { row: OutcomeRow; ref: Omit<RunOutcomeRef, 'id'> }
+
+/** Processes one account inside its savepoint; returns its outcome row for the chunk's write. */
+async function processAndRecord(
   em: EntityManager,
+  container: AwilixContainer,
+  billRun: BillingRun,
+  accountId: string,
+  account: BillingAccount | null,
   params: RunBillRunParams,
-): Promise<BillingAccount[]> {
+  summary: RunSummaryAccumulator,
+  events: DomainEvent[],
+  preload: ChunkPreload,
+): Promise<PendingOutcome> {
+  // A row hard-deleted since the ids were selected: recorded, never fatal for the run.
+  const processResult: AccountProcessResult = account
+    ? await processAccountSafely(em, container, billRun, account, params, preload)
+    : { status: 'failed', errorMessage: 'Billing account no longer exists' }
+  const failed = processResult.status === 'failed'
+  const now = new Date()
+  const row: OutcomeRow = {
+    organizationId: params.organizationId,
+    tenantId: params.tenantId,
+    billRunId: billRun.id,
+    billAccountId: accountId,
+    status: processResult.status,
+    errorMessage: failed ? processResult.errorMessage : null,
+    warnings: failed ? null : (processResult.warnings as Record<string, unknown> | null),
+    draftInvoiceId: failed ? null : processResult.draftInvoiceId,
+    statementId: failed ? null : (processResult.statementId ?? null),
+    cycles: failed ? null : (processResult.cycles ?? null),
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  }
+  summary.add(processResult)
+  if (!failed && processResult.statementEvents) events.push(...processResult.statementEvents)
+  return {
+    row,
+    ref: {
+      billAccountId: accountId,
+      status: processResult.status,
+      draftInvoiceId: failed ? null : processResult.draftInvoiceId,
+      statementId: failed ? null : (processResult.statementId ?? null),
+    },
+  }
+}
+
+/** Writes the run's final state, outside any chunk transaction, and mirrors it on the detached entity. */
+async function finishRun(
+  em: EntityManager,
+  billRun: BillingRun,
+  status: BillingRun['status'],
+  summary: Record<string, unknown>,
+): Promise<void> {
+  const finishedAt = new Date()
+  billRun.status = status
+  billRun.finishedAt = finishedAt
+  billRun.updatedAt = finishedAt
+  billRun.summary = summary
+  await em.nativeUpdate(
+    BillingRun,
+    { id: billRun.id } as never,
+    { status, finishedAt, updatedAt: finishedAt, summary } as never,
+  )
+}
+
+/** Ids only, in a stable order: each chunk of accounts is loaded by `preloadBillRunChunk` just before it is billed. */
+async function selectTargetAccountIds(em: EntityManager, params: RunBillRunParams): Promise<string[]> {
   const where: Record<string, unknown> = {
     tenantId: params.tenantId,
     organizationId: params.organizationId,
@@ -341,7 +556,12 @@ async function selectTargetAccounts(
   if (params.scopedAccountIds && params.scopedAccountIds.length > 0) {
     where.id = { $in: params.scopedAccountIds }
   }
-  return em.find(BillingAccount, where as never)
+  const rows = await em.find(BillingAccount, where as never, {
+    fields: ['id'],
+    orderBy: { id: 'ASC' },
+    disableIdentityMap: true,
+  } as never)
+  return (rows as Array<{ id: string }>).map((row) => row.id)
 }
 
 async function processAccountSafely(
@@ -350,10 +570,11 @@ async function processAccountSafely(
   billRun: BillingRun,
   account: BillingAccount,
   params: RunBillRunParams,
+  preload: ChunkPreload,
 ): Promise<AccountProcessResult> {
   try {
     return await em.transactional(async (subEm) => {
-      return processAccount(subEm, container, billRun, account, params)
+      return processAccount(subEm, container, billRun, account, params, preload)
     })
   } catch (err) {
     return {
@@ -369,6 +590,7 @@ async function processAccount(
   billRun: BillingRun,
   account: BillingAccount,
   params: RunBillRunParams,
+  preload: ChunkPreload,
 ): Promise<AccountProcessResult> {
   // SPEC-002: a prepaid account never gets a payable draft invoice. It still
   // runs in the Bill Run, but charges recurring / one_time items to the
@@ -394,7 +616,7 @@ async function processAccount(
     }
   }
 
-  return processPostpaidAccount(em, container, billRun, account, params)
+  return processPostpaidAccount(em, container, billRun, account, params, preload)
 }
 
 function isoDate(date: Date): string {
@@ -414,6 +636,8 @@ function toSkipWarning(skip: RecurringSkip): SkippedItemWarning {
  * Postpaid cycle loop (Spec A). Items are loaded once; the bill date and
  * the per-item watermarks advance in memory so test / dry can simulate every
  * due cycle exactly like real does — only persistence differs by mode.
+ * Items, schedules and existing invoices come from the chunk preload,
+ * attached to this account's savepoint EntityManager.
  */
 async function processPostpaidAccount(
   em: EntityManager,
@@ -421,20 +645,19 @@ async function processPostpaidAccount(
   billRun: BillingRun,
   account: BillingAccount,
   params: RunBillRunParams,
+  preload: ChunkPreload,
 ): Promise<AccountProcessResult> {
   const cycle = accountCycleSpec(account)
-  const testRun = params.mode === 'test'
-  const items = (await em.find(BillingItem, {
-    tenantId: account.tenantId,
-    organizationId: account.organizationId,
-    billAccountId: account.id,
-    deletedAt: null,
-  } as never)) as BillingItem[]
+  const items = preload.attachItems(em, account.id)
   const recurringItems = items.filter((it) => it.type === 'recurring')
   const oneTimeItems = items.filter((it) => it.type === 'one_time')
   const usageItems = items.filter((it) => it.type === 'usage')
   // Own period, phases and status periods of the recurring items (2026-11-26 specs).
-  const schedules = await loadRecurringSchedules(em, account, recurringItems)
+  const recurringIds = recurringItems.map((it) => it.id)
+  const schedules = await loadRecurringSchedules(em, account, recurringItems, {
+    phases: preload.phasesFor(recurringIds),
+    statuses: preload.attachStatusPeriods(em, recurringIds),
+  })
   // Unnamed phases print "Free period" / "Phase N" in the invoice language.
   const documentTranslate = recurringItems.some((it) => it.phasesEnabled)
     ? await loadDocumentLabelTranslator(account.invoiceLanguage)
@@ -515,6 +738,7 @@ async function processPostpaidAccount(
     // ── Usage: always in arrears ──
     const usageResult = await processUsageForAccount(em, account, arrearsPeriod, usageItems, {
       after: usageCountedThrough,
+      hasUnratedUsage: preload.hasUnratedUsage(account.id),
     })
     addWarning('unmatched_usage_uoms', usageResult.unmatchedUoms)
     lines.push(
@@ -541,8 +765,11 @@ async function processPostpaidAccount(
     }
 
     // ── Dedupe: an open draft already exists for this bill date ──
-    const existing =
-      params.mode === 'dry' ? null : await findExistingDraftForBillDate(em, account, billDate, testRun)
+    // Dedupe key `(account, bill_date, test_run)` in ANY status: a posted
+    // invoice for the same bill date also blocks re-billing (e.g. after an
+    // operator moved `next_bill_date` back). The partial unique index
+    // `billing_invoices_bill_date_uq` is the backstop (see `writeDraftOnce`).
+    const existing = params.mode === 'dry' ? null : preload.existingInvoiceId(account.id, billDate)
     if (existing && params.mode === 'real') {
       // Real state is inconsistent (draft written, account not advanced) —
       // stop here without advancing, as before Spec A.
@@ -679,34 +906,6 @@ function hasRealWarnings(warnings: AccountWarnings): boolean {
 }
 
 /**
- * Existing invoice for `(account, bill_date, test_run)` in ANY status — a
- * posted invoice for the same bill date also blocks re-billing (e.g. after
- * an operator moved `next_bill_date` back). Test drafts never block real
- * drafts and vice versa. The partial unique index
- * `billing_invoices_bill_date_uq` is the backstop (see `writeDraftOnce`).
- */
-async function findExistingDraftForBillDate(
-  em: EntityManager,
-  account: BillingAccount,
-  billDate: Date,
-  testRun: boolean,
-): Promise<string | null> {
-  const existing = await em.findOne(
-    BillingInvoice,
-    {
-      tenantId: account.tenantId,
-      organizationId: account.organizationId,
-      billAccountId: account.id,
-      billDate,
-      testRun,
-      documentType: 'invoice',
-      deletedAt: null,
-    } as never,
-  )
-  return existing?.id ?? null
-}
-
-/**
  * Writes the draft inside its own savepoint so a unique-index conflict
  * (concurrent writer for the same bill date) doesn't abort the account's
  * transaction — it is reported as 'conflict' and handled like a dedupe hit.
@@ -724,42 +923,80 @@ async function writeDraftOnce(
   }
 }
 
-function computeFinalRunStatus(
-  outcomes: readonly BillingRunOutcome[],
-): BillingRun['status'] {
-  if (outcomes.length === 0) return 'completed'
-  const anyFailed = outcomes.some((o) => o.status === 'failed')
-  const anySuccess = outcomes.some(
-    (o) => o.status === 'success' || o.status === 'success_with_warnings',
-  )
-  if (anyFailed && anySuccess) return 'partial_failure'
-  if (anyFailed) return 'partial_failure'
-  return 'completed'
-}
+/**
+ * Run summary counted account by account, so the run never keeps its outcome
+ * rows in memory. Keys are the run summary contract (Runs list, AI tools,
+ * `billing.run.completed`); `progress` is added while and after the run.
+ */
+class RunSummaryAccumulator {
+  private done = 0
+  private draftsCreated = 0
+  private cyclesProcessed = 0
+  private draftsSkippedExisting = 0
+  private statementsCreated = 0
+  private statementsSkippedExisting = 0
+  private accountsFailed = 0
+  private accountsWithWarnings = 0
+  private usageRecordsRated = 0
 
-function buildRunSummary(
-  outcomes: readonly BillingRunOutcome[],
-  totalAccounts: number,
-  usageRecordsRated: number,
-): Record<string, unknown> {
-  const allCycles = outcomes.flatMap((o) => (Array.isArray(o.cycles) ? (o.cycles as CycleRecord[]) : []))
-  return {
-    accounts_processed: totalAccounts,
+  constructor(private readonly total: number) {}
+
+  add(result: AccountProcessResult): void {
+    this.done += 1
+    if (result.status === 'failed') {
+      this.accountsFailed += 1
+      return
+    }
+    this.usageRecordsRated += result.usageRecordsRated
+    const cycles = result.cycles ?? []
+    this.cyclesProcessed += cycles.length
     // Spec A: one draft per invoiced cycle (catch-up writes several per account).
-    drafts_created: allCycles.filter((c) => c.status === 'invoiced' && c.invoice_id).length,
-    cycles_processed: allCycles.length,
-    drafts_skipped_existing: outcomes.filter((o) => o.status === 'skipped_existing_draft')
-      .length,
+    this.draftsCreated += cycles.filter((c) => c.status === 'invoiced' && c.invoice_id).length
+    if (result.status === 'skipped_existing_draft') this.draftsSkippedExisting += 1
     // SPEC-002 prepaid period close.
-    statements_created: outcomes.filter(
-      (o) => o.statementId !== null && o.status !== 'skipped_existing_statement',
-    ).length,
-    statements_skipped_existing: outcomes.filter(
-      (o) => o.status === 'skipped_existing_statement',
-    ).length,
-    accounts_failed: outcomes.filter((o) => o.status === 'failed').length,
-    accounts_with_warnings: outcomes.filter((o) => o.status === 'success_with_warnings')
-      .length,
-    usage_records_rated: usageRecordsRated,
+    if (result.status === 'skipped_existing_statement') this.statementsSkippedExisting += 1
+    else if ((result.statementId ?? null) !== null) this.statementsCreated += 1
+    if (result.status === 'success_with_warnings') this.accountsWithWarnings += 1
+  }
+
+  /** Adds another accumulator's counts (a committed chunk). */
+  merge(other: RunSummaryAccumulator): void {
+    this.done += other.done
+    this.draftsCreated += other.draftsCreated
+    this.cyclesProcessed += other.cyclesProcessed
+    this.draftsSkippedExisting += other.draftsSkippedExisting
+    this.statementsCreated += other.statementsCreated
+    this.statementsSkippedExisting += other.statementsSkippedExisting
+    this.accountsFailed += other.accountsFailed
+    this.accountsWithWarnings += other.accountsWithWarnings
+    this.usageRecordsRated += other.usageRecordsRated
+  }
+
+  /** The snapshot this accumulator would have after merging `other`; changes neither. */
+  snapshotWith(other: RunSummaryAccumulator): Record<string, unknown> {
+    const merged = new RunSummaryAccumulator(this.total)
+    merged.merge(this)
+    merged.merge(other)
+    return merged.snapshot()
+  }
+
+  /** Any failed account makes the run `partial_failure` (also when every account failed). */
+  finalStatus(): BillingRun['status'] {
+    return this.accountsFailed > 0 ? 'partial_failure' : 'completed'
+  }
+
+  snapshot(): Record<string, unknown> {
+    return {
+      accounts_processed: this.total,
+      drafts_created: this.draftsCreated,
+      cycles_processed: this.cyclesProcessed,
+      drafts_skipped_existing: this.draftsSkippedExisting,
+      statements_created: this.statementsCreated,
+      statements_skipped_existing: this.statementsSkippedExisting,
+      accounts_failed: this.accountsFailed,
+      accounts_with_warnings: this.accountsWithWarnings,
+      usage_records_rated: this.usageRecordsRated,
+      progress: { done: this.done, total: this.total },
+    }
   }
 }

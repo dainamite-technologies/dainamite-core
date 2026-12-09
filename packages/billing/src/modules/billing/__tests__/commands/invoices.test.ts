@@ -8,6 +8,14 @@
  * transactional / fork.
  */
 
+const queueEnqueue = jest.fn(async (..._args: unknown[]): Promise<void> => undefined)
+const queueNames: string[] = []
+jest.mock('@open-mercato/queue', () => ({
+  createModuleQueue: (name: string) => {
+    queueNames.push(name)
+    return { enqueue: queueEnqueue, close: async () => undefined }
+  },
+}))
 jest.mock('../../lib/pdf/invoicePdf', () => ({
   freezeInvoicePdf: jest.fn(async () => ({ attachmentId: 'pdf-1', bytes: null })),
 }))
@@ -39,6 +47,7 @@ import {
   BillingInvoiceLine,
   BillingSettings,
 } from '../../data/entities'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -199,6 +208,11 @@ function createEnv(options: {
 const baseInput = { tenantId: TENANT, organizationId: ORG, invoiceId: INVOICE_ID }
 
 describe('postInvoiceCommand', () => {
+  beforeEach(() => {
+    queueEnqueue.mockClear()
+    ;(freezeInvoicePdf as jest.Mock).mockClear()
+  })
+
   it('claims the series number at post and freezes the buyer snapshot', async () => {
     const invoice = makeInvoice()
     const env = createEnv({ invoice, lines: [makeLine()], seq: 7 })
@@ -278,11 +292,10 @@ describe('postInvoiceCommand', () => {
     expect(invoice).toMatchObject({ status: 'draft', number: 'DRAFT-ABCDEF12' })
   })
 
-  it('freezes the PDF after the commit and before announcing the post (Spec B)', async () => {
+  it('enqueues the PDF freeze after the commit instead of rendering it in the request (perf Phase 7)', async () => {
     const order: string[] = []
-    ;(freezeInvoicePdf as jest.Mock).mockImplementationOnce(async () => {
-      order.push('freeze')
-      return { attachmentId: 'pdf-1', bytes: null }
+    queueEnqueue.mockImplementationOnce(async () => {
+      order.push('enqueue')
     })
     ;(emitBillingEvent as jest.Mock).mockImplementation(async (id: string) => {
       order.push(id)
@@ -290,20 +303,31 @@ describe('postInvoiceCommand', () => {
     const invoice = makeInvoice()
     const env = createEnv({ invoice, lines: [makeLine()] })
     await postInvoiceCommand.execute(baseInput, env.ctx as never)
-    expect(freezeInvoicePdf).toHaveBeenCalledWith(env.em, invoice)
-    expect(order.slice(0, 2)).toEqual(['freeze', 'billing.invoice.posted'])
+    expect(freezeInvoicePdf).not.toHaveBeenCalled()
+    expect(queueNames.at(-1)).toBe('billing-freeze-invoice-pdf')
+    expect(queueEnqueue).toHaveBeenCalledTimes(1)
+    expect(queueEnqueue).toHaveBeenCalledWith({ tenantId: TENANT, organizationId: ORG, invoiceId: INVOICE_ID })
+    // After the commit: the job sees the posted row; before the post is announced.
+    expect(invoice.status).toBe('posted')
+    expect(order.slice(0, 2)).toEqual(['enqueue', 'billing.invoice.posted'])
     const posted = (emitBillingEvent as jest.Mock).mock.calls.find(([id]) => id === 'billing.invoice.posted')
     expect(posted?.[1]).toMatchObject({ dueDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
   })
 
-  it('keeps the post when the PDF cannot be frozen', async () => {
-    ;(freezeInvoicePdf as jest.Mock).mockRejectedValueOnce(new Error('storage down'))
-    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+  it('keeps the post when the freeze cannot be queued (the first download freezes the PDF)', async () => {
+    queueEnqueue.mockRejectedValueOnce(new Error('redis down'))
+    // The module logger is cached per namespace: spy on the instance freezeQueue uses.
+    const spy = jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)
     const invoice = makeInvoice()
     const env = createEnv({ invoice, lines: [makeLine()] })
     const result = await postInvoiceCommand.execute(baseInput, env.ctx as never)
     expect(result.status).toBe('posted')
     expect(invoice.status).toBe('posted')
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('PDF freeze could not be queued'), {
+      invoiceId: INVOICE_ID,
+      err: expect.any(Error),
+    })
+    expect(emitBillingEvent).toHaveBeenCalledWith('billing.invoice.posted', expect.anything())
     spy.mockRestore()
   })
 
@@ -496,6 +520,9 @@ describe('postInvoiceCommand — memos (Spec D)', () => {
     const posted = (emitBillingEvent as jest.Mock).mock.calls.map(([id]) => id)
     expect(posted).toContain('billing.credit_memo.posted')
     expect(posted).not.toContain('billing.invoice.posted')
+    // Memos get their PDF frozen by the worker too.
+    expect(queueEnqueue).toHaveBeenCalledWith({ tenantId: TENANT, organizationId: ORG, invoiceId: INVOICE_ID })
+    expect(freezeInvoicePdf).not.toHaveBeenCalled()
   })
 
   it('credits only the outstanding part of the original; a paid original gets nothing (all becomes account credit)', async () => {

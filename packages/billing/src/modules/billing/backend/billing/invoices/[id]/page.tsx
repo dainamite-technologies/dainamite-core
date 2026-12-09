@@ -31,6 +31,7 @@ import {
   StatCard,
 } from '../../../../components/DetailFields'
 import { billRunName } from '../../../../lib/billRunLabel'
+import { invoiceStatusLabel } from '../../../../lib/invoiceStatusLabel'
 import { InvoiceLineExtras } from '../../../../components/InvoiceLineExtras'
 import { invoicePdfHref, resolveInvoiceReturnTarget } from '../../../../lib/navigation'
 import { CreateMemoDialog } from '../../../../components/CreateMemoDialog'
@@ -689,7 +690,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
         title={invoice.number}
         statusBadge={
           <div className="flex items-center gap-2 flex-wrap">
-            <Tag variant={statusVariant(invoice.status)}>{invoice.status}</Tag>
+            <Tag variant={statusVariant(invoice.status)}>{invoiceStatusLabel(invoice.status, t)}</Tag>
             {invoice.document_type === 'credit_memo' ? (
               <Tag variant="info">{t('billing.invoices.document_type.credit_memo', 'Credit memo')}</Tag>
             ) : invoice.document_type === 'debit_memo' ? (

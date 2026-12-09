@@ -35,7 +35,9 @@ export const RUN_VIEW_FEATURE = 'billing.run.view'
 const RUN_FIELDS_DESCRIPTION =
   'id, triggered_by (schedule / manual), parent_run_id (set on retries), dry_run, test_mode, scoped_account_ids, ' +
   'as_of_date, started_at, finished_at, status (running / completed / partial_failure / failed) and summary (counts ' +
-  'and totals). Mode: dry_run=true is a dry run, test_mode=true a test run, both false a real run.'
+  'and totals; progress { done, total } accounts while running, and error when the run stopped with status failed). ' +
+  'A run commits its work in chunks of accounts, so a running run already shows the outcomes done so far, and a ' +
+  'failed run keeps them. Mode: dry_run=true is a dry run, test_mode=true a test run, both false a real run.'
 
 const OUTCOME_FIELDS_DESCRIPTION =
   'id, billRunId, billAccountId, bill_account_name, status, errorMessage, warnings, draftInvoiceId, invoice_number, ' +

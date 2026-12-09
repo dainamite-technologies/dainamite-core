@@ -23,7 +23,6 @@ import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import { defineApiBackedAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/api-backed-tool'
 import type { AiToolLoadBeforeSingleRecord } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/types'
-import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { BILL_CYCLES, billingPeriodIssue } from '../data/validators'
 import { billingEntityIds } from '../data/entityIds'
 import { MAX_PHASES_PER_ITEM, PHASE_DURATION_UNITS, PHASE_PRICE_TYPES, validatePhaseSchedule } from '../lib/pricePhases'
@@ -44,6 +43,7 @@ import {
   mapPagedList,
   runBillingOperation,
   type PagedListOutput,
+  viewContext,
 } from './_shared'
 import {
   accountName,
@@ -61,11 +61,6 @@ export const ITEM_VIEW_FEATURE = 'billing.item.view'
 export const ITEM_MANAGE_FEATURE = 'billing.item.manage'
 export const ACCOUNT_VIEW_FEATURE = 'billing.account.view'
 
-/** The operator's language for cards and results. */
-async function viewContext(): Promise<ViewContext> {
-  const { translate, locale } = await resolveTranslations()
-  return { t: (key, fallback, params) => translate(key, fallback, params), locale }
-}
 
 /* ------------------------------------------------------------------------ */
 /*  billing.list_item_status_periods                                         */

@@ -25,6 +25,8 @@ import { runBillRun } from '../lib/billRunEngine'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
 import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { TenantLockBusyError } from '../lib/tenantLock'
+import { getBillingSettings, missingSellerFields } from '../lib/billingSettings'
+import { postDraftsInBulk, singlePostIsIntercepted } from '../lib/bulkPostDrafts'
 
 /**
  * Bill Run trigger commands.
@@ -256,13 +258,15 @@ const deleteRunCommand: CommandHandler<BillingRunDeleteInput, DeleteRunResult> =
 
 // ─── Post the run's drafts ──────────────────────────────────────
 //
-// Posts the draft invoices a REAL run wrote, in bounded batches (ascending
-// id, keyset cursor) so a run with thousands of invoices never becomes one
-// long request. Each invoice goes through `billing.invoices.post` on its own
-// — numbering, frozen PDF, due date, credit auto-apply, auto-send and events
-// stay exactly as for a single post — so one failure never undoes the
-// others. A seller-settings failure would fail every invoice, so the batch
-// stops at the first one and says so.
+// Posts the draft invoices a REAL run wrote, in bounded batches (bill date,
+// then id; keyset cursor) so a run with thousands of invoices never becomes one
+// long request. A batch is posted at once by `postDraftsInBulk` (perf spec
+// 2026-12-08 Phase 11): one transaction, one number claim, one flush, with
+// the same fields and events as a single post. When the bulk transaction
+// fails, or a command interceptor targets `billing.invoices.post`, every
+// invoice goes through `billing.invoices.post` on its own, so one failure
+// never undoes the others. A seller-settings failure would fail every
+// invoice, so the batch stops at the first one and says so.
 
 export const POST_DRAFTS_DEFAULT_LIMIT = 25
 
@@ -279,17 +283,49 @@ export type PostDraftsResult = {
   stoppedReason: string | null
 }
 
+/**
+ * Drafts are posted in bill date order, then id, so the numbers of one
+ * account follow its bill dates (a catch-up run has several drafts per
+ * account). The cursor is the last draft handled: its (bill date, id) key is
+ * read first and the next batch starts after it (keyset).
+ */
+const DRAFT_ORDER_KEY = `COALESCE(bill_date, DATE '0001-01-01')`
+
+// Scoped to the run: a cursor id of another run (or another tenant) is unknown, so the call starts over.
+const DRAFT_CURSOR_KEY_SQL = `SELECT ${DRAFT_ORDER_KEY}::text AS bill_date FROM billing_invoices
+  WHERE tenant_id = ? AND organization_id = ? AND bill_run_id = ? AND id = ?`
+
 const DRAFTS_AFTER_SQL = `SELECT id, number FROM billing_invoices
   WHERE tenant_id = ? AND organization_id = ? AND bill_run_id = ?
     AND status = 'draft' AND test_run = false AND document_type = 'invoice' AND deleted_at IS NULL
-    AND (?::uuid IS NULL OR id > ?::uuid)
-  ORDER BY id
+    AND (?::date IS NULL OR (${DRAFT_ORDER_KEY}, id) > (?::date, ?::uuid))
+  ORDER BY ${DRAFT_ORDER_KEY}, id
   LIMIT ?`
 
 const DRAFTS_REMAINING_SQL = `SELECT COUNT(*)::int AS remaining FROM billing_invoices
   WHERE tenant_id = ? AND organization_id = ? AND bill_run_id = ?
     AND status = 'draft' AND test_run = false AND document_type = 'invoice' AND deleted_at IS NULL
-    AND (?::uuid IS NULL OR id > ?::uuid)`
+    AND (?::date IS NULL OR (${DRAFT_ORDER_KEY}, id) > (?::date, ?::uuid))`
+
+type DraftCursor = { billDate: string; id: string } | null
+
+/** The (bill date, id) key of a cursor draft; null (start over) when it no longer exists. */
+async function draftCursorKey(
+  em: EntityManager,
+  scope: readonly [tenantId: string, organizationId: string, billRunId: string],
+  invoiceId: string | null,
+): Promise<DraftCursor> {
+  if (!invoiceId) return null
+  const rows = (await em.execute(DRAFT_CURSOR_KEY_SQL, [...scope, invoiceId])) as unknown as Array<{
+    bill_date: string
+  }>
+  const billDate = rows?.[0]?.bill_date
+  return billDate ? { billDate, id: invoiceId } : null
+}
+
+function cursorParams(cursor: DraftCursor): [string | null, string | null, string | null] {
+  return cursor ? [cursor.billDate, cursor.billDate, cursor.id] : [null, null, null]
+}
 
 const postDraftsCommand: CommandHandler<BillingRunPostDraftsInput, PostDraftsResult> = {
   id: 'billing.runs.post_drafts',
@@ -317,17 +353,30 @@ const postDraftsCommand: CommandHandler<BillingRunPostDraftsInput, PostDraftsRes
     const scope = [parsed.tenantId, parsed.organizationId, run.id] as const
     const cursor = parsed.afterInvoiceId ?? null
     const limit = parsed.limit ?? POST_DRAFTS_DEFAULT_LIMIT
-    const drafts = (await em.execute(DRAFTS_AFTER_SQL, [...scope, cursor, cursor, limit])) as unknown as Array<{
+    const startKey = await draftCursorKey(em, scope, cursor)
+    const drafts = (await em.execute(DRAFTS_AFTER_SQL, [...scope, ...cursorParams(startKey), limit])) as unknown as Array<{
       id: string
       number: string
     }>
 
     const commandBus = ctx.container.resolve('commandBus') as CommandBus
-    const failed: PostDraftsFailure[] = []
+    let failed: PostDraftsFailure[] = []
     let posted = 0
     let nextCursor: string | null = null
     let stoppedReason: string | null = null
-    for (const draft of drafts ?? []) {
+    const settingsScope = { tenantId: parsed.tenantId, organizationId: parsed.organizationId }
+    const settings = drafts?.length ? await getBillingSettings(em, settingsScope) : null
+    // Incomplete settings: the one-by-one loop reports it on the first draft and stops.
+    const bulk =
+      settings && missingSellerFields(settings).length === 0 && !singlePostIsIntercepted()
+        ? await postDraftsInBulk(em, settingsScope, drafts, settings)
+        : null
+    if (bulk) {
+      posted = bulk.posted
+      failed = bulk.failed
+      nextCursor = drafts[drafts.length - 1].id
+    }
+    for (const draft of bulk ? [] : (drafts ?? [])) {
       nextCursor = draft.id
       try {
         await commandBus.execute('billing.invoices.post', {
@@ -355,10 +404,12 @@ const postDraftsCommand: CommandHandler<BillingRunPostDraftsInput, PostDraftsRes
       }
     }
 
+    const endKey = stoppedReason
+      ? startKey
+      : await draftCursorKey(em, scope, nextCursor)
     const remainingRows = (await em.execute(DRAFTS_REMAINING_SQL, [
       ...scope,
-      stoppedReason ? cursor : nextCursor,
-      stoppedReason ? cursor : nextCursor,
+      ...cursorParams(endKey),
     ])) as unknown as Array<{ remaining: number }>
     return {
       posted,

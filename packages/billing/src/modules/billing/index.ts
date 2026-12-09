@@ -19,7 +19,7 @@ export const metadata: ModuleInfo = {
   // (online top-ups only, resolved at runtime); no sales / configs /
   // dictionaries dependency. Spec B: `attachments` (platform module) stores
   // frozen invoice PDFs and the document logo.
-  requires: ['auth', 'directory', 'attachments'],
+  requires: ['auth', 'directory', 'attachments', 'query_index'],
   ejectable: false,
 }
 

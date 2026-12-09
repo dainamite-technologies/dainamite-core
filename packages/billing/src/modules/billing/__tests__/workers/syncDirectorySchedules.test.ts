@@ -41,7 +41,7 @@ describe('billing:sync-schedules worker', () => {
   it('re-runs the registration through a request container (it needs hasRegistration)', async () => {
     const info = jest.spyOn(createLogger('billing'), 'info').mockImplementation(() => undefined)
     await handle({ id: 'j-1', payload: { action: 'register', source: 'tenant', payload: { id: TENANT, tenantId: null }, attempt: 2 }, createdAt: '' } as never)
-    expect(register).toHaveBeenCalledTimes(2)
+    expect(register).toHaveBeenCalledTimes(3)
     expect(queueEnqueue).not.toHaveBeenCalled()
     info.mockRestore()
   })

@@ -1,7 +1,7 @@
 # Billing — Credit and Debit Memos (Spec D)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, perf/billing-100k
 
 **Date**: 2026-11-14
 **Storage**: per [Spec 0](2026-11-14-billing-standalone-invoice-ledger.md).
@@ -156,6 +156,7 @@ Seed: one partial credit memo, one full credit on a paid invoice (shows account 
 ## Changelog
 - 2026-11-14 — Draft from user decisions: billing-owned memo documents with a reference, created manually from the invoice page.
 - 2026-11-14 — D-Q1..D-Q4 resolved (D-D7..D-D10): no void, own series, credit prefill dialog, manual refunds. Storage moved to billing-owned `billing_invoices` (Spec 0).
+- 2026-12-09: As-built note: the memo PDF is frozen by a queue worker after the post (performance spec, Phase 7).
 
 ---
 
@@ -175,5 +176,6 @@ Plan: [`.ai/runs/2026-11-14-billing-credit-debit-memos/PLAN.md`](../runs/2026-11
 Verified against main (bafe00d) on 2026-12-01.
 
 - **Document type is a column.** Umbrella D17 says `metadata.document_type`; Spec 0 made it the `billing_invoices.document_type` column (`invoice`, `credit_memo`, `debit_memo`, `receipt`).
+- **Memo PDF frozen after the post (2026-12-08, perf/billing-100k; [performance spec](2026-12-08-billing-performance-100k.md), Phase 7).** "Post: memo posted (real number, PDF frozen)" now means the post queues the freeze on `billing-freeze-invoice-pdf` after the commit (`workers/freeze-invoice-pdf.ts`); the auto-send subscribers and downloads go through `getInvoicePdf`, which freezes the PDF itself if the worker has not run yet. Same path as invoices ([Spec B As-built notes](2026-11-14-billing-invoice-documents.md)).
 - **Untested subscribers.** `credit-memo-auto-send`, `debit-memo-auto-send` and `debit-memo-apply-credit` have no unit test (billing skill, "Known gaps").
 - **AI tools.** Memos are readable through `billing.list_invoices` / `billing.get_invoice` (`ai-tools/invoices-pack.ts`); creating a memo has no AI tool.

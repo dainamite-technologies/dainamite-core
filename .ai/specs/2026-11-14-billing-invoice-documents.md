@@ -1,7 +1,7 @@
 # Billing — Invoice Documents: VAT, Numbering, Due Date, Overdue, Account Invoices, PDF and Email (Spec B)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, perf/billing-100k
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -200,6 +200,7 @@ Every route exports `openApi`. New ACL features are added in `acl.ts` and grante
 - 2026-11-14 — B-Q6 dropped: no customer-level tax treatment (B-D9).
 - 2026-11-14 — Amended by Spec 0 (billing-owned invoice ledger).
 - 2026-11-14 — B-D4 (draft numbers, real number at post) delivered by Spec 0 with configurable masks; Spec B keeps VAT, due date, PDF, email and seller settings.
+- 2026-12-09: As-built note: the posted PDF is frozen by a queue worker after the post (performance spec, Phase 7).
 
 ---
 
@@ -228,4 +229,5 @@ Verified against main (bafe00d) on 2026-12-01.
 
 - **Connector tax rate passthrough is a no-op.** The spec says the connector passes the CPQ charge's tax rate. CPQ subscription items carry no tax rate, so the connector sends none and billing applies `billing_settings.default_tax_rate`. Only an optional `taxRate` field exists on the connector's item payload (`packages/cpq-billing-connector/src/modules/cpq_billing_connector/lib/billingApiClient.ts`); `lib/chargeMapper.ts` never sets it. Recorded in `.ai/runs/2026-11-14-billing-invoice-documents/PLAN.md` step 1.4.
 - **PDF and email languages** grew from `en, pl` to `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
+- **The PDF is frozen by a queue worker, not at post (2026-12-08, perf/billing-100k; [performance spec](2026-12-08-billing-performance-100k.md), Phase 7).** Phase 3 froze the attachment inside the post request. Now `billing.invoices.post` (invoices and memos) queues `{ tenantId, organizationId, invoiceId }` on `billing-freeze-invoice-pdf` after the commit (`lib/pdf/freezeQueue.ts`), and `workers/freeze-invoice-pdf.ts` (concurrency 2, idempotent) calls `freezeInvoicePdf`. `GET /api/billing/invoices/{id}/pdf` and the send / auto-send still get the frozen file: `getInvoicePdf` (`lib/pdf/invoicePdf.ts`) renders and freezes it when the worker has not run yet; the loser of a concurrent freeze deletes its own attachment and the winner's file is served. An enqueue failure is logged and never fails the post. Why: posting cost 43 to 50 ms and 38 SQL per invoice on the 100k load test. Deployments with separate queue workers must run `billing-freeze-invoice-pdf` (`packages/billing/MIGRATION.md`). Tests: `__tests__/workers/freezeInvoicePdf.test.ts`, `__tests__/commands/invoices.test.ts`, `__tests__/lib/pdf/invoicePdfService.test.ts`.
 - **Invoice lines show the service period** on every recurring and usage line, from the stored columns (`lib/linePeriod.ts`; [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md) Phase 1, later fixes in PR #141). Credit lines can print a reason (same spec, Part 2).

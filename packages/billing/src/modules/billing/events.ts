@@ -6,23 +6,26 @@ import { createModuleEvents } from '@open-mercato/shared/modules/events'
  * Emission contract:
  *   - `billing.invoice.posted` fires once per posted draft AFTER the post
  *     transaction commits (series number, issue/due dates assigned, status
- *     `posted` in `billing_invoices`) and after the PDF is frozen. Consumed by
- *     the auto-send subscriber, accounting bridges, analytics.
+ *     `posted` in `billing_invoices`). The PDF may not be frozen yet: the
+ *     post enqueues the freeze on a queue worker, and a consumer that needs
+ *     the file calls `getInvoicePdf`, which renders and freezes it on demand.
+ *     Consumed by the auto-send subscriber, accounting bridges, analytics.
  *   - `billing.invoice.sent` / `billing.invoice.send_failed` fire once per
  *     email delivery attempt (Spec B), manual or automatic.
  *   - `billing.invoice.line_posted` fires once per line on a posted invoice
  *     so analytics can aggregate without scanning invoice lines directly.
  *   - `billing.run.completed` fires once per REAL Bill Run (manual, retry,
  *     scheduled, and the one-account run behind prepaid statement generation,
- *     `commands/statements.ts`, which reports `triggeredBy: 'manual'`) AFTER the run transaction commits (`lib/billRunEngine.ts`).
+ *     `commands/statements.ts`, which reports `triggeredBy: 'manual'`) AFTER its last chunk commits (`lib/billRunEngine.ts`).
  *     Payload `{ billRunId, tenantId, organizationId, status, mode: 'real',
  *     triggeredBy, asOfDate (YYYY-MM-DD), parentRunId, summary }`; `status` is
  *     `completed` or `partial_failure` (also when every account failed), and
  *     `summary` is the run's summary (`accounts_processed`, `drafts_created`,
  *     `accounts_failed`, ...). Test and dry runs do not emit it (they change
- *     no billing state); a run whose transaction fails, or one skipped by its
- *     precheck, leaves no run row and emits nothing; the stale-run reaper
- *     marks rows `failed` without emitting it. Useful for "did the
+ *     no billing state); a run stopped by an error ends `failed` (with
+ *     `summary.error`, keeping the chunks it committed) and emits nothing, a
+ *     run skipped by its precheck leaves no run row and emits nothing, and
+ *     the stale-run reaper marks rows `failed` without emitting it. Useful for "did the
  *     nightly run go OK?" alerts.
  *     It is a broadcast domain event (`clientBroadcast`, so the factory
  *     passes the payload's tenant / organization as trusted scope): tenant

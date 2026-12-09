@@ -31,50 +31,60 @@ type HandlerContext = JobContext & {
  * decided 2026-12-01): the job checks every organization of its tenant (or
  * one organization when the job names it). A job without a scope scans
  * every tenant.
+ *
+ * Every balance in scope is checked (perf spec 2026-12-08, Phase 8; there is
+ * no row cap): a keyset scan on `id` in pages of `RECONCILE_PAGE_SIZE`, each
+ * page read on a fresh fork and each account reconciled on its own fork, so
+ * no EntityManager grows with the number of balances.
  */
-const SCAN_LIMIT = 10_000
+export const RECONCILE_PAGE_SIZE = 1_000
+
+type BalanceRef = Pick<BillingAccountBalance, 'id' | 'tenantId' | 'organizationId' | 'billAccountId'>
 
 export default async function handle(job: QueuedJob, ctx: HandlerContext): Promise<void> {
   const em = ctx.resolve<EntityManager>('em')
   const scope = resolveTenantJobScope(job.payload)
-  const where: Record<string, string> = {}
+  const where: Record<string, unknown> = {}
   if (scope) {
     where.tenantId = scope.tenantId
     if (scope.organizationId) where.organizationId = scope.organizationId
   }
-  const rows = await em.find(
-    BillingAccountBalance,
-    where as never,
-    { limit: SCAN_LIMIT, orderBy: { updatedAt: 'DESC' } },
-  )
 
   let checked = 0
   let drifted = 0
-  for (const row of rows) {
-    const result = await reconcileAccountBalance(em.fork(), {
-      tenantId: row.tenantId,
-      organizationId: row.organizationId,
-      billAccountId: row.billAccountId,
-    })
-    checked += 1
-    if (!result.reconciled) {
-      drifted += 1
-      console.warn('[billing/reconcile] balance drift detected', {
-        billAccountId: row.billAccountId,
+  let afterId: string | null = null
+  for (;;) {
+    const pageWhere = afterId ? { ...where, id: { $gt: afterId } } : where
+    const page = (await em.fork({ clear: true }).find(BillingAccountBalance, pageWhere as never, {
+      fields: ['id', 'tenantId', 'organizationId', 'billAccountId'] as never,
+      orderBy: { id: 'ASC' } as never,
+      limit: RECONCILE_PAGE_SIZE,
+    })) as unknown as BalanceRef[]
+
+    for (const row of page) {
+      const result = await reconcileAccountBalance(em.fork({ clear: true }), {
         tenantId: row.tenantId,
         organizationId: row.organizationId,
-        cachedBalance: result.cachedBalance,
-        sumOfAmounts: result.sumOfAmounts,
-        latestBalanceAfter: result.latestBalanceAfter,
+        billAccountId: row.billAccountId,
       })
+      checked += 1
+      if (!result.reconciled) {
+        drifted += 1
+        console.warn('[billing/reconcile] balance drift detected', {
+          billAccountId: row.billAccountId,
+          tenantId: row.tenantId,
+          organizationId: row.organizationId,
+          cachedBalance: result.cachedBalance,
+          sumOfAmounts: result.sumOfAmounts,
+          latestBalanceAfter: result.latestBalanceAfter,
+        })
+      }
     }
+
+    if (page.length < RECONCILE_PAGE_SIZE) break
+    afterId = page[page.length - 1].id
   }
 
-  if (rows.length === SCAN_LIMIT) {
-    console.warn(
-      `[billing/reconcile] scan hit the ${SCAN_LIMIT}-row cap — some accounts were not checked this run`,
-    )
-  }
   if (drifted > 0) {
     console.warn(`[billing/reconcile] ${drifted}/${checked} prepaid accounts drifted`)
   }

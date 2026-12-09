@@ -134,8 +134,10 @@ export async function processUsageForAccount(
   account: BillingAccount,
   period: BillPeriod,
   usageItems: readonly BillingItem[],
-  options: { after?: Date | null } = {},
+  options: { after?: Date | null; hasUnratedUsage?: boolean } = {},
 ): Promise<UsageRunResult> {
+  // The chunk preload found no unrated usage for the account: nothing to bill.
+  if (options.hasUnratedUsage === false) return EMPTY_RESULT
   const aggregateRows = await fetchUsageAggregate(em, account, period, options.after ?? null)
   if (aggregateRows.length === 0) return EMPTY_RESULT
 

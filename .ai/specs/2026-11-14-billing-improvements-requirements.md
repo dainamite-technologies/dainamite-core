@@ -1,7 +1,7 @@
 # Billing Improvements — Requirements Collection (umbrella)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, feat/billing-scheduled-runs (da127fb)
+**Last synced with code**: 2026-12-09, perf/billing-100k
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -154,6 +154,7 @@ Placeholder. Builds on R2.1 (`due_date`) and R4.2 (`outstanding_amount`).
 - 2026-11-14 — D20–D23: account workspace, B2C, language picklist, navigation → Spec E drafted.
 - 2026-11-14 — Spec E decisions E2-D1..E2-D3. All six specs drafted, no open questions.
 - 2026-11-15 — Operator feedback round 1 → Spec F drafted (F-D1..F-D5). Spec E Phases 2–3 move into Spec F.
+- 2026-12-09: As-built note R4.3: the CSV import is a queued job (performance spec).
 
 ## Implementation Status
 
@@ -178,6 +179,7 @@ Verified against main (bafe00d) on 2026-12-01; D11 re-verified on feat/billing-s
 - **D17:** the document type is the `billing_invoices.document_type` column (Spec 0), not `metadata.document_type`.
 - **R2.4:** `partially_paid` is a value of the billing status enum (`INVOICE_STATUSES` in `data/validators.ts`), not a seeded dictionary entry (Spec 0).
 - **R4.2:** allocations are the source-typed `BillingAllocation` (`source_type` payment or credit memo), not `BillingPaymentAllocation` (Spec C / Spec D).
+- **R4.3:** since 2026-12-08 (perf/billing-100k) the upload no longer returns the batch summary. `POST /api/billing/payments/import` checks and stores the file and answers 202 `{ ok, importId, progressJobId, fileName, rowCount, status: 'queued' }`; a queue worker matches and allocates, and the summary (counts per outcome) is read from `GET /api/billing/payment-imports/{id}` once the batch is `completed` ([Spec C As-built notes](2026-11-14-billing-payments.md), [performance spec](2026-12-08-billing-performance-100k.md) Phase 3b).
 - **R4.8:** the sample CSV is produced by the `mercato billing payments-sample` CLI from posted invoices, not by the demo seed (Spec C).
 - **R3.2:** documents support `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
 - **R3.5:** the logo is `billing_settings.logo_attachment_id`.

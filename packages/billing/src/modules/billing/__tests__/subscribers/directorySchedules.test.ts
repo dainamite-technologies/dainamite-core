@@ -35,7 +35,7 @@ import handleOrganizationCreated, { metadata as organizationMetadata } from '../
 import handleTenantDeleted, { metadata as tenantDeletedMetadata } from '../../subscribers/directory-tenant-deleted-schedules'
 import handleOrganizationDeleted, { metadata as organizationDeletedMetadata } from '../../subscribers/directory-organization-deleted-schedules'
 import { createLogger } from '@open-mercato/shared/lib/logger'
-import { REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, billRunScheduleId, tenantScheduleId } from '../../lib/billingSchedules'
+import { PURGE_IMPORT_FILES_QUEUE, REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, billRunScheduleId, tenantScheduleId } from '../../lib/billingSchedules'
 import { SCHEDULE_SYNC_QUEUE } from '../../lib/scheduleSync'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
@@ -64,19 +64,20 @@ describe('billing subscribers on directory create events', () => {
     })
   })
 
-  it('a new tenant gets its reaper and reconciliation rows, enabled flag left to the scheduler', async () => {
+  it('a new tenant gets its reaper, reconciliation and import file purge rows, enabled flag left to the scheduler', async () => {
     // The directory CRUD payload of a tenant: the tenant id is `id`, `tenantId` is null.
     await handleTenantCreated({ id: TENANT, tenantId: null })
     expect(register.mock.calls.map(([reg]) => [reg.id, reg.targetQueue])).toEqual([
       [tenantScheduleId('reap-stale-runs', TENANT), REAP_STALE_RUNS_QUEUE],
       [tenantScheduleId('reconcile-prepaid', TENANT), RECONCILE_PREPAID_QUEUE],
+      [tenantScheduleId('purge-import-files', TENANT), PURGE_IMPORT_FILES_QUEUE],
     ])
     for (const [reg] of register.mock.calls) expect(reg).not.toHaveProperty('isEnabled')
   })
 
   it('a new organization registers the rows of its tenant', async () => {
     await handleOrganizationCreated({ id: ORG, tenantId: TENANT })
-    expect(register.mock.calls.map(([reg]) => reg.tenantId)).toEqual([TENANT, TENANT])
+    expect(register.mock.calls.map(([reg]) => reg.tenantId)).toEqual([TENANT, TENANT, TENANT])
   })
 
   it('a failed registration does not throw (no event redelivery): every row is tried, then a retry is queued on the billing queue', async () => {
@@ -85,7 +86,7 @@ describe('billing subscribers on directory create events', () => {
       throw new Error('connection reset')
     })
     await expect(handleTenantCreated({ id: TENANT, tenantId: null })).resolves.toBeUndefined()
-    expect(register).toHaveBeenCalledTimes(2)
+    expect(register).toHaveBeenCalledTimes(3)
     expect(createModuleQueue).toHaveBeenCalledWith(SCHEDULE_SYNC_QUEUE)
     expect(queueEnqueue).toHaveBeenCalledTimes(1)
     expect(queueEnqueue).toHaveBeenCalledWith(
@@ -148,11 +149,12 @@ describe('billing subscribers on directory delete events', () => {
     })
   })
 
-  it("a deleted tenant removes its two maintenance rows and its organizations' Bill Run rows", async () => {
+  it("a deleted tenant removes its three maintenance rows and its organizations' Bill Run rows", async () => {
     await handleTenantDeleted({ id: TENANT, tenantId: null })
     expect(unregister.mock.calls).toEqual([
       [tenantScheduleId('reap-stale-runs', TENANT)],
       [tenantScheduleId('reconcile-prepaid', TENANT)],
+      [tenantScheduleId('purge-import-files', TENANT)],
       [billRunScheduleId(ORG)],
     ])
   })

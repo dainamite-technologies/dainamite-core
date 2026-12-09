@@ -53,6 +53,30 @@ export async function readAttachment(em: EntityManager, scope: FileScope, attach
   }
 }
 
+/**
+ * Removes an attachment of this scope (row and stored bytes). Used by the
+ * loser of a concurrent PDF freeze to drop its own copy. Never throws: a
+ * failure is logged and leaves at most one unreferenced file behind.
+ */
+export async function deleteAttachment(em: EntityManager, scope: FileScope, attachmentId: string): Promise<void> {
+  try {
+    const attachment = await em.findOne(Attachment, {
+      id: attachmentId,
+      tenantId: scope.tenantId,
+      organizationId: scope.organizationId,
+    } as never)
+    if (!attachment) return
+    // Native delete: never flushes other pending changes of the caller's EM.
+    await em.nativeDelete(Attachment, { id: attachmentId } as never)
+    if (attachment.storagePath) {
+      const driver = await new StorageDriverFactory(em).resolveForPartition(attachment.partitionCode, scope)
+      await driver.delete(attachment.partitionCode, attachment.storagePath)
+    }
+  } catch (err) {
+    console.warn('[billing.pdf] attachment could not be removed', attachmentId, err)
+  }
+}
+
 /** Attachment id from an `/api/attachments/file/<id>` (or image) URL — e.g. `Organization.logo_url`. */
 export function attachmentIdFromUrl(url: string | null | undefined): string | null {
   const match = /\/api\/attachments\/(?:file|image)\/([0-9a-f-]{36})/i.exec(url ?? '')

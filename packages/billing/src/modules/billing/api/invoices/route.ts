@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { z } from 'zod'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
@@ -139,6 +140,7 @@ export async function GET(req: Request) {
       totalPages: total === 0 ? 1 : Math.ceil(total / query.pageSize),
     })
   } catch (err) {
+    if (err instanceof z.ZodError) return NextResponse.json({ error: 'Invalid query', issues: err.issues }, { status: 400 })
     console.error('[billing/invoices.GET]', err)
     return NextResponse.json({ error: 'Internal error' }, { status: 500 })
   }
@@ -157,6 +159,7 @@ export const openApi = {
         'Fields use billing names: `number`, `document_type`, ' +
         '`total_gross`, `outstanding`, `bill_date`, `period_start/end`, `bill_account_name`, … ' +
         '(0.21.0 renamed them from the core-sales names — see MIGRATION.md).',
+      errors: [{ status: 400, description: 'Invalid query (for example pageSize over 100)' }],
     },
   },
 }

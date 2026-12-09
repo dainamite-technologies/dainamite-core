@@ -24,3 +24,9 @@ export function computeDueDate(issueDate: Date, termsDays: number): Date {
   const base = new Date(issueDate)
   return new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + termsDays))
 }
+
+/** Today at UTC midnight: the issue date of a document posted now. */
+export function todayUtc(): Date {
+  const now = new Date()
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+}

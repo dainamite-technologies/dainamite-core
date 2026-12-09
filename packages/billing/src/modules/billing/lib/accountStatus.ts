@@ -11,7 +11,7 @@ import {
   type CreditSnapshot,
 } from './creditStatus'
 import type { DomainEvent } from './balanceEvents'
-import { formatMoney, subMoney, toUnits } from './money'
+import { addMoney, formatMoney, subMoney, toUnits } from './money'
 import {
   getLowBalanceThresholdDefault,
   getNearLimitBufferDefault,
@@ -118,11 +118,15 @@ export async function getCreditSnapshot(
  * of `credit_used` (Σ posted-unpaid outstanding) past `credit_limit`. The
  * just-posted invoice's `outstanding` is already included in the current total,
  * so the prior total is `current − justPostedOutstanding`.
+ *
+ * A bulk post (perf spec 2026-12-08 Phase 11) passes the outstanding of each
+ * invoice it posted for the account, in posting order: the crossings are
+ * checked invoice by invoice, as if they had been posted one after another.
  */
 export async function buildPostpaidCreditCrossingEvents(
   em: EntityManager,
   account: BillingAccount,
-  justPostedOutstanding: string,
+  justPostedOutstanding: string | string[],
 ): Promise<DomainEvent[]> {
   if ((account.billingMode as BillingMode) !== 'postpaid') return []
   const creditLimit = account.creditLimit ?? '0'
@@ -130,13 +134,19 @@ export async function buildPostpaidCreditCrossingEvents(
 
   const nearLimitBuffer = await getNearLimitBufferDefault(em, { tenantId: account.tenantId, organizationId: account.organizationId })
   const usedAfter = await getPostpaidOutstanding(em, account)
-  const usedBefore = subMoney(usedAfter, justPostedOutstanding)
-  const crossing = detectCreditCrossing({
-    creditLimit,
-    nearLimitBuffer,
-    usedBefore,
-    usedAfter,
-  })
+  const posted = Array.isArray(justPostedOutstanding) ? justPostedOutstanding : [justPostedOutstanding]
+  let used = posted.reduce((total, amount) => subMoney(total, amount), usedAfter)
+  // Crossings in the order the invoices made them, so a batch fires them like
+  // one-by-one posts would (near limit first when an earlier invoice crossed
+  // it); one invoice crossing both keeps the single-post order (over, near).
+  const crossed: Array<'billing.credit.over_limit' | 'billing.credit.near_limit'> = []
+  for (const amount of posted) {
+    const usedBefore = used
+    used = addMoney(used, amount)
+    const crossing = detectCreditCrossing({ creditLimit, nearLimitBuffer, usedBefore, usedAfter: used })
+    if (crossing.overLimitCrossedUp && !crossed.includes('billing.credit.over_limit')) crossed.push('billing.credit.over_limit')
+    if (crossing.nearLimitCrossedUp && !crossed.includes('billing.credit.near_limit')) crossed.push('billing.credit.near_limit')
+  }
 
   const events: DomainEvent[] = []
   const base = {
@@ -147,11 +157,6 @@ export async function buildPostpaidCreditCrossingEvents(
     creditLimit,
     creditUsed: usedAfter,
   }
-  if (crossing.overLimitCrossedUp) {
-    events.push({ id: 'billing.credit.over_limit', payload: { ...base } })
-  }
-  if (crossing.nearLimitCrossedUp) {
-    events.push({ id: 'billing.credit.near_limit', payload: { ...base } })
-  }
+  for (const id of crossed) events.push({ id, payload: { ...base } })
   return events
 }

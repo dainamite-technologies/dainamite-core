@@ -4,11 +4,12 @@ jest.mock('../../../lib/pdf/invoiceTemplate', () => ({
 jest.mock('../../../lib/pdf/attachmentStore', () => ({
   storeAttachment: jest.fn(async () => 'att-new'),
   readAttachment: jest.fn(async () => null),
+  deleteAttachment: jest.fn(async () => undefined),
   attachmentIdFromUrl: jest.requireActual('../../../lib/pdf/attachmentStore').attachmentIdFromUrl,
 }))
 
 import { renderInvoicePdf } from '../../../lib/pdf/invoiceTemplate'
-import { readAttachment, storeAttachment } from '../../../lib/pdf/attachmentStore'
+import { deleteAttachment, readAttachment, storeAttachment } from '../../../lib/pdf/attachmentStore'
 import { freezeInvoicePdf, getInvoicePdf, pdfFileName } from '../../../lib/pdf/invoicePdf'
 import { BillingAccount, BillingInvoice, BillingInvoiceLine, BillingSettings } from '../../../data/entities'
 import type { InvoiceDocumentModel } from '../../../lib/pdf/invoiceModel'
@@ -60,7 +61,7 @@ function makeEm() {
       if (entity === BillingAccount) return { id: 'acc-1', name: 'Live Buyer', invoiceLanguage: 'en', invoiceEmail: 'x@y.z' }
       return null
     }),
-    execute: jest.fn(async (): Promise<Array<{ logo_url: string | null }>> => [{ logo_url: null }]),
+    execute: jest.fn(async (_sql?: string, _params?: unknown[]): Promise<Array<Record<string, unknown>>> => [{ logo_url: null }]),
     nativeUpdate: jest.fn(async () => 1),
   }
 }
@@ -107,6 +108,7 @@ describe('invoice PDF service', () => {
       { pdfAttachmentId: 'att-new' },
     )
     expect(invoice.pdfAttachmentId).toBe('att-new')
+    expect(deleteAttachment).not.toHaveBeenCalled()
     expect(lastModel().seller.lines[0]).toBe('Frozen Seller')
     expect(lastModel().buyer.lines[0]).toBe('Frozen Buyer')
     expect(lastModel().watermark).toBeNull()
@@ -120,6 +122,45 @@ describe('invoice PDF service', () => {
     expect(storeAttachment).not.toHaveBeenCalled()
     await expect(freezeInvoicePdf(makeEm() as never, invoiceRow({ status: 'draft' }))).rejects.toThrow()
     await expect(freezeInvoicePdf(makeEm() as never, invoiceRow({ testRun: true }))).rejects.toThrow()
+  })
+
+  it('a lost freeze race deletes its own copy and returns the winner\'s attachment (no orphan)', async () => {
+    const em = makeEm()
+    em.nativeUpdate.mockResolvedValueOnce(0)
+    em.execute.mockImplementation(async (sql?: string) =>
+      sql?.includes('pdf_attachment_id') ? [{ pdf_attachment_id: 'att-winner' }] : [{ logo_url: null }],
+    )
+    const invoice = invoiceRow()
+    await expect(freezeInvoicePdf(em as never, invoice, { loadTranslator })).resolves.toEqual({
+      attachmentId: 'att-winner',
+      bytes: null,
+    })
+    expect(deleteAttachment).toHaveBeenCalledWith(em, scope, 'att-new')
+    expect(invoice.pdfAttachmentId).toBe('att-winner')
+  })
+
+  it('a download that loses the freeze race serves the winner\'s stored file', async () => {
+    const em = makeEm()
+    em.nativeUpdate.mockResolvedValueOnce(0)
+    em.execute.mockImplementation(async (sql?: string) =>
+      sql?.includes('pdf_attachment_id') ? [{ pdf_attachment_id: 'att-winner' }] : [{ logo_url: null }],
+    )
+    ;(readAttachment as jest.Mock).mockImplementation(async (_em: unknown, _scope: unknown, id: string) =>
+      id === 'att-winner' ? { bytes: new Uint8Array([7, 7]), mimeType: 'application/pdf', fileName: 'w.pdf' } : null,
+    )
+    const pdf = await getInvoicePdf(em as never, invoiceRow(), { loadTranslator })
+    expect(pdf.frozen).toBe(true)
+    expect(Array.from(pdf.bytes)).toEqual([7, 7])
+    expect(deleteAttachment).toHaveBeenCalledWith(em, scope, 'att-new')
+    ;(readAttachment as jest.Mock).mockImplementation(async () => null)
+  })
+
+  it('a lost claim on a document that no longer exists drops its copy and throws', async () => {
+    const em = makeEm()
+    em.nativeUpdate.mockResolvedValueOnce(0)
+    em.execute.mockImplementation(async (sql?: string) => (sql?.includes('pdf_attachment_id') ? [] : [{ logo_url: null }]))
+    await expect(freezeInvoicePdf(em as never, invoiceRow(), { loadTranslator })).rejects.toThrow(/not found/)
+    expect(deleteAttachment).toHaveBeenCalledWith(em, scope, 'att-new')
   })
 
   it('falls back to a fresh render when the stored file is unreadable', async () => {

@@ -14,6 +14,7 @@ import { createLogger } from '@open-mercato/shared/lib/logger'
 import {
   BILL_RUN_SCHEDULE_QUEUE,
   RECONCILE_PREPAID_QUEUE,
+  PURGE_IMPORT_FILES_QUEUE,
   REAP_STALE_RUNS_QUEUE,
   SCHEDULED_JOB_CACHE_RESOURCE,
   SCHEDULED_JOB_INDEX_ENTITY,
@@ -116,8 +117,9 @@ describe('billRunScheduleRegistration', () => {
 })
 
 describe('tenantScheduleRegistrations', () => {
-  it('one tenant-scoped reaper (every 15 minutes) and reconciliation (daily) row, without an enabled flag', () => {
-    const [reaper, reconcile] = tenantScheduleRegistrations(TENANT)
+  it('one tenant-scoped reaper (every 15 minutes), reconciliation and import file purge (daily) row, without an enabled flag', () => {
+    const [reaper, reconcile, purge, ...rest] = tenantScheduleRegistrations(TENANT)
+    expect(rest).toEqual([])
     expect(reaper).toMatchObject({
       id: tenantScheduleId('reap-stale-runs', TENANT),
       targetQueue: REAP_STALE_RUNS_QUEUE,
@@ -128,7 +130,12 @@ describe('tenantScheduleRegistrations', () => {
       targetQueue: RECONCILE_PREPAID_QUEUE,
       scheduleValue: '30 3 * * *',
     })
-    for (const reg of [reaper, reconcile]) {
+    expect(purge).toMatchObject({
+      id: tenantScheduleId('purge-import-files', TENANT),
+      targetQueue: PURGE_IMPORT_FILES_QUEUE,
+      scheduleValue: '0 4 * * *',
+    })
+    for (const reg of [reaper, reconcile, purge]) {
       // The scheduler's tenant scope: tenantId and NO organizationId.
       expect(reg).toMatchObject({ scopeType: 'tenant', tenantId: TENANT, sourceType: 'module', sourceModule: 'billing', targetPayload: { scope: { tenantId: TENANT } } })
       expect(reg).not.toHaveProperty('organizationId')
@@ -139,15 +146,15 @@ describe('tenantScheduleRegistrations', () => {
 })
 
 describe('registerTenantSchedules', () => {
-  it('upserts the two tenant rows', async () => {
+  it('upserts the three tenant rows', async () => {
     const register = okRegister()
     await expect(registerTenantSchedules(containerWith(register), TENANT)).resolves.toEqual({
       schedulerAvailable: true,
-      registered: ['reap-stale-runs', 'reconcile-prepaid'],
+      registered: ['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files'],
       skipped: [],
       failed: [],
     })
-    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE])
+    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, PURGE_IMPORT_FILES_QUEUE])
   })
 
   it('does nothing without the scheduler module', async () => {
@@ -164,16 +171,16 @@ describe('registerBillingSchedules', () => {
     const register = okRegister()
     const exists = jest.fn(async () => false)
     const result = await registerBillingSchedules(containerWith(register, exists), scope, OFF)
-    expect(result).toEqual({ schedulerAvailable: true, registered: ['reap-stale-runs', 'reconcile-prepaid'], skipped: ['bill-run'], failed: [] })
+    expect(result).toEqual({ schedulerAvailable: true, registered: ['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files'], skipped: ['bill-run'], failed: [] })
     expect(exists).toHaveBeenCalledWith(billRunScheduleId(ORG))
-    expect(register).toHaveBeenCalledTimes(2)
+    expect(register).toHaveBeenCalledTimes(3)
   })
 
   it('opted in: tenant rows plus the enabled Bill Run row', async () => {
     const register = okRegister()
     const result = await registerBillingSchedules(containerWith(register), scope, ON)
-    expect(result.registered).toEqual(['reap-stale-runs', 'reconcile-prepaid', 'bill-run'])
-    expect(register.mock.calls[2][0]).toMatchObject({ targetQueue: BILL_RUN_SCHEDULE_QUEUE, isEnabled: true })
+    expect(result.registered).toEqual(['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files', 'bill-run'])
+    expect(register.mock.calls[3][0]).toMatchObject({ targetQueue: BILL_RUN_SCHEDULE_QUEUE, isEnabled: true })
   })
 
   it('opted out with an existing row: the row is kept in sync (disabled)', async () => {
@@ -181,7 +188,7 @@ describe('registerBillingSchedules', () => {
     const exists = jest.fn(async () => true)
     const result = await registerBillingSchedules(containerWith(register, exists), scope, OFF)
     expect(result.registered).toContain('bill-run')
-    expect(register.mock.calls[2][0]).toMatchObject({ targetQueue: BILL_RUN_SCHEDULE_QUEUE, isEnabled: false })
+    expect(register.mock.calls[3][0]).toMatchObject({ targetQueue: BILL_RUN_SCHEDULE_QUEUE, isEnabled: false })
   })
 
   it('tenantRows: false registers only the organization row', async () => {
@@ -196,7 +203,7 @@ describe('registerBillingSchedules', () => {
       if (reg.targetQueue === REAP_STALE_RUNS_QUEUE) throw new Error('limit reached')
     })
     const result = await registerBillingSchedules(containerWith(register), scope, ON)
-    expect(result.registered).toEqual(['reconcile-prepaid', 'bill-run'])
+    expect(result.registered).toEqual(['reconcile-prepaid', 'purge-import-files', 'bill-run'])
     expect(result.failed).toEqual([{ kind: 'reap-stale-runs', error: 'limit reached' }])
     expect(warn).toHaveBeenCalledWith('Could not register a billing schedule', expect.objectContaining({ kind: 'reap-stale-runs' }))
     warn.mockRestore()
@@ -265,6 +272,7 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
     expect(emitEvent.mock.calls).toEqual([
       ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reap-stale-runs', TENANT), tenantId: TENANT, organizationId: null, crudAction: 'updated' }],
       ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reconcile-prepaid', TENANT), tenantId: TENANT, organizationId: null, crudAction: 'updated' }],
+      ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('purge-import-files', TENANT), tenantId: TENANT, organizationId: null, crudAction: 'updated' }],
       ['query_index.upsert_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: billRunScheduleId(ORG), tenantId: TENANT, organizationId: ORG, crudAction: 'updated' }],
     ])
     expect(order).toEqual([
@@ -272,6 +280,8 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
       `index:${tenantScheduleId('reap-stale-runs', TENANT)}`,
       `register:${RECONCILE_PREPAID_QUEUE}`,
       `index:${tenantScheduleId('reconcile-prepaid', TENANT)}`,
+      `register:${PURGE_IMPORT_FILES_QUEUE}`,
+      `index:${tenantScheduleId('purge-import-files', TENANT)}`,
       `register:${BILL_RUN_SCHEDULE_QUEUE}`,
       `index:${billRunScheduleId(ORG)}`,
     ])
@@ -280,7 +290,7 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
   it('marks a new row as created, and omits crudAction when the scheduler cannot tell', async () => {
     const created = containerWithBus(okRegister(), jest.fn(async () => false))
     await registerTenantSchedules(created.container, TENANT)
-    expect(created.emitEvent.mock.calls.map((call) => call[1].crudAction)).toEqual(['created', 'created'])
+    expect(created.emitEvent.mock.calls.map((call) => call[1].crudAction)).toEqual(['created', 'created', 'created'])
 
     const unknown = containerWithBus(okRegister())
     await registerTenantSchedules(unknown.container, TENANT)
@@ -304,7 +314,7 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
     })
     const { container, emitEvent } = containerWithBus(register)
     await registerTenantSchedules(container, TENANT)
-    expect(emitEvent.mock.calls.map((call) => call[1].recordId)).toEqual([tenantScheduleId('reconcile-prepaid', TENANT)])
+    expect(emitEvent.mock.calls.map((call) => call[1].recordId)).toEqual([tenantScheduleId('reconcile-prepaid', TENANT), tenantScheduleId('purge-import-files', TENANT)])
     warn.mockRestore()
   })
 
@@ -314,7 +324,7 @@ describe('scheduler list index refresh (query_index.upsert_one after register)',
       throw new Error('bus down')
     })
     const { container } = containerWithBus(okRegister(), undefined, emitEvent)
-    await expect(registerTenantSchedules(container, TENANT)).resolves.toMatchObject({ registered: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
+    await expect(registerTenantSchedules(container, TENANT)).resolves.toMatchObject({ registered: ['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files'], failed: [] })
     await expect(refreshScheduledJobIndex(container, { id: 'x', tenantId: TENANT })).resolves.toBeUndefined()
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
@@ -337,11 +347,11 @@ describe('directory.tenant.created / directory.organization.created (UI-created 
     expect(tenantIdFromDirectoryEvent('tenant', { id: '  ' })).toBeNull()
   })
 
-  it('registers only the two tenant rows, never an enabled flag and never a Bill Run row', async () => {
+  it('registers only the three tenant rows, never an enabled flag and never a Bill Run row', async () => {
     const register = okRegister()
     const result = await registerSchedulesForCreatedDirectoryRecord(containerWith(register), 'tenant', { id: TENANT, tenantId: null } as never)
-    expect(result).toMatchObject({ registered: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
-    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE])
+    expect(result).toMatchObject({ registered: ['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files'], failed: [] })
+    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, PURGE_IMPORT_FILES_QUEUE])
     for (const [registration] of register.mock.calls) {
       expect(registration).toMatchObject({ scopeType: 'tenant', tenantId: TENANT })
       expect(registration).not.toHaveProperty('isEnabled')
@@ -354,6 +364,7 @@ describe('directory.tenant.created / directory.organization.created (UI-created 
     expect(register.mock.calls.map((call) => call[0].id)).toEqual([
       tenantScheduleId('reap-stale-runs', TENANT),
       tenantScheduleId('reconcile-prepaid', TENANT),
+      tenantScheduleId('purge-import-files', TENANT),
     ])
   })
 
@@ -366,7 +377,7 @@ describe('directory.tenant.created / directory.organization.created (UI-created 
     await expect(attempt).rejects.toBeInstanceOf(ScheduleSyncError)
     await expect(attempt).rejects.toMatchObject({ failed: [{ kind: 'reap-stale-runs', error: 'connection reset' }] })
     // The reconciliation row was still registered before the throw.
-    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE])
+    expect(register.mock.calls.map((call) => call[0].targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, PURGE_IMPORT_FILES_QUEUE])
     warn.mockRestore()
   })
 
@@ -379,6 +390,7 @@ describe('directory.tenant.created / directory.organization.created (UI-created 
       failed: [
         { kind: 'reap-stale-runs', error: 'connection reset' },
         { kind: 'reconcile-prepaid', error: 'connection reset' },
+        { kind: 'purge-import-files', error: 'connection reset' },
       ],
     })
     warn.mockRestore()
@@ -438,6 +450,8 @@ describe('scheduled-jobs list cache (CRUD API cache) after register', () => {
       [tenantScheduleId('reap-stale-runs', TENANT), ORG_B],
       [tenantScheduleId('reconcile-prepaid', TENANT), ORG],
       [tenantScheduleId('reconcile-prepaid', TENANT), ORG_B],
+      [tenantScheduleId('purge-import-files', TENANT), ORG],
+      [tenantScheduleId('purge-import-files', TENANT), ORG_B],
     ])
   })
 
@@ -493,14 +507,16 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     const emitEvent: Emit = jest.fn(async (_event: string, _payload: Record<string, unknown>) => undefined)
     const container = containerWithUnregister(unregister, emitEvent)
     const result = await unregisterSchedulesForDeletedDirectoryRecord(container, 'tenant', { id: TENANT, tenantId: null } as never, noOrganizations)
-    expect(result).toEqual({ schedulerAvailable: true, removed: ['reap-stale-runs', 'reconcile-prepaid'], failed: [] })
+    expect(result).toEqual({ schedulerAvailable: true, removed: ['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files'], failed: [] })
     expect(unregister.mock.calls.map((call) => call[0])).toEqual([
       tenantScheduleId('reap-stale-runs', TENANT),
       tenantScheduleId('reconcile-prepaid', TENANT),
+      tenantScheduleId('purge-import-files', TENANT),
     ])
     expect(emitEvent.mock.calls).toEqual([
       ['query_index.delete_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reap-stale-runs', TENANT), tenantId: TENANT, organizationId: null }],
       ['query_index.delete_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('reconcile-prepaid', TENANT), tenantId: TENANT, organizationId: null }],
+      ['query_index.delete_one', { entityType: SCHEDULED_JOB_INDEX_ENTITY, recordId: tenantScheduleId('purge-import-files', TENANT), tenantId: TENANT, organizationId: null }],
     ])
     expect(invalidate).toHaveBeenCalled()
   })
@@ -513,12 +529,13 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     expect(lookup).toHaveBeenCalledWith(expect.anything(), TENANT)
     expect(result).toEqual({
       schedulerAvailable: true,
-      removed: ['reap-stale-runs', 'reconcile-prepaid', 'bill-run', 'bill-run'],
+      removed: ['reap-stale-runs', 'reconcile-prepaid', 'purge-import-files', 'bill-run', 'bill-run'],
       failed: [],
     })
     expect(unregister.mock.calls.map((call) => call[0])).toEqual([
       tenantScheduleId('reap-stale-runs', TENANT),
       tenantScheduleId('reconcile-prepaid', TENANT),
+      tenantScheduleId('purge-import-files', TENANT),
       billRunScheduleId(ORG),
       billRunScheduleId(ORG_2),
     ])
@@ -558,7 +575,7 @@ describe('directory.tenant.deleted / directory.organization.deleted (unregister)
     const attempt = unregisterSchedulesForDeletedDirectoryRecord(containerWithUnregister(unregister), 'tenant', { id: TENANT }, noOrganizations)
     await expect(attempt).rejects.toBeInstanceOf(ScheduleSyncError)
     await expect(attempt).rejects.toMatchObject({ failed: [{ kind: 'reap-stale-runs', error: 'connection reset' }] })
-    expect(unregister).toHaveBeenCalledTimes(2)
+    expect(unregister).toHaveBeenCalledTimes(3)
     expect(invalidate.mock.calls.map((call) => (call[2] as { id: string }).id)).not.toContain(tenantScheduleId('reap-stale-runs', TENANT))
     warn.mockRestore()
   })

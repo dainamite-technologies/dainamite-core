@@ -72,7 +72,7 @@ describe('retry schedule', () => {
 describe('syncDirectorySchedulesOrQueueRetry (subscriber side)', () => {
   it('syncs inline and queues nothing when the scheduler accepts every row', async () => {
     await expect(syncDirectorySchedulesOrQueueRetry(container, 'register', 'tenant', { id: TENANT, tenantId: null }, enqueue)).resolves.toBe('synced')
-    expect(register).toHaveBeenCalledTimes(2)
+    expect(register).toHaveBeenCalledTimes(3)
     expect(enqueue).not.toHaveBeenCalled()
   })
 
@@ -121,6 +121,7 @@ describe('handleScheduleSyncJob (worker side)', () => {
     expect(register.mock.calls.map(([reg]) => reg.id)).toEqual([
       tenantScheduleId('reap-stale-runs', TENANT),
       tenantScheduleId('reconcile-prepaid', TENANT),
+      tenantScheduleId('purge-import-files', TENANT),
     ])
     for (const [reg] of register.mock.calls) expect(reg).not.toHaveProperty('isEnabled')
     expect(enqueue).not.toHaveBeenCalled()

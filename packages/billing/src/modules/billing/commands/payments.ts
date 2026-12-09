@@ -12,6 +12,8 @@ import {
   billingPaymentCreateSchema,
   billingPaymentIdSchema,
   billingPaymentImportSchema,
+  billingPaymentImportProcessSchema,
+  billingPaymentImportRetrySchema,
   type BillingAllocationRemoveInput,
   type BillingPaymentAllocateInput,
   type BillingPaymentAssignInput,
@@ -19,6 +21,8 @@ import {
   type BillingPaymentCreateInput,
   type BillingPaymentIdInput,
   type BillingPaymentImportInput,
+  type BillingPaymentImportProcessInput,
+  type BillingPaymentImportRetryInput,
 } from '../data/validators'
 import { emitBillingEvent } from '../events'
 import { withAccountLock } from '../lib/accountLock'
@@ -34,7 +38,18 @@ import {
 } from '../lib/allocation'
 import { emitAllocationEffects } from '../lib/allocationEvents'
 import { getBillingSettings, receiptTaxRate } from '../lib/billingSettings'
-import { importPayments, type ImportSummary } from '../lib/paymentImport'
+import {
+  createPaymentImport,
+  enqueuePaymentImport,
+  failPaymentImport,
+  PAYMENT_IMPORT_JOB_TYPE,
+  processPaymentImport,
+  requeueFailedImport,
+  setPaymentImportProgressJob,
+  type ImportSummary,
+  type QueuedPaymentImport,
+} from '../lib/paymentImport'
+import { resolveProgressService } from '../lib/progressJob'
 import { captureTopup } from '../lib/topupCapture'
 import { createHash } from 'node:crypto'
 
@@ -93,23 +108,135 @@ async function paymentResult(em: EntityManager, scope: ArScope, paymentId: strin
 
 // ─── Import ──────────────────────────────────────────────────────
 
-const importPaymentsCommand: CommandHandler<BillingPaymentImportInput, ImportSummary> = {
+export type PaymentImportQueuedResult = QueuedPaymentImport & { ok: true }
+
+/**
+ * Upload side (perf spec 2026-12-08, Phase 3b): parses the file, stores the
+ * batch as `queued`, opens a progress job and enqueues the processing. The
+ * route answers 202 with `{ importId, progressJobId }`. `enqueue: false`
+ * (seeds, scripts) stores the batch only; the caller then runs
+ * `billing.payments.import_process` itself.
+ */
+const importPaymentsCommand: CommandHandler<BillingPaymentImportInput, PaymentImportQueuedResult> = {
   id: 'billing.payments.import',
   async execute(rawInput, ctx) {
     const parsed = billingPaymentImportSchema.parse(rawInput)
     ensureTenantScope(ctx, parsed.tenantId)
     ensureOrganizationScope(ctx, parsed.organizationId)
     const scope = scopeOf(parsed)
-    const { summary, effects, paymentIds } = await importPayments(getEm(ctx), {
-      scope,
-      fileName: parsed.fileName,
-      content: parsed.content,
-      userId: userIdOf(ctx),
-    })
-    for (const paymentId of paymentIds) await emitBillingEvent('billing.payment.created', { ...scope, paymentId, source: 'csv' })
-    await emitAllocationEffects(scope, effects)
-    await emitBillingEvent('billing.payment_import.completed', { ...scope, importId: summary.importId, counts: summary.counts })
-    return summary
+    const em = getEm(ctx)
+    const userId = userIdOf(ctx)
+    const queued = await createPaymentImport(em, { scope, fileName: parsed.fileName, content: parsed.content, userId })
+    if (parsed.enqueue === false) return { ok: true, ...queued }
+    return queueImportProcessing(ctx, em, scope, queued, userId)
+  },
+}
+
+/**
+ * Opens the batch's progress job and enqueues its processing. When either
+ * step fails (queue or progress store unavailable) the batch and the job end
+ * `failed` (the file stays, so the operator can retry; a batch left `queued`
+ * with no job could never be retried) and the call answers 503.
+ */
+async function queueImportProcessing(
+  ctx: CommandRuntimeContext,
+  em: EntityManager,
+  scope: ArScope,
+  queued: QueuedPaymentImport,
+  userId: string | null,
+): Promise<PaymentImportQueuedResult> {
+  const progress = resolveProgressService(ctx.container)
+  const progressCtx = { ...scope, userId }
+  let progressJobId: string | null = null
+  try {
+    if (progress) {
+      const job = await progress.createJob(
+        {
+          jobType: PAYMENT_IMPORT_JOB_TYPE,
+          name: `Payment import: ${queued.fileName}`.slice(0, 255),
+          description: `${queued.rowCount} rows`,
+          cancellable: false,
+          meta: { importId: queued.importId },
+        },
+        progressCtx,
+      )
+      progressJobId = job.id
+      await setPaymentImportProgressJob(em, scope, queued.importId, progressJobId)
+    }
+    await enqueuePaymentImport({ importId: queued.importId, progressJobId, ...scope, userId })
+  } catch (err) {
+    console.error('[billing.payments.import] could not queue the import', queued.importId, err)
+    await failPaymentImport(em, scope, queued.importId, 'The import could not be queued')
+    if (progress && progressJobId) await progress.failJob(progressJobId, { errorMessage: 'The import could not be queued' }, progressCtx)
+    throw new CrudHttpError(503, { error: 'The import could not be queued, try again', code: 'billing.payment_import.queue_unavailable' })
+  }
+  return { ok: true, ...queued, progressJobId }
+}
+
+/**
+ * Operator retry of a failed import (perf spec 2026-12-08, follow-up): the
+ * batch goes back to `queued` with a new progress job and is processed again
+ * by the worker, resuming where it stopped. Only a failed batch whose file is
+ * still stored can be retried (`requeueFailedImport`).
+ */
+const retryPaymentImportCommand: CommandHandler<BillingPaymentImportRetryInput, PaymentImportQueuedResult> = {
+  id: 'billing.payments.import_retry',
+  async execute(rawInput, ctx) {
+    const parsed = billingPaymentImportRetrySchema.parse(rawInput)
+    ensureTenantScope(ctx, parsed.tenantId)
+    ensureOrganizationScope(ctx, parsed.organizationId)
+    const scope = scopeOf(parsed)
+    const em = getEm(ctx)
+    const queued = await requeueFailedImport(em, scope, parsed.importId)
+    return queueImportProcessing(ctx, em, scope, queued, userIdOf(ctx))
+  },
+}
+
+export type PaymentImportProcessResult =
+  | (ImportSummary & { status: 'completed' })
+  | { importId: string; status: 'skipped' }
+
+/**
+ * Worker side: processes one queued batch (resume-safe, idempotent), drives
+ * its progress job, and emits the payment, allocation and import events after
+ * everything committed. A failure marks the batch and the job `failed` and
+ * rethrows, so the queue retry resumes it.
+ */
+const processPaymentImportCommand: CommandHandler<BillingPaymentImportProcessInput, PaymentImportProcessResult> = {
+  id: 'billing.payments.import_process',
+  async execute(rawInput, ctx) {
+    const parsed = billingPaymentImportProcessSchema.parse(rawInput)
+    ensureTenantScope(ctx, parsed.tenantId)
+    ensureOrganizationScope(ctx, parsed.organizationId)
+    const scope = scopeOf(parsed)
+    const progress = resolveProgressService(ctx.container)
+    const progressCtx = { ...scope, userId: userIdOf(ctx) }
+    let jobId: string | null = null
+    try {
+      const result = await processPaymentImport(getEm(ctx), {
+        scope,
+        importId: parsed.importId,
+        onStart: async ({ progressJobId }) => {
+          jobId = progressJobId
+          if (progress && jobId) await progress.startJob(jobId, progressCtx)
+        },
+        onProgress: async (done, total) => {
+          if (!progress || !jobId || total <= 0) return
+          await progress.updateProgress(jobId, { processedCount: done, totalCount: total }, progressCtx)
+        },
+      })
+      if (!result) return { importId: parsed.importId, status: 'skipped' }
+      for (const paymentId of result.paymentIds) await emitBillingEvent('billing.payment.created', { ...scope, paymentId, source: 'csv' })
+      await emitAllocationEffects(scope, result.effects)
+      await emitBillingEvent('billing.payment_import.completed', { ...scope, importId: result.summary.importId, counts: result.summary.counts })
+      if (progress && jobId) await progress.completeJob(jobId, { resultSummary: { counts: result.summary.counts } }, progressCtx)
+      return { ...result.summary, status: 'completed' }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Payment import failed'
+      await failPaymentImport(getEm(ctx), scope, parsed.importId, message)
+      if (progress && jobId) await progress.failJob(jobId, { errorMessage: message.slice(0, 2000) }, progressCtx)
+      throw err
+    }
   },
 }
 
@@ -406,6 +533,8 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
 }
 
 registerCommand(importPaymentsCommand)
+registerCommand(processPaymentImportCommand)
+registerCommand(retryPaymentImportCommand)
 registerCommand(createPaymentCommand)
 registerCommand(assignPaymentCommand)
 registerCommand(unassignPaymentCommand)
@@ -417,6 +546,8 @@ registerCommand(convertToTopupCommand)
 
 export {
   importPaymentsCommand,
+  processPaymentImportCommand,
+  retryPaymentImportCommand,
   createPaymentCommand,
   assignPaymentCommand,
   unassignPaymentCommand,

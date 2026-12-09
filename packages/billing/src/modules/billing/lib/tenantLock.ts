@@ -37,9 +37,11 @@ import type { EntityManager } from '@mikro-orm/postgresql'
  * }
  * ```
  *
- * Keep work inside the callback short. The advisory lock is released only
- * when the transaction ends; long-running work blocks other triggers for
- * the whole tenant.
+ * The advisory lock is released only when the transaction ends; long-running
+ * work blocks other triggers for the whole tenant. The Bill Run holds this
+ * transaction open (idle, pinged per chunk) and does its work on a separate
+ * EntityManager that commits in chunks, so the lock transaction itself
+ * writes nothing.
  */
 
 export class TenantLockBusyError extends Error {

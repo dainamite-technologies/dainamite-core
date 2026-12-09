@@ -857,3 +857,6 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
   of the files of imports failed for 30 days or deleted (third tenant
   schedule row; tenant delete removes every tenant row), Bill Run page polls
   while running, account Runs tab shows the outcome status label.
+- 2026-12-09: post-drafts cursor key read scoped to the run (bot note): an
+  `afterInvoiceId` that is not an invoice of this run starts over, like a
+  deleted cursor draft, instead of shifting the keyset.

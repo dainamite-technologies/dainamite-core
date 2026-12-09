@@ -60,7 +60,8 @@ export const openApi: OpenApiRouteDoc = {
       description:
         'Posts up to `limit` (default 25, max 100) draft invoices of a real Bill Run, by bill date then id ' +
         '(the numbers of one account follow its bill dates). ' +
-        'Pass `nextCursor` back as `afterInvoiceId` until `remaining` is 0. Per-invoice failures are listed in ' +
+        'Pass `nextCursor` back as `afterInvoiceId` until `remaining` is 0 (a cursor that is not an invoice of this ' +
+        'run starts over from the first draft). Per-invoice failures are listed in ' +
         '`failed`; incomplete seller settings stop the batch (`stoppedReason: billing.settings.incomplete`).',
       pathParams: paramsSchema,
       requestBody: { schema: bodySchema },

@@ -42,7 +42,7 @@ function createEnv(opts: {
       executed.push({ sql, params })
       if (sql.includes('COUNT(*)')) return [{ remaining: opts.remaining ?? 0 }]
       if (sql.includes('AS bill_date')) {
-        const id = String(params[2])
+        const id = String(params[3])
         const billDate = opts.cursorDates ? opts.cursorDates[id] : '2026-12-01'
         return billDate ? [{ bill_date: billDate }] : []
       }
@@ -94,7 +94,8 @@ describe('postDraftsCommand', () => {
     const result = await postDraftsCommand.execute({ ...input, afterInvoiceId: A }, env.ctx as never)
     const keyRead = env.executed[0]
     expect(keyRead.sql).toContain('AS bill_date')
-    expect(keyRead.params).toEqual([TENANT, ORG, A])
+    expect(keyRead.sql).toContain('bill_run_id = ?')
+    expect(keyRead.params).toEqual([TENANT, ORG, RUN_ID, A])
     const select = env.executed[1]
     expect(select.sql).toContain("(COALESCE(bill_date, DATE '0001-01-01'), id) > (?::date, ?::uuid)")
     expect(select.params).toEqual([TENANT, ORG, RUN_ID, '2026-11-01', '2026-11-01', A, 25])
@@ -108,6 +109,14 @@ describe('postDraftsCommand', () => {
     await postDraftsCommand.execute({ ...input, afterInvoiceId: A }, env.ctx as never)
     const select = env.executed[1]
     expect(select.params).toEqual([TENANT, ORG, RUN_ID, null, null, null, 25])
+  })
+
+  it('starts over for a cursor of another run (the key read is scoped to the run)', async () => {
+    // The mock knows no key for B: an id outside the run reads nothing, like a deleted draft.
+    const env = createEnv({ run: realRun, drafts: [{ id: C, number: 'DRAFT-C' }], cursorDates: { [C]: '2026-12-01' } })
+    await postDraftsCommand.execute({ ...input, afterInvoiceId: B }, env.ctx as never)
+    expect(env.executed[0].params).toEqual([TENANT, ORG, RUN_ID, B])
+    expect(env.executed[1].params).toEqual([TENANT, ORG, RUN_ID, null, null, null, 25])
   })
 
   it('reports a failing invoice and carries on with the rest', async () => {

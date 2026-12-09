@@ -291,8 +291,9 @@ export type PostDraftsResult = {
  */
 const DRAFT_ORDER_KEY = `COALESCE(bill_date, DATE '0001-01-01')`
 
+// Scoped to the run: a cursor id of another run (or another tenant) is unknown, so the call starts over.
 const DRAFT_CURSOR_KEY_SQL = `SELECT ${DRAFT_ORDER_KEY}::text AS bill_date FROM billing_invoices
-  WHERE tenant_id = ? AND organization_id = ? AND id = ?`
+  WHERE tenant_id = ? AND organization_id = ? AND bill_run_id = ? AND id = ?`
 
 const DRAFTS_AFTER_SQL = `SELECT id, number FROM billing_invoices
   WHERE tenant_id = ? AND organization_id = ? AND bill_run_id = ?
@@ -311,12 +312,11 @@ type DraftCursor = { billDate: string; id: string } | null
 /** The (bill date, id) key of a cursor draft; null (start over) when it no longer exists. */
 async function draftCursorKey(
   em: EntityManager,
-  tenantId: string,
-  organizationId: string,
+  scope: readonly [tenantId: string, organizationId: string, billRunId: string],
   invoiceId: string | null,
 ): Promise<DraftCursor> {
   if (!invoiceId) return null
-  const rows = (await em.execute(DRAFT_CURSOR_KEY_SQL, [tenantId, organizationId, invoiceId])) as unknown as Array<{
+  const rows = (await em.execute(DRAFT_CURSOR_KEY_SQL, [...scope, invoiceId])) as unknown as Array<{
     bill_date: string
   }>
   const billDate = rows?.[0]?.bill_date
@@ -353,7 +353,7 @@ const postDraftsCommand: CommandHandler<BillingRunPostDraftsInput, PostDraftsRes
     const scope = [parsed.tenantId, parsed.organizationId, run.id] as const
     const cursor = parsed.afterInvoiceId ?? null
     const limit = parsed.limit ?? POST_DRAFTS_DEFAULT_LIMIT
-    const startKey = await draftCursorKey(em, parsed.tenantId, parsed.organizationId, cursor)
+    const startKey = await draftCursorKey(em, scope, cursor)
     const drafts = (await em.execute(DRAFTS_AFTER_SQL, [...scope, ...cursorParams(startKey), limit])) as unknown as Array<{
       id: string
       number: string
@@ -406,7 +406,7 @@ const postDraftsCommand: CommandHandler<BillingRunPostDraftsInput, PostDraftsRes
 
     const endKey = stoppedReason
       ? startKey
-      : await draftCursorKey(em, parsed.tenantId, parsed.organizationId, nextCursor)
+      : await draftCursorKey(em, scope, nextCursor)
     const remainingRows = (await em.execute(DRAFTS_REMAINING_SQL, [
       ...scope,
       ...cursorParams(endKey),

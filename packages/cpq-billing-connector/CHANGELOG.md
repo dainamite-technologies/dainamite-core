@@ -1,5 +1,16 @@
 # @dainamite/cpq-billing-connector
 
+## 6.0.0
+
+### Patch Changes
+
+- Updated dependencies [5859a15]
+- Updated dependencies [ff7c6f4]
+- Updated dependencies [1ed9612]
+- Updated dependencies [ebae7e0]
+- Updated dependencies [8e6f5e4]
+  - @dainamite/billing@2.0.0
+
 ## 5.4.0
 
 ### Minor Changes

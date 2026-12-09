@@ -47,6 +47,7 @@ import {
   BillingInvoiceLine,
   BillingSettings,
 } from '../../data/entities'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -315,13 +316,17 @@ describe('postInvoiceCommand', () => {
 
   it('keeps the post when the freeze cannot be queued (the first download freezes the PDF)', async () => {
     queueEnqueue.mockRejectedValueOnce(new Error('redis down'))
-    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    // The module logger is cached per namespace: spy on the instance freezeQueue uses.
+    const spy = jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)
     const invoice = makeInvoice()
     const env = createEnv({ invoice, lines: [makeLine()] })
     const result = await postInvoiceCommand.execute(baseInput, env.ctx as never)
     expect(result.status).toBe('posted')
     expect(invoice.status).toBe('posted')
-    expect(spy).toHaveBeenCalledWith(expect.stringContaining('PDF freeze could not be queued'), INVOICE_ID, expect.any(Error))
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('PDF freeze could not be queued'), {
+      invoiceId: INVOICE_ID,
+      err: expect.any(Error),
+    })
     expect(emitBillingEvent).toHaveBeenCalledWith('billing.invoice.posted', expect.anything())
     spy.mockRestore()
   })

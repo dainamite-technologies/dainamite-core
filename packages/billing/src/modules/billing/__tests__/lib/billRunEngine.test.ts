@@ -1248,6 +1248,23 @@ describe('runBillRun - chunked commits (2026-12-08 billing performance spec)', (
     expect(emitMock.mock.calls.filter(([id]) => id === 'billing.run.completed')).toHaveLength(0)
   })
 
+  it('rethrows the run error, not the error of storing the failed status', async () => {
+    const env = createEnvironment({ accounts: accounts(2), itemsByAccount: new Map() })
+    const shape = env.em as { flush: jest.Mock; nativeUpdate: jest.Mock }
+    shape.flush.mockImplementation(async () => {
+      const last = env.captured.persisted.at(-1) as { cycles?: unknown } | undefined
+      if (last && 'cycles' in last) throw new Error('db gone')
+    })
+    const original = shape.nativeUpdate.getMockImplementation()
+    shape.nativeUpdate.mockImplementation(async (...args: unknown[]) => {
+      const data = args[2] as { status?: string } | undefined
+      if (data?.status === 'failed') throw new Error('status write failed too')
+      return original ? original(...args) : 1
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({ mode: 'dry' }))).rejects.toThrow('db gone')
+  })
+
   it('a failed account does not stop the chunk and makes the run partial_failure', async () => {
     const list = accounts(3)
     const env = createEnvironment({ accounts: list, itemsByAccount: new Map(), accountFails: new Set([list[1].id]) })

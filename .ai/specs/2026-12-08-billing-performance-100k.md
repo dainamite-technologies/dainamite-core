@@ -349,8 +349,9 @@ One hand-written migration, `Migration20261208000000_billing_performance`
   and `billing.invoice.line_posted` events with the same payloads
   (`lib/invoicePostEvents.ts`) and queues one PDF freeze job. The
   `billing.credit.over_limit` / `near_limit` events are the same crossings,
-  but one check per account and batch: at most one of each, carrying the
-  account's final `creditUsed` (As-built notes, Phase 11). New AI tool
+  but one check per account and batch: at most one of each, in the order
+  the invoices crossed them, carrying the account's final `creditUsed`
+  (As-built notes, Phase 11). New AI tool
   `billing.post_bill_run_drafts` (Phase 11, added 2026-12-09; the route had
   none before): input `{ billRunId, afterInvoiceId?, limit? }` (strict, limit
   1 to 100), output the route response, `isMutation` + `isDestructive`, runs
@@ -558,7 +559,9 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
     `billing.credit.near_limit` when one invoice crosses the buffer and the
     next one the limit. The event payload carries the final `creditUsed`
     (one-by-one, each event carried the total after its own invoice), and an
-    account gets at most one event of each kind per batch.
+    account gets at most one event of each kind per batch, in crossing order
+    (near limit first when an earlier invoice crossed it; one invoice that
+    crosses both keeps the single-post order, over then near).
   - The bulk path is skipped (one post per draft through
     `billing.invoices.post`, as before) when the bulk transaction fails, when
     a command interceptor targets `billing.invoices.post` (it would not see
@@ -803,3 +806,7 @@ to 12 included). Every phase is on branch perf/billing-100k, PR #172 (open).
 - 2026-12-09: posting order of a run's drafts is bill date, then id (one
   account's numbers follow its bill dates); invoice status badge on the
   invoice detail translated (`lib/invoiceStatusLabel.ts`).
+- 2026-12-09: bot review follow-ups: credit events in crossing order, a
+  failed run's status write can no longer mask the run error, PDF freeze
+  queue logs through the module logger, typed `openApi` on the payment
+  import and post-drafts routes, AI card says "Failed to load run" on a 5xx.

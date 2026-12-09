@@ -443,10 +443,15 @@ async function executeRun(
 
   if (failure !== null) {
     const { err } = failure as { err: unknown }
-    await finishRun(em, billRun, 'failed', {
-      ...committed.snapshot(),
-      error: err instanceof Error ? err.message : String(err),
-    })
+    try {
+      await finishRun(em, billRun, 'failed', {
+        ...committed.snapshot(),
+        error: err instanceof Error ? err.message : String(err),
+      })
+    } catch (finishErr) {
+      // Never mask the run's own error: the caller and the logs must see it.
+      logger.error('Bill Run failed and its failed status could not be stored', { billRunId: billRun.id, err: finishErr })
+    }
     await clearRunCaches(container, params)
     throw err
   }

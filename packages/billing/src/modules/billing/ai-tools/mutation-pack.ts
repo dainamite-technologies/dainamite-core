@@ -39,6 +39,9 @@ import {
   isoDateInput,
   MAX_LIST_LIMIT,
   runBillingOperation,
+  isNotFound,
+  viewContext,
+  type ViewContext,
 } from './_shared'
 import { BILLING_USAGE_BULK_MAX_RECORDS, PAYMENT_IMPORT_MAX_BYTES } from '../data/validators'
 import { parsePaymentCsv } from '../lib/paymentCsv'
@@ -46,8 +49,6 @@ import { billingEntityIds } from '../data/entityIds'
 import { asBillingTool, type BillingAiToolDefinition } from './types'
 import { INVOICE_VIEW_FEATURE } from './invoices-pack'
 import { RUN_VIEW_FEATURE } from './runs-pack'
-import { viewContext } from './item-schedule-pack'
-import type { ViewContext } from './itemScheduleView'
 import { billRunName } from '../lib/billRunLabel'
 import { formatBillingDay } from '../lib/displayDate'
 
@@ -572,6 +573,8 @@ export const postBillRunDraftsTool = defineAiTool<PostBillRunDraftsInput, PostBi
     const run = runResponse.success
       ? asRecordArray((runResponse.data as { items?: unknown } | undefined)?.items)[0]
       : undefined
+    // A 403 / 5xx on the run read is not "not found": say the run could not be loaded.
+    const runUnreadable = !runResponse.success && !isNotFound(runResponse)
     const drafts = draftsResponse.success ? asCount((draftsResponse.data as { total?: unknown } | undefined)?.total) : 0
     const batch = input.limit ?? POST_DRAFTS_DEFAULT_LIMIT
     const view = await viewContext()
@@ -585,8 +588,10 @@ export const postBillRunDraftsTool = defineAiTool<PostBillRunDraftsInput, PostBi
       after: {
         billRun: run
           ? `${billRunName(asOf)} (${formatBillingDay(asOf, locale)})`
-          : t('billing.runs.detail.error.not_found', 'Bill Run not found'),
-        mode: runModeLabel(view, run),
+          : runUnreadable
+            ? t('billing.runs.detail.error.load', 'Failed to load run')
+            : t('billing.runs.detail.error.not_found', 'Bill Run not found'),
+        mode: runUnreadable ? t('billing.runs.detail.error.load', 'Failed to load run') : runModeLabel(view, run),
         draftsWaiting: drafts,
         toPost: Math.min(batch, drafts),
         continuesBatch: input.afterInvoiceId

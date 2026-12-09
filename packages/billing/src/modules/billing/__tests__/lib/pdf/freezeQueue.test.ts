@@ -10,23 +10,23 @@ jest.mock('@open-mercato/queue', () => ({
   createModuleQueue: (name: string) => createModuleQueue(name),
 }))
 
+
 import { queueInvoicePdfFreezes } from '../../../lib/pdf/freezeQueue'
 import { FREEZE_INVOICE_PDF_QUEUE } from '../../../lib/billingSchedules'
+import { createLogger } from '@open-mercato/shared/lib/logger'
+
+// The module logger is cached per namespace: spy on the instance the code uses.
+const logError = jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)
 
 const job = (invoiceId: string) => ({ tenantId: 't-1', organizationId: 'o-1', invoiceId })
 
 describe('queueInvoicePdfFreezes', () => {
-  let consoleError: jest.SpyInstance
-
   beforeEach(() => {
     jest.clearAllMocks()
     enqueue.mockImplementation(async () => undefined)
     close.mockImplementation(async () => undefined)
     createModuleQueue.mockImplementation(() => ({ enqueue, close }))
-    consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined)
   })
-
-  afterEach(() => consoleError.mockRestore())
 
   it('opens one queue for the whole batch, enqueues every job in order and closes it once', async () => {
     const jobs = [job('inv-1'), job('inv-2'), job('inv-3')]
@@ -49,8 +49,8 @@ describe('queueInvoicePdfFreezes', () => {
     await expect(queueInvoicePdfFreezes([job('inv-1'), job('inv-2'), job('inv-3')])).resolves.toBe(2)
     expect(enqueue).toHaveBeenCalledTimes(3)
     expect(close).toHaveBeenCalledTimes(1)
-    expect(consoleError).toHaveBeenCalledTimes(1)
-    expect(consoleError.mock.calls[0][1]).toBe('inv-2')
+    expect(logError).toHaveBeenCalledTimes(1)
+    expect(logError.mock.calls[0][1]).toMatchObject({ invoiceId: 'inv-2' })
   })
 
   it('never throws when the queue cannot be created', async () => {
@@ -58,7 +58,7 @@ describe('queueInvoicePdfFreezes', () => {
       throw new Error('no redis')
     })
     await expect(queueInvoicePdfFreezes([job('inv-1')])).resolves.toBe(0)
-    expect(consoleError).toHaveBeenCalledTimes(1)
+    expect(logError).toHaveBeenCalledTimes(1)
   })
 
   it('never throws when closing the queue fails, and still reports the jobs queued', async () => {
@@ -66,6 +66,6 @@ describe('queueInvoicePdfFreezes', () => {
       throw new Error('close failed')
     })
     await expect(queueInvoicePdfFreezes([job('inv-1'), job('inv-2')])).resolves.toBe(2)
-    expect(consoleError).toHaveBeenCalledTimes(1)
+    expect(logError).toHaveBeenCalledTimes(1)
   })
 })

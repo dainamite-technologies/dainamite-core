@@ -1,4 +1,5 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
+import { createLogger } from '@open-mercato/shared/lib/logger'
 import { BillingInvoice } from '../../data/entities'
 import { FREEZE_INVOICE_PDF_QUEUE } from '../billingSchedules'
 import { freezeInvoicePdf, type TranslatorLoader } from './invoicePdf'
@@ -13,6 +14,8 @@ import { freezeInvoicePdf, type TranslatorLoader } from './invoicePdf'
  * (`getInvoicePdf`); `freezeInvoicePdf` claims the column conditionally, so
  * whichever comes second reuses the first one's file.
  */
+
+const logger = createLogger('billing')
 
 export type FreezeInvoicePdfJob = { tenantId: string; organizationId: string; invoiceId: string }
 
@@ -41,11 +44,7 @@ export async function queueInvoicePdfFreeze(
     await enqueue(job)
     return true
   } catch (err) {
-    console.error(
-      '[billing.invoices.post] PDF freeze could not be queued; it will be rendered on first download',
-      job.invoiceId,
-      err,
-    )
+    logger.error('PDF freeze could not be queued; it will be rendered on first download', { invoiceId: job.invoiceId, err })
     return false
   }
 }
@@ -68,14 +67,14 @@ export async function queueInvoicePdfFreezes(jobs: FreezeInvoicePdfJob[]): Promi
           await queue.enqueue(job)
           queued += 1
         } catch (err) {
-          console.error('[billing.runs.post_drafts] PDF freeze could not be queued; it will be rendered on first download', job.invoiceId, err)
+          logger.error('PDF freeze could not be queued; it will be rendered on first download', { invoiceId: job.invoiceId, err })
         }
       }
     } finally {
       await queue.close()
     }
   } catch (err) {
-    console.error('[billing.runs.post_drafts] PDF freeze queue unavailable; PDFs will be rendered on first download', err)
+    logger.error('PDF freeze queue unavailable; PDFs will be rendered on first download', { jobs: jobs.length, err })
   }
   return queued
 }

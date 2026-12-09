@@ -989,6 +989,14 @@ describe('billing.post_bill_run_drafts', () => {
     expect(missing?.after).toMatchObject({ billRun: 'Bill Run not found', mode: 'Bill Run not found', draftsWaiting: 0 })
   })
 
+  it('says the run could not be loaded on a 5xx, not that it does not exist (404 / 403 read as not visible)', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs' ? fail(500, 'Internal error') : ok({ items: [], total: 3 }),
+    )
+    const preview = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(preview?.after).toMatchObject({ billRun: 'Failed to load run', mode: 'Failed to load run', draftsWaiting: 3 })
+  })
+
   it('fails closed without an approved pending action', async () => {
     await expect(postTool().handler({ billRunId: RUN_ID }, makeToolContext())).rejects.toThrow(/approval card/)
     expect(mockRun).not.toHaveBeenCalled()

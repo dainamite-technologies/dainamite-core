@@ -119,7 +119,8 @@ describe('buildPostpaidCreditCrossingEvents - several invoices of one account (p
       postpaid('5000.0000'),
       ['400.0000', '600.0000'],
     )
-    expect(events.map((e) => e.id)).toEqual(['billing.credit.over_limit', 'billing.credit.near_limit'])
+    // In crossing order, as one-by-one posts would fire them.
+    expect(events.map((e) => e.id)).toEqual(['billing.credit.near_limit', 'billing.credit.over_limit'])
     // The payload reports the final total, after every invoice of the batch.
     for (const ev of events) expect(ev.payload).toMatchObject({ creditUsed: '5200.0000', creditLimit: '5000.0000' })
   })

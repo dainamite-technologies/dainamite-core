@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { readRequestBody, runCommandRoute } from '../../../../lib/commandRoute'
+import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi/types'
 
 /**
  * `POST /api/billing/runs/{id}/post-drafts` — post the draft invoices of a
@@ -51,7 +52,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   )
 }
 
-export const openApi = {
+export const openApi: OpenApiRouteDoc = {
   methods: {
     POST: {
       tags: ['Billing'],

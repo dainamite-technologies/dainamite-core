@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { PAYMENT_IMPORT_MAX_BYTES, PAYMENT_IMPORT_STATUSES } from '../../../data/validators'
 import { readRequestBody, runCommandRoute } from '../../../lib/commandRoute'
+import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi/types'
 
 /**
  * `POST /api/billing/payments/import` — bank CSV upload (Spec C, C-D4).
@@ -65,7 +66,7 @@ export async function POST(req: Request) {
   )
 }
 
-export const openApi = {
+export const openApi: OpenApiRouteDoc = {
   methods: {
     POST: {
       tags: ['Billing'],

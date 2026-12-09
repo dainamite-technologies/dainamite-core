@@ -136,16 +136,17 @@ export async function buildPostpaidCreditCrossingEvents(
   const usedAfter = await getPostpaidOutstanding(em, account)
   const posted = Array.isArray(justPostedOutstanding) ? justPostedOutstanding : [justPostedOutstanding]
   let used = posted.reduce((total, amount) => subMoney(total, amount), usedAfter)
-  let overLimitCrossedUp = false
-  let nearLimitCrossedUp = false
+  // Crossings in the order the invoices made them, so a batch fires them like
+  // one-by-one posts would (near limit first when an earlier invoice crossed
+  // it); one invoice crossing both keeps the single-post order (over, near).
+  const crossed: Array<'billing.credit.over_limit' | 'billing.credit.near_limit'> = []
   for (const amount of posted) {
     const usedBefore = used
     used = addMoney(used, amount)
     const crossing = detectCreditCrossing({ creditLimit, nearLimitBuffer, usedBefore, usedAfter: used })
-    overLimitCrossedUp ||= crossing.overLimitCrossedUp
-    nearLimitCrossedUp ||= crossing.nearLimitCrossedUp
+    if (crossing.overLimitCrossedUp && !crossed.includes('billing.credit.over_limit')) crossed.push('billing.credit.over_limit')
+    if (crossing.nearLimitCrossedUp && !crossed.includes('billing.credit.near_limit')) crossed.push('billing.credit.near_limit')
   }
-  const crossing = { overLimitCrossedUp, nearLimitCrossedUp }
 
   const events: DomainEvent[] = []
   const base = {
@@ -156,11 +157,6 @@ export async function buildPostpaidCreditCrossingEvents(
     creditLimit,
     creditUsed: usedAfter,
   }
-  if (crossing.overLimitCrossedUp) {
-    events.push({ id: 'billing.credit.over_limit', payload: { ...base } })
-  }
-  if (crossing.nearLimitCrossedUp) {
-    events.push({ id: 'billing.credit.near_limit', payload: { ...base } })
-  }
+  for (const id of crossed) events.push({ id, payload: { ...base } })
   return events
 }

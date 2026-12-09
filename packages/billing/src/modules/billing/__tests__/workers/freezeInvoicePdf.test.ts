@@ -12,6 +12,10 @@ import { freezeInvoicePdf } from '../../lib/pdf/invoicePdf'
 import { handleFreezeInvoicePdfJob, queueInvoicePdfFreeze } from '../../lib/pdf/freezeQueue'
 import { FREEZE_INVOICE_PDF_QUEUE } from '../../lib/billingSchedules'
 import { BillingInvoice } from '../../data/entities'
+import { createLogger } from '@open-mercato/shared/lib/logger'
+
+// The module logger is cached per namespace: spy on the instance the code uses.
+const logError = jest.spyOn(createLogger('billing'), 'error').mockImplementation(() => undefined)
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -90,12 +94,13 @@ describe('queueInvoicePdfFreeze', () => {
   })
 
   it('never throws: an enqueue failure is logged and reported', async () => {
-    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined)
     const enqueue = jest.fn(async () => {
       throw new Error('redis down')
     })
     await expect(queueInvoicePdfFreeze(job, enqueue)).resolves.toBe(false)
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('could not be queued'), INVOICE_ID, expect.any(Error))
-    error.mockRestore()
+    expect(logError).toHaveBeenCalledWith(expect.stringContaining('could not be queued'), {
+      invoiceId: INVOICE_ID,
+      err: expect.any(Error),
+    })
   })
 })

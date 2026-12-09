@@ -21,9 +21,9 @@ import {
 } from '../lib/itemLabels'
 import { resolvePhases, type PhaseDefinition } from '../lib/pricePhases'
 import { shiftIsoDay } from '../lib/itemStatusLabel'
-import { asRecordArray } from './_shared'
+import { asRecordArray, type ViewContext } from './_shared'
 
-export type ViewContext = { t: LabelTranslate; locale: string | null }
+export type { ViewContext }
 
 type Row = Record<string, unknown>
 

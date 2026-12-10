@@ -28,6 +28,7 @@ import { seriesFor } from '../lib/documentTypes'
 import { creditFits, loadCorrectionTotals } from '../lib/memoGuards'
 import { sendInvoice, type SendInvoiceResult } from '../lib/invoiceDelivery'
 import { computeDueDate, resolvePaymentTermsDays, todayUtc } from '../lib/dueDate'
+import { issueDateForPost, settleInvoiceFromWallet } from '../lib/walletSettlement'
 import { lineAmountsFromNet, sumTotals } from '../lib/vat'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
 import {
@@ -139,7 +140,9 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
     }
     const isCreditMemo = invoice.documentType === 'credit_memo'
     const series = seriesFor(invoice.documentType)
-    const issueDate = todayUtc()
+    // Spec 2026-12-10 UC-B1 (A1): a wallet-settled prepaid close invoice is
+    // dated at its bill date; every other document at the posting day.
+    const issueDate = invoice.settledFromWallet ? issueDateForPost(invoice) : todayUtc()
     // Receivables (invoices, debit memos) are due after the terms; a credit
     // memo is a credit source with no due date (Spec D).
     const dueDate = isCreditMemo
@@ -206,6 +209,15 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
         target.outstanding = target.totalGross
         target.updatedAt = now
         await tem.flush()
+        if (target.settledFromWallet) {
+          // Spec 2026-12-10 UC-B1: the close already took the wallet debit;
+          // allocate it now that the invoice is open (rule 7).
+          const settled = await settleInvoiceFromWallet(tem as EntityManager, scope, target)
+          mergeEffects(settlement, settled.effects)
+          target.status = settled.status
+          target.paidTotal = settled.paidTotal
+          target.outstanding = settled.outstanding
+        }
         if (isCreditMemo && original) {
           // Settle the corrected invoice first (P-D5), the remainder becomes
           // account credit spent on other open receivables (D12).

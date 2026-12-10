@@ -57,6 +57,12 @@ export type PrepaidTaxPoint = (typeof PREPAID_TAX_POINTS)[number]
 export const PREPAID_FUNDING_MODES = ['off', 'reserve'] as const
 export type PrepaidFundingMode = (typeof PREPAID_FUNDING_MODES)[number]
 
+// Spec 2026-12-10 (BD7, UC-B1): the document a prepaid close writes.
+// 'statement' = today's non-fiscal statement; 'invoice' = one fiscal invoice
+// per account and bill date, settled from the wallet (needs VAT at consumption).
+export const PREPAID_CLOSE_DOCUMENTS = ['statement', 'invoice'] as const
+export type PrepaidCloseDocument = (typeof PREPAID_CLOSE_DOCUMENTS)[number]
+
 export const BILL_RUN_TRIGGERS = ['schedule', 'manual'] as const
 export type BillRunTrigger = (typeof BILL_RUN_TRIGGERS)[number]
 
@@ -97,6 +103,8 @@ export const TRANSACTION_TYPES = [
   'one_time',
   'adjustment',
   'reversal',
+  // Spec 2026-12-10 UC-B1: the wallet debit that settles a close invoice.
+  'invoice',
 ] as const
 export type TransactionType = (typeof TRANSACTION_TYPES)[number]
 
@@ -1262,6 +1270,9 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
   // Spec 2026-12-10 BD1 / UC-B2: 'reserve' keeps a wallet reservation per
   // prepaid account. Switching back to 'off' releases the open reservations.
   prepaidFundingMode: z.enum(PREPAID_FUNDING_MODES).optional(),
+  // Spec 2026-12-10 BD7 / UC-B1: 'invoice' needs `prepaidTaxPoint = consumption`
+  // (checked by the command against the saved value too).
+  prepaidCloseDocument: z.enum(PREPAID_CLOSE_DOCUMENTS).optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>
@@ -1290,7 +1301,9 @@ export const PAYMENT_MATCH_REASONS = [
 ] as const
 export type PaymentMatchReason = (typeof PAYMENT_MATCH_REASONS)[number]
 
-export const ALLOCATION_SOURCE_TYPES = ['payment', 'credit_memo'] as const
+// 'wallet' (spec 2026-12-10, UC-B1): the wallet debit of a prepaid close that
+// settles its invoice; written by the post only, never by an API caller.
+export const ALLOCATION_SOURCE_TYPES = ['payment', 'credit_memo', 'wallet'] as const
 export type AllocationSourceType = (typeof ALLOCATION_SOURCE_TYPES)[number]
 
 export const ALLOCATED_BY = ['auto', 'credit', 'user', 'gateway'] as const

@@ -66,6 +66,7 @@ export default function BillingTransactionsListPage() {
           { value: 'one_time', label: t('billing.transactions.type.one_time', 'One-time') },
           { value: 'adjustment', label: t('billing.transactions.type.adjustment', 'Adjustment') },
           { value: 'reversal', label: t('billing.transactions.type.reversal', 'Reversal') },
+          { value: 'invoice', label: t('billing.transactions.type.invoice', 'Invoice') },
         ],
       },
     ],

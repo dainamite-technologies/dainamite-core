@@ -90,6 +90,8 @@ export type SettleInput = {
   charged: string
   /** `reserved` of the row when the close started, before its debits clamped it. */
   reservedAtClose: string
+  /** Spec 2026-12-10 UC-B1: the close invoice the debit was allocated to (`invoice` close document). */
+  invoiceId?: string | null
 }
 
 /**
@@ -110,6 +112,7 @@ export async function settleReservation(
   row.settledAmount = fromUnits(settled)
   row.releasedAmount = fromUnits(reservedAtClose - settled)
   row.settledOn = toIsoDate(input.billDate)
+  if (input.invoiceId) row.invoiceId = input.invoiceId
   row.updatedAt = new Date()
   await em.flush()
   return { settledAmount: row.settledAmount, releasedAmount: row.releasedAmount }

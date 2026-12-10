@@ -104,7 +104,7 @@ type InvoiceLine = {
 // Spec C: what settled this receivable (payments; Spec D: credit memos).
 type InvoiceAllocation = {
   id: string
-  source_type: 'payment' | 'credit_memo'
+  source_type: 'payment' | 'credit_memo' | 'wallet'
   source_id: string
   source_label: string | null
   amount: string
@@ -277,13 +277,17 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
             href={
               row.original.source_type === 'payment'
                 ? `/backend/billing/payments/${row.original.source_id}`
-                : `/backend/billing/invoices/${row.original.source_id}`
+                : row.original.source_type === 'wallet'
+                  ? `/backend/billing/transactions/${row.original.source_id}`
+                  : `/backend/billing/invoices/${row.original.source_id}`
             }
             className="text-primary hover:underline"
           >
             {row.original.source_type === 'payment'
               ? `${t('billing.invoices.payments.payment', 'Payment')}${row.original.source_label ? ` · ${row.original.source_label}` : ''}`
-              : `${t('billing.invoices.payments.credit_memo', 'Credit memo')} ${row.original.source_label ?? ''}`}
+              : row.original.source_type === 'wallet'
+                ? t('billing.invoices.payments.wallet', 'Wallet')
+                : `${t('billing.invoices.payments.credit_memo', 'Credit memo')} ${row.original.source_label ?? ''}`}
           </Link>
         ),
         meta: { truncate: true, maxWidth: '320px' },

@@ -992,6 +992,7 @@ export class BillingAccountTransaction {
     | 'billingItemId'
     | 'topupId'
     | 'statementId'
+    | 'invoiceId'
     | 'sourceRef'
     | 'metadata'
     | 'userId'
@@ -1042,6 +1043,12 @@ export class BillingAccountTransaction {
   // FK (string) to the BillingStatement a period-close charge was rolled into.
   @Property({ name: 'statement_id', type: 'uuid', nullable: true })
   statementId?: string | null
+
+  // Spec 2026-12-10 UC-B1: the close invoice this wallet debit settles
+  // (`prepaidCloseDocument = 'invoice'`); the invoice's wallet allocation
+  // points back at this row.
+  @Property({ name: 'invoice_id', type: 'uuid', nullable: true })
+  invoiceId?: string | null
 
   @Property({ type: 'text' })
   description!: string
@@ -1327,6 +1334,7 @@ export class BillingInvoice {
     | 'sellerSnapshot'
     | 'pdfAttachmentId'
     | 'topupId'
+    | 'settledFromWallet'
     | 'postedAt'
     | 'metadata'
     | 'createdAt'
@@ -1432,6 +1440,11 @@ export class BillingInvoice {
   // Receipts: the BillingTopup this receipt was issued for.
   @Property({ name: 'topup_id', type: 'uuid', nullable: true })
   topupId?: string | null
+
+  // Spec 2026-12-10 UC-B1: a prepaid close invoice paid from the wallet. Its
+  // post dates it at the bill date and allocates its wallet debits to it.
+  @Property({ name: 'settled_from_wallet', type: 'boolean', default: false })
+  settledFromWallet: boolean = false
 
   @Property({ name: 'posted_at', type: Date, nullable: true })
   postedAt?: Date | null
@@ -1606,6 +1619,7 @@ export class BillingSettings {
     | 'allowFutureProcessingDates'
     | 'taxCategories'
     | 'prepaidFundingMode'
+    | 'prepaidCloseDocument'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1703,6 +1717,13 @@ export class BillingSettings {
   // 'off' (default) leaves every prepaid path exactly as before.
   @Property({ name: 'prepaid_funding_mode', type: 'text', default: 'off' })
   prepaidFundingMode: 'off' | 'reserve' = 'off'
+
+  // Spec 2026-12-10 (BD7, UC-B1): what a prepaid close writes. 'statement'
+  // (default) = the non-fiscal statement, as before; 'invoice' = one fiscal
+  // invoice per account and bill date, settled from the wallet. 'invoice'
+  // requires `prepaidTaxPoint = 'consumption'` (validated on save).
+  @Property({ name: 'prepaid_close_document', type: 'text', default: 'statement' })
+  prepaidCloseDocument: 'statement' | 'invoice' = 'statement'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

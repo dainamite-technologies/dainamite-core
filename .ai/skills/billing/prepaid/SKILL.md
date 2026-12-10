@@ -10,10 +10,16 @@ Read the parent [`billing`](../SKILL.md) skill first (invariants 9 and 10).
 
 ## Purpose
 
-A prepaid account never gets a payable invoice. Money comes in as top-ups
-(with a receipt). Usage is debited in real time, recurring and one-time
-charges are debited at each bill date, and each period closes with a
-non-fiscal **statement**.
+In the default close document (`prepaidCloseDocument = statement`) a prepaid
+account never gets a payable invoice. Money comes in as top-ups (with a
+receipt). Usage is debited in real time, recurring and one-time charges are
+debited at each bill date, and each period closes with a non-fiscal
+**statement**.
+
+Opt-in **invoice at close** (`prepaidCloseDocument = invoice`, spec
+2026-12-10 UC-B1, needs VAT at consumption): each bill date gets ONE fiscal
+invoice settled from the wallet instead of the statement, and top-ups get no
+receipt.
 
 ## Canonical files
 
@@ -23,6 +29,7 @@ non-fiscal **statement**.
 | Ledger primitives (atomic `UPDATE ... RETURNING` + paired insert) | `BL/lib/balanceLedger.ts`, events `BL/lib/balanceEvents.ts`, status `BL/lib/balanceStatus.ts` |
 | Real-time usage consume | `BL/lib/prepaidConsume.ts`, called from `BL/commands/usage.ts` (`billing.usage.create`; `billing.usage.bulk_create` calls the same consume per prepaid record, in input order, on a fresh EntityManager fork each) |
 | Period close and statements | `BL/lib/prepaidPeriodClose.ts` (called by the Bill Run engine) |
+| Invoice at close (UC-B1) | `BL/lib/prepaidPeriodClose.ts` (`closePrepaidPeriodWithInvoice`: draft + one wallet debit), `BL/lib/closeInvoices.ts` (post after the chunk commit), `BL/lib/walletSettlement.ts` (bill date as issue date, `wallet` allocation), used by `BL/lib/bulkPostDrafts.ts` and `billing.invoices.post` |
 | Tax point | `BL/lib/prepaidTaxPoint.ts`, per-org config `BL/lib/prepaidConfig.ts` |
 | Top-ups | `BL/lib/topupCapture.ts`, `BL/lib/topupReceipt.ts`, `BL/lib/topupTransition.ts`, `BL/commands/topups.ts` |
 | Credit line (both modes, report only) | `BL/lib/creditStatus.ts` |
@@ -39,9 +46,11 @@ non-fiscal **statement**.
 - **Ledger.** `BillingAccountTransaction` is the source of truth and is append-only. `BillingAccountBalance` is the O(1) cache. `balance == SUM(amount) == latest.balance_after` must always hold. Every ledger function runs inside `em.transactional(...)`. Events are returned and fired after commit.
 - **Concurrency.** The single-statement `UPDATE ... RETURNING` on the balance row serializes debits, so N concurrent uploads give N distinct `balance_after` values with no lost update.
 - **Usage is never rejected.** A missing price or an empty balance still records the usage, and the response reports the status so the client can throttle.
-- **Top-up capture is idempotent:** `source_ref = topup-{paymentId}`. In one transaction it credits the balance, appends the transaction, creates the paid receipt (`document_type = receipt`, series `receipt`) and moves the top-up to `captured`.
+- **Top-up capture is idempotent:** `source_ref = topup-{paymentId}`. In one transaction it credits the balance, appends the transaction, creates the paid receipt (`document_type = receipt`, series `receipt`) and moves the top-up to `captured`. With `prepaidCloseDocument = invoice` it writes **no receipt** (BD7: the close invoice is the only fiscal document; the payment and the ledger row are the record).
 - **Period close** for each due bill date D (same catch-up cap and real / test / dry modes as postpaid): charge recurring items per `charge_timing` / `prorate` using `computeRecurringLines`, charge `one_time` items on the first overlapping bill date, then build the statement for `[D - cycle, D - 1]`. Usage is summarised, never re-rated. The first period is clamped to the earliest `bill_start_date`.
 - **Guards:** item `billed_to_date`, deterministic charge `source_ref`, unique statement `(bill_account_id, period_start, period_end)`.
+- **Invoice at close (UC-B1, opt-in).** Effective only as `prepaidCloseDocument = invoice` AND `prepaidTaxPoint = consumption` (`closeDocumentOf`; the settings command refuses the other pair with 422 `billing.settings.error.close_document_needs_consumption`). Per bill date the close writes one **draft** (`settled_from_wallet`, lines = the descriptors it charges, VAT category snapshot included) and ONE ledger row `type = invoice`, `invoice_id` = the draft, `source_ref = close-invoice-{billDate}`, amount `-min(gross, max(balance, 0))`: the wallet never goes negative in this mode. No statement, no per-line debits. The close takes the account lock and the balance row even in funding mode `off`. After the chunk commits, `postCloseInvoices` posts the drafts with `postDraftsInBulk` (A1): issue date = bill date, one number claim per issue date, the debit becomes a `wallet` allocation (counts as paid), so the invoice ends `paid` or `partially_paid`. A rerun of the bill date returns the existing invoice and debit; a rerun charging something not on it fails the account.
+- **A8 in invoice mode.** A prepaid account can then hold a `partially_paid` close invoice. The wallet payment (`billing.wallet_payments.record`) settles it first (oldest due first), then funds the wallet. The CSV matcher keeps C-D3 (a payment that resolves to a prepaid account is `unmatched`). A `wallet` allocation cannot be removed (409 `billing.allocation.wallet_settlement`).
 - **Attribute by `metadata.bill_date`, never `created_at`** (`sumLedgerBefore`; lessons, "Billing").
 - **Tax point.** `topup` (default): VAT is on the receipt, so debits are taken as entered. `consumption`: each debit is the line gross at the item's rate and basis. Period close and real-time consume share `prepaidTaxPoint.ts`, so they cannot drift.
 - **Credit limit is reported, never enforced.** Consumers decide what to do.
@@ -60,6 +69,9 @@ non-fiscal **statement**.
 yarn test packages/billing/src/modules/billing/__tests__/lib/balanceLedger.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidConsume.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidPeriodClose.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidInvoiceAtClose.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/closeInvoiceSettlement.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/invoiceAtCloseSettings.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidTaxPoint.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/topupCapture.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/topupReceipt.test.ts
@@ -75,5 +87,6 @@ Mock EM helper: `BL/__tests__/helpers/prepaidMockEm.ts`. Integration: `TC-BILL-0
 ## Related docs
 
 - [`.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md`](../../../specs/SPEC-002-2026-06-17-prepaid-billing.md)
+- [`.ai/specs/2026-12-10-billing-prepaid-funding-lifecycle.md`](../../../specs/2026-12-10-billing-prepaid-funding-lifecycle.md) (funded prepaid: reservation, invoice at close)
 - [`.ai/specs/2026-11-15-billing-operator-feedback.md`](../../../specs/2026-11-15-billing-operator-feedback.md) (Spec F: F4 / F4b period close, F5 tax point)
 - [`packages/billing/MIGRATION.md`](../../../../packages/billing/MIGRATION.md) "SPEC-002" section (its claim that `payment_gateways` is required is out of date)

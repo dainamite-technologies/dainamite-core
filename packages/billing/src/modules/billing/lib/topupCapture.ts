@@ -4,7 +4,7 @@ import { applyBalanceMovement } from './balanceLedger'
 import { createTopupReceipt } from './topupReceipt'
 import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer } from './crudListCache'
 import { withAccountLock } from './accountLock'
-import { getPrepaidFundingMode } from './prepaidConfig'
+import { getPrepaidCloseDocument, getPrepaidFundingMode } from './prepaidConfig'
 import { refreshReservationById } from './reservation'
 
 /**
@@ -26,6 +26,12 @@ import { refreshReservationById } from './reservation'
  * reservation after the credit (`reserved = min(requirement, balance)`).
  * This covers every credit path: gateway capture, convert-to-top-up and the
  * wallet payment. In `off` mode the capture is exactly as before.
+ *
+ * Invoice at close (spec 2026-12-10, BD7 / UC-B1): with
+ * `prepaidCloseDocument = 'invoice'` the close invoice is the only fiscal
+ * document, so the capture writes NO receipt: the payment and its ledger
+ * transaction are the record (the same money is never on two fiscal
+ * documents). With `statement` the receipt is written as before.
  */
 
 export type CaptureTopupAccount = {
@@ -44,6 +50,11 @@ export type CaptureTopupParams = {
   gatewayTransactionId?: string | null
   /** The organization's `prepaidFundingMode` when the caller already read the settings; read here otherwise. */
   fundingMode?: 'off' | 'reserve'
+  /**
+   * The organization's effective close document (`closeDocumentOf`) when the
+   * caller already read the settings; read here otherwise. `invoice` = no receipt.
+   */
+  closeDocument?: 'statement' | 'invoice'
 }
 
 export type CaptureTopupResult = {
@@ -67,12 +78,14 @@ export async function captureTopup(
     return { status: 'already_captured' }
   }
 
-  const fundingMode =
-    params.fundingMode ?? (await getPrepaidFundingMode(em, { tenantId: account.tenantId, organizationId: account.organizationId }))
+  const settingsScope = { tenantId: account.tenantId, organizationId: account.organizationId }
+  const fundingMode = params.fundingMode ?? (await getPrepaidFundingMode(em, settingsScope))
+  const closeDocument = params.closeDocument ?? (await getPrepaidCloseDocument(em, settingsScope))
+  const withReceipt = closeDocument !== 'invoice'
   const result =
     fundingMode === 'reserve'
       ? await withAccountLock(em, { tenantId: account.tenantId, billAccountId: account.id }, async (tem) => {
-          const captured = await captureInTransaction(tem, params)
+          const captured = await captureInTransaction(tem, params, withReceipt)
           if (captured.status === 'captured') {
             await refreshReservationById(tem, {
               tenantId: account.tenantId,
@@ -82,7 +95,7 @@ export async function captureTopup(
           }
           return captured
         })
-      : await captureInTransaction(em, params)
+      : await captureInTransaction(em, params, withReceipt)
   if (result.status === 'captured') {
     await invalidateBillingListCache(
       container,
@@ -94,7 +107,7 @@ export async function captureTopup(
   return result
 }
 
-function captureInTransaction(em: EntityManager, params: CaptureTopupParams): Promise<CaptureTopupResult> {
+function captureInTransaction(em: EntityManager, params: CaptureTopupParams, withReceipt: boolean): Promise<CaptureTopupResult> {
   const { topup, account } = params
   return em.transactional(async (tem) => {
     // 1. Atomic credit + paired transaction (idempotent on source_ref).
@@ -129,21 +142,24 @@ function captureInTransaction(em: EntityManager, params: CaptureTopupParams): Pr
       }
     }
 
-    // 2. Fiscal VAT receipt (posted+paid).
-    const receipt = await createTopupReceipt(tem as EntityManager, {
-      account,
-      topupId: topup.id,
-      paymentId: topup.paymentId,
-      amount: topup.amount,
-      taxRate: params.taxRate,
-    })
+    // 2. Fiscal VAT receipt (posted+paid), unless the close invoice is the
+    //    fiscal document (UC-B1).
+    const receipt = withReceipt
+      ? await createTopupReceipt(tem as EntityManager, {
+          account,
+          topupId: topup.id,
+          paymentId: topup.paymentId,
+          amount: topup.amount,
+          taxRate: params.taxRate,
+        })
+      : null
 
     // 3. Transition the top-up.
     const managed = await tem.findOne(BillingTopup, { id: topup.id })
     const target = managed ?? topup
     target.status = 'captured'
     target.transactionId = movement.transaction.id
-    target.receiptInvoiceId = receipt.invoiceId
+    target.receiptInvoiceId = receipt?.invoiceId ?? null
     target.updatedAt = new Date()
     await tem.flush()
 
@@ -151,9 +167,9 @@ function captureInTransaction(em: EntityManager, params: CaptureTopupParams): Pr
       status: 'captured' as const,
       balanceAfter: movement.balanceAfter,
       transactionId: movement.transaction.id,
-      receiptInvoiceId: receipt.invoiceId,
-      invoiceNumber: receipt.invoiceNumber,
-      grossAmount: receipt.grossAmount,
+      ...(receipt
+        ? { receiptInvoiceId: receipt.invoiceId, invoiceNumber: receipt.invoiceNumber, grossAmount: receipt.grossAmount }
+        : {}),
     }
   })
 }

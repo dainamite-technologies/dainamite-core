@@ -95,6 +95,8 @@ export type ApplyMovementParams = {
   billingItemId?: string | null
   topupId?: string | null
   statementId?: string | null
+  /** Spec 2026-12-10 UC-B1: the close invoice this debit settles (set only when given). */
+  invoiceId?: string | null
   /** Idempotency key — when set, a duplicate is a no-op (returns the prior row). */
   sourceRef?: string | null
   metadata?: Record<string, unknown> | null
@@ -224,6 +226,7 @@ export async function applyBalanceMovement(
     billingItemId: params.billingItemId ?? null,
     topupId: params.topupId ?? null,
     statementId: params.statementId ?? null,
+    ...(params.invoiceId ? { invoiceId: params.invoiceId } : {}),
     description: params.description,
     sourceRef: params.sourceRef ?? null,
     metadata: params.metadata ?? null,

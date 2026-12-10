@@ -70,6 +70,12 @@ export type WriteInvoiceParams = {
   period: BillPeriod
   billRunId: string
   lines: InvoiceLineDescriptor[]
+  /**
+   * Spec 2026-12-10 UC-B1: a prepaid close invoice paid from the wallet
+   * (`settled_from_wallet`). Its post dates it at the bill date and allocates
+   * the close's wallet debit to it.
+   */
+  settledFromWallet?: boolean
 }
 
 export type WrittenInvoice = {
@@ -142,6 +148,7 @@ export async function writeDraftInvoice(
     paidTotal: '0',
     creditedTotal: '0',
     outstanding: totals.totalGross,
+    ...(params.settledFromWallet ? { settledFromWallet: true } : {}),
     createdAt: now,
     updatedAt: now,
   })

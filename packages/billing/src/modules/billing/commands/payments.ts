@@ -445,6 +445,20 @@ const unallocateCommand: CommandHandler<BillingAllocationRemoveInput, { allocati
     )) as unknown as Array<{ bill_account_id: string }>
     const billAccountId = rows?.[0]?.bill_account_id
     if (!billAccountId) throw new CrudHttpError(404, { error: 'Allocation not found', code: 'billing.allocation.not_found' })
+    // Spec 2026-12-10 UC-B1: the wallet money of a close invoice already left
+    // the wallet; removing its allocation would reopen the invoice and lose it.
+    // (`unallocate` skips such rows too.)
+    const wallet = (await em.execute(
+      `SELECT source_type FROM billing_allocations
+        WHERE id = ? AND tenant_id = ? AND organization_id = ? AND source_type = 'wallet'`,
+      [parsed.allocationId, scope.tenantId, scope.organizationId],
+    )) as unknown as Array<{ source_type: string }>
+    if (wallet?.length) {
+      throw new CrudHttpError(409, {
+        error: 'The wallet settlement of a close invoice cannot be removed',
+        code: 'billing.allocation.wallet_settlement',
+      })
+    }
     const effects = await withAccountLock(em, { tenantId: scope.tenantId, billAccountId }, (tem) =>
       unallocate(tem, scope, { allocationId: parsed.allocationId, userId: userIdOf(ctx) }),
     )

@@ -20,6 +20,7 @@ import {
 import { assertProcessingDateAllowed } from '../lib/processingDate'
 import { captureTopup } from '../lib/topupCapture'
 import { fundingModeOf } from '../lib/reservation'
+import { closeDocumentOf } from '../lib/prepaidConfig'
 
 /**
  * `billing.wallet_payments.record` (spec 2026-12-10, UC-B5): one step for a
@@ -170,6 +171,8 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
               // Spec 2026-12-10 A2: in 'reserve' mode the capture refreshes the
               // reservation after the credit (this lock is re-entered there).
               fundingMode: fundingModeOf(settings),
+              // UC-B1 (BD7): no receipt when the close invoice is the fiscal document.
+              closeDocument: closeDocumentOf(settings),
             },
             ctx.container,
           )

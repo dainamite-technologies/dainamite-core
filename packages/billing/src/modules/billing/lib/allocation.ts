@@ -264,7 +264,9 @@ export async function recomputeInvoice(
   const invoice = await loadReceivable(tem, scope, invoiceId)
   if (!invoice || !RECEIVABLE_TYPES.includes(invoice.document_type)) return null
   const sums = (await tem.execute(
-    `SELECT COALESCE(SUM(amount) FILTER (WHERE source_type = 'payment'), 0) AS paid,
+    // A `wallet` source (spec 2026-12-10, UC-B1: the wallet debit of a prepaid
+    // close invoice) counts as paid, like a payment.
+    `SELECT COALESCE(SUM(amount) FILTER (WHERE source_type IN ('payment', 'wallet')), 0) AS paid,
             COALESCE(SUM(amount) FILTER (WHERE source_type = 'credit_memo'), 0) AS credited
        FROM billing_allocations
       WHERE invoice_id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL`,
@@ -376,6 +378,7 @@ export async function unallocate(
     `UPDATE billing_allocations
         SET deleted_at = now(), updated_at = now(), deallocated_by_user_id = ?
       WHERE id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL
+        AND source_type <> 'wallet'
     RETURNING id, source_type, source_id, invoice_id, amount`,
     [params.userId ?? null, params.allocationId, scope.tenantId, scope.organizationId],
   )) as unknown as Array<{ id: string; source_type: AllocationSourceType; source_id: string; invoice_id: string; amount: string }>

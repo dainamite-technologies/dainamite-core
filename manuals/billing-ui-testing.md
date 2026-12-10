@@ -192,7 +192,8 @@ przebieg rozliczeniowy) — zwykłe faktury sprzedaży się tu nie pokazują.
 3. *Prepaid defaults* — próg niskiego salda, bufor limitu, **kiedy naliczać
    VAT** (*At top-up* / *At billing*, sekcja 10d), VAT na paragonach
    doładowań (tylko przy *At top-up*), dostawca płatności, generowanie
-   zestawień.
+   zestawień, dokument przy zamknięciu okresu (*Statement* albo faktura
+   opłacana z portfela, sekcja 7k).
 4. **Save** (albo `Ctrl/Cmd + Enter`; `Esc` cofa zmiany).
 
 ### 3e. Dane sprzedawcy, płatności i logo (Spec B)
@@ -660,6 +661,53 @@ w bramce płatności.
 
 **Efekt:** konto Brightside Solar prepaid, saldo 80 zł (Low), 2 transakcje w
 historii, 1 doładowanie Pending, limit kredytu 1000.
+
+### 7k. Faktura przy zamknięciu okresu, opłacana z portfela (UC-B1)
+
+Opcja dla kont prepaid, które płacą z góry za okres usługi (np. internet).
+Zamiast zestawienia każde zamknięcie wystawia **jedną fakturę na konto i
+datę rozliczenia**, opłaconą z salda (portfela). Domyślnie wyłączona: przy
+ustawieniu *Statement* wszystko działa jak w sekcjach 7a do 7j.
+
+**Ustawienie.** **Settings → Billing → Prepaid defaults**:
+1. *When is VAT charged on prepaid accounts?* → **At billing** (bez tego
+   opcja faktury jest nieaktywna, a zapis zwraca błąd
+   *An invoice at close needs VAT charged at billing*).
+2. *Document at period close* → **Invoice settled from the wallet** → **Save**.
+
+**Co robi zamknięcie (Bill Run, tryb Real).**
+- Jedna faktura na konto i datę rozliczenia, z dokładnie tymi pozycjami, które
+  zamknięcie nalicza (okres usługi, proporcja, VAT i kategoria VAT na linii).
+- Data wystawienia = **data rozliczenia** (także przy nadrabianiu zaległych
+  okresów), numer z serii faktur nadawany po zatwierdzeniu partii kont.
+- Z portfela schodzi jedna transakcja typu **Invoice** (filtr *Type → Invoice*
+  na **Billing → Transactions**), połączona z fakturą. Na fakturze w sekcji
+  *Payments* widać źródło **Wallet**.
+- Saldo wystarcza: faktura **Paid**, portfel maleje o kwotę brutto.
+- Saldo nie wystarcza: portfel schodzi do **0** (nigdy poniżej), faktura
+  zostaje **Partially paid** z resztą do zapłaty. Konto bez środków dostaje
+  fakturę **Posted** bez wpłaty.
+- Nie powstaje zestawienie (*Statements*), a doładowania nie dostają paragonu.
+
+**Spłata reszty.** Wpłata do portfela (`POST /api/billing/wallet-payments`,
+narzędzie AI `billing.record_wallet_payment`) najpierw spłaca najstarszą otwartą
+fakturę, a dopiero nadwyżka trafia do portfela. Import CSV nadal nie
+przypisuje wpłat do kont prepaid (zostają *Unmatched*), a przypisania
+**Wallet** nie da się usunąć.
+
+**Szybki test.** Konto prepaid, saldo `79 900`, pozycje: usługa
+cykliczna `59 900` brutto (VAT 0 %, kategoria *exempt*) i instalacja
+jednorazowa `20 000` brutto (VAT 19 %). Bill Run Real na datę rozliczenia:
+✅ jedna faktura `79 900,00` (VAT `3 193,28`), status **Paid**, data
+wystawienia = data rozliczenia, jedna transakcja *Invoice* `-79 900`, saldo
+`0`. Powtórny Bill Run na tę samą datę nie tworzy nic nowego. Z saldem
+`50 000`: faktura **Partially paid**, otwarte `29 900`, saldo `0`; wpłata
+`40 000` do portfela spłaca `29 900` (faktura **Paid**) i dodaje `10 100` do
+salda.
+
+> Jeśli w ustawieniach brakuje danych sprzedawcy, faktury zostają szkicami
+> przebiegu. Po uzupełnieniu danych **Post drafts** na przebiegu zatwierdza je
+> z datą rozliczenia i rozlicza z portfela tak samo.
 
 ---
 

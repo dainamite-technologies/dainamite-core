@@ -34,6 +34,8 @@ import { MAX_TAX_CATEGORIES, TAX_CATEGORY_CODE_PATTERN, type TaxCategory } from 
  *     until the operator turns it on; disabled without the scheduler module.
  *   - UC-B11: the VAT category list (code + label per invoice language).
  *   - UC-B2: the funded prepaid switch (`prepaidFundingMode`: wallet reservation).
+ *   - UC-B1: the prepaid close document (`prepaidCloseDocument`: statement or
+ *     an invoice settled from the wallet; the invoice needs VAT at billing).
  */
 
 type Settings = {
@@ -60,6 +62,7 @@ type Settings = {
   allowFutureProcessingDates: boolean
   taxCategories: TaxCategory[]
   prepaidFundingMode: 'off' | 'reserve'
+  prepaidCloseDocument: 'statement' | 'invoice'
 }
 
 type SellerAddress = { line1: string; line2?: string; city: string; postal_code: string; country: string }
@@ -374,6 +377,7 @@ export default function BillingSettingsPage() {
         scheduledRunEnabled: t('billing.settings.schedule.title', 'Scheduled Bill Run'),
         scheduledRunTime: t('billing.settings.schedule.time', 'Time (UTC)'),
         taxCategories: t('billing.settings.tax_categories.title', 'VAT categories'),
+        prepaidCloseDocument: t('billing.settings.prepaid.close_document', 'Document at period close'),
       }
       const root = field.split('.')[0]
       const rest = field.slice(root.length + 1)
@@ -749,6 +753,43 @@ export default function BillingSettingsPage() {
                   checked={values.prepaidFundingMode === 'reserve'}
                   onCheckedChange={(next) => set('prepaidFundingMode', next ? 'reserve' : 'off')}
                 />
+              </div>
+              <div className="flex flex-col gap-2 text-sm sm:col-span-2">
+                <span className="text-muted-foreground" id="billing-settings-close-document">
+                  {t('billing.settings.prepaid.close_document', 'Document at period close')}
+                </span>
+                <RadioGroup
+                  aria-labelledby="billing-settings-close-document"
+                  value={values.prepaidCloseDocument ?? 'statement'}
+                  onValueChange={(next) => set('prepaidCloseDocument', next === 'invoice' ? 'invoice' : 'statement')}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                >
+                  <RadioField
+                    value="statement"
+                    label={t('billing.settings.prepaid.close_document.statement', 'Statement')}
+                    description={t(
+                      'billing.settings.prepaid.close_document.statement_help',
+                      'Each close takes the charges from the balance and writes a non-fiscal consumption statement.',
+                    )}
+                  />
+                  <RadioField
+                    value="invoice"
+                    disabled={(values.prepaidTaxPoint ?? 'topup') !== 'consumption'}
+                    label={t('billing.settings.prepaid.close_document.invoice', 'Invoice settled from the wallet')}
+                    description={t(
+                      'billing.settings.prepaid.close_document.invoice_help',
+                      'Each close issues one invoice per account, dated at the bill date and paid from the wallet. What the wallet cannot cover stays open and the next payment settles it first. Top-ups then get no receipt.',
+                    )}
+                  />
+                </RadioGroup>
+                {(values.prepaidTaxPoint ?? 'topup') !== 'consumption' ? (
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'billing.settings.prepaid.close_document.needs_consumption',
+                      'An invoice at close needs VAT charged at billing.',
+                    )}
+                  </span>
+                ) : null}
               </div>
               <div className="flex items-center gap-2 text-sm sm:col-span-2">
                 <span className="text-muted-foreground">{t('billing.settings.prepaid.gateway', 'Online top-ups')}</span>

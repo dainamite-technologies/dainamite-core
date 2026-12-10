@@ -25,6 +25,9 @@ import { releaseOpenReservations } from '../lib/reservationStore'
  * the tenant's reaper / reconciliation rows when missing (best effort).
  */
 
+/** 422 code (and i18n key) when `prepaidCloseDocument = invoice` meets VAT at top-up. */
+export const CLOSE_DOCUMENT_NEEDS_CONSUMPTION = 'billing.settings.error.close_document_needs_consumption'
+
 function getEm(ctx: CommandRuntimeContext): EntityManager {
   return (ctx.container.resolve('em') as EntityManager).fork()
 }
@@ -86,6 +89,19 @@ const updateSettingsCommand: CommandHandler<
     // if the organization switched back later.
     const leavingReserve = parsed.prepaidFundingMode === 'off' && settings.prepaidFundingMode === 'reserve'
     if (parsed.prepaidFundingMode !== undefined) settings.prepaidFundingMode = parsed.prepaidFundingMode
+
+    // Spec 2026-12-10 BD7 / UC-B1: the close invoice carries the VAT of every
+    // line, so the wallet must hold net-of-VAT money: 'invoice' needs VAT at
+    // consumption. Checked on the values after this update, so neither field
+    // can be changed into the forbidden pair.
+    if (parsed.prepaidCloseDocument !== undefined) settings.prepaidCloseDocument = parsed.prepaidCloseDocument
+    if (settings.prepaidCloseDocument === 'invoice' && settings.prepaidTaxPoint !== 'consumption') {
+      throw new CrudHttpError(422, {
+        error: 'An invoice at close needs VAT charged at billing',
+        code: CLOSE_DOCUMENT_NEEDS_CONSUMPTION,
+        fieldErrors: { prepaidCloseDocument: CLOSE_DOCUMENT_NEEDS_CONSUMPTION },
+      })
+    }
 
     const nextEnabled = parsed.scheduledRunEnabled ?? settings.scheduledRunEnabled === true
     const nextTime = parsed.scheduledRunTime ?? settings.scheduledRunTime

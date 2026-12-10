@@ -3,6 +3,8 @@ import {
   BillingAccount,
   BillingAccountBalance,
   BillingAccountTransaction,
+  BillingInvoice,
+  BillingInvoiceLine,
   BillingItem,
   BillingStatement,
   BillingRun,
@@ -22,6 +24,8 @@ import { resolveLowBalanceThreshold } from './balanceStatus'
 import {
   buildInvoiceLinesFromItems,
   buildRecurringLineDescriptors,
+  displayPeriod,
+  writeDraftInvoice,
   type InvoiceLineDescriptor,
 } from './invoiceWriter'
 import { shouldIncludeItem, type SelectableItem } from './itemSelector'
@@ -32,6 +36,7 @@ import { absMoney, addMoney, fromUnits, subMoney, toUnits } from './money'
 import {
   getLowBalanceThresholdDefault,
   getNearLimitBufferDefault,
+  getPrepaidCloseDocument,
   getPrepaidFundingMode,
   getPrepaidTaxPoint,
   getStatementEnabled,
@@ -83,11 +88,23 @@ import { findOpenReservation, lockBalanceRow, settleReservation } from './reserv
  * exists for a period means that period was closed: the run skips the
  * statement, still applies (idempotent) charges, and advances — it never
  * leaves the account stuck behind an existing statement.
+ *
+ * Invoice at close (spec 2026-12-10, UC-B1, `prepaidCloseDocument =
+ * 'invoice'`, VAT at consumption): instead of per-line debits and a
+ * statement, each bill date writes ONE draft invoice from exactly the lines
+ * it charges (`settled_from_wallet`) and ONE wallet debit of
+ * `min(gross, max(balance, 0))` linked to it (`invoice_id`), so the wallet
+ * never goes negative in this mode. The draft is posted after the Bill Run
+ * chunk commits (`lib/closeInvoices.ts`, A1): dated at the bill date, the
+ * debit allocated to it, any rest left open (`partially_paid`). The account
+ * lock and the balance row are held from the first read to the chunk commit
+ * (A10). A rerun of a bill date that already has its invoice returns it and
+ * debits nothing; one whose charges are not all on it fails the account.
  */
 
 export type PrepaidCloseMode = 'real' | 'test' | 'dry'
 
-export type PrepaidCycleStatus = 'charged' | 'previewed' | 'empty' | 'skipped_existing'
+export type PrepaidCycleStatus = 'charged' | 'invoiced' | 'previewed' | 'empty' | 'skipped_existing'
 
 /** Same shape as the postpaid `CycleRecord` (Spec F, P-D6) plus prepaid fields. */
 export type PrepaidCycleRecord = {
@@ -100,9 +117,13 @@ export type PrepaidCycleRecord = {
   total_net: string
   /** What left the balance for this bill date (gross in `consumption` mode). */
   total_debit: string
-  invoice_id: null
+  /** UC-B1: the close invoice of this bill date (`invoice` close document); null otherwise. */
+  invoice_id: string | null
   statement_id: string | null
 }
+
+/** UC-B1: a close invoice draft written in the chunk, posted after the chunk commits. */
+export type CloseInvoiceDraft = { id: string; number: string; billDate: string }
 
 export type PrepaidSkippedItem = {
   item_id: string
@@ -124,6 +145,8 @@ export type PrepaidAccountResult =
       cyclesEmitted: number
       cycles: PrepaidCycleRecord[]
       statementEvents: DomainEvent[]
+      /** UC-B1: drafts to post after the chunk commits (only in `invoice` close document, real mode). */
+      invoiceDrafts?: CloseInvoiceDraft[]
     }
   | { status: 'failed'; errorMessage: string }
 
@@ -153,6 +176,8 @@ type CycleContext = {
   creditLimit: string
   /** Spec 2026-12-10 A2: debits clamp the open reservation (`reserve` mode only). */
   clampReservation: boolean
+  /** Spec 2026-12-10 UC-B1: one invoice per bill date, settled from the wallet. */
+  invoiceMode: boolean
 }
 
 function chargeSourceRef(line: InvoiceLineDescriptor, kind: 'charge' | 'credit'): string {
@@ -205,16 +230,22 @@ export async function processPrepaidAccount(
   // the balance row, notes what the open reservation held, clamps it on every
   // debit and settles it after the first closed cycle. `off`: none of this.
   const reserveMode = params.mode === 'real' && (await getPrepaidFundingMode(em, scope)) === 'reserve'
+  // UC-B1: the invoice caps its debit at the balance, so a real close in
+  // `invoice` mode holds the account lock and the balance row too.
+  const invoiceMode = (await getPrepaidCloseDocument(em, scope)) === 'invoice'
   const reservationScope = { ...scope, billAccountId: account.id }
   let openReservation = null as Awaited<ReturnType<typeof findOpenReservation>>
   let reservedAtClose = '0'
-  if (reserveMode) {
+  if (reserveMode || (invoiceMode && params.mode === 'real')) {
     await lockAccountInTransaction(em, { tenantId: account.tenantId, billAccountId: account.id })
     await lockBalanceRow(em, reservationScope)
+  }
+  if (reserveMode) {
     openReservation = await findOpenReservation(em, reservationScope)
     reservedAtClose = openReservation?.reserved ?? '0'
   }
   const ctx: CycleContext = {
+    invoiceMode,
     clampReservation: reserveMode,
     mode: params.mode,
     taxPoint: await getPrepaidTaxPoint(em, scope),
@@ -261,6 +292,7 @@ export async function processPrepaidAccount(
   const skippedItems: PrepaidSkippedItem[] = []
   const warnings: PrepaidAccountWarnings = {}
   const statementEvents: DomainEvent[] = []
+  const invoiceDrafts: CloseInvoiceDraft[] = []
   let lastStatementId: string | null = null
 
   const pushSkips = (skips: readonly RecurringSkip[]) => {
@@ -298,7 +330,10 @@ export async function processPrepaidAccount(
     pushSkips(skipped)
     await taxCategoryLabeler.fill(charges.map((charge) => charge.descriptor))
 
-    const closed = await closePrepaidPeriod(em, account, billRun, { billDate, period, charges, previousClosing }, ctx)
+    const closed: ClosePeriodResult = ctx.invoiceMode
+      ? await closePrepaidPeriodWithInvoice(em, account, billRun, { billDate, nextBillDate, period, charges, previousClosing }, ctx)
+      : await closePrepaidPeriod(em, account, billRun, { billDate, period, charges, previousClosing }, ctx)
+    if (closed.draft) invoiceDrafts.push(closed.draft)
     previousClosing = closed.closingBalance
     statementEvents.push(...closed.events)
     if (closed.statementId) lastStatementId = closed.statementId
@@ -310,6 +345,8 @@ export async function processPrepaidAccount(
         billDate,
         charged: closed.record.total_debit,
         reservedAtClose,
+        // UC-B1: the debit that settles the reservation is allocated to this invoice.
+        invoiceId: closed.record.invoice_id,
       })
       openReservation = null
     }
@@ -350,6 +387,7 @@ export async function processPrepaidAccount(
     cyclesEmitted: cycles.filter((c) => c.status === 'charged' || c.status === 'previewed').length,
     cycles,
     statementEvents,
+    ...(invoiceDrafts.length ? { invoiceDrafts } : {}),
   }
 }
 
@@ -510,6 +548,8 @@ export async function forecastPrepaidRequirement(
 
 type ClosePeriodInput = {
   billDate: Date
+  /** The bill date after this one (invoice mode: display period fallback of a one-time-only invoice). */
+  nextBillDate?: Date
   /** Null for an opening cycle: charges only, no statement. */
   period: BillPeriod | null
   charges: ChargeLine[]
@@ -522,6 +562,8 @@ type ClosePeriodResult = {
   statementId: string | null
   closingBalance: string
   events: DomainEvent[]
+  /** UC-B1: a draft written (or found still draft) by this close, to post after the chunk commits. */
+  draft?: CloseInvoiceDraft
 }
 
 type DebitBreakdownEntry = {
@@ -767,6 +809,212 @@ async function closePrepaidPeriod(
     statementId: createdStatementId,
     closingBalance,
     events,
+  }
+}
+
+/** Same key on a charge and on an invoice line: item + covered service period. */
+function chargeLineKey(
+  billingItemId: string | null | undefined,
+  start: Date | string | null | undefined,
+  end: Date | string | null | undefined,
+): string {
+  return `${billingItemId ?? ''}|${start ? toIsoDate(start) : ''}|${end ? toIsoDate(end) : ''}`
+}
+
+/** Deterministic `source_ref` of the one wallet debit of a bill date's close invoice. */
+export function closeInvoiceDebitRef(billDateIso: string): string {
+  return `close-invoice-${billDateIso}`
+}
+
+/**
+ * Spec 2026-12-10 UC-B1: the close of one bill date in `invoice` mode.
+ *
+ *   1. One draft invoice (`settled_from_wallet`) from exactly the lines the
+ *      close charges: same descriptors, so the same service periods,
+ *      proration, phases, VAT rate and VAT category snapshot as a statement
+ *      line (UC-B11). Numbered only at post, after the chunk commits (A1).
+ *   2. One wallet debit `min(gross, max(balance, 0))` linked to it: the
+ *      wallet never goes negative in this mode (rule 7). It clamps the open
+ *      reservation like any debit and is what settles it.
+ *   3. No statement: the invoice is the document of the period (BD7).
+ *
+ * A bill date that already has its invoice (a rerun, rule 9) returns it and
+ * debits nothing new (the debit `source_ref` is deterministic too). If the
+ * rerun charges something the invoice does not carry, the account fails
+ * rather than charging it silently twice or never.
+ */
+async function closePrepaidPeriodWithInvoice(
+  em: EntityManager,
+  account: BillingAccount,
+  billRun: BillingRun,
+  input: ClosePeriodInput,
+  ctx: CycleContext,
+): Promise<ClosePeriodResult> {
+  const { period, charges } = input
+  const billDateIso = toIsoDate(input.billDate)
+  const periodStartIso = period ? toIsoDate(period.periodStart) : null
+  const periodEndIso = period ? toIsoDate(period.periodEnd) : null
+  let totalNet = '0.0000'
+  let totalCharged = '0.0000'
+  for (const charge of charges) {
+    totalNet = addMoney(totalNet, money4(charge.amounts.net))
+    totalCharged = addMoney(totalCharged, money4(charge.amounts.debit))
+  }
+  const record = (patch: Partial<PrepaidCycleRecord>): PrepaidCycleRecord => ({
+    bill_date: billDateIso,
+    period_start: periodStartIso,
+    period_end: periodEndIso,
+    status: 'empty',
+    line_count: charges.length,
+    total_net: totalNet,
+    total_debit: '0.0000',
+    invoice_id: null,
+    statement_id: null,
+    ...patch,
+  })
+  const closingBalance = input.previousClosing ?? '0.0000'
+
+  if (ctx.mode !== 'real') {
+    // Test / dry: what the invoice would charge; nothing written.
+    return {
+      record: record({ status: charges.length > 0 ? 'previewed' : 'empty', total_debit: totalCharged }),
+      statementId: null,
+      closingBalance,
+      events: [],
+    }
+  }
+  if (charges.length === 0) return { record: record({}), statementId: null, closingBalance, events: [] }
+
+  const scope = { tenantId: account.tenantId, organizationId: account.organizationId }
+  const debitRef = closeInvoiceDebitRef(billDateIso)
+  const existing = await em.findOne(BillingInvoice, {
+    ...scope,
+    billAccountId: account.id,
+    billDate: billDateIso,
+    documentType: 'invoice',
+    testRun: false,
+    deletedAt: null,
+  } as never)
+  if (existing) {
+    await assertChargesOnInvoice(em, scope, existing, charges)
+    const debit = await em.findOne(BillingAccountTransaction, {
+      tenantId: account.tenantId,
+      billAccountId: account.id,
+      sourceRef: debitRef,
+      deletedAt: null,
+    } as never)
+    return {
+      record: record({
+        status: 'skipped_existing',
+        total_debit: debit ? absMoney(debit.amount) : '0.0000',
+        invoice_id: existing.id,
+      }),
+      statementId: null,
+      closingBalance,
+      events: [],
+      // A draft left by a post that never ran (or failed) is posted again.
+      ...(existing.status === 'draft' ? { draft: { id: existing.id, number: existing.number, billDate: billDateIso } } : {}),
+    }
+  }
+
+  const lines = charges.map((charge) => charge.descriptor)
+  const fallback: BillPeriod = period ?? {
+    periodStart: input.billDate,
+    periodEnd: input.nextBillDate ? addDays(input.nextBillDate, -1) : input.billDate,
+  }
+  const written = await writeDraftInvoice(em, {
+    mode: 'real',
+    account,
+    billDate: input.billDate,
+    period: displayPeriod(lines, fallback),
+    billRunId: billRun.id,
+    lines,
+    settledFromWallet: true,
+  })
+  const invoiceId = written.invoiceId as string
+  const invoiceNumber = written.invoiceNumber as string
+
+  // Rule 7: the wallet pays what it holds, never more than the gross.
+  const balance = await lockBalanceRow(em, { ...scope, billAccountId: account.id })
+  const grossUnits = Math.max(0, toUnits(written.totalGross))
+  const debitUnits = Math.min(grossUnits, Math.max(0, toUnits(balance)))
+  const events: DomainEvent[] = []
+  if (debitUnits > 0) {
+    const movement = await applyBalanceMovement(em, {
+      organizationId: account.organizationId,
+      tenantId: account.tenantId,
+      billAccountId: account.id,
+      currencyCode: account.currencyCode,
+      type: 'invoice',
+      amount: fromUnits(-debitUnits),
+      description: `Invoice ${billDateIso}`,
+      invoiceId,
+      sourceRef: debitRef,
+      metadata: {
+        bill_date: billDateIso,
+        bill_period_start: periodStartIso,
+        bill_period_end: periodEndIso,
+        bill_run_id: billRun.id,
+        invoice_id: invoiceId,
+        invoice_gross: fromUnits(grossUnits),
+        invoice_net: written.totalNet,
+        open_after_debit: fromUnits(grossUnits - debitUnits),
+        line_count: lines.length,
+        tax_point: ctx.taxPoint,
+      },
+      clampReservation: ctx.clampReservation,
+    })
+    events.push(
+      ...buildBalanceCrossingEvents({
+        scope: {
+          billAccountId: account.id,
+          tenantId: account.tenantId,
+          organizationId: account.organizationId,
+          currencyCode: account.currencyCode,
+        },
+        balanceBefore: movement.balanceBefore,
+        balanceAfter: movement.balanceAfter,
+        threshold: ctx.threshold,
+        creditLimit: ctx.creditLimit,
+        nearLimitBuffer: ctx.nearLimitBuffer,
+      }),
+    )
+  }
+  return {
+    record: record({ status: 'invoiced', total_debit: fromUnits(debitUnits), invoice_id: invoiceId }),
+    statementId: null,
+    closingBalance,
+    events,
+    draft: { id: invoiceId, number: invoiceNumber, billDate: billDateIso },
+  }
+}
+
+/** Rule 9 guard: every charge of a rerun must already be a line of the bill date's invoice. */
+async function assertChargesOnInvoice(
+  em: EntityManager,
+  scope: { tenantId: string; organizationId: string },
+  invoice: BillingInvoice,
+  charges: readonly ChargeLine[],
+): Promise<void> {
+  const lines = (await em.find(BillingInvoiceLine, { ...scope, invoiceId: invoice.id, deletedAt: null } as never)) as BillingInvoiceLine[]
+  const onInvoice = new Map<string, number>()
+  for (const line of lines) {
+    const key = chargeLineKey(line.billingItemId, line.servicePeriodStart, line.servicePeriodEnd)
+    onInvoice.set(key, (onInvoice.get(key) ?? 0) + 1)
+  }
+  for (const charge of charges) {
+    const key = chargeLineKey(
+      charge.descriptor.billingItemId,
+      charge.descriptor.servicePeriodStart,
+      charge.descriptor.servicePeriodEnd,
+    )
+    const left = onInvoice.get(key) ?? 0
+    if (left <= 0) {
+      throw new Error(
+        `Bill date ${toIsoDate(invoice.billDate ?? new Date())} already has invoice ${invoice.number}, which does not carry every charge of this close`,
+      )
+    }
+    onInvoice.set(key, left - 1)
   }
 }
 

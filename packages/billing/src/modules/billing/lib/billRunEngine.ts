@@ -33,7 +33,8 @@ import { BILL_RUN_LOCK_NAME, withTenantLock } from './tenantLock'
 import { processUsageForAccount } from './usageRunner'
 import { preloadBillRunChunk, type ChunkPreload } from './billRunPreload'
 import { accountCycleSpec } from './accountCycle'
-import { processPrepaidAccount } from './prepaidPeriodClose'
+import { processPrepaidAccount, type CloseInvoiceDraft } from './prepaidPeriodClose'
+import { postCloseInvoices } from './closeInvoices'
 import type { DomainEvent } from './balanceEvents'
 import { emitBillingEvent, type BillingEventId } from '../events'
 import { BILL_RUN_CACHE_RESOURCES, invalidateBillingListCache } from './crudListCache'
@@ -227,6 +228,8 @@ type AccountProcessSuccess = {
   // SPEC-002: prepaid accounts produce a statement instead of a draft invoice.
   statementId?: string | null
   statementEvents?: DomainEvent[]
+  /** Spec 2026-12-10 UC-B1: prepaid close invoice drafts, posted after the chunk commits. */
+  closeInvoiceDrafts?: CloseInvoiceDraft[]
   cyclesEmitted: number
   usageRecordsRated: number
   /** Spec A: per-bill-date breakdown (postpaid). */
@@ -380,16 +383,19 @@ async function executeRun(
     const chunkEm = em.fork()
     const chunkSummary = new RunSummaryAccumulator(total)
     let release: (() => void) | null = null
-    let committedChunk: { events: DomainEvent[]; refs: RunOutcomeRef[] }
+    let committedChunk: { events: DomainEvent[]; refs: RunOutcomeRef[]; closeInvoiceDrafts: CloseInvoiceDraft[] }
     try {
       committedChunk = await chunkEm.transactional(async (tem) => {
         const events: DomainEvent[] = []
+        const closeInvoiceDrafts: CloseInvoiceDraft[] = []
         const pending: PendingOutcome[] = []
         const preload = await preloadBillRunChunk(tem, params, chunk)
         for (const accountId of chunk) {
           tem.clear()
           const account = preload.attachAccount(tem, accountId)
-          pending.push(await processAndRecord(tem, container, billRun, accountId, account, params, chunkSummary, events, preload))
+          pending.push(
+            await processAndRecord(tem, container, billRun, accountId, account, params, chunkSummary, events, preload, closeInvoiceDrafts),
+          )
         }
         // The chunk's outcome rows in one flush (Phase 10), not one per account.
         tem.clear()
@@ -404,7 +410,7 @@ async function executeRun(
           { id: billRun.id } as never,
           { summary: committed.snapshotWith(chunkSummary), updatedAt: new Date() } as never,
         )
-        return { events, refs }
+        return { events, refs, closeInvoiceDrafts }
       })
       committed.merge(chunkSummary)
     } finally {
@@ -419,6 +425,16 @@ async function executeRun(
     await TransactionContext.create(chunkEm.fork(), async () => {
       for (const ev of committedChunk.events) {
         await emitBillingEvent(ev.id as BillingEventId, ev.payload, { persistent: true })
+      }
+      // Spec 2026-12-10 UC-B1 (A1): the prepaid close invoices of this chunk
+      // are numbered, dated at their bill date and settled from the wallet
+      // only now, so a chunk never holds the organization's number counter.
+      if (committedChunk.closeInvoiceDrafts.length > 0) {
+        await postCloseInvoices(
+          chunkEm.fork(),
+          { tenantId: params.tenantId, organizationId: params.organizationId },
+          committedChunk.closeInvoiceDrafts,
+        )
       }
     })
     await clearRunCaches(container, params)
@@ -491,6 +507,7 @@ async function processAndRecord(
   summary: RunSummaryAccumulator,
   events: DomainEvent[],
   preload: ChunkPreload,
+  closeInvoiceDrafts: CloseInvoiceDraft[] = [],
 ): Promise<PendingOutcome> {
   // A row hard-deleted since the ids were selected: recorded, never fatal for the run.
   const processResult: AccountProcessResult = account
@@ -515,6 +532,7 @@ async function processAndRecord(
   }
   summary.add(processResult)
   if (!failed && processResult.statementEvents) events.push(...processResult.statementEvents)
+  if (!failed && processResult.closeInvoiceDrafts) closeInvoiceDrafts.push(...processResult.closeInvoiceDrafts)
   return {
     row,
     ref: {
@@ -604,12 +622,15 @@ async function processAccount(
     if (result.status === 'failed') {
       return { status: 'failed', errorMessage: result.errorMessage }
     }
+    // UC-B1: the last close invoice of the account (one per invoiced cycle).
+    const lastInvoice = [...result.cycles].reverse().find((cycle) => cycle.status === 'invoiced' && cycle.invoice_id)
     return {
       status: result.status,
       warnings: result.warnings,
-      draftInvoiceId: null,
+      draftInvoiceId: lastInvoice?.invoice_id ?? null,
       statementId: result.statementId,
       statementEvents: result.statementEvents,
+      ...(result.invoiceDrafts?.length ? { closeInvoiceDrafts: result.invoiceDrafts } : {}),
       cyclesEmitted: result.cyclesEmitted,
       cycles: result.cycles,
       usageRecordsRated: 0,

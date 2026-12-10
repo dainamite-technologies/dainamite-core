@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { OptimisticLockError } from '@mikro-orm/core'
 import { isQuotingError } from '../../services/cpqQuotingService'
+import { catalogRuleErrorResponse } from './catalogRuleErrors'
 
 /**
  * Shared error → JSON-response converter for ARC routes (XD-250).
@@ -16,7 +17,10 @@ import { isQuotingError } from '../../services/cpqQuotingService'
  *      too, not only under hot-reload.
  *   3. cpqInventoryService throws plain `{ status, error }` objects →
  *      propagate the embedded status.
- *   4. Anything else → 500 + console.error with the route context.
+ *   4. Coded refusals (`CpqCatalogRuleError`, e.g. the amend effective date
+ *      `cpq.arc.effective_date_out_of_range`) → their status with `code` and
+ *      `params`, through `catalogRuleErrorResponse`.
+ *   5. Anything else → 500 + console.error with the route context.
  *
  * Returning the response keeps route handlers terse:
  *   `} catch (err) { return handleArcError(err, 'cpq/quotes/from-subscription.POST') }`
@@ -28,6 +32,9 @@ export function handleArcError(err: unknown, ctx: string): NextResponse {
       { status: 400 },
     )
   }
+
+  const ruleResponse = catalogRuleErrorResponse(err)
+  if (ruleResponse) return ruleResponse
 
   if (isQuotingError(err)) {
     const body: Record<string, unknown> = { error: err.message }

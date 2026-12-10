@@ -1,6 +1,7 @@
 {
   "cpq_billing_connector.audit.orderSetupSave": "Guardar configuración de facturación del pedido",
   "cpq_billing_connector.errors.activationBeforeBillingStart": "Este pedido se puede activar a partir del {date}, cuando empieza la facturación de {item}. No se permite activarlo antes.",
+  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "Esta modificación puede entrar en vigor a partir del {date}, cuando empieza la facturación de {item}. Su fecha efectiva {effectiveDate} es anterior: elija {date} o posterior en el presupuesto.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_billing_period": "Facturación no creó {charge} de {product} en la suscripción {subscription} ({customer}): facturación admite periodos de facturación de hasta 24 meses o 5 años. Corríjalo en CPQ y vuelva a ejecutar el cambio.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_phase": "Facturación no creó {charge} de {product} en la suscripción {subscription} ({customer}): una de sus fases de precio no es válida para facturación. Corríjalo en CPQ y vuelva a ejecutar el cambio.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.missing_amount": "Facturación no creó {charge} de {product} en la suscripción {subscription} ({customer}): no tiene importe único. Corríjalo en CPQ y vuelva a ejecutar el cambio.",

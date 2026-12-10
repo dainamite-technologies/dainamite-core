@@ -1,4 +1,4 @@
-import { dateColumnToIso } from '../lib/dateColumns'
+import { dateColumnToIso, toDateColumn } from '../lib/dateColumns'
 import { storedAdjustmentFailure } from './priceAdjustments/storedAdjustmentFailure'
 import { storedBundleSlotErrors } from './storedBundleSlotErrors'
 import { NON_SELLABLE_TOP_LEVEL_CODE, nonSellableTopLevelMessage, violatesSellability } from '../lib/offeringSellability'
@@ -39,7 +39,8 @@ import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
 import { loadOrderPriceAdjustments, type OrderPriceAdjustment } from './priceAdjustments/adjustmentReadModel'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
-import { resolveActivationDate } from '../lib/activationDate'
+import { resolveActivationDate, type ResolvedActivation } from '../lib/activationDate'
+import { amendEffectiveAt, assertAmendEffectiveDateAllowed } from '../lib/arcEffectiveDate'
 import { CpqCatalogRuleError } from './catalogRuleError'
 import { FULFILLMENT_VALUE_INVALID } from '../lib/fulfillmentAttributes'
 
@@ -113,6 +114,8 @@ interface OrderResult {
     currencyCode: string
   } & OrderWaterfallSummary
   activatedAt: string | null
+  /** Amend orders (UC-C5): the operator-chosen effective date, `YYYY-MM-DD`; null = the activation day. */
+  arcEffectiveDate: string | null
   createdAt: string
   lines: OrderLineResult[]
   /** The source quote's manual price adjustments, read-only (UX feedback spec D8); empty without a source quote. */
@@ -269,6 +272,9 @@ export class DefaultCpqOrderService {
       customerId: cpqConfig.customerId,
       cpqStatus: 'draft',
       currencyCode: cpqConfig.currencyCode,
+      // UC-C5: the amend effective date travels with the order (checked
+      // again at activation against the processing date).
+      arcEffectiveDate: cpqConfig.quoteType === 'amend' ? toDateColumn(cpqConfig.arcEffectiveDate) : null,
       pricingSummary: {
         nrcTotal,
         mrcTotal,
@@ -452,6 +458,37 @@ export class DefaultCpqOrderService {
     return this.buildOrderResult(this.em, orderConfig, salesOrder, orderLines, scope)
   }
 
+  /**
+   * What the activation guards are told about an order before it activates
+   * (spec 2026-12-10 dated fulfillment operations, CA2): its quote type and,
+   * for an amendment, the chosen effective date (`YYYY-MM-DD`, null = the
+   * activation day). Null when the order does not exist: the activation
+   * answers the 404.
+   */
+  async getActivationGuardContext(
+    orderId: string,
+    scope: TenantScope,
+  ): Promise<{ quoteType: string; effectiveDate: string | null } | null> {
+    const orderConfig = await this.loadOrderConfig(this.em, orderId, scope).catch((err: unknown) => {
+      if (isOrderError(err) && err.status === 404) return null
+      throw err
+    })
+    if (!orderConfig) return null
+    const sourceQuote = orderConfig.sourceQuoteId
+      ? await this.em.findOne(CpqQuoteConfiguration, {
+          id: orderConfig.sourceQuoteId,
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+      : null
+    const quoteType = sourceQuote?.quoteType ?? 'new'
+    return {
+      quoteType,
+      effectiveDate: quoteType === 'amend' ? toDateColumn(orderConfig.arcEffectiveDate) : null,
+    }
+  }
+
   /** This service on another EntityManager (the activation transaction), with an inventory service on the same one. */
   private boundTo(em: EntityManager): DefaultCpqOrderService {
     return new DefaultCpqOrderService({
@@ -516,7 +553,14 @@ export class DefaultCpqOrderService {
     let arcEvents: Array<() => Promise<void>> = []
     const fulfillmentValues = options.fulfillmentValues ?? {}
     if (quoteType === 'new') {
-      inventory = await this.createInventoryFromOrder(orderConfig, orderLines, scope, activation.date, fulfillmentValues)
+      inventory = await this.createInventoryFromOrder(
+        orderConfig,
+        orderLines,
+        scope,
+        activation.date,
+        fulfillmentValues,
+        options.performedByUserId ?? null,
+      )
       // Rule 4: new sales only; an ARC order already acts on an active subscription.
       if (inventory && options.activateSubscription === true) {
         await this.inventoryService.transitionSubscriptionStatus(inventory.subscriptionId, 'active', scope, {
@@ -527,7 +571,11 @@ export class DefaultCpqOrderService {
       // UC-C2: device details are captured on new-sale assets only; an ARC
       // order's devices get theirs through the asset update.
       assertFulfillmentLines(fulfillmentValues, new Set())
-      arcEvents = await this.applyArcOrder(orderConfig, sourceQuote!, orderLines, scope)
+      arcEvents = await this.applyArcOrder(orderConfig, sourceQuote!, orderLines, scope, {
+        activation,
+        now,
+        performedByUserId: options.performedByUserId ?? null,
+      })
     }
 
     orderConfig.cpqStatus = 'active'
@@ -551,9 +599,12 @@ export class DefaultCpqOrderService {
     sourceQuote: CpqQuoteConfiguration,
     orderLines: CpqOrderLineConfiguration[],
     scope: TenantScope,
+    context: ArcActivationContext,
   ): Promise<Array<() => Promise<void>>> {
     const em = this.em
     const quoteType = sourceQuote.quoteType as 'amend' | 'renew' | 'cancel'
+    // UC-C5 rule 12: every ARC change log names the operator.
+    const performedByUserId = context.performedByUserId
 
     // Load attached targets.
     const targets = await em.find(CpqQuoteTargetSubscription, {
@@ -622,6 +673,25 @@ export class DefaultCpqOrderService {
     }
 
     if (quoteType === 'amend') {
+      // UC-C5 rules 10-11, CD3: the chosen effective date is checked again
+      // now, against the processing date (today, or a later activation date)
+      // and the start of every target subscription, before anything changes.
+      const effectiveDate = toDateColumn(orderConfig.arcEffectiveDate)
+      if (effectiveDate) {
+        const subscriptions = await em.find(CpqInventorySubscription, {
+          id: { $in: targets.map((target) => target.subscriptionId) },
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+        await assertAmendEffectiveDateAllowed(
+          em,
+          scope,
+          { effectiveDate, processingDate: context.activation.date, subscriptions },
+          context.now,
+        )
+      }
+      const effectiveAt = amendEffectiveAt(effectiveDate, context.now)
       for (const target of targets) {
         const lines = linesByTarget.get(target.subscriptionId) ?? []
         const result = await inventory.applyAmendment(
@@ -629,7 +699,8 @@ export class DefaultCpqOrderService {
             subscriptionId: target.subscriptionId,
             sourceQuoteId: sourceQuote.id,
             sourceOrderId: orderConfig.id,
-            performedByUserId: null,
+            performedByUserId,
+            effectiveAt,
             lineChanges: lines.map((l) => buildArcLineChange(l, specMap, quoteType)),
           },
           scope,
@@ -643,7 +714,7 @@ export class DefaultCpqOrderService {
             subscriptionId: target.subscriptionId,
             sourceQuoteId: sourceQuote.id,
             sourceOrderId: orderConfig.id,
-            performedByUserId: null,
+            performedByUserId,
             etfAmount: sourceQuote.arcEtfAmount ?? null,
             etfCurrency: sourceQuote.arcEtfCurrency ?? null,
             reasonCode: sourceQuote.arcReasonCode ?? null,
@@ -671,7 +742,7 @@ export class DefaultCpqOrderService {
               subscriptionId: target.subscriptionId,
               sourceQuoteId: sourceQuote.id,
               sourceOrderId: orderConfig.id,
-              performedByUserId: null,
+              performedByUserId,
               term: {
                 newTermStart: target.newTermStart,
                 newTermEnd: target.newTermEnd,
@@ -697,7 +768,7 @@ export class DefaultCpqOrderService {
             sourceIds: absorb.map((t) => t.subscriptionId),
             sourceQuoteId: sourceQuote.id,
             sourceOrderId: orderConfig.id,
-            performedByUserId: null,
+            performedByUserId,
             term: {
               newTermStart: sourceQuote.arcMergeNewTermStart,
               newTermEnd: sourceQuote.arcMergeNewTermEnd,
@@ -747,6 +818,7 @@ export class DefaultCpqOrderService {
     scope: TenantScope,
     activationDate: string,
     fulfillmentValues: FulfillmentValuesByLine = {},
+    performedByUserId: string | null = null,
   ): Promise<ActivatedInventory | null> {
     if (orderLines.length === 0) {
       assertFulfillmentLines(fulfillmentValues, new Set())
@@ -811,6 +883,7 @@ export class DefaultCpqOrderService {
         termMonths: lineWithTerm?.termMonths ?? undefined,
         sourceQuoteId: orderConfig.sourceQuoteId ?? undefined,
         sourceOrderId: orderConfig.id,
+        performedByUserId,
         items: subscriptionItems.length > 0
           ? subscriptionItems
           : [{ name: subscriptionName, mrcAmount: 0, nrcAmount: 0 }],
@@ -877,6 +950,7 @@ export class DefaultCpqOrderService {
         requireAll: true,
         orderLineId: line.orderLineId,
         sourceOrderId: orderConfig.id,
+        performedByUserId,
       })
       // #126: the device's own charges (e.g. an ONT's one-time price) are billed
       // too. Billing has no asset concept, so the asset id stands in for the
@@ -1243,6 +1317,7 @@ export class DefaultCpqOrderService {
         ...summarizeOrderPricing(lines, quoteType, orderConfig.currencyCode),
       },
       activatedAt: orderConfig.activatedAt?.toISOString() ?? null,
+      arcEffectiveDate: toDateColumn(orderConfig.arcEffectiveDate),
       createdAt: orderConfig.createdAt.toISOString(),
       lines,
       priceAdjustments: await loadOrderPriceAdjustments(em, orderConfig.sourceQuoteId, scope),
@@ -1404,6 +1479,8 @@ export type ActivateOrderOptions = {
   activateSubscription?: boolean
   /** New sales only: device details per order line that becomes an asset. */
   fulfillmentValues?: FulfillmentValuesByLine
+  /** UC-C5 rule 12: the authenticated user, recorded on every change log the activation writes. */
+  performedByUserId?: string | null
 }
 
 /**
@@ -1422,6 +1499,15 @@ function assertFulfillmentLines(values: FulfillmentValuesByLine, assetLineIds: S
       { reason: 'not_asset_line', orderLineId },
     )
   }
+}
+
+/** The activation facts the ARC branch needs (UC-C5). */
+type ArcActivationContext = {
+  /** The resolved activation date: the processing date of a dated amendment. */
+  activation: ResolvedActivation
+  /** The activation moment (default `effectiveAt`). */
+  now: Date
+  performedByUserId: string | null
 }
 
 /** What the activation transaction committed, for the post-commit events and the result. */
@@ -1650,9 +1736,10 @@ async function emitAmendedEvent(
     organizationId: envelope.organizationId,
     subscriptionId: result.subscription.id,
     customerId: result.subscription.customerId,
-    // No operator-chosen amend date today — the activation moment is
-    // the effective date. The billing connector computes the mid-cycle
-    // proration from this date + the account's billing cycle.
+    // UC-C5 rule 11: the operator-chosen effective date (the change log's
+    // `effectiveAt`), or the activation day without one. The billing
+    // connector ends the old lines the day before and starts the new ones on
+    // this date, prorated by the account's billing cycle.
     effectiveDate: iso10(result.changeLog.effectiveAt),
     addedItems: buildArcAddedItems(result.changeLog, envelope.lineRefs),
     removedSubscriptionItemIds: buildArcRemovedItemIds(result.changeLog),

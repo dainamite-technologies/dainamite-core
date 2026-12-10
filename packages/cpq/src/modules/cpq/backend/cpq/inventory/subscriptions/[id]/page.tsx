@@ -102,6 +102,11 @@ type ChangeLogRow = {
   sourceQuoteId: string | null
   sourceOrderId: string | null
   performedByUserId: string | null
+  /** UC-C5 rule 12: the performer's name and email (null for system jobs). */
+  performedByName?: string | null
+  performedByEmail?: string | null
+  /** When the change was performed; null on rows written before 2026-12-10. */
+  performedAt?: string | null
   effectiveAt: string
   createdAt: string
   reasonCode: string | null
@@ -994,8 +999,19 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     {changeTypeLabel(t, row.changeType)}
                   </Tag>
                   <span className="text-xs text-muted-foreground">
-                    {new Date(row.effectiveAt).toLocaleString()}
+                    {new Date(row.performedAt ?? row.effectiveAt).toLocaleString()}
                   </span>
+                  {/* UC-C5: an amendment that takes effect on another day than it was performed. */}
+                  {row.performedAt && row.effectiveAt.slice(0, 10) !== row.performedAt.slice(0, 10) && (
+                    <span className="text-xs text-muted-foreground" data-testid="cpq-change-log-effective">
+                      {t('cpq.inventory.subscriptions.detail.changeLog.effective', 'Effective {date}', { date: fmtDay(row.effectiveAt.slice(0, 10)) })}
+                    </span>
+                  )}
+                  {(row.performedByName || row.performedByEmail) && (
+                    <span className="text-xs text-muted-foreground" data-testid="cpq-change-log-performer">
+                      {t('cpq.inventory.subscriptions.detail.changeLog.performedBy', 'by {name}', { name: row.performedByName ?? row.performedByEmail ?? '' })}
+                    </span>
+                  )}
                   {row.sourceQuoteId && (
                     <button
                       onClick={() => router.push(`/backend/cpq/quotes/${row.sourceQuoteId}`)}

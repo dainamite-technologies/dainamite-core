@@ -1,6 +1,7 @@
 {
   "cpq_billing_connector.audit.orderSetupSave": "Zapisz ustawienia rozliczeń zamówienia",
   "cpq_billing_connector.errors.activationBeforeBillingStart": "To zamówienie można aktywować od {date}, gdy rozpocznie się rozliczanie {item}. Wcześniejsza aktywacja jest zablokowana.",
+  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "Ta zmiana może wejść w życie od {date}, gdy rozpocznie się rozliczanie {item}. Jej data wejścia w życie {effectiveDate} jest wcześniejsza: wybierz w ofercie {date} lub później.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_billing_period": "Rozliczenia nie utworzyły pozycji dla: {charge} ({product}) w subskrypcji {subscription} ({customer}), ponieważ rozliczenia obsługują okresy rozliczeniowe najwyżej co 24 miesiące lub co 5 lat. Popraw to w CPQ i wykonaj zmianę ponownie.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_phase": "Rozliczenia nie utworzyły pozycji dla: {charge} ({product}) w subskrypcji {subscription} ({customer}), ponieważ jedna z faz cenowych jest nieprawidłowa dla rozliczeń. Popraw to w CPQ i wykonaj zmianę ponownie.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.missing_amount": "Rozliczenia nie utworzyły pozycji dla: {charge} ({product}) w subskrypcji {subscription} ({customer}), ponieważ brakuje kwoty jednorazowej. Popraw to w CPQ i wykonaj zmianę ponownie.",

@@ -14,6 +14,7 @@ import { resolveManualAdjustments } from './priceAdjustments/resolveManualAdjust
 import { withChargeWaterfall } from './priceAdjustments/chargeWaterfall'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
+import { assertAmendEffectiveDateAllowed } from '../lib/arcEffectiveDate'
 import { emitQuoteWriteEvents, type QuoteWriteEvents } from './priceAdjustments/quotePricingEvents'
 import { computeWaterfallSummary } from './priceAdjustments/pricingSnapshot'
 import { storedRuleCodes, withoutSchedule } from '../lib/priceSchedule'
@@ -1569,6 +1570,7 @@ export class DefaultCpqQuotingService {
       parentQuoteId: cpqConfig.parentQuoteId ?? null,
       currencyCode: cpqConfig.currencyCode,
       convertedOrderId,
+      arcEffectiveDate: toDateColumn(cpqConfig.arcEffectiveDate),
       validationResult: finalValidation,
       pricingSummary: finalPricing,
       lines,
@@ -1664,6 +1666,7 @@ export class DefaultCpqQuotingService {
       parentQuoteId: cpqConfig.parentQuoteId ?? null,
       currencyCode: cpqConfig.currencyCode,
       convertedOrderId,
+      arcEffectiveDate: toDateColumn(cpqConfig.arcEffectiveDate),
       validationResult,
       pricingSummary,
       lines,
@@ -1977,6 +1980,11 @@ export interface CancelMetaInput {
   etfCurrency?: string | null
 }
 
+/** Amend meta (spec 2026-12-10 dated fulfillment operations, UC-C5): null clears the date. */
+export interface AmendMetaInput {
+  effectiveDate: string | null
+}
+
 export interface MergeMetaInput {
   newTermStart: string | Date
   newTermEnd: string | Date
@@ -2058,6 +2066,8 @@ declare module './cpqQuotingService' {
       subscriptionId: string
       type: Exclude<CpqQuoteType, 'new'>
       renewTerm?: ArcRenewTermInput
+      /** Amend only (UC-C5): the day the amendment takes effect, `YYYY-MM-DD`. */
+      effectiveDate?: string | null
     }, scope: TenantScope): Promise<{ quoteId: string; cpqConfigId: string }>
     listTargetSubscriptions(quoteId: string, scope: TenantScope): Promise<TargetSubscriptionView[]>
     attachTargetSubscription(
@@ -2078,6 +2088,7 @@ declare module './cpqQuotingService' {
     ): Promise<TargetSubscriptionView>
     setCancelMeta(quoteId: string, meta: CancelMetaInput, scope: TenantScope): Promise<QuoteResult>
     setMergeMeta(quoteId: string, meta: MergeMetaInput, scope: TenantScope): Promise<QuoteResult>
+    setAmendMeta(quoteId: string, meta: AmendMetaInput, scope: TenantScope): Promise<QuoteResult>
     validateArcQuote(quoteId: string, scope: TenantScope, transactionEm?: EntityManager): Promise<ArcQuoteValidationResult>
   }
 }
@@ -2114,6 +2125,7 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     subscriptionId: string
     type: Exclude<CpqQuoteType, 'new'>
     renewTerm?: ArcRenewTermInput
+    effectiveDate?: string | null
   },
   scope: TenantScope,
 ): Promise<{ quoteId: string; cpqConfigId: string }> {
@@ -2135,6 +2147,14 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
   }
 
   await ensureNoConcurrentArcQuote(em, sub.id, scope)
+
+  // UC-C5, CD3: an amend effective date is checked now (today) and again at
+  // activation, when the processing date is known.
+  const effectiveDate = input.effectiveDate ?? null
+  if (effectiveDate) {
+    if (input.type !== 'amend') throw new QuotingError(400, 'effectiveDate is only allowed for type amend')
+    await assertAmendEffectiveDateAllowed(em, scope, { effectiveDate, subscriptions: [sub] })
+  }
 
   const items = await em.find(CpqInventorySubscriptionItem, {
     subscriptionId: sub.id,
@@ -2190,6 +2210,7 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     quoteContext: { arcSourceSubscriptionId: sub.id },
     validationResult: { valid: true, errors: [] },
     pricingSummary: emptyArcPricingSummary(sub.currencyCode),
+    arcEffectiveDate: effectiveDate,
   })
   em.persist(cpqConfig)
 
@@ -2575,6 +2596,52 @@ DefaultCpqQuotingService.prototype.setMergeMeta = async function (
   cpqConfig.arcMergeNewTermMonths = meta.newTermMonths ?? null
   cpqConfig.arcMergeNewSubCode = meta.newSubCode ?? null
   cpqConfig.arcMergeNewSubName = meta.newSubName ?? null
+  await em.flush()
+
+  const salesQuote = await loadSalesQuoteStrict(em, cpqConfig.quoteId, scope)
+  const lines = await loadLines(em, cpqConfig.id, scope)
+  return (this as unknown as InternalQuoting).buildQuoteResult(em, cpqConfig, salesQuote, lines)
+}
+
+/**
+ * UC-C5: set or clear the effective date of an amend quote. The date is
+ * checked against today and the start of every attached target (CD2, CD3);
+ * activation checks it again against the processing date.
+ */
+DefaultCpqQuotingService.prototype.setAmendMeta = async function (
+  this: DefaultCpqQuotingService,
+  quoteId: string,
+  meta: AmendMetaInput,
+  scope: TenantScope,
+): Promise<QuoteResult> {
+  const em = (this as unknown as { em: EntityManager }).em
+  const cpqConfig = await loadCpqConfigStrict(em, quoteId, scope)
+  ensureEditable(cpqConfig)
+  if (cpqConfig.quoteType !== 'amend') {
+    throw new QuotingError(
+      409,
+      `Amend meta can only be set on an amend quote (current: '${cpqConfig.quoteType}')`,
+    )
+  }
+  const effectiveDate = meta.effectiveDate ?? null
+  if (effectiveDate) {
+    const targets = await em.find(CpqQuoteTargetSubscription, {
+      quoteId: cpqConfig.id,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    const subscriptions = targets.length > 0
+      ? await em.find(CpqInventorySubscription, {
+          id: { $in: targets.map((target) => target.subscriptionId) },
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+      : []
+    await assertAmendEffectiveDateAllowed(em, scope, { effectiveDate, subscriptions })
+  }
+  cpqConfig.arcEffectiveDate = effectiveDate
   await em.flush()
 
   const salesQuote = await loadSalesQuoteStrict(em, cpqConfig.quoteId, scope)

@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from '@open-mercato/ui/primitives/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@open-mercato/ui/primitives/dialog'
 import { localToday } from '../../../../../lib/statusActionText'
 import { activationDateErrorText } from '../../../../../lib/activationDateText'
+import { arcEffectiveDateErrorText } from '../../../../../lib/arcEffectiveDateText'
 import { apiErrorText } from '../../../../../lib/quoteErrorText'
 import { knownCatalogErrorText } from '../../../../../lib/catalogErrorText'
 import {
@@ -46,6 +47,8 @@ export type ActivateOrderTarget = {
   createdAt: string
   /** New sales: the lines whose device details are captured here (none for ARC orders). */
   deviceLines?: ActivationDeviceLine[]
+  /** Amend orders (UC-C5): the effective date chosen on the quote, `YYYY-MM-DD`. */
+  arcEffectiveDate?: string | null
 }
 
 export function ActivateOrderDialog<TResult>({
@@ -97,6 +100,7 @@ export function ActivateOrderDialog<TResult>({
       if (!call.ok || call.result === null) {
         setError(
           activationDateErrorText(t, call.result, fmtDay)
+            ?? arcEffectiveDateErrorText(t, call.result, fmtDay)
             ?? knownCatalogErrorText(t, call.result)
             ?? apiErrorText(t, call.result, call.status),
         )
@@ -140,6 +144,13 @@ export function ActivateOrderDialog<TResult>({
           {beforeOrder && minDate && (
             <p className="text-xs text-destructive">
               {t('cpq.orders.activate.errors.beforeOrderDate', 'The activation date cannot be before the order date ({orderDate}).', { orderDate: fmtDay(minDate) })}
+            </p>
+          )}
+          {target?.quoteType === 'amend' && (
+            <p className="text-xs text-muted-foreground" data-testid="cpq-activate-order-effective-date">
+              {target.arcEffectiveDate
+                ? t('cpq.quotes.detail.amendEffectiveDate', 'Takes effect on {date}', { date: fmtDay(target.arcEffectiveDate) })
+                : t('cpq.quotes.detail.amendEffectiveOnActivation', 'Takes effect on the activation day')}
             </p>
           )}
           {isNewSale && (

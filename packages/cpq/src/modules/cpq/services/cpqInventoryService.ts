@@ -201,9 +201,15 @@ export interface ApplyAmendmentInput {
   sourceQuoteId: string
   sourceOrderId: string
   performedByUserId?: string | null
+  /**
+   * UC-C5 rule 11: when the amendment takes effect (the change log's
+   * `effectiveAt`). Default now. The items are still replaced at activation;
+   * only the recorded date and the event's `effectiveDate` move.
+   */
+  effectiveAt?: Date | null
 }
 
-export interface ApplyRenewalInput extends ApplyAmendmentInput {
+export interface ApplyRenewalInput extends Omit<ApplyAmendmentInput, 'effectiveAt'> {
   term: ArcTermInput
 }
 
@@ -255,6 +261,8 @@ export interface CreateSubscriptionInput {
   autoRenew?: boolean
   sourceQuoteId?: string
   sourceOrderId?: string
+  /** UC-C5 rule 12: recorded on the `created` change log (the activating user). */
+  performedByUserId?: string | null
   metadata?: Record<string, unknown>
   items: CreateSubscriptionItemInput[]
 }
@@ -576,7 +584,7 @@ export class DefaultCpqInventoryService {
       changeType: 'created',
       sourceQuoteId: input.sourceQuoteId ?? null,
       sourceOrderId: input.sourceOrderId ?? null,
-      performedByUserId: null,
+      performedByUserId: input.performedByUserId ?? null,
       beforeSnapshot: null,
       afterSnapshot,
       lineChanges: items.map((item) => ({
@@ -1725,6 +1733,7 @@ export class DefaultCpqInventoryService {
       sourceQuoteId: input.sourceQuoteId,
       sourceOrderId: input.sourceOrderId,
       performedByUserId: input.performedByUserId,
+      effectiveAt: input.effectiveAt ?? null,
       beforeSnapshot,
       afterSnapshot,
       lineChanges: lineChangeSummary,
@@ -2535,6 +2544,8 @@ export class DefaultCpqInventoryService {
     sourceQuoteId?: string | null
     sourceOrderId?: string | null
     performedByUserId?: string | null
+    /** Default now. */
+    effectiveAt?: Date | null
     beforeSnapshot: Record<string, unknown> | null
     afterSnapshot: Record<string, unknown> | null
     lineChanges: Array<Record<string, unknown>> | null
@@ -2546,6 +2557,7 @@ export class DefaultCpqInventoryService {
     etfAmount?: string | null
     etfCurrency?: string | null
   }): CpqSubscriptionChangeLog {
+    const now = new Date()
     const log = this.em.create(CpqSubscriptionChangeLog, {
       organizationId: args.subscription.organizationId,
       tenantId: args.subscription.tenantId,
@@ -2554,7 +2566,10 @@ export class DefaultCpqInventoryService {
       sourceQuoteId: args.sourceQuoteId ?? null,
       sourceOrderId: args.sourceOrderId ?? null,
       performedByUserId: args.performedByUserId ?? null,
-      effectiveAt: new Date(),
+      // UC-C5 rule 12: when the change was performed (the real time), next to
+      // when it takes effect.
+      performedAt: now,
+      effectiveAt: args.effectiveAt ?? now,
       beforeSnapshot: args.beforeSnapshot,
       afterSnapshot: args.afterSnapshot,
       lineChanges: args.lineChanges,

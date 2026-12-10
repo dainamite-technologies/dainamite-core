@@ -99,6 +99,8 @@ type OrderResult = {
   currencyCode: string
   pricingSummary: PricingSummaryView & { currencyCode: string }
   activatedAt: string | null
+  /** Amend orders (UC-C5): the chosen effective date, `YYYY-MM-DD`; null = the activation day. */
+  arcEffectiveDate?: string | null
   createdAt: string
   lines: OrderLineResult[]
   /** The source quote's negotiated prices, read-only (D8). */
@@ -387,6 +389,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
             orderId: order.id,
             quoteType: order.quoteType ?? 'new',
             createdAt: order.createdAt,
+            arcEffectiveDate: order.arcEffectiveDate ?? null,
             // UC-C2: lines whose specification has fulfillment-time attributes (assetizable only).
             deviceLines: order.lines
               .map((line) => ({

@@ -538,6 +538,15 @@ export const cpqUpdateQuoteItemSchema = z.object({
 
 // ─── ARC (Amend / Renew / Cancel) — XD-250 ──────────────────────
 
+/** A real calendar day as `YYYY-MM-DD` (no 2026-02-30). */
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Expected a real calendar date')
+
+const AMEND_EFFECTIVE_DATE_DESCRIPTION =
+  'Amend only (spec 2026-12-10 dated fulfillment operations, UC-C5): the day the amendment takes effect, YYYY-MM-DD. ' +
+  'Not before today (UTC, no backdating); a day after today needs allowFutureProcessingDates in the CPQ settings. ' +
+  'Becomes the change log\'s effectiveAt and the cpq.subscription.amended event\'s effectiveDate. Omitted or null: the activation day, as before.'
+
 export const cpqCreateQuoteFromSubscriptionSchema = z.object({
   subscriptionId: z.string().uuid(),
   type: cpqArcQuoteTypeEnum,
@@ -548,7 +557,17 @@ export const cpqCreateQuoteFromSubscriptionSchema = z.object({
       newTermMonths: z.number().int().min(1).optional(),
     })
     .optional(),
+  effectiveDate: calendarDateSchema.nullish().describe(AMEND_EFFECTIVE_DATE_DESCRIPTION),
+}).refine((body) => body.effectiveDate == null || body.type === 'amend', {
+  message: 'effectiveDate is only allowed for type amend',
+  path: ['effectiveDate'],
 })
+
+/** `POST /api/cpq/quotes/{quoteId}/amend-meta` (UC-C5): set or clear the amend effective date. */
+export const cpqAmendMetaSchema = z.object({
+  effectiveDate: calendarDateSchema.nullable().describe(AMEND_EFFECTIVE_DATE_DESCRIPTION),
+})
+export type CpqAmendMetaInput = z.infer<typeof cpqAmendMetaSchema>
 
 export const cpqAttachTargetSubscriptionSchema = z.object({
   subscriptionId: z.string().uuid(),
@@ -838,10 +857,6 @@ export const cpqConvertQuoteToOrderSchema = z.object({
 export const cpqOrderStatusTransitionSchema = z.object({
   targetStatus: z.string().min(1),
 })
-
-/** A real calendar day as `YYYY-MM-DD` (no 2026-02-30). */
-const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
-  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Expected a real calendar date')
 
 /**
  * `POST /api/cpq/orders/{orderId}/activate` (spec 2026-12-10 dated fulfillment

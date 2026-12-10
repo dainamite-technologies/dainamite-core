@@ -8,6 +8,7 @@ import { cpqErrorDoc } from '../../../_helpers/quoteRouteOpenApi'
 import { catalogRuleErrorResponse } from '../../../_helpers/catalogRuleErrors'
 import { cpqOrderActivateSchema } from '../../../../data/validators'
 import { isOrderError } from '../../../../services/cpqOrderService'
+import { resolveAuditActor } from '../../../../lib/auditActor'
 import type { DefaultCpqOrderService } from '../../../../services/cpqOrderService'
 
 export const metadata = {
@@ -30,6 +31,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
       return NextResponse.json({ error: 'Validation error', details: parsed.error.flatten() }, { status: 400 })
     }
     const body = parsed.data
+    const service = ctx.container.resolve('cpqOrderService') as DefaultCpqOrderService
+    // CA2 (UC-C5): an amendment with a chosen effective date tells the guards
+    // that date, so a billing guard compares it instead of today. Null for
+    // other orders, undated amendments and a missing order (answered 404 below).
+    const guardContext = await service.getActivationGuardContext(orderId, scope)
 
     // Registered mutation guards run first (resource kind `cpq.order`,
     // action `activate`). CPQ owns no rule here: add-on packages use the hook
@@ -45,14 +51,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
         orderId,
         // Rule 5: guards see the chosen installation date (absent = today).
         ...(body.activationDate ? { activationDate: body.activationDate } : {}),
+        ...(guardContext?.effectiveDate ? { effectiveDate: guardContext.effectiveDate } : {}),
       },
     })
     if (!guard.ok) return guard.response
 
-    const service = ctx.container.resolve('cpqOrderService') as DefaultCpqOrderService
     const result = await service.activateOrder(orderId, scope, {
       activationDate: body.activationDate,
       activateSubscription: body.activateSubscription,
+      // UC-C5 rule 12: the operator, on every change log the activation writes.
+      performedByUserId: resolveAuditActor(ctx.auth),
       // UC-C2: device details per order line that becomes an asset.
       ...(body.fulfillmentValues ? { fulfillmentValues: body.fulfillmentValues } : {}),
     })
@@ -112,8 +120,13 @@ export const openApi: OpenApiRouteDoc = {
         'activation date. `fulfillmentValues` (new sales only) captures device details on the new assets, keyed by ' +
         'order line id and then fulfillment-time attribute code; every new asset is checked, so a required ' +
         'fulfillment-time attribute without a value refuses the activation even without a body. ' +
+        'An amend order with an effective date (chosen on the quote) records it as the change log\'s `effectiveAt` and the ' +
+        '`cpq.subscription.amended` event\'s `effectiveDate`; it is checked again here: not before today (or a later ' +
+        'activation date), not after today without `allowFutureProcessingDates`, not before a target subscription\'s start. ' +
+        'Every change log the activation writes records the authenticated user (`performedByUserId`) and `performedAt`. ' +
         'An empty body activates as before. Registered mutation guards run first (resource ' +
-        'kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId, activationDate? }`). A guard that blocks returns ' +
+        'kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId, activationDate?, effectiveDate? }`; ' +
+        '`effectiveDate` is the amend effective date chosen on the quote, sent for amend orders that have one). A guard that blocks returns ' +
         'its own status and body, typically 422 `{ error, code, ...details }` — add-on packages use this to enforce ' +
         'rules CPQ does not own (e.g. no activation before a date). A concurrent activation touching the same ' +
         'subscription returns 409 and the order stays retryable.',
@@ -124,7 +137,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(401, 'Unauthorized'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Order cannot be activated in its status, or concurrent modification detected'),
-        cpqErrorDoc(422, 'A device detail is refused, nothing is activated (`{ error, code, params }`): `cpq.asset.fulfillment_value_required` (`params: { attributeKey, attributeName, assetName, orderLineId }`), `cpq.asset.fulfillment_value_invalid` (`params.reason` `not_asset_line` with `orderLineId`, `not_fulfillment_attribute` with `attributeKey`, or `check` with the V-OFF-4 `check`, `attributeName` and `min` / `max` / `step` / `options`), or `cpq.asset.attribute_value_taken` (a unique value held by another live asset: `params: { attributeKey, attributeName, value, assetId, assetCode, assetName, subscriptionId, subscriptionCode, subscriptionName }`; the holder fields are missing when a concurrent activation claimed it first); or the activation date is out of range (`{ error, code: cpq.order.activation_date_out_of_range, params: { activationDate, orderDate, today, reason } }`, `reason` `before_order_date` or `after_today`: before the order date, or after today while future processing dates are off; nothing is activated), or a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
+        cpqErrorDoc(422, 'A device detail is refused, nothing is activated (`{ error, code, params }`): `cpq.asset.fulfillment_value_required` (`params: { attributeKey, attributeName, assetName, orderLineId }`), `cpq.asset.fulfillment_value_invalid` (`params.reason` `not_asset_line` with `orderLineId`, `not_fulfillment_attribute` with `attributeKey`, or `check` with the V-OFF-4 `check`, `attributeName` and `min` / `max` / `step` / `options`), or `cpq.asset.attribute_value_taken` (a unique value held by another live asset: `params: { attributeKey, attributeName, value, assetId, assetCode, assetName, subscriptionId, subscriptionCode, subscriptionName }`; the holder fields are missing when a concurrent activation claimed it first); or the amend effective date is out of range (`{ error, code: cpq.arc.effective_date_out_of_range, params: { effectiveDate, reason, processingDate?, today, subscriptionId?, subscriptionCode?, subscriptionStartDate? } }`, `reason` `before_processing_date`, `after_today` or `before_subscription_start`; nothing is activated), or the activation date is out of range (`{ error, code: cpq.order.activation_date_out_of_range, params: { activationDate, orderDate, today, reason } }`, `reason` `before_order_date` or `after_today`: before the order date, or after today while future processing dates are off; nothing is activated), or a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

@@ -1,6 +1,7 @@
 "use client"
 import * as React from 'react'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { useRouter, useParams, useSearchParams } from 'next/navigation'
 import ArcQuoteConfigurator, {
   type AttachedTarget,
@@ -115,6 +116,8 @@ type QuoteResult = {
   pricingRevision?: number
   currencyCode: string
   convertedOrderId: string | null
+  /** Amend quotes (UC-C5): the chosen effective date, `YYYY-MM-DD`; null = the activation day. */
+  arcEffectiveDate?: string | null
   validationResult: { valid: boolean; errors: Array<{ message: string }> }
   adjustmentErrors?: AdjustmentErrorEntry[]
   pricingSummary: {
@@ -309,6 +312,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
   const isNew = cpqConfigId === 'new'
 
   const t = useT()
+  const locale = useLocale()
   const [cpqQuote, setCpqQuote] = React.useState<QuoteResult | null>(null)
   // Translated chip labels for the status path (never the raw status code).
   const quoteStatusLabels = React.useMemo(
@@ -682,6 +686,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           currencyCode={cpqQuote.currencyCode}
           initialType={arcQuoteType}
           initialTargets={arcTargets}
+          initialEffectiveDate={cpqQuote.arcEffectiveDate ?? null}
           editable={arcEditable}
           onClose={() => setArcDrawerOpen(false)}
           onChanged={async () => {
@@ -841,6 +846,15 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
               {isMergeRenew && (
                 <span className="ml-2 text-status-warning-text font-medium">
                   {t('cpq.quotes.detail.mergingRenew', '• Merging into a new contract')}
+                </span>
+              )}
+              {arcQuoteType === 'amend' && (
+                <span className="ml-2" data-testid="cpq-quote-amend-effective-date">
+                  {cpqQuote.arcEffectiveDate
+                    ? t('cpq.quotes.detail.amendEffectiveDate', 'Takes effect on {date}', {
+                        date: formatDisplayDate(cpqQuote.arcEffectiveDate, locale) ?? cpqQuote.arcEffectiveDate,
+                      })
+                    : t('cpq.quotes.detail.amendEffectiveOnActivation', 'Takes effect on the activation day')}
                 </span>
               )}
             </div>

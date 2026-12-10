@@ -1,6 +1,7 @@
 {
   "cpq_billing_connector.audit.orderSetupSave": "Abrechnungseinrichtung der Bestellung speichern",
   "cpq_billing_connector.errors.activationBeforeBillingStart": "Dieser Auftrag kann ab {date} aktiviert werden, wenn die Abrechnung für {item} beginnt. Eine frühere Aktivierung ist gesperrt.",
+  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "Diese Änderung kann ab {date} wirksam werden, wenn die Abrechnung für {item} beginnt. Ihr Wirksamkeitsdatum {effectiveDate} liegt davor: Wählen Sie im Angebot {date} oder später.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_billing_period": "Die Abrechnung hat für {charge} ({product}) im Abonnement {subscription} ({customer}) keine Position angelegt: die Abrechnung unterstützt Abrechnungszeiträume von höchstens 24 Monaten oder 5 Jahren. Korrigieren Sie es in CPQ und führen Sie die Änderung erneut aus.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_phase": "Die Abrechnung hat für {charge} ({product}) im Abonnement {subscription} ({customer}) keine Position angelegt: eine der Preisphasen ist für die Abrechnung ungültig. Korrigieren Sie es in CPQ und führen Sie die Änderung erneut aus.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.missing_amount": "Die Abrechnung hat für {charge} ({product}) im Abonnement {subscription} ({customer}) keine Position angelegt: es fehlt ein einmaliger Betrag. Korrigieren Sie es in CPQ und führen Sie die Änderung erneut aus.",

@@ -260,7 +260,7 @@ const getSubscriptionChangeLogTool = defineCpqApiTool<
   name: 'cpq.get_subscription_change_log',
   displayName: 'Get subscription change log',
   description:
-    'List the amend / renew / cancel history of one subscription (which quote and order changed it, and how). Returns { items, total, page, pageSize, totalPages }.',
+    'List the amend / renew / cancel history of one subscription (which quote and order changed it, and how). Each entry has effectiveAt (when the change takes effect; an amendment can take effect on a later day), performedAt and the performer (performedByName, performedByEmail; null for system jobs). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: getSubscriptionChangeLogInput,
   requiredFeatures: ['cpq.arc.changelog.view'],
   toOperation: (input) => ({

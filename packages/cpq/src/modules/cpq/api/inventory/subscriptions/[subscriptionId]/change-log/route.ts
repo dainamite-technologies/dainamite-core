@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { cpqContextError, resolveCpqRouteContext } from '../../../../context'
 import { cpqChangeLogQuerySchema } from '../../../../../data/validators'
 import type { DefaultCpqInventoryService } from '../../../../../services/cpqInventoryService'
+import { withPerformers } from '../../../../../services/changeLogPerformers'
 import { handleArcError } from '../../../../_helpers/handleArcError'
 import { z } from 'zod'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
@@ -38,7 +39,8 @@ export async function GET(
       { page: query.page, pageSize: query.pageSize },
       scope,
     )
-    return NextResponse.json(result)
+    // UC-C5 rule 12: the performer's name, not only the id.
+    return NextResponse.json({ ...result, items: await withPerformers(ctx.em, result.items, scope) })
   } catch (err) {
     return handleArcError(err, 'cpq/inventory/subscriptions/[subscriptionId]/change-log.GET')
   }
@@ -51,7 +53,11 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       summary: 'List the ARC change-log timeline of a subscription',
-      description: 'Paginated history of ARC changes applied to the subscription, most recent first.',
+      description:
+        'Paginated history of ARC changes applied to the subscription, most recent first. Each row carries ' +
+        '`effectiveAt` (when the change takes effect: an amendment may take effect on a later, operator-chosen day), ' +
+        '`performedAt` (when it was performed; null on rows written before 2026-12-10) and the performer: ' +
+        '`performedByUserId`, `performedByName`, `performedByEmail` (null for system jobs).',
       query: cpqChangeLogQuerySchema,
       responses: [{ status: 200, description: 'Paginated change-log entries' }],
       errors: [cpqErrorDoc(400, 'Validation error'), cpqErrorDoc(500, 'Internal error')],

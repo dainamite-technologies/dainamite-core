@@ -221,6 +221,11 @@ export interface QuoteResult {
    * the Convert button. Backed by `CpqOrderConfiguration.sourceQuoteId`.
    */
   convertedOrderId: string | null
+  /**
+   * Amend quotes (spec 2026-12-10 dated fulfillment operations, UC-C5): the
+   * operator-chosen effective date, `YYYY-MM-DD`; null = the activation day.
+   */
+  arcEffectiveDate?: string | null
   validationResult: {
     valid: boolean
     errors: ValidationError[]

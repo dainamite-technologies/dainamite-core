@@ -1,4 +1,5 @@
 const activateOrder = jest.fn()
+const getActivationGuardContext = jest.fn()
 const runCpqMutationGuards = jest.fn()
 const runAfterSuccess = jest.fn()
 
@@ -9,7 +10,7 @@ jest.mock('../../../../context', () => ({
     auth: { sub: '77777777-7777-4777-8777-777777777777', tenantId: 't-1' },
     organizationId: 'org-1',
     tenantId: 't-1',
-    container: { resolve: (name: string) => (name === 'cpqOrderService' ? { activateOrder } : undefined) },
+    container: { resolve: (name: string) => (name === 'cpqOrderService' ? { activateOrder, getActivationGuardContext } : undefined) },
   }),
 }))
 
@@ -21,6 +22,12 @@ jest.mock('../../../../_helpers/quoteMutationGuard', () => ({
 import { POST, openApi } from '../route'
 
 const ORDER_ID = '22222222-2222-4222-8222-222222222222'
+const USER_ID = '77777777-7777-4777-8777-777777777777'
+
+beforeEach(() => {
+  getActivationGuardContext.mockReset()
+  getActivationGuardContext.mockResolvedValue({ quoteType: 'new', effectiveDate: null })
+})
 const params = { params: Promise.resolve({ orderId: ORDER_ID }) }
 
 function postActivate(body?: unknown): Request {
@@ -53,7 +60,7 @@ describe('POST /api/cpq/orders/{orderId}/activate — mutation guards', () => {
     expect(activateOrder).toHaveBeenCalledWith(
       ORDER_ID,
       { organizationId: 'org-1', tenantId: 't-1' },
-      { activationDate: undefined, activateSubscription: undefined },
+      { activationDate: undefined, activateSubscription: undefined, performedByUserId: USER_ID },
     )
     expect(runAfterSuccess).toHaveBeenCalledTimes(1)
     expect(runCpqMutationGuards.mock.invocationCallOrder[0]).toBeLessThan(activateOrder.mock.invocationCallOrder[0])
@@ -110,13 +117,14 @@ describe('POST /api/cpq/orders/{orderId}/activate: installation date body (spec 
     expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, { organizationId: 'org-1', tenantId: 't-1' }, {
       activationDate: '2026-12-05',
       activateSubscription: true,
+      performedByUserId: USER_ID,
     })
   })
 
   it('an empty JSON body activates as before', async () => {
     const res = await POST(postActivate({}), params)
     expect(res.status).toBe(200)
-    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), { activationDate: undefined, activateSubscription: undefined })
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), { activationDate: undefined, activateSubscription: undefined, performedByUserId: USER_ID })
   })
 
   it.each([['2026-12-5'], ['2026-02-30'], ['yesterday']])('refuses activationDate %s with 400 before any guard or write', async (activationDate) => {
@@ -170,6 +178,7 @@ describe('POST /api/cpq/orders/{orderId}/activate: device details (spec 2026-12-
     expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, { organizationId: 'org-1', tenantId: 't-1' }, {
       activationDate: undefined,
       activateSubscription: undefined,
+      performedByUserId: USER_ID,
       fulfillmentValues,
     })
   })
@@ -189,6 +198,56 @@ describe('POST /api/cpq/orders/{orderId}/activate: device details (spec 2026-12-
 
     expect(res.status).toBe(422)
     expect(await res.json()).toMatchObject({ code: 'cpq.asset.attribute_value_taken', params: taken })
+    expect(runAfterSuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/cpq/orders/{orderId}/activate: amend effective date and performer (spec 2026-12-10 UC-C5, CA2)', () => {
+  beforeEach(() => {
+    activateOrder.mockReset()
+    activateOrder.mockResolvedValue({ id: ORDER_ID, cpqStatus: 'active' })
+    runAfterSuccess.mockReset()
+    runCpqMutationGuards.mockReset()
+    runCpqMutationGuards.mockResolvedValue({ ok: true, runAfterSuccess })
+  })
+
+  it('tells the guards the amend effective date of the order', async () => {
+    getActivationGuardContext.mockResolvedValue({ quoteType: 'amend', effectiveDate: '2026-12-20' })
+
+    const res = await POST(postActivate(), params)
+
+    expect(res.status).toBe(200)
+    expect(getActivationGuardContext).toHaveBeenCalledWith(ORDER_ID, { organizationId: 'org-1', tenantId: 't-1' })
+    expect(runCpqMutationGuards).toHaveBeenCalledWith(expect.anything(), expect.any(Request), expect.objectContaining({
+      mutationPayload: { action: 'activate', orderId: ORDER_ID, effectiveDate: '2026-12-20' },
+    }))
+  })
+
+  it('sends no effectiveDate for an undated amendment, a cancel order or a missing order', async () => {
+    for (const context of [{ quoteType: 'amend', effectiveDate: null }, { quoteType: 'cancel', effectiveDate: null }, null]) {
+      runCpqMutationGuards.mockClear()
+      getActivationGuardContext.mockResolvedValue(context)
+      await POST(postActivate(), params)
+      expect(runCpqMutationGuards).toHaveBeenCalledWith(expect.anything(), expect.any(Request), expect.objectContaining({
+        mutationPayload: { action: 'activate', orderId: ORDER_ID },
+      }))
+    }
+  })
+
+  it('passes the authenticated user as the performer of the activation', async () => {
+    await POST(postActivate(), params)
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), expect.objectContaining({ performedByUserId: USER_ID }))
+  })
+
+  it('answers the coded effective-date refusal with 422, code and params', async () => {
+    const { CpqCatalogRuleError } = jest.requireActual('../../../../../services/catalogRuleError')
+    const refusal = { effectiveDate: '2026-12-08', processingDate: '2026-12-10', today: '2026-12-10', reason: 'before_processing_date' }
+    activateOrder.mockRejectedValue(new CpqCatalogRuleError('cpq.arc.effective_date_out_of_range', 'Effective date 2026-12-08 is before the processing date (2026-12-10).', 422, undefined, refusal))
+
+    const res = await POST(postActivate(), params)
+
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ code: 'cpq.arc.effective_date_out_of_range', params: refusal })
     expect(runAfterSuccess).not.toHaveBeenCalled()
   })
 })

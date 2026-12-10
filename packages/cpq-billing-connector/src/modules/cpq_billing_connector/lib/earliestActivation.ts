@@ -5,9 +5,11 @@ import { toIsoDate } from './orderSetupResolution'
  * `2026-11-16-billing-operator-polish-and-bill-cycle-day` Part 2, 6c / D11.
  * Pure.
  *
- * CPQ has no operator-chosen amendment date: an `amend` / `cancel` order takes
- * effect the moment it is activated. It may be activated once billing of
- * EVERY target subscription has begun: per subscription, the EARLIEST
+ * A `cancel` order, and an `amend` order without an operator-chosen effective
+ * date, take effect the moment they are activated; a dated amendment takes
+ * effect on its `effectiveDate` (spec `2026-12-10-cpq-dated-fulfillment-operations`
+ * UC-C5, CA2: the guard compares that date instead of today). Either way it
+ * may take effect once billing of EVERY target subscription has begun: per subscription, the EARLIEST
  * `billStartDate` among its billing items; across subscriptions, the latest
  * of those. Items considered are:
  *   - active (`isActive`), and
@@ -72,9 +74,12 @@ export function computeEarliestActivation(
   return latest
 }
 
-/** Activation on `today` (YYYY-MM-DD) is blocked when it is before the earliest date. */
-export function isActivationBlocked(earliest: EarliestActivation | null, today: string): boolean {
-  return earliest !== null && today < earliest.date
+/**
+ * Taking effect on `day` (YYYY-MM-DD: today, or a dated amendment's effective
+ * date) is blocked when it is before the earliest date.
+ */
+export function isActivationBlocked(earliest: EarliestActivation | null, day: string): boolean {
+  return earliest !== null && day < earliest.date
 }
 
 /** Order statuses that can still be activated. */

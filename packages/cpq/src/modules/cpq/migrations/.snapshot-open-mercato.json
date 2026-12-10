@@ -2710,6 +2710,23 @@
           "enumItems": [],
           "mappedType": "datetime"
         },
+        "arc_effective_date": {
+          "name": "arc_effective_date",
+          "type": "date",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "date"
+        },
         "cpq_status": {
           "name": "cpq_status",
           "type": "text",
@@ -6392,6 +6409,23 @@
       "name": "cpq_quote_configurations",
       "schema": "public",
       "columns": {
+        "arc_effective_date": {
+          "name": "arc_effective_date",
+          "type": "date",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "date"
+        },
         "arc_etf_amount": {
           "name": "arc_etf_amount",
           "type": "numeric(18,4)",
@@ -8543,6 +8577,23 @@
           "collation": null,
           "enumItems": [],
           "mappedType": "uuid"
+        },
+        "performed_at": {
+          "name": "performed_at",
+          "type": "timestamptz(6)",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "datetime"
         },
         "performed_by_user_id": {
           "name": "performed_by_user_id",

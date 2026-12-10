@@ -779,6 +779,12 @@ export class CpqQuoteConfiguration {
   @Property({ name: 'arc_merge_new_sub_name', type: 'text', nullable: true })
   arcMergeNewSubName?: string | null
 
+  // Amend meta (spec 2026-12-10 dated fulfillment operations, UC-C5, CD3):
+  // the operator-chosen effective date of an amendment, `YYYY-MM-DD`. Null =
+  // the activation moment, as before. Only set on quoteType='amend'.
+  @Property({ name: 'arc_effective_date', type: 'date', nullable: true })
+  arcEffectiveDate?: string | null
+
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()
 
@@ -1393,6 +1399,11 @@ export class CpqOrderConfiguration {
   @Property({ name: 'activated_at', type: Date, nullable: true })
   activatedAt?: Date | null
 
+  // UC-C5: the amend effective date copied from the source quote at
+  // conversion (`YYYY-MM-DD`); null for other orders and undated amendments.
+  @Property({ name: 'arc_effective_date', type: 'date', nullable: true })
+  arcEffectiveDate?: string | null
+
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()
 
@@ -1595,6 +1606,12 @@ export class CpqSubscriptionChangeLog {
 
   @Property({ name: 'performed_by_user_id', type: 'uuid', nullable: true })
   performedByUserId?: string | null
+
+  // UC-C5 rule 12: when the operator performed the change (the real time).
+  // `effectiveAt` may differ: an amendment can take effect on a later day.
+  // Null on rows written before the column existed.
+  @Property({ name: 'performed_at', type: Date, nullable: true })
+  performedAt?: Date | null
 
   @Property({ name: 'effective_at', type: Date })
   effectiveAt: Date = new Date()

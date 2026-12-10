@@ -97,9 +97,19 @@ test.describe('TC-CPQ-ARC-011 — Full ARC lifecycle (UI + API hybrid)', () => {
       await expect(activateBtn).toBeVisible({ timeout: 15_000 })
       await activateBtn.click()
 
-      // Wait for activation to complete — order status flips to 'active' and
-      // the green success banner appears.
-      await expect(page.locator('body')).toContainText(/active/i, { timeout: 30_000 })
+      // The Activate button opens the activation dialog (UC-C1). Keep the
+      // defaults (activation date today, effective date empty = the
+      // activation day) and confirm with the dialog's Activate button.
+      const activateDialog = page.getByRole('dialog', { name: /Activate order/i })
+      await expect(activateDialog).toBeVisible({ timeout: 10_000 })
+      const activateResponse = page.waitForResponse(
+        (res) => res.url().includes(`/api/cpq/orders/${order.id}/activate`) && res.request().method() === 'POST',
+        { timeout: 30_000 },
+      )
+      await activateDialog.getByRole('button', { name: /^Activate$/ }).click()
+      const activated = await activateResponse
+      expect(activated.ok(), `activate returned ${activated.status()}: ${await activated.text()}`).toBeTruthy()
+      await expect(activateDialog).toBeHidden({ timeout: 15_000 })
 
       // 5. UI — return to the source sub. Expect Change History (2):
       //    - the seeded `Created` row (commit fa5b899)

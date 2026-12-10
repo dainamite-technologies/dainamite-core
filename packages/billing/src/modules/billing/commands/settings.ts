@@ -70,6 +70,9 @@ const updateSettingsCommand: CommandHandler<
     if (parsed.logoAttachmentId !== undefined) settings.logoAttachmentId = parsed.logoAttachmentId
     if (parsed.defaultPaymentTermsDays !== undefined) settings.defaultPaymentTermsDays = parsed.defaultPaymentTermsDays
     if (parsed.defaultTaxRate !== undefined) settings.defaultTaxRate = taxRateColumn(parsed.defaultTaxRate)
+    if (parsed.allowFutureProcessingDates !== undefined) {
+      settings.allowFutureProcessingDates = parsed.allowFutureProcessingDates
+    }
 
     const nextEnabled = parsed.scheduledRunEnabled ?? settings.scheduledRunEnabled === true
     const nextTime = parsed.scheduledRunTime ?? settings.scheduledRunTime

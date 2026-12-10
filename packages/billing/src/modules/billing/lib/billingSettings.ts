@@ -26,6 +26,7 @@ export const BILLING_SETTINGS_DEFAULTS = {
   prepaidTaxPoint: 'topup',
   scheduledRunEnabled: false,
   scheduledRunTime: '02:00',
+  allowFutureProcessingDates: false,
 } as const
 
 /**
@@ -145,5 +146,6 @@ export function serializeBillingSettings(settings: BillingSettings) {
     defaultTaxRate: numberOr(settings.defaultTaxRate, 23),
     scheduledRunEnabled: settings.scheduledRunEnabled === true,
     scheduledRunTime: settings.scheduledRunTime || BILLING_SETTINGS_DEFAULTS.scheduledRunTime,
+    allowFutureProcessingDates: settings.allowFutureProcessingDates === true,
   }
 }

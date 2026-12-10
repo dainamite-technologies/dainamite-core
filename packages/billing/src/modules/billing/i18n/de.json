@@ -1051,6 +1051,8 @@
   "billing.settings.prepaid.title": "Prepaid-Standardwerte",
   "billing.settings.prepaid.topup_provider": "Zahlungsanbieter für Aufladungen",
   "billing.settings.prepaid.topup_tax_rate": "USt. auf Aufladungsbestätigungen (%)",
+  "billing.settings.prepaid.future_dates": "Verarbeitungsdaten nach heute erlauben",
+  "billing.settings.prepaid.future_dates_help": "Nur für Demo-Instanzen: Zahlungen, Abschlüsse und Deckungsprüfungen dürfen dann in der Zukunft datiert sein.",
   "billing.settings.save_hint": "zum Speichern",
   "billing.settings.saved": "Abrechnungseinstellungen gespeichert",
   "billing.settings.saving": "Wird gespeichert…",

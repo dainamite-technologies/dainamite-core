@@ -177,6 +177,18 @@ export const recordPaymentInput = z
         "Billing account the payment belongs to. When set, the payment is matched and applied to the account's open " +
           'invoices (oldest due first); otherwise it stays unmatched.',
       ),
+    method: z
+      .string()
+      .trim()
+      .max(32)
+      .optional()
+      .describe('How the money arrived, e.g. cash, bank_transfer, digital. Give it together with externalReference.'),
+    externalReference: z
+      .string()
+      .trim()
+      .max(255)
+      .optional()
+      .describe('Receipt or transaction reference. With method, recording the same reference again changes nothing.'),
   })
   .strict()
 
@@ -241,6 +253,8 @@ export const recordPaymentTool = defineAiTool<RecordPaymentInput, RecordPaymentO
     if (input.reference) body.reference = input.reference
     if (input.payerName) body.payerName = input.payerName
     if (input.billAccountId) body.billAccountId = input.billAccountId
+    if (input.method) body.method = input.method
+    if (input.externalReference) body.externalReference = input.externalReference
     const response = await runBillingOperation<{
       paymentId?: string | null
       status?: string | null
@@ -253,6 +267,119 @@ export const recordPaymentTool = defineAiTool<RecordPaymentInput, RecordPaymentO
       paymentId: response.data?.paymentId ?? null,
       status: response.data?.status ?? null,
       unallocatedAmount: response.data?.unallocatedAmount ?? null,
+    }
+  },
+})
+
+/* ------------------------------------------------------------------------ */
+/*  billing.record_wallet_payment                                            */
+/* ------------------------------------------------------------------------ */
+
+export const recordWalletPaymentInput = z
+  .object({
+    accountId: z.string().uuid().describe('Prepaid billing account that receives the money (resolve it with billing.list_accounts).'),
+    amount: z.number().finite().positive().describe('Amount received, in currencyCode (e.g. 59900).'),
+    currencyCode: z.string().trim().length(3).describe("ISO 4217 currency code; must be the account's currency."),
+    receivedAt: isoDateInput.describe('YYYY-MM-DD: date the money was received.'),
+    method: z.string().trim().min(1).max(32).describe('How the money arrived, e.g. cash, bank_transfer, digital.'),
+    externalReference: z
+      .string()
+      .trim()
+      .min(1)
+      .max(255)
+      .describe('Receipt or transaction reference. Recording the same reference again changes nothing.'),
+    payerName: z.string().trim().max(255).optional().describe('Name of the payer.'),
+    note: z.string().trim().max(1000).optional().describe('Internal note.'),
+  })
+  .strict()
+
+export type RecordWalletPaymentInput = z.infer<typeof recordWalletPaymentInput>
+
+export type RecordWalletPaymentOutput = {
+  paymentId: string | null
+  status: string | null
+  topupId: string | null
+  allocatedAmount: string | null
+  creditedAmount: string | null
+  replayed: boolean
+}
+
+const RECORD_WALLET_PAYMENT = { name: 'billing.record_wallet_payment', requiredFeatures: [PAYMENT_MANAGE_FEATURE] }
+
+export const recordWalletPaymentTool = defineAiTool<RecordWalletPaymentInput, RecordWalletPaymentOutput>({
+  name: RECORD_WALLET_PAYMENT.name,
+  displayName: 'Record wallet payment',
+  description:
+    'Record a cash, bank transfer or digital payment on a prepaid account in one step: it settles open invoices ' +
+    'oldest first and credits the rest to the wallet. Idempotent on (method, externalReference). Requires the ' +
+    'operator to approve the preview card before it is saved. Returns { paymentId, status, topupId, allocatedAmount, ' +
+    'creditedAmount, replayed }.',
+  inputSchema: recordWalletPaymentInput,
+  requiredFeatures: [...RECORD_WALLET_PAYMENT.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = recordWalletPaymentInput.parse(rawInput)
+    return {
+      recordId: 'new-wallet-payment',
+      entityType: billingEntityIds.payment,
+      recordVersion: null,
+      before: {},
+      after: {
+        accountId: input.accountId,
+        receivedAt: input.receivedAt,
+        amount: input.amount,
+        currencyCode: input.currencyCode.toUpperCase(),
+        method: input.method,
+        externalReference: input.externalReference,
+        payerName: input.payerName ?? null,
+      },
+      display: {
+        fieldLabels: {
+          accountId: 'Billing account',
+          receivedAt: 'Received on',
+          amount: 'Amount',
+          currencyCode: 'Currency',
+          method: 'Method',
+          externalReference: 'Reference',
+          payerName: 'Payer',
+        },
+      },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, RECORD_WALLET_PAYMENT.name)
+    const input = recordWalletPaymentInput.parse(rawInput)
+    const body: Record<string, unknown> = {
+      accountId: input.accountId,
+      amount: input.amount,
+      currencyCode: input.currencyCode.toUpperCase(),
+      receivedAt: input.receivedAt,
+      method: input.method,
+      externalReference: input.externalReference,
+    }
+    if (input.payerName) body.payerName = input.payerName
+    if (input.note) body.note = input.note
+    const response = await runBillingOperation<{
+      paymentId?: string | null
+      status?: string | null
+      topupId?: string | null
+      allocatedAmount?: string | null
+      creditedAmount?: string | null
+      replayed?: boolean
+    }>(ctx, RECORD_WALLET_PAYMENT, { method: 'POST', path: '/billing/wallet-payments', body })
+    if (!response.success) {
+      throw new Error(failureMessage(response, 'Failed to record the wallet payment'))
+    }
+    return {
+      paymentId: response.data?.paymentId ?? null,
+      status: response.data?.status ?? null,
+      topupId: response.data?.topupId ?? null,
+      allocatedAmount: response.data?.allocatedAmount ?? null,
+      creditedAmount: response.data?.creditedAmount ?? null,
+      replayed: response.data?.replayed === true,
     }
   },
 })
@@ -781,6 +908,7 @@ export const postBillRunDraftsTool = defineAiTool<PostBillRunDraftsInput, PostBi
 export const mutationAiTools: BillingAiToolDefinition[] = [
   asBillingTool(triggerBillRunTool),
   asBillingTool(recordPaymentTool),
+  asBillingTool(recordWalletPaymentTool),
   asBillingTool(bulkCreateUsageTool),
   asBillingTool(importPaymentsTool),
   asBillingTool(retryPaymentImportTool),

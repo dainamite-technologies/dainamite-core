@@ -1051,6 +1051,8 @@
   "billing.settings.prepaid.title": "Valores predeterminados de prepago",
   "billing.settings.prepaid.topup_provider": "Proveedor de pago de recargas",
   "billing.settings.prepaid.topup_tax_rate": "IVA en los justificantes de recarga (%)",
+  "billing.settings.prepaid.future_dates": "Permitir fechas de proceso posteriores a hoy",
+  "billing.settings.prepaid.future_dates_help": "Solo para instancias de demostración: los pagos, cierres y controles de fondos pueden tener fecha futura.",
   "billing.settings.save_hint": "para guardar",
   "billing.settings.saved": "Configuración de facturación guardada",
   "billing.settings.saving": "Guardando…",

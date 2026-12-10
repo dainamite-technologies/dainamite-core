@@ -1051,6 +1051,8 @@
   "billing.settings.prepaid.title": "Domyślne ustawienia prepaid",
   "billing.settings.prepaid.topup_provider": "Dostawca płatności doładowań",
   "billing.settings.prepaid.topup_tax_rate": "VAT na paragonach doładowań (%)",
+  "billing.settings.prepaid.future_dates": "Zezwalaj na daty przetwarzania późniejsze niż dziś",
+  "billing.settings.prepaid.future_dates_help": "Tylko dla instancji demo: płatności, zamknięcia i kontrole środków mogą wtedy mieć przyszłą datę.",
   "billing.settings.save_hint": "aby zapisać",
   "billing.settings.saved": "Zapisano ustawienia rozliczeń",
   "billing.settings.saving": "Zapisywanie…",

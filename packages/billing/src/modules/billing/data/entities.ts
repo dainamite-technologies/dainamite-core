@@ -1490,6 +1490,7 @@ export class BillingSettings {
     | 'defaultTaxRate'
     | 'scheduledRunEnabled'
     | 'scheduledRunTime'
+    | 'allowFutureProcessingDates'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1572,6 +1573,11 @@ export class BillingSettings {
   @Property({ name: 'scheduled_run_time', type: 'text', default: '02:00' })
   scheduledRunTime: string = '02:00'
 
+  // Demo switch (spec 2026-12-10, BD8): lets operator-chosen processing dates
+  // (`receivedAt`, `asOfDate`) be after today. Off by default.
+  @Property({ name: 'allow_future_processing_dates', type: 'boolean', default: false })
+  allowFutureProcessingDates: boolean = false
+
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()
 
@@ -1610,6 +1616,7 @@ export class BillingPayment {
     | 'matchReason'
     | 'externalRef'
     | 'topupId'
+    | 'method'
     | 'metadata'
     | 'createdAt'
     | 'updatedAt'
@@ -1676,6 +1683,12 @@ export class BillingPayment {
   // Set by "convert to top-up" (C-D3).
   @Property({ name: 'topup_id', type: 'uuid', nullable: true })
   topupId?: string | null
+
+  // How the money arrived (cash | bank_transfer | digital | ...). With a
+  // reference it makes the entry idempotent through `source_ref`
+  // (`ref:<method>:<reference>`, spec 2026-12-10 UC-B5). Null for older rows.
+  @Property({ type: 'text', nullable: true })
+  method?: string | null
 
   @Property({ type: 'jsonb', nullable: true })
   metadata?: Record<string, unknown> | null

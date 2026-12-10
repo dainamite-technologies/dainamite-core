@@ -51,6 +51,13 @@ import {
 } from '../lib/paymentImport'
 import { resolveProgressService } from '../lib/progressJob'
 import { captureTopup } from '../lib/topupCapture'
+import {
+  findReferencedPayment,
+  isSameReferencedPayment,
+  referenceConflictError,
+  referencedSourceRef,
+} from '../lib/paymentReference'
+import { UniqueConstraintViolationException } from '@mikro-orm/core'
 import { createHash } from 'node:crypto'
 
 /**
@@ -258,25 +265,55 @@ const createPaymentCommand: CommandHandler<BillingPaymentCreateInput, PaymentCom
     }
     const amount = parsed.amount.toFixed(4)
     const now = new Date()
+    // Spec 2026-12-10 UC-B5: a referenced entry is idempotent. The same
+    // reference with the same data returns the original payment and changes
+    // nothing; with different data it is refused.
+    const referenced =
+      parsed.method && parsed.externalReference
+        ? {
+            sourceRef: referencedSourceRef(parsed.method, parsed.externalReference),
+            data: { amount, currencyCode: parsed.currencyCode, receivedAt: parsed.receivedAt, billAccountId: parsed.billAccountId ?? null },
+          }
+        : null
+    if (referenced) {
+      const existing = await findReferencedPayment(em, scope, referenced.sourceRef)
+      if (existing) {
+        if (!isSameReferencedPayment(existing, referenced.data)) throw referenceConflictError()
+        return paymentResult(em, scope, existing.id)
+      }
+    }
     const payment = em.create(BillingPayment, {
       ...scope,
       receivedAt: new Date(`${parsed.receivedAt}T00:00:00Z`),
       amount,
       currencyCode: parsed.currencyCode,
-      reference: parsed.reference ?? null,
+      reference: parsed.reference ?? parsed.externalReference ?? null,
       payerName: parsed.payerName ?? null,
       payerAccount: parsed.payerAccount ?? null,
       source: 'manual',
+      method: parsed.method ?? null,
       billAccountId: parsed.billAccountId ?? null,
       status: parsed.billAccountId ? 'matched' : 'unmatched',
       unallocatedAmount: amount,
       matchReason: parsed.billAccountId ? null : 'manual',
-      sourceRef: `manual:${createHash('sha256').update(`${scope.tenantId}|${now.toISOString()}|${Math.random()}`).digest('hex')}`,
+      sourceRef:
+        referenced?.sourceRef ??
+        `manual:${createHash('sha256').update(`${scope.tenantId}|${now.toISOString()}|${Math.random()}`).digest('hex')}`,
       createdAt: now,
       updatedAt: now,
     })
     em.persist(payment)
-    await em.flush()
+    try {
+      await em.flush()
+    } catch (err) {
+      // Two requests with the same reference raced past the check above: the
+      // unique index kept one. Answer as if this call had come second.
+      if (!referenced || !(err instanceof UniqueConstraintViolationException)) throw err
+      const winnerEm = getEm(ctx)
+      const winner = await findReferencedPayment(winnerEm, scope, referenced.sourceRef)
+      if (!winner || !isSameReferencedPayment(winner, referenced.data)) throw referenceConflictError()
+      return paymentResult(winnerEm, scope, winner.id)
+    }
     let effects = emptyEffects()
     if (parsed.billAccountId) {
       effects = await withAccountLock(em, { tenantId: scope.tenantId, billAccountId: parsed.billAccountId }, (tem) =>

@@ -1051,6 +1051,8 @@
   "billing.settings.prepaid.title": "Prepaid defaults",
   "billing.settings.prepaid.topup_provider": "Top-up payment provider",
   "billing.settings.prepaid.topup_tax_rate": "VAT on top-up receipts (%)",
+  "billing.settings.prepaid.future_dates": "Allow processing dates after today",
+  "billing.settings.prepaid.future_dates_help": "For demo instances only: payments, closes and funding checks may then be dated in the future.",
   "billing.settings.save_hint": "to save",
   "billing.settings.saved": "Billing settings saved",
   "billing.settings.saving": "Saving…",

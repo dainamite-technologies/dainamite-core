@@ -38,6 +38,7 @@ export const BILLING_AGENT_READ_TOOLS: readonly string[] = [
 export const BILLING_AGENT_MUTATION_TOOLS: readonly string[] = [
   'billing.trigger_bill_run',
   'billing.record_payment',
+  'billing.record_wallet_payment',
   'billing.update_item_schedule',
   'billing.set_item_status',
   'billing.end_item_status',

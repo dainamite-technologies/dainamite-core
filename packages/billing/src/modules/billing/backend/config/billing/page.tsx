@@ -51,6 +51,7 @@ type Settings = {
   defaultTaxRate: number
   scheduledRunEnabled: boolean
   scheduledRunTime: string
+  allowFutureProcessingDates: boolean
 }
 
 type SellerAddress = { line1: string; line2?: string; city: string; postal_code: string; country: string }
@@ -594,6 +595,21 @@ export default function BillingSettingsPage() {
               <div className="flex items-center justify-between gap-3 sm:col-span-2">
                 <span className="text-sm">{t('billing.settings.prepaid.statements', 'Generate consumption statements at period close')}</span>
                 <Switch checked={values.statementEnabled} onCheckedChange={(next) => set('statementEnabled', next)} />
+              </div>
+              <div className="flex items-start justify-between gap-3 sm:col-span-2">
+                <span className="flex flex-col gap-1 text-sm">
+                  <span>{t('billing.settings.prepaid.future_dates', 'Allow processing dates after today')}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'billing.settings.prepaid.future_dates_help',
+                      'For demo instances only: payments, closes and funding checks may then be dated in the future.',
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  checked={values.allowFutureProcessingDates === true}
+                  onCheckedChange={(next) => set('allowFutureProcessingDates', next)}
+                />
               </div>
               <div className="flex items-center gap-2 text-sm sm:col-span-2">
                 <span className="text-muted-foreground">{t('billing.settings.prepaid.gateway', 'Online top-ups')}</span>

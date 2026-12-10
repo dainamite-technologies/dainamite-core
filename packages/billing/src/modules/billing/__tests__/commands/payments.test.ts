@@ -113,6 +113,48 @@ describe('payment commands', () => {
     expect(applyAccountCredit).not.toHaveBeenCalled()
   })
 
+  it('a referenced entry is idempotent: same data returns the original, different data is refused', async () => {
+    const existing = payment({
+      id: PAY,
+      amount: '50.0000',
+      currencyCode: 'PLN',
+      receivedAt: new Date('2026-11-20T00:00:00Z'),
+      billAccountId: ACC,
+    })
+    const same = env({ account: account(), payment: existing })
+    const result = await createPaymentCommand.execute(
+      { ...base, receivedAt: '2026-11-20', amount: 50, currencyCode: 'PLN', billAccountId: ACC, method: 'cash', externalReference: 'R-1' },
+      same.ctx as never,
+    )
+    expect(result.paymentId).toBe(PAY)
+    expect(same.created).toHaveLength(0)
+    expect(emitBillingEvent).not.toHaveBeenCalled()
+
+    const different = env({ account: account(), payment: existing })
+    await expect(
+      createPaymentCommand.execute(
+        { ...base, receivedAt: '2026-11-20', amount: 60, currencyCode: 'PLN', billAccountId: ACC, method: 'cash', externalReference: 'R-1' },
+        different.ctx as never,
+      ),
+    ).rejects.toMatchObject({ status: 409, body: expect.objectContaining({ code: 'billing.payment.reference_conflict' }) })
+  })
+
+  it('a new referenced entry gets the deterministic source ref and the method', async () => {
+    const e = env({ account: account() })
+    await createPaymentCommand.execute(
+      { ...base, receivedAt: '2026-11-20', amount: 50, currencyCode: 'PLN', billAccountId: ACC, method: 'bank_transfer', externalReference: 'R-2' },
+      e.ctx as never,
+    )
+    expect(e.created[0]).toMatchObject({ sourceRef: 'ref:bank_transfer:R-2', method: 'bank_transfer', reference: 'R-2' })
+  })
+
+  it('needs the method and the reference together', async () => {
+    const e = env({ account: account() })
+    await expect(
+      createPaymentCommand.execute({ ...base, receivedAt: '2026-11-20', amount: 50, currencyCode: 'PLN', method: 'cash' }, e.ctx as never),
+    ).rejects.toThrow()
+  })
+
   it('assigns an unmatched payment and applies it as credit; refuses prepaid / currency / non-unmatched', async () => {
     const ok = env({ payment: payment(), account: account() })
     await assignPaymentCommand.execute({ ...base, paymentId: PAY, billAccountId: ACC }, ok.ctx as never)

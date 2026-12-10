@@ -77,6 +77,7 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.list_run_outcomes', [['GET', 'api/run-outcomes/route.ts']]],
   ['billing.trigger_bill_run', [['POST', 'api/runs/route.ts']]],
   ['billing.record_payment', [['POST', 'api/payments/route.ts']]],
+  ['billing.record_wallet_payment', [['POST', 'api/wallet-payments/route.ts']]],
   ['billing.bulk_create_usage', [['POST', 'api/usage/bulk/route.ts']]],
   ['billing.import_payments', [['POST', 'api/payments/import/route.ts']]],
   ['billing.retry_payment_import', [
@@ -136,6 +137,7 @@ describe('billing AI tool registry', () => {
       'billing.import_payments',
       'billing.post_bill_run_drafts',
       'billing.record_payment',
+      'billing.record_wallet_payment',
       'billing.retry_payment_import',
       'billing.set_account_lines_status',
       'billing.set_item_status',
@@ -458,6 +460,42 @@ describe('billing.record_payment', () => {
       body: { receivedAt: '2026-11-15', amount: 120.5, currencyCode: 'EUR', billAccountId: ACCOUNT_ID },
     })
     expect(result).toEqual({ paymentId: 'p1', status: 'matched', unallocatedAmount: '0.0000' })
+  })
+})
+
+describe('billing.record_wallet_payment', () => {
+  const walletTool = () => tool('billing.record_wallet_payment')
+  const valid = {
+    accountId: ACCOUNT_ID,
+    amount: 59900,
+    currencyCode: 'cop',
+    receivedAt: '2026-12-05',
+    method: 'cash',
+    externalReference: 'DEMO-CASH-001',
+  }
+
+  it('requires the method and the reference', () => {
+    expect(walletTool().inputSchema.safeParse(valid).success).toBe(true)
+    expect(walletTool().inputSchema.safeParse({ ...valid, externalReference: undefined }).success).toBe(false)
+    expect(walletTool().inputSchema.safeParse({ ...valid, method: undefined }).success).toBe(false)
+    expect(walletTool().inputSchema.safeParse({ ...valid, amount: 0 }).success).toBe(false)
+  })
+
+  it('fails closed without approval and posts once approved', async () => {
+    const input = walletTool().inputSchema.parse(valid)
+    await expect(walletTool().handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(
+      ok({ paymentId: 'p1', status: 'converted_to_topup', topupId: 't1', allocatedAmount: '0.0000', creditedAmount: '59900.0000', replayed: false }),
+    )
+    const result = await walletTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-9' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/billing/wallet-payments',
+      body: { ...valid, currencyCode: 'COP' },
+    })
+    expect(result).toMatchObject({ paymentId: 'p1', topupId: 't1', replayed: false })
   })
 })
 

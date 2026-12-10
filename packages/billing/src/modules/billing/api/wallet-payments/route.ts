@@ -1,0 +1,53 @@
+import { billingWalletPaymentRecordSchema } from '../../data/validators'
+import { runCommandRoute } from '../../lib/commandRoute'
+
+/**
+ * `POST /api/billing/wallet-payments`: one-step cash or digital payment on a
+ * prepaid account (spec 2026-12-10, UC-B5). Settles open invoices oldest
+ * first, credits the rest to the wallet, idempotent on (method,
+ * externalReference). See `billing.wallet_payments.record`.
+ */
+
+export const metadata = {
+  POST: { requireAuth: true, requireFeatures: ['billing.payment.manage'] },
+}
+
+const bodySchema = billingWalletPaymentRecordSchema.omit({ tenantId: true, organizationId: true })
+
+export async function POST(req: Request) {
+  return runCommandRoute(req, {
+    commandId: 'billing.wallet_payments.record',
+    bodySchema,
+    resourceKind: 'billing.payment',
+    resourceId: () => null,
+    operation: 'create',
+    logLabel: 'billing/wallet-payments.POST',
+  })
+}
+
+export const openApi = {
+  methods: {
+    POST: {
+      tags: ['Billing'],
+      summary: 'Record a wallet payment on a prepaid account',
+      description:
+        'Records a cash, bank transfer or digital payment on a prepaid account in one step: the payment settles the ' +
+        "account's open invoices oldest first and the rest is credited to the wallet as a captured top-up. " +
+        'Idempotent on (method, externalReference): the same reference with the same amount, currency, date and ' +
+        'account returns the original payment with `replayed: true` and changes nothing. `receivedAt` after today ' +
+        'needs the `allowFutureProcessingDates` setting.',
+      requestBody: { schema: bodySchema },
+      responses: [
+        {
+          status: 200,
+          description: '`{ paymentId, status, topupId, allocatedAmount, creditedAmount, replayed }`',
+        },
+      ],
+      errors: [
+        { status: 404, description: '`billing.payment.account_missing`' },
+        { status: 409, description: '`billing.payment.not_prepaid` / `currency_mismatch` / `reference_conflict`' },
+        { status: 422, description: '`billing.processing_date.future_not_allowed`' },
+      ],
+    },
+  },
+}

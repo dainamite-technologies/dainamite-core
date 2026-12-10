@@ -1183,6 +1183,8 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
     .trim()
     .regex(SCHEDULED_RUN_TIME_PATTERN, { message: 'billing.settings.error.schedule_time_invalid' })
     .optional(),
+  // Spec 2026-12-10 BD8: demo switch for processing dates after today.
+  allowFutureProcessingDates: z.boolean().optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>
@@ -1220,6 +1222,24 @@ export type AllocatedBy = (typeof ALLOCATED_BY)[number]
 const isoDateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const positiveMoney = z.coerce.number().finite().positive()
 
+/** How the money arrived: a lowercase code such as `cash`, `bank_transfer` or `digital`. */
+export const paymentMethodSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z][a-z0-9_]{0,31}$/, { message: 'billing.payment.error.method_invalid' })
+export const paymentExternalReferenceSchema = z.string().trim().min(1).max(255)
+
+export function requireMethodWithReference(value: { method?: string; externalReference?: string }, ctx: z.RefinementCtx): void {
+  if ((value.method === undefined) !== (value.externalReference === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [value.method === undefined ? 'method' : 'externalReference'],
+      message: 'billing.payment.error.method_reference_pair',
+    })
+  }
+}
+
 export const billingPaymentCreateSchema = scopedSchema.extend({
   receivedAt: isoDateString,
   amount: positiveMoney,
@@ -1229,8 +1249,28 @@ export const billingPaymentCreateSchema = scopedSchema.extend({
   payerAccount: z.string().trim().max(64).optional(),
   // Known account → status `matched` and credit auto-apply; else `unmatched`.
   billAccountId: z.string().uuid().optional(),
-})
+  // Spec 2026-12-10 UC-B5: both together make the entry idempotent.
+  method: paymentMethodSchema.optional(),
+  externalReference: paymentExternalReferenceSchema.optional(),
+}).superRefine(requireMethodWithReference)
 export type BillingPaymentCreateInput = z.infer<typeof billingPaymentCreateSchema>
+
+/**
+ * One-step wallet payment for a prepaid account (spec 2026-12-10 UC-B5):
+ * records the payment, settles open invoices oldest first and credits the
+ * rest to the wallet, idempotent on (method, externalReference).
+ */
+export const billingWalletPaymentRecordSchema = scopedSchema.extend({
+  accountId: z.string().uuid(),
+  amount: positiveMoney,
+  currencyCode: z.string().trim().toUpperCase().length(3),
+  receivedAt: isoDateString,
+  method: paymentMethodSchema,
+  externalReference: paymentExternalReferenceSchema,
+  payerName: z.string().trim().max(255).optional(),
+  note: z.string().trim().max(1000).optional(),
+})
+export type BillingWalletPaymentRecordInput = z.infer<typeof billingWalletPaymentRecordSchema>
 
 export const billingPaymentAssignSchema = scopedSchema.extend({
   paymentId: z.string().uuid(),

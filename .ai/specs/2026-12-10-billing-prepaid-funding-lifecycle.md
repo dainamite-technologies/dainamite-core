@@ -1,8 +1,8 @@
 # Billing: Prepaid Funding Lifecycle (reservation, grace, lapse, reactivation, invoice at close)
 
 **Date**: 2026-12-10
-**Status**: Approved (2026-12-10, Kamil)
-**Last synced with code**: not started (base: main ca0df5fa, billing 2.0.0)
+**Status**: In progress (approved 2026-12-10, Kamil)
+**Last synced with code**: 2026-12-10, branch feat/prepaid-funding-and-dated-cpq (Phase 1)
 **Package**: `@dainamite/billing` (no change in `@dainamite/cpq-billing-connector`)
 **Jira**: none
 **Related**:
@@ -266,3 +266,25 @@ Each phase is one or more atomic commits with unit tests, plus an API integratio
 | Date | Change |
 |---|---|
 | 2026-12-10 | Initial spec from the Walix Phase 1 register (UC-B1, B2, B3, B4, B5, B11) with the decisions of 2026-12-10 (BD1-BD10) |
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Wallet payment (UC-B5) | Done | branch `feat/prepaid-funding-and-dated-cpq` | 2026-12-10 | unit tests; API integration test pending (see As-built) |
+| 2. VAT category (UC-B11) | Not started | | | |
+| 3. Reservation (UC-B2) | Not started | | | |
+| 4. Invoice at close (UC-B1) | Not started | | | |
+| 5. Funding state (UC-B3) | Not started | | | |
+| 6. Reactivation (UC-B4) | Not started | | | |
+
+## As-built notes
+
+| Date | Spec said | Code does | Why |
+|---|---|---|---|
+| 2026-12-10 | 5.6: new columns `method` and `external_reference` with a new partial unique index | Only `method` is new. The reference goes to the existing `reference` column, and idempotency uses the deterministic `source_ref` `ref:<method>:<externalReference>` on the existing unique index `billing_payments_source_ref_uq` | Same guarantee without a second unique index on the table |
+| 2026-12-10 | 5.1: `allow_future_processing_dates` arrives with Phase 5 | Added in Phase 1 | Wallet payments already check `receivedAt` (rule 17), and the demo needs January dates in December |
+| 2026-12-10 | 3.5 rule 22: allocation, then the wallet, then the funding rules | Allocation and wallet credit are done; the funding rules (14, 16, 18) hook in with Phases 5 and 6 | Phase order |
+| 2026-12-10 | Wallet payment response `200/201` | Always 200, with `replayed: true \| false` | One success shape for the first call and its replays |
+| 2026-12-10 | A payment that both settles invoices and funds the wallet | Ends with status `converted_to_topup`; the allocated part is kept in `metadata.allocated_amount` and the allocations stay on the invoices | Existing payment statuses have no mixed value |
+

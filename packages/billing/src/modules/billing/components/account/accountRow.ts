@@ -78,6 +78,16 @@ export function toFormValues(row: AccountRow): AccountFormValues {
 }
 
 /**
+ * What the account form resets on: the content of its initial values, not the
+ * object. The account page builds a new `initial` on every render (a save that
+ * starts or fails re-renders it), and a reset on each of them threw away what
+ * the operator had typed, so a refused save also cleared the refused value.
+ */
+export function accountFormResetKey(initial: Partial<AccountFormValues> | undefined): string {
+  return JSON.stringify(initial ?? null)
+}
+
+/**
  * Spec 2026-12-10 BD3: a grace-days field as sent to the API. Blank = organization
  * default (`null`); anything else is sent as entered, so the server's 0-27 check
  * refuses an out-of-range value instead of it being stored as the default.

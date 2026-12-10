@@ -37,6 +37,7 @@ import {
   type BillCycle,
 } from '../lib/billCycle'
 import { parseCycleInterval } from '../lib/billCyclePayload'
+import { accountFormResetKey } from './account/accountRow'
 
 /**
  * Shared form for Billing Account create + edit.
@@ -268,13 +269,13 @@ export function AccountForm({
   )
 
   // Reset when the parent swaps `initial` (e.g. after loading the edit row).
-  const initialKey = React.useMemo(
-    () => JSON.stringify(initial ?? null),
-    [initial],
-  )
-  React.useEffect(() => {
+  // Keyed on the content only: a re-render with equal values keeps the edits.
+  const initialKey = accountFormResetKey(initial)
+  const [appliedInitialKey, setAppliedInitialKey] = React.useState(initialKey)
+  if (appliedInitialKey !== initialKey) {
+    setAppliedInitialKey(initialKey)
     setValues(mergeInitial(initial))
-  }, [initialKey, initial])
+  }
 
   const set = React.useCallback(
     <K extends keyof AccountFormValues>(key: K, value: AccountFormValues[K]) => {

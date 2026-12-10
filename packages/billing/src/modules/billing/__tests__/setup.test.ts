@@ -120,8 +120,8 @@ describe('billing setup — contract', () => {
 })
 
 describe('billing acl — surface', () => {
-  it('exports exactly 27 features (12 Phase 0 + 7 SPEC-002 prepaid + 2 Spec 0 settings + 1 Spec B send + 3 Spec C payments + 1 Spec D memos + 1 Spec F run delete)', () => {
-    expect(features).toHaveLength(27)
+  it('exports exactly 29 features (12 Phase 0 + 7 SPEC-002 prepaid + 2 Spec 0 settings + 1 Spec B send + 3 Spec C payments + 1 Spec D memos + 1 Spec F run delete + 2 funded prepaid)', () => {
+    expect(features).toHaveLength(29)
   })
 
   it('all feature IDs are prefixed `billing.` (no leaking module boundary)', () => {

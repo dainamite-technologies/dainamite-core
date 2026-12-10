@@ -29,6 +29,7 @@ export const BILLING_SETTINGS_DEFAULTS = {
   scheduledRunTime: '02:00',
   allowFutureProcessingDates: false,
   taxCategories: [] as TaxCategory[],
+  prepaidFundingMode: 'off',
 } as const
 
 /**
@@ -150,5 +151,6 @@ export function serializeBillingSettings(settings: BillingSettings) {
     scheduledRunTime: settings.scheduledRunTime || BILLING_SETTINGS_DEFAULTS.scheduledRunTime,
     allowFutureProcessingDates: settings.allowFutureProcessingDates === true,
     taxCategories: normalizeTaxCategories(settings.taxCategories),
+    prepaidFundingMode: settings.prepaidFundingMode === 'reserve' ? ('reserve' as const) : ('off' as const),
   }
 }

@@ -99,6 +99,10 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
     ['GET', 'api/items/route.ts'],
     ['GET', 'api/accounts/route.ts'],
   ]],
+  ['billing.get_account_funding', [['GET', 'api/accounts/[id]/funding/route.ts']]],
+  ['billing.preview_reservation', [['POST', 'api/accounts/[id]/reservation/preview/route.ts']]],
+  ['billing.increase_reservation', [['POST', 'api/accounts/[id]/reservation/increase/route.ts']]],
+  ['billing.release_reservation_increase', [['POST', 'api/accounts/[id]/reservation/release-increase/route.ts']]],
 ]
 
 describe('billing AI tool registry', () => {
@@ -135,9 +139,11 @@ describe('billing AI tool registry', () => {
       'billing.bulk_create_usage',
       'billing.end_item_status',
       'billing.import_payments',
+      'billing.increase_reservation',
       'billing.post_bill_run_drafts',
       'billing.record_payment',
       'billing.record_wallet_payment',
+      'billing.release_reservation_increase',
       'billing.retry_payment_import',
       'billing.set_account_lines_status',
       'billing.set_item_status',
@@ -498,6 +504,70 @@ describe('billing.record_wallet_payment', () => {
       body: { ...valid, currencyCode: 'COP' },
     })
     expect(result).toMatchObject({ paymentId: 'p1', topupId: 't1', replayed: false })
+  })
+})
+
+describe('funded prepaid tools (spec 2026-12-10, UC-B2)', () => {
+  it('billing.get_account_funding reads the funding route and maps a 404 to found: false', async () => {
+    mockRun.mockResolvedValueOnce(ok({ mode: 'reserve', state: 'funded', reservation: { reserved: '100.0000' } }))
+    const result = await tool('billing.get_account_funding').handler({ accountId: ACCOUNT_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: `/billing/accounts/${ACCOUNT_ID}/funding` })
+    expect(result).toEqual({ found: true, funding: { mode: 'reserve', state: 'funded', reservation: { reserved: '100.0000' } } })
+
+    mockRun.mockResolvedValueOnce(fail(404, 'Billing account not found'))
+    await expect(tool('billing.get_account_funding').handler({ accountId: ACCOUNT_ID }, makeToolContext())).resolves.toEqual({
+      found: false,
+      accountId: ACCOUNT_ID,
+    })
+  })
+
+  it('billing.preview_reservation posts the proposal and is not a mutation', async () => {
+    const previewTool = tool('billing.preview_reservation')
+    expect(previewTool.isMutation).not.toBe(true)
+    const input = previewTool.inputSchema.parse({
+      accountId: ACCOUNT_ID,
+      addItems: [{ type: 'recurring', billStartDate: '2026-12-10', rateJson: { unit_price: 20000 } }],
+    })
+    mockRun.mockResolvedValueOnce(ok({ requirement: '79900.0000', requirementIncrease: '20000.0000' }))
+    const result = await previewTool.handler(input, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/accounts/${ACCOUNT_ID}/reservation/preview`,
+      body: { addItems: [{ type: 'recurring', billStartDate: '2026-12-10', rateJson: { unit_price: 20000 } }], endItems: [] },
+    })
+    expect(result).toEqual({ requirement: '79900.0000', requirementIncrease: '20000.0000' })
+  })
+
+  it('billing.increase_reservation fails closed without approval and posts once approved', async () => {
+    const increaseTool = tool('billing.increase_reservation')
+    const input = increaseTool.inputSchema.parse({ accountId: ACCOUNT_ID, amount: 20000, reason: 'Upgrade', idempotencyKey: 'up-1' })
+    await expect(increaseTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(ok({ reserved: '79900.0000', available: '0.0000', shortfall: '0.0000', replayed: false }))
+    const result = await increaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-10' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/accounts/${ACCOUNT_ID}/reservation/increase`,
+      body: { amount: 20000, reason: 'Upgrade', idempotencyKey: 'up-1' },
+    })
+    expect(result).toMatchObject({ reserved: '79900.0000', replayed: false })
+
+    mockRun.mockResolvedValueOnce(fail(409, 'The wallet does not hold enough available money for this increase'))
+    await expect(increaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-11' }))).rejects.toThrow(/available money/)
+  })
+
+  it('billing.release_reservation_increase fails closed without approval and posts the key once approved', async () => {
+    const releaseTool = tool('billing.release_reservation_increase')
+    const input = releaseTool.inputSchema.parse({ accountId: ACCOUNT_ID, idempotencyKey: 'up-1' })
+    await expect(releaseTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    mockRun.mockResolvedValueOnce(ok({ reserved: '59900.0000', released: true }))
+    await releaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-12' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/accounts/${ACCOUNT_ID}/reservation/release-increase`,
+      body: { idempotencyKey: 'up-1' },
+    })
   })
 })
 

@@ -26,12 +26,13 @@ import {
 } from './invoiceWriter'
 import { shouldIncludeItem, type SelectableItem } from './itemSelector'
 import { computeRecurringLines, type RecurringSkip, type StatusAppliedUpdate } from './servicePeriods'
-import { loadRecurringSchedules } from './itemSchedules'
+import { loadRecurringSchedules, type RecurringSchedules } from './itemSchedules'
 import { loadDocumentLabelTranslator } from './documentTranslator'
 import { absMoney, addMoney, fromUnits, subMoney, toUnits } from './money'
 import {
   getLowBalanceThresholdDefault,
   getNearLimitBufferDefault,
+  getPrepaidFundingMode,
   getPrepaidTaxPoint,
   getStatementEnabled,
 } from './prepaidConfig'
@@ -45,6 +46,8 @@ import {
 import { buildBalanceCrossingEvents, type DomainEvent } from './balanceEvents'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
 import { createTaxCategoryLabeler } from './taxCategoryLabels'
+import { lockAccountInTransaction } from './accountLock'
+import { findOpenReservation, lockBalanceRow, settleReservation } from './reservationStore'
 
 /**
  * Prepaid period close (SPEC-002 P3, reworked by Spec F).
@@ -148,6 +151,8 @@ type CycleContext = {
   threshold: string
   nearLimitBuffer: string
   creditLimit: string
+  /** Spec 2026-12-10 A2: debits clamp the open reservation (`reserve` mode only). */
+  clampReservation: boolean
 }
 
 function chargeSourceRef(line: InvoiceLineDescriptor, kind: 'charge' | 'credit'): string {
@@ -195,7 +200,22 @@ export async function processPrepaidAccount(
     tenantId: account.tenantId,
     billAccountId: account.id,
   })
+  // Funded prepaid (spec 2026-12-10, UC-B2): a real close in `reserve` mode
+  // takes the account lock (held until the Bill Run chunk commits, A10) and
+  // the balance row, notes what the open reservation held, clamps it on every
+  // debit and settles it after the first closed cycle. `off`: none of this.
+  const reserveMode = params.mode === 'real' && (await getPrepaidFundingMode(em, scope)) === 'reserve'
+  const reservationScope = { ...scope, billAccountId: account.id }
+  let openReservation = null as Awaited<ReturnType<typeof findOpenReservation>>
+  let reservedAtClose = '0'
+  if (reserveMode) {
+    await lockAccountInTransaction(em, { tenantId: account.tenantId, billAccountId: account.id })
+    await lockBalanceRow(em, reservationScope)
+    openReservation = await findOpenReservation(em, reservationScope)
+    reservedAtClose = openReservation?.reserved ?? '0'
+  }
   const ctx: CycleContext = {
+    clampReservation: reserveMode,
     mode: params.mode,
     taxPoint: await getPrepaidTaxPoint(em, scope),
     statementEnabled: await getStatementEnabled(em, scope),
@@ -263,40 +283,19 @@ export async function processPrepaidAccount(
     // What this cycle closed through — the next period starts the day after.
     const closedThrough = period ? period.periodEnd : addDays(billDate, -1)
 
-    // ── Recurring: service periods against the in-memory watermarks ──
-    const charges: ChargeLine[] = []
-    const watermarkUpdates = new Map<string, Date | null>()
-    const statusUpdates: StatusAppliedUpdate[] = []
-    for (const item of recurringItems) {
-      const unitPrice = (item.rateJson as { unit_price?: number } | null)?.unit_price
-      if (typeof unitPrice !== 'number') continue
-      const computed = computeRecurringLines(
-        schedules.toState(item, watermarks.get(item.id) ?? null, unitPrice),
-        { billDate, cycle },
-      )
-      if (computed.statusApplied.length > 0) statusUpdates.push(...computed.statusApplied)
-      pushSkips(computed.skipped)
-      if (computed.newBilledToDate?.getTime() !== watermarks.get(item.id)?.getTime()) {
-        watermarkUpdates.set(item.id, computed.newBilledToDate)
-      }
-      const descriptors = buildRecurringLineDescriptors(item, computed.lines, { translate: documentTranslate })
-      descriptors.forEach((descriptor, index) => {
-        charges.push(toCharge(descriptor, computed.lines[index]?.kind ?? 'charge', ctx.taxPoint))
-      })
-    }
-
-    // ── One-time: first bill date whose [D − cycle, D + cycle − 1] window
-    //    overlaps (same rule as postpaid) ──
-    const oneTimeWindow: BillPeriod = {
-      periodStart: shiftCycles(billDate, cycle, -1),
-      periodEnd: addDays(nextBillDate, -1),
-    }
-    const oneTimesThisCycle = oneTimeItems.filter(
-      (it) => !billedOneTimes.has(it.id) && shouldIncludeItem(it as SelectableItem, oneTimeWindow).include,
-    )
-    for (const descriptor of buildInvoiceLinesFromItems(oneTimesThisCycle)) {
-      charges.push(toCharge(descriptor, 'charge', ctx.taxPoint))
-    }
+    const { charges, watermarkUpdates, statusUpdates, oneTimesThisCycle, skipped } = collectCycleCharges({
+      billDate,
+      nextBillDate,
+      cycle,
+      recurringItems,
+      oneTimeItems,
+      schedules,
+      watermarks,
+      billedOneTimes,
+      taxPoint: ctx.taxPoint,
+      translate: documentTranslate,
+    })
+    pushSkips(skipped)
     await taxCategoryLabeler.fill(charges.map((charge) => charge.descriptor))
 
     const closed = await closePrepaidPeriod(em, account, billRun, { billDate, period, charges, previousClosing }, ctx)
@@ -304,6 +303,16 @@ export async function processPrepaidAccount(
     statementEvents.push(...closed.events)
     if (closed.statementId) lastStatementId = closed.statementId
     cycles.push(closed.record)
+    if (openReservation) {
+      // Phase 3: the first closed cycle settles the open reservation and
+      // releases the rest. The next one opens on the next credit or increase.
+      await settleReservation(em, openReservation, {
+        billDate,
+        charged: closed.record.total_debit,
+        reservedAtClose,
+      })
+      openReservation = null
+    }
 
     // Advance the in-memory state (every mode); persist in real mode only.
     for (const [itemId, watermark] of watermarkUpdates) watermarks.set(itemId, watermark)
@@ -353,6 +362,150 @@ function earliestBillStart(items: readonly BillingItem[]): Date | null {
     if (!earliest || start.getTime() < earliest.getTime()) earliest = start
   }
   return earliest
+}
+
+type CycleChargesInput = {
+  billDate: Date
+  nextBillDate: Date
+  cycle: ReturnType<typeof accountCycleSpec>
+  recurringItems: readonly BillingItem[]
+  oneTimeItems: readonly BillingItem[]
+  schedules: RecurringSchedules
+  watermarks: ReadonlyMap<string, Date | null>
+  billedOneTimes: ReadonlySet<string>
+  taxPoint: PrepaidTaxPoint
+  translate?: Awaited<ReturnType<typeof loadDocumentLabelTranslator>>
+}
+
+type CycleCharges = {
+  charges: ChargeLine[]
+  watermarkUpdates: Map<string, Date | null>
+  statusUpdates: StatusAppliedUpdate[]
+  oneTimesThisCycle: BillingItem[]
+  skipped: RecurringSkip[]
+}
+
+/**
+ * The charges one bill date takes, against the in-memory watermarks: used
+ * by the close and by the reservation requirement forecast (spec
+ * 2026-12-10, UC-B2), so both always agree on what a close debits.
+ */
+function collectCycleCharges(input: CycleChargesInput): CycleCharges {
+  const { billDate, nextBillDate, cycle, schedules, watermarks, taxPoint } = input
+  // ── Recurring: service periods against the in-memory watermarks ──
+  const charges: ChargeLine[] = []
+  const watermarkUpdates = new Map<string, Date | null>()
+  const statusUpdates: StatusAppliedUpdate[] = []
+  const skipped: RecurringSkip[] = []
+  for (const item of input.recurringItems) {
+    const unitPrice = (item.rateJson as { unit_price?: number } | null)?.unit_price
+    if (typeof unitPrice !== 'number') continue
+    const computed = computeRecurringLines(
+      schedules.toState(item, watermarks.get(item.id) ?? null, unitPrice),
+      { billDate, cycle },
+    )
+    if (computed.statusApplied.length > 0) statusUpdates.push(...computed.statusApplied)
+    skipped.push(...computed.skipped)
+    if (computed.newBilledToDate?.getTime() !== watermarks.get(item.id)?.getTime()) {
+      watermarkUpdates.set(item.id, computed.newBilledToDate)
+    }
+    const descriptors = buildRecurringLineDescriptors(item, computed.lines, { translate: input.translate })
+    descriptors.forEach((descriptor, index) => {
+      charges.push(toCharge(descriptor, computed.lines[index]?.kind ?? 'charge', taxPoint))
+    })
+  }
+
+  // ── One-time: first bill date whose [D − cycle, D + cycle − 1] window
+  //    overlaps (same rule as postpaid) ──
+  const oneTimeWindow: BillPeriod = {
+    periodStart: shiftCycles(billDate, cycle, -1),
+    periodEnd: addDays(nextBillDate, -1),
+  }
+  const oneTimesThisCycle = input.oneTimeItems.filter(
+    (it) => !input.billedOneTimes.has(it.id) && shouldIncludeItem(it as SelectableItem, oneTimeWindow).include,
+  )
+  for (const descriptor of buildInvoiceLinesFromItems(oneTimesThisCycle)) {
+    charges.push(toCharge(descriptor, 'charge', taxPoint))
+  }
+  return { charges, watermarkUpdates, statusUpdates, oneTimesThisCycle, skipped }
+}
+
+export type PrepaidRequirementForecast = {
+  /** Bill date of the next close (the account's `nextBillDate`). */
+  billDate: string
+  /** Service period that close closes (YYYY-MM-DD). */
+  periodStart: string
+  periodEnd: string
+  /** What that close would debit (gross in `consumption` mode), never below 0. */
+  requirement: string
+}
+
+export type ForecastOptions = {
+  /** Items to forecast with (default: the account's items). Preview passes edited copies. */
+  items?: readonly BillingItem[]
+  /** Ids of `items` that are not stored yet: their schedules are not loaded. */
+  transientItemIds?: ReadonlySet<string>
+  taxPoint?: PrepaidTaxPoint
+}
+
+/**
+ * Requirement of the open period (spec 2026-12-10, rule 1): exactly what the
+ * next close (at `nextBillDate`) would debit, computed with the close's own
+ * engine and nothing written. Recurring lines per their charge timing and
+ * proration, one-time items still to be charged, VAT in `consumption` mode.
+ * Usage is not forecast (it is debited in real time).
+ */
+export async function forecastPrepaidRequirement(
+  em: EntityManager,
+  account: BillingAccount,
+  options: ForecastOptions = {},
+): Promise<PrepaidRequirementForecast> {
+  const scope = { tenantId: account.tenantId, organizationId: account.organizationId }
+  const cycle = accountCycleSpec(account)
+  const items =
+    options.items ??
+    ((await em.find(BillingItem, {
+      tenantId: account.tenantId,
+      organizationId: account.organizationId,
+      billAccountId: account.id,
+      deletedAt: null,
+    } as never)) as BillingItem[])
+  const recurringItems = items.filter((it) => it.type === 'recurring')
+  const oneTimeItems = items.filter((it) => it.type === 'one_time')
+  const transient = options.transientItemIds ?? new Set<string>()
+  const schedules = await loadRecurringSchedules(
+    em,
+    account,
+    recurringItems.filter((it) => !transient.has(it.id)),
+  )
+  const taxPoint = options.taxPoint ?? (await getPrepaidTaxPoint(em, scope))
+
+  const billDate = toUtcMidnight(account.nextBillDate)
+  const nextBillDate = advanceNextBillDate(billDate, cycle)
+  const lastBilled = account.lastBillDate ? toUtcMidnight(account.lastBillDate) : null
+  const derived = deriveBillPeriod(billDate, cycle, lastBilled)
+  const period = lastBilled ? derived : clampPeriodToBillingStart(derived, earliestBillStart(items))
+  const { charges } = collectCycleCharges({
+    billDate,
+    nextBillDate,
+    cycle,
+    recurringItems,
+    oneTimeItems,
+    schedules,
+    watermarks: new Map(recurringItems.map((it) => [it.id, it.billedToDate ? toUtcMidnight(it.billedToDate) : null])),
+    billedOneTimes: new Set(oneTimeItems.filter((it) => it.billedToDate).map((it) => it.id)),
+    taxPoint,
+  })
+  let requirement = 0
+  for (const charge of charges) requirement += toUnits(money4(charge.amounts.debit))
+  return {
+    billDate: toIsoDate(billDate),
+    // An opening cycle (no period before the billing start) reserves for
+    // the in-advance charges it takes: the cycle starting at the bill date.
+    periodStart: toIsoDate(period ? period.periodStart : billDate),
+    periodEnd: toIsoDate(period ? period.periodEnd : addDays(nextBillDate, -1)),
+    requirement: fromUnits(Math.max(0, requirement)),
+  }
 }
 
 type ClosePeriodInput = {
@@ -501,6 +654,7 @@ async function closePrepaidPeriod(
       billingItemId: descriptor.billingItemId,
       sourceRef: charge.sourceRef,
       metadata,
+      clampReservation: ctx.clampReservation,
     })
     if (balanceBefore === null) balanceBefore = movement.balanceBefore
     balanceAfter = movement.balanceAfter

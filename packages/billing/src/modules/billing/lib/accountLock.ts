@@ -26,9 +26,19 @@ export async function withAccountLock<T>(
   fn: (tem: EntityManager) => Promise<T>,
 ): Promise<T> {
   return em.transactional(async (tem) => {
-    await (tem as EntityManager).execute('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [accountLockKey(scope)])
+    await lockAccountInTransaction(tem as EntityManager, scope)
     return fn(tem as EntityManager)
   })
+}
+
+/**
+ * Takes the account lock inside a transaction the caller already runs (a
+ * Bill Run chunk, spec 2026-12-10 A10): it is held until that transaction
+ * ends. The same session may take it again (advisory locks are re-entrant),
+ * so a nested `withAccountLock` on the same account does not wait.
+ */
+export async function lockAccountInTransaction(tem: EntityManager, scope: AccountLockScope): Promise<void> {
+  await tem.execute('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [accountLockKey(scope)])
 }
 
 /**

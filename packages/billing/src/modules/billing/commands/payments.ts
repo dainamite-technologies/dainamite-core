@@ -38,6 +38,7 @@ import {
 } from '../lib/allocation'
 import { emitAllocationEffects } from '../lib/allocationEvents'
 import { getBillingSettings, receiptTaxRate } from '../lib/billingSettings'
+import { fundingModeOf } from '../lib/reservation'
 import {
   createPaymentImport,
   enqueuePaymentImport,
@@ -557,6 +558,8 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
       account: { id: account.id, organizationId: account.organizationId, tenantId: account.tenantId, currencyCode: account.currencyCode },
       taxRate: receiptTaxRate(settings),
       gatewayTransactionId: payment.reference ?? null,
+      // Spec 2026-12-10 A2: 'reserve' mode refreshes the reservation under the account lock.
+      fundingMode: fundingModeOf(settings),
     }, ctx.container)
     await em.execute(
       `UPDATE billing_payments

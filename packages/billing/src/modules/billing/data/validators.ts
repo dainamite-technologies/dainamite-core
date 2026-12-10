@@ -53,6 +53,10 @@ export type PriceBasis = (typeof PRICE_BASES)[number]
 export const PREPAID_TAX_POINTS = ['topup', 'consumption'] as const
 export type PrepaidTaxPoint = (typeof PREPAID_TAX_POINTS)[number]
 
+// Spec 2026-12-10 (BD1): funded prepaid. 'off' = every prepaid path as before.
+export const PREPAID_FUNDING_MODES = ['off', 'reserve'] as const
+export type PrepaidFundingMode = (typeof PREPAID_FUNDING_MODES)[number]
+
 export const BILL_RUN_TRIGGERS = ['schedule', 'manual'] as const
 export type BillRunTrigger = (typeof BILL_RUN_TRIGGERS)[number]
 
@@ -1255,6 +1259,9 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
   // Spec 2026-12-10 UC-B11: REPLACES the whole list when sent. Removing a code
   // that items still use is refused by the command (409).
   taxCategories: taxCategoriesSchema.optional(),
+  // Spec 2026-12-10 BD1 / UC-B2: 'reserve' keeps a wallet reservation per
+  // prepaid account. Switching back to 'off' releases the open reservations.
+  prepaidFundingMode: z.enum(PREPAID_FUNDING_MODES).optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>
@@ -1447,3 +1454,65 @@ export const billingDraftDeleteSchema = scopedSchema.extend({
   invoiceId: z.string().uuid(),
 })
 export type BillingDraftDeleteInput = z.infer<typeof billingDraftDeleteSchema>
+
+// ─── Spec 2026-12-10 UC-B2: wallet reservation ─────────────────
+
+const reservationAmount = z.coerce.number().finite().positive().max(1_000_000_000)
+
+/** `POST /api/billing/accounts/{id}/reservation/increase` (rule 4). */
+export const billingReservationIncreaseSchema = scopedSchema.extend({
+  accountId: z.string().uuid(),
+  amount: reservationAmount,
+  reason: z.string().trim().min(1).max(255),
+  idempotencyKey: z.string().trim().min(1).max(255),
+})
+export type BillingReservationIncreaseInput = z.infer<typeof billingReservationIncreaseSchema>
+
+/** `POST /api/billing/accounts/{id}/reservation/release-increase` (rule 4). */
+export const billingReservationReleaseSchema = scopedSchema.extend({
+  accountId: z.string().uuid(),
+  idempotencyKey: z.string().trim().min(1).max(255),
+})
+export type BillingReservationReleaseInput = z.infer<typeof billingReservationReleaseSchema>
+
+/**
+ * A proposed item for the reservation preview (rule 5): the item-create
+ * shape without account, scope and idempotency fields. Phases are not
+ * previewed; usage items add nothing (usage is debited in real time).
+ */
+export const reservationPreviewItemSchema = z
+  .object({
+    type: z.enum(BILLING_ITEM_TYPES),
+    billStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    billEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    description: z.string().trim().min(1).max(500).optional(),
+    rateJson: z.unknown(),
+    taxRate: taxRateSchema.optional(),
+    chargeTiming: z.enum(CHARGE_TIMINGS).optional(),
+    prorate: z.boolean().optional(),
+    priceBasis: z.enum(PRICE_BASES).optional(),
+    billingPeriodUnit: z.enum(BILL_CYCLES).nullable().optional(),
+    billingPeriodInterval: z.coerce.number().int().min(1).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    refineChargeTiming(val, ctx)
+    const periodIssue = billingPeriodIssue(val.billingPeriodUnit, val.billingPeriodInterval)
+    if (periodIssue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [periodIssue.path], message: periodIssue.message })
+    try {
+      validateRateJson(val.type, val.rateJson)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'rate_json is invalid for this type'
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rateJson'], message })
+    }
+  })
+export type ReservationPreviewItemInput = z.infer<typeof reservationPreviewItemSchema>
+
+/** `POST /api/billing/accounts/{id}/reservation/preview` (rule 5). */
+export const billingReservationPreviewSchema = z.object({
+  addItems: z.array(reservationPreviewItemSchema).max(100).optional(),
+  endItems: z
+    .array(z.object({ itemId: z.string().uuid(), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
+    .max(100)
+    .optional(),
+})
+export type BillingReservationPreviewInput = z.infer<typeof billingReservationPreviewSchema>

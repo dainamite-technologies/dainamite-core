@@ -3,6 +3,9 @@ import { BillingTopup } from '../data/entities'
 import { applyBalanceMovement } from './balanceLedger'
 import { createTopupReceipt } from './topupReceipt'
 import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer } from './crudListCache'
+import { withAccountLock } from './accountLock'
+import { getPrepaidFundingMode } from './prepaidConfig'
+import { refreshReservationById } from './reservation'
 
 /**
  * Idempotent top-up capture (SPEC-002 P2).
@@ -17,6 +20,12 @@ import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContaine
  *
  * Re-firing on an already-captured top-up is a no-op (the gateway delivers
  * webhooks at-least-once).
+ *
+ * Funded prepaid (spec 2026-12-10, A2): in `prepaidFundingMode = 'reserve'`
+ * the capture runs under the account lock and refreshes the open
+ * reservation after the credit (`reserved = min(requirement, balance)`).
+ * This covers every credit path: gateway capture, convert-to-top-up and the
+ * wallet payment. In `off` mode the capture is exactly as before.
  */
 
 export type CaptureTopupAccount = {
@@ -33,6 +42,8 @@ export type CaptureTopupParams = {
   taxRate: number
   /** Provider transaction id for the transaction metadata, if known. */
   gatewayTransactionId?: string | null
+  /** The organization's `prepaidFundingMode` when the caller already read the settings; read here otherwise. */
+  fundingMode?: 'off' | 'reserve'
 }
 
 export type CaptureTopupResult = {
@@ -56,7 +67,22 @@ export async function captureTopup(
     return { status: 'already_captured' }
   }
 
-  const result = await captureInTransaction(em, params)
+  const fundingMode =
+    params.fundingMode ?? (await getPrepaidFundingMode(em, { tenantId: account.tenantId, organizationId: account.organizationId }))
+  const result =
+    fundingMode === 'reserve'
+      ? await withAccountLock(em, { tenantId: account.tenantId, billAccountId: account.id }, async (tem) => {
+          const captured = await captureInTransaction(tem, params)
+          if (captured.status === 'captured') {
+            await refreshReservationById(tem, {
+              tenantId: account.tenantId,
+              organizationId: account.organizationId,
+              billAccountId: account.id,
+            })
+          }
+          return captured
+        })
+      : await captureInTransaction(em, params)
   if (result.status === 'captured') {
     await invalidateBillingListCache(
       container,

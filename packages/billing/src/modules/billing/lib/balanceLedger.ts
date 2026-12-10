@@ -99,6 +99,14 @@ export type ApplyMovementParams = {
   sourceRef?: string | null
   metadata?: Record<string, unknown> | null
   userId?: string | null
+  /**
+   * Funded prepaid (spec 2026-12-10, A2): a debit also clamps the account's
+   * open reservation to the new balance, in the SAME statement as the
+   * balance move (`reserved = LEAST(reserved, balance)`, never below 0).
+   * Callers set it only in `prepaidFundingMode = 'reserve'`; without it the
+   * statement is exactly the one used before.
+   */
+  clampReservation?: boolean
 }
 
 export type ApplyMovementResult = {
@@ -110,6 +118,32 @@ export type ApplyMovementResult = {
   /** True when `sourceRef` already existed — no balance was moved. */
   deduplicated: boolean
 }
+
+const BALANCE_MOVE_SQL = `UPDATE billing_account_balances
+        SET balance = balance + ?, last_movement_at = ?, updated_at = ?
+      WHERE tenant_id = ? AND bill_account_id = ?
+      RETURNING balance`
+
+/**
+ * The same balance move plus the A2 clamp of the open reservation, as one
+ * statement: both rows change together, so a debit can never leave
+ * `reserved` above the balance. The reservation row is touched only when it
+ * is above the new balance. Same leading parameters as `BALANCE_MOVE_SQL`.
+ */
+export const BALANCE_MOVE_WITH_RESERVATION_CLAMP_SQL = `WITH moved AS (
+       UPDATE billing_account_balances
+          SET balance = balance + ?, last_movement_at = ?, updated_at = ?
+        WHERE tenant_id = ? AND bill_account_id = ?
+        RETURNING balance
+     ), clamped AS (
+       UPDATE billing_account_reservations r
+          SET reserved = GREATEST(LEAST(r.reserved, moved.balance), 0), updated_at = ?
+         FROM moved
+        WHERE r.tenant_id = ? AND r.bill_account_id = ? AND r.status = 'open'
+          AND r.reserved > GREATEST(moved.balance, 0)
+        RETURNING r.id
+     )
+     SELECT balance FROM moved`
 
 /**
  * Atomically move the balance and append the paired transaction.
@@ -160,12 +194,12 @@ export async function applyBalanceMovement(
       now,
     ],
   )
+  const clamp = params.clampReservation === true && toUnits(params.amount) < 0
   const rows = (await em.execute(
-    `UPDATE billing_account_balances
-        SET balance = balance + ?, last_movement_at = ?, updated_at = ?
-      WHERE tenant_id = ? AND bill_account_id = ?
-      RETURNING balance`,
-    [params.amount, now, now, params.tenantId, params.billAccountId],
+    clamp ? BALANCE_MOVE_WITH_RESERVATION_CLAMP_SQL : BALANCE_MOVE_SQL,
+    clamp
+      ? [params.amount, now, now, params.tenantId, params.billAccountId, now, params.tenantId, params.billAccountId]
+      : [params.amount, now, now, params.tenantId, params.billAccountId],
   )) as unknown as Array<{ balance: string }>
 
   if (!rows || rows.length === 0) {

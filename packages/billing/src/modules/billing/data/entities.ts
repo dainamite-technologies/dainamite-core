@@ -868,6 +868,100 @@ export class BillingAccountBalance {
   updatedAt: Date = new Date()
 }
 
+// ─── BillingAccountReservation (spec 2026-12-10, UC-B2) ──────────
+//
+// The money held for the open period of a prepaid account when the
+// organization runs `prepaid_funding_mode = 'reserve'`. At most one `open`
+// row per account (partial unique index `billing_account_reservations_open_uq`
+// in Migration20261210020000_billing_reservation): `reserved` is never above
+// the balance (every debit clamps it in the same statement, see
+// `lib/balanceLedger.ts`) nor above `requirement`. The close settles the row
+// (`settled_amount` used by the charges, `released_amount` freed) and it is
+// kept as history. A separate table, so reservation writes never touch the
+// account row (A6). Written only under the account lock (`lib/reservation.ts`).
+
+@Entity({ tableName: 'billing_account_reservations' })
+@Index({
+  name: 'billing_account_reservations_account_idx',
+  properties: ['tenantId', 'organizationId', 'billAccountId'],
+})
+export class BillingAccountReservation {
+  [OptionalProps]?:
+    | 'status'
+    | 'settledAmount'
+    | 'releasedAmount'
+    | 'invoiceId'
+    | 'increases'
+    | 'settledOn'
+    | 'createdAt'
+    | 'updatedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'bill_account_id', type: 'uuid' })
+  billAccountId!: string
+
+  // Service period the next close charges (date-only).
+  @Property({ name: 'period_start', type: 'date', columnType: 'date' })
+  periodStart!: string
+
+  @Property({ name: 'period_end', type: 'date', columnType: 'date' })
+  periodEnd!: string
+
+  // What the next close is expected to debit, plus accepted increases.
+  // Grow-only within the period (rule 3); only release-increase lowers it.
+  @Property({ name: 'requirement', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  requirement: string = '0'
+
+  // Money held: min(requirement, balance) after a credit, clamped by debits.
+  @Property({ name: 'reserved', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  reserved: string = '0'
+
+  // open | settled | released
+  @Property({ name: 'status', type: 'text', default: 'open' })
+  status: 'open' | 'settled' | 'released' = 'open'
+
+  @Property({ name: 'settled_amount', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  settledAmount: string = '0'
+
+  @Property({ name: 'released_amount', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  releasedAmount: string = '0'
+
+  // Invoice of the close in `invoice` mode (Phase 4). Null until then.
+  @Property({ name: 'invoice_id', type: 'uuid', nullable: true })
+  invoiceId?: string | null
+
+  // Accepted increases: `[{ key, amount, reason, at, released, releasedAt? }]`.
+  @Property({ name: 'increases', type: 'jsonb', default: '[]' })
+  increases: ReservationIncrease[] = []
+
+  // Bill date of the close that settled the row.
+  @Property({ name: 'settled_on', type: 'date', columnType: 'date', nullable: true })
+  settledOn?: string | null
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+}
+
+export type ReservationIncrease = {
+  key: string
+  amount: string
+  reason: string
+  at: string
+  released: boolean
+  releasedAt?: string | null
+}
+
 // ─── BillingAccountTransaction (SPEC-002, append-only) ───────────
 //
 // The source of truth for every balance movement. Append-only — pattern
@@ -1511,6 +1605,7 @@ export class BillingSettings {
     | 'scheduledRunTime'
     | 'allowFutureProcessingDates'
     | 'taxCategories'
+    | 'prepaidFundingMode'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1602,6 +1697,12 @@ export class BillingSettings {
   // see `lib/taxCategories.ts`. Empty = the feature is unused.
   @Property({ name: 'tax_categories', type: 'jsonb', default: '[]' })
   taxCategories: Array<{ code: string; labels: Record<string, string> }> = []
+
+  // Funded prepaid (spec 2026-12-10, BD1, UC-B2): 'reserve' keeps a reservation
+  // for the open period of every prepaid account (`BillingAccountReservation`).
+  // 'off' (default) leaves every prepaid path exactly as before.
+  @Property({ name: 'prepaid_funding_mode', type: 'text', default: 'off' })
+  prepaidFundingMode: 'off' | 'reserve' = 'off'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

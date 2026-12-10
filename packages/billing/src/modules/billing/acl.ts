@@ -28,6 +28,9 @@ export const features = [
   { id: 'billing.statement.view', title: 'View Consumption Statements', module: 'billing' },
   { id: 'billing.statement.generate', title: 'Generate Consumption Statement', module: 'billing' },
   { id: 'billing.credit.view', title: 'View Account Credit Status', module: 'billing' },
+  // Funded prepaid (spec 2026-12-10, UC-B2): wallet reservation and funding state
+  { id: 'billing.funding.view', title: 'View Prepaid Funding & Reservation', module: 'billing' },
+  { id: 'billing.funding.manage', title: 'Manage Prepaid Reservations (increase, release)', module: 'billing' },
   // ─── Billing settings (Spec 0) ───────────────────────────────
   { id: 'billing.settings.view', title: 'View Billing Settings', module: 'billing' },
   { id: 'billing.settings.manage', title: 'Manage Billing Settings', module: 'billing' },

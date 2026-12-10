@@ -25,8 +25,8 @@ import { absMoney, fromUnits, negateMoney } from './money'
 import {
   getLowBalanceThresholdDefault,
   getNearLimitBufferDefault,
-  getPrepaidTaxPoint,
 } from './prepaidConfig'
+import { getBillingSettings } from './billingSettings'
 import { rateUsageForItem, type TierBreakdownEntry } from './usageRater'
 import { priceBasisOf } from './lineAmounts'
 import { resolvePrepaidDebit } from './prepaidTaxPoint'
@@ -197,7 +197,9 @@ export async function consumePrepaidUsage(
   // ─── 4b. Spec F (F-D3): the debit through the org's tax point ──
   // `topup` → the rated amount as is; `consumption` → its gross at the item's
   // rate (tiered rates are always net, a simple rate keeps the item basis).
-  const taxPoint = await getPrepaidTaxPoint(em, { tenantId: input.tenantId, organizationId: input.organizationId })
+  // One settings read for the tax point and the funding mode.
+  const settings = await getBillingSettings(em, { tenantId: input.tenantId, organizationId: input.organizationId })
+  const taxPoint = settings.prepaidTaxPoint === 'consumption' ? 'consumption' : 'topup'
   const debit = resolvePrepaidDebit({
     lineAmount: ratedAmount,
     priceBasis: item && !isTieredRate(item.rateJson) ? priceBasisOf(item.priceBasis) : 'net',
@@ -228,6 +230,10 @@ export async function consumePrepaidUsage(
       tax_point: taxPoint,
       ...(warning ? { warning } : {}),
     },
+    // Spec 2026-12-10 A2: in 'reserve' mode the debit clamps the open
+    // reservation in the same statement. No account lock: usage is never
+    // rejected and never waits for a reservation decision.
+    clampReservation: settings.prepaidFundingMode === 'reserve',
   })
 
   const { balanceBefore, balanceAfter } = movement

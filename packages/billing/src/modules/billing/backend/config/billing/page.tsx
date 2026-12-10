@@ -33,6 +33,7 @@ import { MAX_TAX_CATEGORIES, TAX_CATEGORY_CODE_PATTERN, type TaxCategory } from 
  *   - xd-249: the opt-in daily scheduled Bill Run (switch + time, UTC). Off
  *     until the operator turns it on; disabled without the scheduler module.
  *   - UC-B11: the VAT category list (code + label per invoice language).
+ *   - UC-B2: the funded prepaid switch (`prepaidFundingMode`: wallet reservation).
  */
 
 type Settings = {
@@ -58,6 +59,7 @@ type Settings = {
   scheduledRunTime: string
   allowFutureProcessingDates: boolean
   taxCategories: TaxCategory[]
+  prepaidFundingMode: 'off' | 'reserve'
 }
 
 type SellerAddress = { line1: string; line2?: string; city: string; postal_code: string; country: string }
@@ -730,6 +732,22 @@ export default function BillingSettingsPage() {
                 <Switch
                   checked={values.allowFutureProcessingDates === true}
                   onCheckedChange={(next) => set('allowFutureProcessingDates', next)}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-3 sm:col-span-2">
+                <span className="flex flex-col gap-1 text-sm">
+                  <span id="billing-settings-funding-mode">{t('billing.settings.prepaid.funding_mode', 'Reserve funds for the open period')}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'billing.settings.prepaid.funding_mode_help',
+                      'Funded prepaid: each prepaid account holds back what its next close will charge, and shows reserved, available and shortfall. Usage is never rejected. Turning it off releases the open reservations.',
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  aria-labelledby="billing-settings-funding-mode"
+                  checked={values.prepaidFundingMode === 'reserve'}
+                  onCheckedChange={(next) => set('prepaidFundingMode', next ? 'reserve' : 'off')}
                 />
               </div>
               <div className="flex items-center gap-2 text-sm sm:col-span-2">

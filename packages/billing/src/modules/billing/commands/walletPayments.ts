@@ -19,6 +19,7 @@ import {
 } from '../lib/paymentReference'
 import { assertProcessingDateAllowed } from '../lib/processingDate'
 import { captureTopup } from '../lib/topupCapture'
+import { fundingModeOf } from '../lib/reservation'
 
 /**
  * `billing.wallet_payments.record` (spec 2026-12-10, UC-B5): one step for a
@@ -166,6 +167,9 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
               account: { id: account.id, organizationId: account.organizationId, tenantId: account.tenantId, currencyCode: account.currencyCode },
               taxRate,
               gatewayTransactionId: parsed.externalReference,
+              // Spec 2026-12-10 A2: in 'reserve' mode the capture refreshes the
+              // reservation after the credit (this lock is re-entered there).
+              fundingMode: fundingModeOf(settings),
             },
             ctx.container,
           )

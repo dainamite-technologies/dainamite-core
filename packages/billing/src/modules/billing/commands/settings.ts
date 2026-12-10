@@ -8,6 +8,7 @@ import { getBillingSettings, serializeBillingSettings, taxRateColumn } from '../
 import { BillingItem, type BillingSettings } from '../data/entities'
 import { normalizeTaxCategories, TAX_CATEGORY_IN_USE } from '../lib/taxCategories'
 import { isSchedulerAvailable, registerTenantSchedules, syncBillRunSchedule, type SchedulerContainer } from '../lib/billingSchedules'
+import { releaseOpenReservations } from '../lib/reservationStore'
 
 /**
  * `billing.settings.update` — edits the organization's billing settings
@@ -80,6 +81,12 @@ const updateSettingsCommand: CommandHandler<
       settings.taxCategories = parsed.taxCategories.map((entry) => ({ code: entry.code, labels: { ...entry.labels } }))
     }
 
+    // Spec 2026-12-10 BD1 / UC-B2. Leaving 'reserve' releases the open
+    // reservations: 'off' debits do not clamp them, so they would be stale
+    // if the organization switched back later.
+    const leavingReserve = parsed.prepaidFundingMode === 'off' && settings.prepaidFundingMode === 'reserve'
+    if (parsed.prepaidFundingMode !== undefined) settings.prepaidFundingMode = parsed.prepaidFundingMode
+
     const nextEnabled = parsed.scheduledRunEnabled ?? settings.scheduledRunEnabled === true
     const nextTime = parsed.scheduledRunTime ?? settings.scheduledRunTime
     const scheduleChanged =
@@ -93,6 +100,11 @@ const updateSettingsCommand: CommandHandler<
       settings.scheduledRunTime = nextTime
     }
     settings.updatedAt = new Date()
+    // Released before the mode is saved: if the save fails, 'reserve' simply
+    // opens fresh reservations on the next credit.
+    if (leavingReserve) {
+      await releaseOpenReservations(em, { tenantId: parsed.tenantId, organizationId: parsed.organizationId })
+    }
     await em.flush()
     if (scheduleChanged) {
       // Lazy, best effort: organizations created in the admin UI never run

@@ -47,3 +47,8 @@ export async function getTopupTaxRate(em: EntityManager, scope: SettingsScope): 
 export async function getPrepaidTaxPoint(em: EntityManager, scope: SettingsScope): Promise<'topup' | 'consumption'> {
   return (await getBillingSettings(em, scope)).prepaidTaxPoint === 'consumption' ? 'consumption' : 'topup'
 }
+
+/** Spec 2026-12-10 (BD1): `reserve` = funded prepaid with a wallet reservation; anything else is `off`. */
+export async function getPrepaidFundingMode(em: EntityManager, scope: SettingsScope): Promise<'off' | 'reserve'> {
+  return (await getBillingSettings(em, scope)).prepaidFundingMode === 'reserve' ? 'reserve' : 'off'
+}

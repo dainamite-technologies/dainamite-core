@@ -36,8 +36,8 @@ async function findRecordPages(dir: string): Promise<string[]> {
 }
 
 const spotIds = Object.values(contract)
-  .filter((value): value is { spotId: string } => typeof value === 'object' && value !== null && 'spotId' in value)
-  .map((value) => value.spotId)
+  .map((value) => (value as { spotId?: unknown }).spotId)
+  .filter((spotId): spotId is string => typeof spotId === 'string')
 
 it('declares one unique `<module>.<entity>.detail:header-actions` spot per constant', () => {
   expect(spotIds.length).toBeGreaterThan(0)

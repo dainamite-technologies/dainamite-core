@@ -1,5 +1,80 @@
 # @dainamite/cpq
 
+## 1.6.0
+
+### Minor Changes
+
+- c56a7ad: Activate an order with an installation date (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 2, UC-C1).
+
+  `POST /api/cpq/orders/{orderId}/activate` takes an optional body `{ activationDate?, activateSubscription? }`. `activationDate` (`YYYY-MM-DD`, default today UTC) replaces "today" everywhere the activation stamps a date: the order's `activatedAt`, the `cpq.subscription.activated` event's `activationDate` (so billing starts on the installation day), the new assets' `purchaseDate` and, with `activateSubscription`, the subscription's `activatedAt`. It may not be before the order date, and a day after today needs `allowFutureProcessingDates` in the CPQ settings; both refusals are 422 `cpq.order.activation_date_out_of_range` with `params { activationDate, orderDate, today, reason }`. `activateSubscription: true` (new sales only, ignored for amend / renew / cancel orders) also moves the new subscription and its items from pending to active in the same step. Mutation guards get `activationDate` in their payload when one is sent. An empty body, or no body, activates as before.
+
+  The whole activation (subscription, items, assets, ARC changes, status moves) now runs in one database transaction: a refusal half-way activates nothing. Lifecycle events are still emitted after the commit.
+
+  The order page's Activate button opens a dialog with the activation date (default today) and, for new sales, "Activate the subscription now". No migration.
+
+- bb67ff8: Change the amend effective date at activation (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 4 follow-up, UC-C5).
+
+  `@dainamite/cpq`:
+
+  - `POST /api/cpq/orders/{orderId}/activate` accepts an optional `effectiveDate` (`YYYY-MM-DD` or `null`) for amend orders. It replaces the order's `arcEffectiveDate` for this activation and is stored on the order in the activation transaction; `null` clears it (the amendment takes effect on the activation day); omitted keeps the order's date, as before. A date that went stale between quote and activation no longer needs a cancelled order and a new quote.
+  - The override is checked like the quote's date: 422 `cpq.arc.effective_date_out_of_range` with the same `reason` values (`before_processing_date`, `after_today`, `before_subscription_start`); a refusal activates nothing and keeps the order's date. It becomes the amendment change log's `effectiveAt`, the `cpq.subscription.amended` event's `effectiveDate`, and the `effectiveDate` of the mutation guard payload.
+  - A non-null `effectiveDate` on an order that is not an amendment answers 400 (validation) before guards run.
+  - The activation dialog of an amend order has an "Effective date" field, prefilled with the order's date (empty = the activation day) and sent only when changed; a date that has passed is pointed out.
+
+  `@dainamite/cpq-billing-connector`:
+
+  - The Billing tab hint "can be activated from" uses the same day as the activation guard: a dated amendment is compared on its effective date (the hint shows when that date is before billing starts, with its own message, `cpq_billing_connector.orderSetup.earliestEffectiveDate`), cancels and undated amendments still on today. `GET /api/cpq_billing_connector/order-setups/{orderId}` adds `effectiveDate` (amend orders with a date, otherwise null).
+  - The guard's refusal of a dated amendment now says the date can be changed on the quote or when activating.
+
+- 3818b1c: Amend with an effective date, and the performer on every change log (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 4, UC-C5).
+
+  `@dainamite/cpq`:
+
+  - An amend quote can carry an effective date: `effectiveDate` (`YYYY-MM-DD`) on `POST /api/cpq/quotes/from-subscription` (type `amend` only; another type answers 400), and the new `POST /api/cpq/quotes/{quoteId}/amend-meta` `{ effectiveDate: 'YYYY-MM-DD' | null }` (feature `cpq.arc.amend.manage`) to set or clear it on an editable amend quote. The date is copied to the order at conversion and returned as `arcEffectiveDate` on the quote and the order.
+  - Bounds (CD2, CD3): not before today (no backdating; at activation, not before the activation date when that is later), not before the start date of a target subscription, and a day after today needs `allowFutureProcessingDates` in the CPQ settings. Refusals are 422 `cpq.arc.effective_date_out_of_range` with `params { effectiveDate, reason, processingDate?, today, subscriptionId?, subscriptionCode?, subscriptionStartDate? }`, `reason` `before_processing_date`, `after_today` or `before_subscription_start`. The date is checked when it is set and again when the order is activated; a refusal activates nothing.
+  - At activation the chosen date becomes the amendment change log's `effectiveAt` (midnight UTC of that day) and the `cpq.subscription.amended` event's `effectiveDate`, so billing switches on that day. The subscription items are still replaced at activation. Without a date nothing changes: the amendment takes effect when the order is activated.
+  - Every change log the activation writes (created, amend, renew, cancel, merge, device details) records the authenticated user in `performedByUserId` and the new `performedAt` (when it was performed). The change-log API adds `performedByName` and `performedByEmail`, and the subscription's Change History shows who did it and, for a later effective date, "Effective {date}".
+  - The activate route tells mutation guards the amend effective date: payload `{ action: 'activate', orderId, activationDate?, effectiveDate? }`.
+  - UI: the ARC drawer has an "Effective date" step for amend quotes; the quote banner and the activation dialog show when the amendment takes effect.
+  - Migration `Migration20261210110000_cpq_arc_effective_date` (additive): `arc_effective_date` (date, null) on `cpq_quote_configurations` and `cpq_order_configurations`, `performed_at` (timestamptz, null) on `cpq_subscription_change_logs`.
+
+  `@dainamite/cpq-billing-connector`:
+
+  - The `activation-before-billing-start` guard compares the amend `effectiveDate` from the guard payload instead of today (CA2): a dated amendment is refused only when its effective date is before billing of a target subscription starts, and is allowed when the date is on or after it even if the order is activated earlier. Cancel orders and undated amendments are still checked against today. A refusal for a dated amendment carries `effectiveDate` in the body and says to choose a later effective date (new i18n key `cpq_billing_connector.errors.effectiveDateBeforeBillingStart`).
+
+- 286a9be: Device details at installation (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 3, UC-C2).
+
+  Product attributes accept `resolutionTime: 'fulfillment_time'` (only on assetizable specifications) and two new flags, `isUnique` and `isSearchable` (only on `fulfillment_time` attributes of type text, number, select, enum or reference). Fulfillment-time attributes are not asked at sale; they are filled for the device when it is installed. Refusals are 400 `cpq.attribute.fulfillment_time_not_assetizable` and `cpq.attribute.flags_not_supported`.
+
+  `POST /api/cpq/orders/{orderId}/activate` takes `fulfillmentValues: { [orderLineId]: { [attributeKey]: value } }` for the assets a new sale creates. Values are checked against the attribute (type, options, checks), and a required fulfillment attribute without a value refuses the activation. The capture runs inside the activation transaction: a refusal activates nothing. New 422 codes: `cpq.asset.fulfillment_value_required`, `cpq.asset.fulfillment_value_invalid` and `cpq.asset.attribute_value_taken` (a unique value already held by a live asset; params name that asset and its subscription).
+
+  `PUT /api/cpq/inventory/assets` accepts a `configuration` patch limited to fulfillment-time keys (`null` or an empty value clears an optional one), in one transaction with the other asset fields. Every capture writes a subscription change-log entry of the new type `fulfillment`.
+
+  Unique and searchable values are indexed in the new table `cpq_asset_attribute_values` (migration `Migration20261210100000_cpq_fulfillment_attributes`, which also adds `is_unique` and `is_searchable` to `cpq_product_attributes`). A unique value is held only by pending, delivered or active assets; a returned, cancelled or deleted asset frees it. `GET /api/cpq/inventory/assets` filters by `attributeKey` and `attributeValue` (case-insensitive exact match), and `search` also matches searchable values; the AI tool `cpq.list_assets` takes the same filters.
+
+  UI: the order's Activate dialog asks the device details per device line, the asset page shows a Device details section with an Edit dialog, the specification page offers the "Fulfillment-time (installation)" resolution with the Unique and Searchable options, and the subscription history shows the captures.
+
+- 8926d90: CPQ settings and the subscription status schedule as of a date (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 1, UC-C10).
+
+  New per-organization CPQ settings (`cpq_settings`, created with the defaults on first read): `allowFutureProcessingDates` (default off) and `statusScheduleTime` (`HH:MM` UTC, default `00:15`, the time of the existing daily status job). `GET /api/cpq/settings` (feature `cpq.settings.view`) and `PUT /api/cpq/settings` (feature `cpq.settings.manage`, both new and granted to admins); a new `statusScheduleTime` moves the organization's daily status job to that time (same schedule row, updated in place), and a scheduler refusal answers 422 `cpq.settings.schedule_rejected` with nothing saved. Settings page at `/backend/config/cpq`. AI tools `cpq.get_settings` and `cpq.update_settings` (approval card).
+
+  New `POST /api/cpq/inventory/status-schedule/run { asOfDate? }` (feature `cpq.inventory.manage`, AI tool `cpq.run_status_schedule` with approval card) runs the daily status job now as of a day (default today, UTC) and returns `{ asOfDate, subscriptions, items }`. The CLI gets `mercato cpq status-schedule --run --as-of YYYY-MM-DD`. A day after today is refused with 422 `cpq.status_schedule.future_not_allowed` unless `allowFutureProcessingDates` is on. The daily job, and `status-schedule` without `--as-of`, behave as before.
+
+  New migration `Migration20261210000000_cpq_settings` (additive). No other action needed: existing schedules keep `15 0 * * *` until an organization saves another time.
+
+- 319eaf0: Injection spots for buttons in the header action row of every record page (`<module>.<entity>.detail:header-actions`).
+
+  Open Mercato's `form-header:detail` spot renders below the header, so an injected button always got its own row. Now every CPQ and billing record page renders its header buttons through a new `DetailHeaderActions` component, which merges the page's own buttons with the widgets on the page's spot into one row. Order comes from `priority` in the injection table: higher renders further left, the page's built-in buttons use fixed priorities (500, 400, ...; Delete 100), a widget without a priority goes after them, and a "More actions" / "..." menu always stays last. Widgets get `context = { recordId, record, reload? }` and `data = record`.
+
+  New spots, CPQ: `cpq.quote.detail`, `cpq.order.detail`, `cpq.subscription.detail`, `cpq.asset.detail`, `cpq.offering.detail`, `cpq.specification.detail`, `cpq.price_rule.detail`, `cpq.pricing_table.detail`, `cpq.wizard_definition.detail` (each `:header-actions`). Billing: `billing.account.detail`, `billing.invoice.detail`, `billing.item.detail`, `billing.payment.detail`, `billing.payment_import.detail`, `billing.bill_run.detail`, `billing.statement.detail`, `billing.topup.detail`, `billing.transaction.detail` (each `:header-actions`). Spot ids and built-in priorities: `lib/detailHeaderActions.ts` in each package and the README's "Header action spots" table.
+
+  With nothing injected the pages render the same buttons in the same order as before. No migration.
+
+### Patch Changes
+
+- 532f183: Browser UI review fixes for prepaid funding and dated CPQ operations. Billing: the account forms no longer save an out-of-range renewal or installation grace (for example 30) as the organization default; the value is sent as entered and refused with a translated field error (new i18n key `billing.validation.grace_days_range`, also used by the settings page). The item page shows the VAT category label in the UI language instead of the code. The settings switches have accessible names. `GET /api/billing/transactions` returns `invoice_id` (additive). CPQ: the activation and device details dialogs announce the button text instead of the shortcut, and the activation dialog clears a server error when an input changes.
+- 9652b1e: Fix parallel order activations failing with 500 `Internal error`. Subscription and asset codes (`SUB-YYYY-NNNNN`, `AST-YYYY-NNNNN`) were "count + 1", so two activations of one organization running at the same time picked the same code and the second one failed on the unique code constraint. The code allocation now takes a transaction-scoped advisory lock per organization, so concurrent activations get consecutive codes. No API or schema change, no migration.
+
 ## 1.5.0
 
 ### Minor Changes

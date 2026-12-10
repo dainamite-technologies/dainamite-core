@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { apiRequest, getAuthToken } from '@open-mercato/core/helpers/integration/api'
 import { createCompanyFixture } from '@open-mercato/core/helpers/integration/crmFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-CONN-002: the activation guard compares a dated amendment's effective
@@ -26,6 +27,10 @@ import { createCompanyFixture } from '@open-mercato/core/helpers/integration/crm
  *
  * Needs a running app with the connector (`yarn dev` or the ephemeral app).
  * Teardown restores the CPQ setting and deletes the catalog and customer.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 type Json = Record<string, unknown>
@@ -86,14 +91,19 @@ test.describe.serial('TC-CONN-002: the activation guard compares a dated amendme
   }
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     const settings = await call(request, token, 'GET', '/api/cpq/settings')
     savedFutureDates = (settings.body.settings as Json).allowFutureProcessingDates as boolean
   })
 
   test.afterAll(async ({ request }) => {
-    if (savedFutureDates !== null) await call(request, token, 'PUT', '/api/cpq/settings', { allowFutureProcessingDates: savedFutureDates }).catch(() => undefined)
-    for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    try {
+      if (savedFutureDates !== null) await call(request, token, 'PUT', '/api/cpq/settings', { allowFutureProcessingDates: savedFutureDates }).catch(() => undefined)
+      for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('a sale activated on today + 10 starts billing on today + 10', async ({ request }) => {

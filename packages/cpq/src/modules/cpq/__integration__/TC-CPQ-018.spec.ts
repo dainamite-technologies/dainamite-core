@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { getAuthToken } from '@open-mercato/core/helpers/integration/api'
 import { deleteCustomer, deleteSubscription, seedActiveSubscription, seedCustomer, uniq } from './_helpers/cpqArcFixtures'
 import { call, dayFromToday, rememberCpqSettings, restoreCpqSettings, setFutureDates, type Json } from './_helpers/cpqDatedFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './_helpers/orgSettingsLock'
 
 /**
  * TC-CPQ-018: CPQ settings and the status schedule run as of a date (UC-C10)
@@ -21,6 +22,10 @@ import { call, dayFromToday, rememberCpqSettings, restoreCpqSettings, setFutureD
  * The run is organization-wide, so the counts are asserted as lower
  * bounds and the test checks its own subscription. Teardown restores the
  * settings and deletes the subscription and the customer.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 test.describe.serial('TC-CPQ-018: CPQ settings and status schedule as of a date (UC-C10)', () => {
@@ -29,13 +34,18 @@ test.describe.serial('TC-CPQ-018: CPQ settings and status schedule as of a date 
   const cleanup: Array<() => Promise<unknown>> = []
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberCpqSettings(request, token)
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreCpqSettings(request, token, saved)
-    for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    try {
+      await restoreCpqSettings(request, token, saved)
+      for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('settings: read, strict partial update, schedule time', async ({ request }) => {

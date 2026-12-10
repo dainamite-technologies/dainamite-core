@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { getAuthToken } from '@open-mercato/core/helpers/integration/api'
-import { call, createAccount, createItem, deleteAccount, putSettings, uniq, type Json } from './prepaidFixtures'
+import { call, createAccount, createItem, deleteAccount, postRun, putSettings, uniq, type Json } from './prepaidFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-015: VAT category next to the VAT rate (UC-B11)
@@ -20,6 +21,10 @@ import { call, createAccount, createItem, deleteAccount, putSettings, uniq, type
  *
  * Self-contained: codes unique per run, own postpaid account. Teardown
  * deletes the items, wipes the TEST run and writes the original list back.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 type Line = { net_amount: string; tax_rate: string; tax_category_code: string | null; tax_category_label: string | null }
@@ -35,16 +40,21 @@ test.describe.serial('TC-BILL-015: VAT category (UC-B11)', () => {
   const testRuns: string[] = []
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     const settings = await call(request, token, 'GET', '/api/billing/settings')
     savedCategories = ((settings.body.settings as Json).taxCategories ?? []) as Json[]
   })
 
   test.afterAll(async ({ request }) => {
-    for (const id of items) await call(request, token, 'DELETE', '/api/billing/items', { id }).catch(() => undefined)
-    for (const billRunId of testRuns) await call(request, token, 'POST', '/api/billing/test-invoices/wipe', { billRunId }).catch(() => undefined)
-    for (const id of accounts) await deleteAccount(request, token, id)
-    if (savedCategories) await call(request, token, 'PUT', '/api/billing/settings', { taxCategories: savedCategories })
+    try {
+      for (const id of items) await call(request, token, 'DELETE', '/api/billing/items', { id }).catch(() => undefined)
+      for (const billRunId of testRuns) await call(request, token, 'POST', '/api/billing/test-invoices/wipe', { billRunId }).catch(() => undefined)
+      for (const id of accounts) await deleteAccount(request, token, id)
+      if (savedCategories) await call(request, token, 'PUT', '/api/billing/settings', { taxCategories: savedCategories })
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('settings keep the codes and their labels', async ({ request }) => {
@@ -90,7 +100,7 @@ test.describe.serial('TC-BILL-015: VAT category (UC-B11)', () => {
     items.push(await createItem(request, token, item('Exempt service', 50, 0, exempt)))
     items.push(await createItem(request, token, item('Excluded fee', 30, 0, excluded)))
 
-    const run = await call(request, token, 'POST', '/api/billing/runs', { mode: 'test', asOfDate: '2026-12-01', scopedAccountIds: [accountId] })
+    const run = await postRun(request, token, { mode: 'test', asOfDate: '2026-12-01', scopedAccountIds: [accountId] })
     expect(run.status, JSON.stringify(run.body)).toBe(201)
     testRuns.push(run.body.billRunId as string)
     const list = await call(request, token, 'GET', `/api/billing/invoices?billAccountId=${accountId}&testRun=true&pageSize=10`)

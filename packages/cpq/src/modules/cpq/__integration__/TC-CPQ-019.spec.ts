@@ -15,6 +15,7 @@ import {
   type Catalog,
   type Json,
 } from './_helpers/cpqDatedFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './_helpers/orgSettingsLock'
 
 /**
  * TC-CPQ-019: Activate an order with an installation date (UC-C1)
@@ -40,6 +41,10 @@ import {
  * test can refuse is yesterday, and the only later day it can stamp needs
  * the flag. Teardown restores the settings and deletes the catalog and
  * customers.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 test.describe.serial('TC-CPQ-019: activation with an installation date (UC-C1)', () => {
@@ -50,6 +55,7 @@ test.describe.serial('TC-CPQ-019: activation with an installation date (UC-C1)',
   const cleanup: Array<() => Promise<unknown>> = []
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberCpqSettings(request, token)
     await setFutureDates(request, token, false)
@@ -58,8 +64,12 @@ test.describe.serial('TC-CPQ-019: activation with an installation date (UC-C1)',
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreCpqSettings(request, token, saved)
-    for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    try {
+      await restoreCpqSettings(request, token, saved)
+      for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('no body activates as before', async ({ request }) => {

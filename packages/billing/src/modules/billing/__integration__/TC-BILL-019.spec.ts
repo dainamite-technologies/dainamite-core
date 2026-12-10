@@ -17,6 +17,7 @@ import {
   walletPayment,
   type Json,
 } from './prepaidFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-019: Reactivation of a lapsed account on payment (UC-B4)
@@ -41,6 +42,10 @@ import {
  * Processing dates in January need `allowFutureProcessingDates` (BD8).
  * Serial: funding mode, policy and flag are organization-wide; teardown
  * restores them.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 const todayIso = () => new Date().toISOString().slice(0, 10)
@@ -70,13 +75,18 @@ test.describe.serial('TC-BILL-019: reactivation (UC-B4)', () => {
   const tag = uniq()
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberSettings(request, token)
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreSettings(request, token, saved)
-    for (const id of accounts) await deleteAccount(request, token, id)
+    try {
+      await restoreSettings(request, token, saved)
+      for (const id of accounts) await deleteAccount(request, token, id)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('waive: 59,900 on 6 Jan re-anchors the cycle and the 6 Feb close bills 59,900', async ({ request }) => {

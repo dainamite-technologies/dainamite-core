@@ -16,6 +16,7 @@ import {
   type Catalog,
   type Json,
 } from './_helpers/cpqDatedFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './_helpers/orgSettingsLock'
 
 /**
  * TC-CPQ-021: Amend with an effective date, performer on the change log (UC-C5)
@@ -40,6 +41,10 @@ import {
  *      `performedByUserId` = the caller, `performedByEmail` and `performedAt`.
  *
  * Teardown restores the settings and deletes catalog and customer.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 function tokenUserId(token: string): string {
@@ -64,6 +69,7 @@ test.describe.serial('TC-CPQ-021: amend with an effective date (UC-C5)', () => {
     (await call(request, token, 'GET', `/api/cpq/quotes/${amendQuote}`)).body.arcEffectiveDate
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberCpqSettings(request, token)
     await setFutureDates(request, token, false)
@@ -78,8 +84,12 @@ test.describe.serial('TC-CPQ-021: amend with an effective date (UC-C5)', () => {
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreCpqSettings(request, token, saved)
-    for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    try {
+      await restoreCpqSettings(request, token, saved)
+      for (const run of cleanup.reverse()) await run().catch(() => undefined)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('from-subscription: bounds of the effective date', async ({ request }) => {

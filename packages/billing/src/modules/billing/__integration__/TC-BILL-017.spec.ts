@@ -17,6 +17,7 @@ import {
   walletPayment,
   type Json,
 } from './prepaidFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-017: Invoice at prepaid close, settled from the wallet (UC-B1)
@@ -42,6 +43,10 @@ import {
  *
  * Serial: the tax point and the close document are organization-wide;
  * teardown restores them. Posted invoices are immutable and stay.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 type Invoice = Json & { id: string; number: string; status: string; outstanding: string; paid_total: string }
@@ -75,13 +80,18 @@ test.describe.serial('TC-BILL-017: invoice at prepaid close (UC-B1)', () => {
   const tag = uniq()
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberSettings(request, token)
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreSettings(request, token, saved)
-    for (const id of accounts) await deleteAccount(request, token, id)
+    try {
+      await restoreSettings(request, token, saved)
+      for (const id of accounts) await deleteAccount(request, token, id)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('invoice mode needs VAT at consumption', async ({ request }) => {

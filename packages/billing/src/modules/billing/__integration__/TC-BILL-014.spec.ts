@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { getAuthToken } from '@open-mercato/core/helpers/integration/api'
 import { balance, call, createAccount, deleteAccount, transactions, uniq, walletPayment } from './prepaidFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-014: Wallet payment, one step and idempotent (UC-B5)
@@ -22,6 +23,10 @@ import { balance, call, createAccount, deleteAccount, transactions, uniq, wallet
  *
  * Self-contained: own accounts (soft-deleted after), unique references. The
  * organization settings are not changed.
+ *
+ * It asserts the default settings (`off` funding mode, no future dates), so
+ * it holds the organization settings lock (`orgSettingsLock.ts`) while
+ * parallel workers switch them.
  */
 
 test.describe('TC-BILL-014: wallet payment (UC-B5)', () => {
@@ -29,11 +34,16 @@ test.describe('TC-BILL-014: wallet payment (UC-B5)', () => {
   const accounts: string[] = []
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
   })
 
   test.afterAll(async ({ request }) => {
-    for (const id of accounts) await deleteAccount(request, token, id)
+    try {
+      for (const id of accounts) await deleteAccount(request, token, id)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('one step credit, replay, reference conflict and date bound', async ({ request }) => {

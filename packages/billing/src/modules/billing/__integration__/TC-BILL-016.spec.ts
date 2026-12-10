@@ -14,6 +14,7 @@ import {
   walletPayment,
   type Json,
 } from './prepaidFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-016: Wallet reservation in `reserve` mode (UC-B2)
@@ -41,6 +42,10 @@ import {
  *      the funding read is empty.
  *
  * Serial: the funding mode is organization-wide; teardown restores it.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 test.describe.serial('TC-BILL-016: wallet reservation (UC-B2)', () => {
@@ -55,13 +60,18 @@ test.describe.serial('TC-BILL-016: wallet reservation (UC-B2)', () => {
     call(request, token, 'POST', `/api/billing/accounts/${accountId}/reservation/release-increase`, { idempotencyKey })
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberSettings(request, token)
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreSettings(request, token, saved)
-    for (const id of accounts) await deleteAccount(request, token, id)
+    try {
+      await restoreSettings(request, token, saved)
+      for (const id of accounts) await deleteAccount(request, token, id)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('the funding read shows total, reserved, available and shortfall', async ({ request }) => {

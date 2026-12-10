@@ -16,6 +16,7 @@ import {
   walletPayment,
   type Json,
 } from './prepaidFixtures'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-018: Funding state - renewal grace, funding check, restore (UC-B3)
@@ -49,6 +50,10 @@ import {
  *
  * Serial: funding mode and the future-dates flag are organization-wide;
  * teardown restores them.
+ *
+ * Parallel workers: the spec holds the organization settings lock
+ * (`orgSettingsLock.ts`) from before it remembers the settings until after
+ * it restores them, so other workers neither see nor restore its values.
  */
 
 async function graceAccount(request: APIRequestContext, token: string, name: string, renewalGraceDays: number): Promise<string> {
@@ -71,13 +76,18 @@ test.describe.serial('TC-BILL-018: funding state (UC-B3)', () => {
     call(request, token, 'POST', '/api/billing/funding-check', { asOfDate, accountIds })
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
     saved = await rememberSettings(request, token)
   })
 
   test.afterAll(async ({ request }) => {
-    await restoreSettings(request, token, saved)
-    for (const id of accounts) await deleteAccount(request, token, id)
+    try {
+      await restoreSettings(request, token, saved)
+      for (const id of accounts) await deleteAccount(request, token, id)
+    } finally {
+      releaseOrgSettingsLock()
+    }
   })
 
   test('a future funding check needs allowFutureProcessingDates', async ({ request }) => {

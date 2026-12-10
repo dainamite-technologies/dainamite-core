@@ -8,7 +8,9 @@ import { apiRequest } from '@open-mercato/core/helpers/integration/api'
  * Every test creates its own accounts with unique names and payment
  * references, so the suite can run again on the same database. Settings are
  * organization-wide: `rememberSettings` reads the current values and
- * `restoreSettings` writes them back in teardown.
+ * `restoreSettings` writes them back in teardown, both while the spec holds
+ * the organization settings lock (`orgSettingsLock.ts`), so parallel
+ * workers neither see each other's settings nor restore a stale copy.
  */
 
 export type Json = Record<string, unknown>
@@ -95,9 +97,24 @@ export function walletPayment(request: APIRequestContext, token: string, input: 
 
 export type Cycle = { bill_date: string; status: string; total_debit?: string; invoice_id?: string | null }
 
+/**
+ * `POST /api/billing/runs`. A Bill Run holds a tenant-wide lock, so a run
+ * started while another worker's run is in progress answers 409
+ * `billing.run.lock_busy` by design; that answer is retried for a while,
+ * every other answer is returned as is.
+ */
+export async function postRun(request: APIRequestContext, token: string, data: Json): Promise<{ status: number; body: Json }> {
+  const deadline = Date.now() + 15_000
+  for (;;) {
+    const res = await call(request, token, 'POST', '/api/billing/runs', data)
+    if (res.status !== 409 || res.body.code !== 'billing.run.lock_busy' || Date.now() > deadline) return res
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+}
+
 /** A real Bill Run scoped to one account; returns that account's closed cycles. */
 export async function realRun(request: APIRequestContext, token: string, accountId: string, asOfDate: string): Promise<Cycle[]> {
-  const run = await call(request, token, 'POST', '/api/billing/runs', { mode: 'real', asOfDate, scopedAccountIds: [accountId] })
+  const run = await postRun(request, token, { mode: 'real', asOfDate, scopedAccountIds: [accountId] })
   expect(run.status, `POST run: ${JSON.stringify(run.body)}`).toBe(201)
   const outcomes = await call(request, token, 'GET', `/api/billing/run-outcomes?billRunId=${run.body.billRunId as string}`)
   const rows = (outcomes.body.items ?? []) as Array<{ bill_account_id: string; cycles: Cycle[] | null }>

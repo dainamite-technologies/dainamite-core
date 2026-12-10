@@ -111,10 +111,13 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
     return map
   }, [offerings])
 
-  const loadRule = React.useCallback(() => {
-    setLoading(true)
+  // `silent` keeps the page mounted: an injected header button reloads with it
+  // and can await the returned promise.
+  const loadRule = React.useCallback((options?: { silent?: boolean }) => {
+    const silent = options?.silent === true
+    if (!silent) setLoading(true)
     setError(null)
-    fetch(`/api/cpq/price-rules?id=${ruleId}`)
+    return fetch(`/api/cpq/price-rules?id=${ruleId}`)
       .then(async (r) => {
         if (!r.ok) throw new Error(t('cpq.priceRules.detail.notFound', 'Not found'))
         return r.json()
@@ -123,7 +126,7 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
         setRule(data)
       })
       .catch((err) => setError(err.message))
-      .finally(() => setLoading(false))
+      .finally(() => { if (!silent) setLoading(false) })
   }, [ruleId, t])
 
   React.useEffect(() => { loadRule() }, [loadRule])
@@ -265,7 +268,7 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
         <div className="flex flex-wrap items-center gap-2">
           <DetailHeaderActions
             spotId={CPQ_PRICE_RULE_HEADER_ACTIONS.spotId}
-            context={{ recordId: ruleId, record: rule, reload: loadRule }}
+            context={{ recordId: ruleId, record: rule, reload: () => loadRule({ silent: true }) }}
             actions={[
               {
                 id: 'toggle-active',

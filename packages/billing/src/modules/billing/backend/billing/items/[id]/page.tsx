@@ -263,9 +263,11 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
   // render would reset the form.
   const formInitial = React.useMemo(() => (row ? toFormValues(row) : undefined), [row])
 
-  const load = React.useCallback(async () => {
+  // `silent` keeps the page mounted: an injected header button reloads with it.
+  const load = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!itemId) return
-    setLoading(true)
+    const silent = options?.silent === true
+    if (!silent) setLoading(true)
     setError(null)
     try {
       const result = await readApiResultOrThrow<ListResponse>(
@@ -281,7 +283,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.items.detail.error.load', 'Failed to load item'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [itemId, t])
 
@@ -419,7 +421,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
         actionsContent={
           <DetailHeaderActions
             spotId={BILLING_ITEM_HEADER_ACTIONS.spotId}
-            context={{ recordId: itemId, record: row, reload: load }}
+            context={{ recordId: itemId, record: row, reload: () => load({ silent: true }) }}
             actions={[
               {
                 id: 'copy-id',

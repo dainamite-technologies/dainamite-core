@@ -4,6 +4,7 @@ import { DetailHeaderActions } from '../DetailHeaderActions'
 
 type FakeWidget = {
   widgetId: string
+  moduleId: string
   placement?: { priority?: number }
   module: { metadata: { id: string; priority?: number }; Widget: React.ComponentType<{ context: unknown; data: unknown }> }
 }
@@ -17,13 +18,19 @@ jest.mock('@open-mercato/ui/backend/injection/InjectionSpot', () => ({
 
 const button = (label: string) => <button type="button">{label}</button>
 
-const widget = (id: string, priority?: number, metaPriority?: number): FakeWidget => ({
+const widget = (id: string, priority?: number): FakeWidget => ({
   widgetId: id,
+  moduleId: 'acme',
   placement: priority === undefined ? undefined : { priority },
   module: {
-    metadata: { id, priority: metaPriority },
+    metadata: { id },
     Widget: ({ context, data }) => (
-      <button type="button" data-record={(context as { recordId: string }).recordId} data-same={String(data === record)}>
+      <button
+        type="button"
+        data-record={(context as { recordId: string }).recordId}
+        data-same={String(data === record)}
+        data-shared={String(typeof (context as { sharedState?: { get?: unknown } }).sharedState?.get === 'function')}
+      >
         {id}
       </button>
     ),
@@ -59,7 +66,7 @@ it('renders only the page buttons, in the given order, when nothing is injected'
 })
 
 it('places injected buttons by priority between page buttons and keeps the trailing menu last', () => {
-  injected = [widget('Pdf', 450), widget('Default'), widget('First', 900), widget('FromMetadata', undefined, 420)]
+  injected = [widget('Pdf', 450), widget('Default'), widget('First', 900), widget('Second', 420)]
   const html = renderToStaticMarkup(
     <DetailHeaderActions
       spotId="cpq.quote.detail:header-actions"
@@ -71,10 +78,10 @@ it('places injected buttons by priority between page buttons and keeps the trail
       trailing={button('More')}
     />,
   )
-  expect(order(html)).toEqual(['First', 'View', 'Pdf', 'FromMetadata', 'Add', 'Default', 'More'])
+  expect(order(html)).toEqual(['First', 'View', 'Pdf', 'Second', 'Add', 'Default', 'More'])
 })
 
-it('puts the page button first on a priority tie and passes the record to widgets', () => {
+it('puts the page button first on a priority tie and passes the record and shared state to widgets', () => {
   injected = [widget('Injected', 500)]
   const html = renderToStaticMarkup(
     <DetailHeaderActions
@@ -86,6 +93,7 @@ it('puts the page button first on a priority tie and passes the record to widget
   expect(order(html)).toEqual(['View', 'Injected'])
   expect(html).toContain('data-record="q1"')
   expect(html).toContain('data-same="true"')
+  expect(html).toContain('data-shared="true"')
 })
 
 it('renders nothing without page buttons, widgets or a trailing menu', () => {

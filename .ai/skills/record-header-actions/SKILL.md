@@ -29,8 +29,9 @@ Change both, and both tests, together.
    singular snake_case (`cpq.price_rule.detail:header-actions`). Declare it as
    `<MODULE>_<ENTITY>_HEADER_ACTIONS = { spotId, priorities } as const` in the
    package's `lib/detailHeaderActions.ts`; the page reads both from there.
-3. **Priorities.** Higher renders further left. Own buttons use steps of 100:
-   leftmost 500, then 400, 300, 200; a Delete button last gets 100. Buttons
+3. **Priorities.** Higher renders further left. Own buttons go down from the
+   left: 500, 400, 300, 200 (an in-between value such as 150 when a page has
+   more buttons); a Delete button last gets 100. Buttons
    that never show together may share a value. A `.map` group shares one value
    (ties keep array order). A widget without priority gets 0, so it lands
    after the page's buttons. On a tie the page's own button comes first.
@@ -41,7 +42,10 @@ Change both, and both tests, together.
    the ids and priorities stay stable for consumers.
 6. **Context** is `{ recordId, record, reload? }`: the route id, the record as
    the page loaded it, and a refetch when the page has one (declare it with
-   `useCallback` before any early return). The widget also gets `record` as `data`.
+   `useCallback` before any early return). `reload` must not switch the page to
+   its full loading view (that unmounts the widget): pass a silent refetch, e.g.
+   `() => load({ silent: true })`. The widget also gets `record` as `data` and
+   the module's `sharedState`, as with Open Mercato's `InjectionSpot`.
 7. **Non-buttons stay outside.** Hidden file inputs, dialogs and spinners render
    next to `DetailHeaderActions`, not inside `actions`.
 8. **Contract.** A new spot, a removed spot, or a changed built-in priority goes

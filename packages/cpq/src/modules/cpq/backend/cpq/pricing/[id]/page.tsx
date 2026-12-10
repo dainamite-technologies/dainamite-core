@@ -67,14 +67,16 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
 
   // ─── Load ────────────────────────────────────────────────────
 
-  const load = React.useCallback(async () => {
+  // `silent` keeps the page mounted: an injected header button reloads with it.
+  const load = React.useCallback(async (options?: { silent?: boolean }) => {
     if (isNew) return
+    const silent = options?.silent === true
     if (!id || !UUID_RE.test(id)) {
       setError(t('cpq.pricing.detail.errors.invalidId', 'Invalid pricing table ID'))
       setLoading(false)
       return
     }
-    setLoading(true)
+    if (!silent) setLoading(true)
     try {
       const res = await fetch(`/api/cpq/pricing-tables?id=${encodeURIComponent(id)}`)
       if (!res.ok) {
@@ -98,7 +100,7 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
       console.error('Failed to load pricing table', err)
       setError(t('cpq.pricing.detail.errors.loadFailed', 'Failed to load'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [id, isNew, t])
 
@@ -344,7 +346,7 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
             />
             <DetailHeaderActions
               spotId={CPQ_PRICING_TABLE_HEADER_ACTIONS.spotId}
-              context={{ recordId: id, record: table, reload: load }}
+              context={{ recordId: id, record: table, reload: () => load({ silent: true }) }}
               actions={[
                 {
                   id: 'export-excel',

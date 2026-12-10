@@ -304,10 +304,12 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
   })
   const [sending, setSending] = React.useState(false)
 
-  const load = React.useCallback(async () => {
+  // `silent` keeps the page mounted: an injected header button reloads with it.
+  const load = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!invoiceId) return
+    const silent = options?.silent === true
     setError(null)
-    setLoading(true)
+    if (!silent) setLoading(true)
     try {
       const data = await readApiResultOrThrow<DetailResponse>(
         `/api/billing/invoices/${invoiceId}`,
@@ -320,7 +322,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.invoices.detail.error.load', 'Failed to load invoice'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [invoiceId, t])
 
@@ -717,7 +719,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
         actionsContent={
           <DetailHeaderActions
             spotId={BILLING_INVOICE_HEADER_ACTIONS.spotId}
-            context={{ recordId: invoiceId, record: invoice, reload: load }}
+            context={{ recordId: invoiceId, record: invoice, reload: () => load({ silent: true }) }}
             actions={[
               {
                 id: 'post',

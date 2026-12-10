@@ -1,6 +1,7 @@
 "use client"
 import * as React from 'react'
 import { useInjectionWidgets } from '@open-mercato/ui/backend/injection/InjectionSpot'
+import { getWidgetSharedState } from '@open-mercato/ui/backend/injection/WidgetSharedState'
 import type { DetailHeaderActionsContext } from '../lib/detailHeaderActions'
 
 export type DetailHeaderAction = {
@@ -52,13 +53,20 @@ export function DetailHeaderActions<TRecord>({
         node: action.node,
       }))
     const injected: RowItem[] = (widgets ?? []).map((widget, index) => {
-      const priority = widget.placement?.priority ?? widget.module.metadata.priority ?? 0
+      // The loader always sets `placement.priority` (the injection-table value, default 0).
+      const priority = widget.placement?.priority ?? 0
       return {
         key: `widget:${widget.widgetId}`,
         priority: typeof priority === 'number' ? priority : 0,
         injected: true,
         index,
-        node: <widget.module.Widget context={context} data={context.record} />,
+        // Same context shape as Open Mercato's InjectionSpot: plus the module's `sharedState`.
+        node: (
+          <widget.module.Widget
+            context={{ ...context, sharedState: getWidgetSharedState(widget.moduleId) }}
+            data={context.record}
+          />
+        ),
       }
     })
     return [...own, ...injected].sort(

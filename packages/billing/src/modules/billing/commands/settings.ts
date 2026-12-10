@@ -5,7 +5,10 @@ import { ensureOrganizationScope, ensureTenantScope } from '@open-mercato/shared
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { billingSettingsUpdateSchema, type BillingSettingsUpdateInput } from '../data/validators'
 import { getBillingSettings, serializeBillingSettings, taxRateColumn } from '../lib/billingSettings'
+import { BillingItem, type BillingSettings } from '../data/entities'
+import { normalizeTaxCategories, TAX_CATEGORY_IN_USE } from '../lib/taxCategories'
 import { isSchedulerAvailable, registerTenantSchedules, syncBillRunSchedule, type SchedulerContainer } from '../lib/billingSchedules'
+import { releaseOpenReservations } from '../lib/reservationStore'
 
 /**
  * `billing.settings.update` — edits the organization's billing settings
@@ -21,6 +24,9 @@ import { isSchedulerAvailable, registerTenantSchedules, syncBillRunSchedule, typ
  * worker re-checks the setting at run time. A schedule change also creates
  * the tenant's reaper / reconciliation rows when missing (best effort).
  */
+
+/** 422 code (and i18n key) when `prepaidCloseDocument = invoice` meets VAT at top-up. */
+export const CLOSE_DOCUMENT_NEEDS_CONSUMPTION = 'billing.settings.error.close_document_needs_consumption'
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
   return (ctx.container.resolve('em') as EntityManager).fork()
@@ -70,6 +76,37 @@ const updateSettingsCommand: CommandHandler<
     if (parsed.logoAttachmentId !== undefined) settings.logoAttachmentId = parsed.logoAttachmentId
     if (parsed.defaultPaymentTermsDays !== undefined) settings.defaultPaymentTermsDays = parsed.defaultPaymentTermsDays
     if (parsed.defaultTaxRate !== undefined) settings.defaultTaxRate = taxRateColumn(parsed.defaultTaxRate)
+    if (parsed.allowFutureProcessingDates !== undefined) {
+      settings.allowFutureProcessingDates = parsed.allowFutureProcessingDates
+    }
+    if (parsed.defaultRenewalGraceDays !== undefined) settings.defaultRenewalGraceDays = parsed.defaultRenewalGraceDays
+    if (parsed.defaultInstallationGraceDays !== undefined) {
+      settings.defaultInstallationGraceDays = parsed.defaultInstallationGraceDays
+    }
+    if (parsed.unfundedDaysPolicy !== undefined) settings.unfundedDaysPolicy = parsed.unfundedDaysPolicy
+    if (parsed.taxCategories !== undefined) {
+      await assertRemovedCategoriesUnused(em, settings, parsed.taxCategories)
+      settings.taxCategories = parsed.taxCategories.map((entry) => ({ code: entry.code, labels: { ...entry.labels } }))
+    }
+
+    // Spec 2026-12-10 BD1 / UC-B2. Leaving 'reserve' releases the open
+    // reservations: 'off' debits do not clamp them, so they would be stale
+    // if the organization switched back later.
+    const leavingReserve = parsed.prepaidFundingMode === 'off' && settings.prepaidFundingMode === 'reserve'
+    if (parsed.prepaidFundingMode !== undefined) settings.prepaidFundingMode = parsed.prepaidFundingMode
+
+    // Spec 2026-12-10 BD7 / UC-B1: the close invoice carries the VAT of every
+    // line, so the wallet must hold net-of-VAT money: 'invoice' needs VAT at
+    // consumption. Checked on the values after this update, so neither field
+    // can be changed into the forbidden pair.
+    if (parsed.prepaidCloseDocument !== undefined) settings.prepaidCloseDocument = parsed.prepaidCloseDocument
+    if (settings.prepaidCloseDocument === 'invoice' && settings.prepaidTaxPoint !== 'consumption') {
+      throw new CrudHttpError(422, {
+        error: 'An invoice at close needs VAT charged at billing',
+        code: CLOSE_DOCUMENT_NEEDS_CONSUMPTION,
+        fieldErrors: { prepaidCloseDocument: CLOSE_DOCUMENT_NEEDS_CONSUMPTION },
+      })
+    }
 
     const nextEnabled = parsed.scheduledRunEnabled ?? settings.scheduledRunEnabled === true
     const nextTime = parsed.scheduledRunTime ?? settings.scheduledRunTime
@@ -84,6 +121,11 @@ const updateSettingsCommand: CommandHandler<
       settings.scheduledRunTime = nextTime
     }
     settings.updatedAt = new Date()
+    // Released before the mode is saved: if the save fails, 'reserve' simply
+    // opens fresh reservations on the next credit.
+    if (leavingReserve) {
+      await releaseOpenReservations(em, { tenantId: parsed.tenantId, organizationId: parsed.organizationId })
+    }
     await em.flush()
     if (scheduleChanged) {
       // Lazy, best effort: organizations created in the admin UI never run
@@ -93,6 +135,41 @@ const updateSettingsCommand: CommandHandler<
     }
     return serializeBillingSettings(settings)
   },
+}
+
+/**
+ * UC-B11: a VAT category still set on a (not deleted) item cannot leave the
+ * list, so no item keeps a code the organization no longer defines. Posted
+ * lines are unaffected either way: they carry their own snapshot.
+ */
+async function assertRemovedCategoriesUnused(
+  em: EntityManager,
+  settings: BillingSettings,
+  next: ReadonlyArray<{ code: string }>,
+): Promise<void> {
+  const kept = new Set(next.map((entry) => entry.code))
+  const removed = normalizeTaxCategories(settings.taxCategories)
+    .map((entry) => entry.code)
+    .filter((code) => !kept.has(code))
+  if (removed.length === 0) return
+  const inUse = await em.find(
+    BillingItem,
+    {
+      tenantId: settings.tenantId,
+      organizationId: settings.organizationId,
+      taxCategory: { $in: removed },
+      deletedAt: null,
+    } as never,
+    { fields: ['id', 'taxCategory'] as never, limit: 100 },
+  )
+  const codes = [...new Set(inUse.map((item) => item.taxCategory).filter((code): code is string => Boolean(code)))]
+  if (codes.length === 0) return
+  throw new CrudHttpError(409, {
+    error: `VAT categories still used by billing items cannot be removed: ${codes.join(', ')}`,
+    code: TAX_CATEGORY_IN_USE,
+    codes,
+    fieldErrors: { taxCategories: TAX_CATEGORY_IN_USE },
+  })
 }
 
 const SCHEDULER_UNAVAILABLE = 'billing.settings.error.scheduler_unavailable'

@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 
 /**
  * TC-BILL-012: Delete test / dry Bill Runs (Spec F, F1)
@@ -49,7 +50,7 @@ async function trigger(
   mode: 'real' | 'test' | 'dry',
   asOfDate: string,
 ): Promise<string> {
-  const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+  const run = await postBillRun(request, {
     token,
     data: { mode, asOfDate, scopedAccountIds: [accountId] },
   })

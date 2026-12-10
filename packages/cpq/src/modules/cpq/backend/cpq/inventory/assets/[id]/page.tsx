@@ -15,6 +15,12 @@ import {
 import { StatusPath } from '../../../../../components/StatusPath'
 import { buildInventoryStatusLabels, inventoryStatusLabel } from '../../shared'
 import { assetTypeLabel, chargeTypeLabel, configurationEntries, type ConfigurationAttribute } from '../../../../../lib/viewText'
+import { activeFulfillmentAttributes, type FulfillmentAttributeView } from '../../../../../lib/fulfillmentAttributes'
+import { formatDesignTimeValue } from '../../../../../lib/designTimeAttributes'
+import { AssetDeviceDetailsDialog } from './_components/AssetDeviceDetailsDialog'
+
+/** A specification attribute as the spec route returns it (fulfillment fields included, UC-C2). */
+type SpecAttribute = ConfigurationAttribute & FulfillmentAttributeView
 
 type AssetDetail = {
   id: string
@@ -74,7 +80,8 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const [offeringName, setOfferingName] = React.useState<string | null>(null)
   const [specName, setSpecName] = React.useState<string | null>(null)
   // The specification's attributes name the configuration keys and options.
-  const [specAttributes, setSpecAttributes] = React.useState<ConfigurationAttribute[]>([])
+  const [specAttributes, setSpecAttributes] = React.useState<SpecAttribute[]>([])
+  const [deviceDetailsOpen, setDeviceDetailsOpen] = React.useState(false)
   const [sourceQuoteNumber, setSourceQuoteNumber] = React.useState<string | null>(null)
   const [sourceOrderNumber, setSourceOrderNumber] = React.useState<string | null>(null)
   const [transitioning, setTransitioning] = React.useState(false)
@@ -208,7 +215,11 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const currency = asset.currencyCode || 'USD'
   const statusTransitions = ALLOWED_TRANSITIONS[asset.status] ?? []
   const statusLabels = buildInventoryStatusLabels(t, ASSET_STATUSES)
-  const configuration = configurationEntries(t, asset.configuration, specAttributes)
+  // UC-C2: device details captured at installation get their own section.
+  const deviceAttributes = activeFulfillmentAttributes(specAttributes)
+  const deviceKeys = new Set(deviceAttributes.map((attribute) => attribute.code))
+  const configuration = configurationEntries(t, asset.configuration, specAttributes).filter((entry) => !deviceKeys.has(entry.key))
+  const yesNo = { yes: t('cpq.common.yes', 'Yes'), no: t('cpq.common.no', 'No') }
 
   return (
     <div className="space-y-6">
@@ -340,6 +351,44 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
           </div>
         </div>
       </div>
+
+      {/* Device details (spec 2026-12-10 UC-C2): fulfillment-time values, editable after installation. */}
+      {deviceAttributes.length > 0 && (
+        <div className="rounded-lg border bg-card p-4" data-testid="cpq-asset-device-details">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h3 className="text-sm font-medium">{t('cpq.inventory.assets.deviceDetails.title', 'Device details')}</h3>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeviceDetailsOpen(true)} data-testid="cpq-asset-device-details-edit">
+              {t('cpq.common.edit', 'Edit')}
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
+            {deviceAttributes.map((attribute) => {
+              const text = formatDesignTimeValue(
+                { attributeType: attribute.attributeType ?? 'text', defaultValue: null },
+                asset.configuration?.[attribute.code],
+                [...(attribute.options ?? [])],
+                yesNo,
+              )
+              return (
+                <div key={attribute.code} className="text-xs">
+                  <span className="text-muted-foreground">{attribute.name}: </span>
+                  <span className="font-medium">{text || '-'}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {deviceDetailsOpen && (
+        <AssetDeviceDetailsDialog<AssetDetail>
+          assetId={asset.id}
+          attributes={deviceAttributes}
+          configuration={asset.configuration ?? {}}
+          onClose={() => setDeviceDetailsOpen(false)}
+          onSaved={(saved) => setAsset((prev) => (prev ? { ...prev, ...saved } : saved))}
+        />
+      )}
 
       {/* Configuration */}
       {configuration.length > 0 && (

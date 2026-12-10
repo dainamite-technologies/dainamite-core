@@ -4,6 +4,7 @@ import { BillingAccount, BillingTopup } from '../data/entities'
 import { emitBillingEvent } from '../events'
 import { captureTopup } from '../lib/topupCapture'
 import { getTopupTaxRate } from '../lib/prepaidConfig'
+import { emitFundingEvents } from '../lib/fundingState'
 
 /**
  * Subscriber: `payment_gateways.payment.captured` → prepaid top-up captured.
@@ -16,6 +17,11 @@ import { getTopupTaxRate } from '../lib/prepaidConfig'
  *
  * Idempotent: a re-fired capture on an already-captured top-up is a no-op
  * (the gateway delivers webhooks at-least-once).
+ *
+ * Funded prepaid (spec 2026-12-10, UC-B3 / UC-B4, `reserve` mode): the
+ * capture is a payment for the funding rules, dated today (never before the
+ * account's latest decision): it restores an account in grace or
+ * reactivates a lapsed one; the funding events go out after the commit.
  */
 
 export const metadata = {
@@ -85,7 +91,11 @@ export default async function handle(payload: CapturedPayload): Promise<void> {
     container,
   )
 
-  if (result.status !== 'captured') return
+  if (result.status !== 'captured') {
+    // A deduplicated capture can still carry the due lapse it applied first (rule 16).
+    await emitFundingEvents(result.fundingEvents ?? [])
+    return
+  }
 
   // Side effects fire AFTER the capture transaction commits.
   await emitBillingEvent('billing.balance.topped_up', {
@@ -114,4 +124,5 @@ export default async function handle(payload: CapturedPayload): Promise<void> {
       kind: 'prepaid_topup',
     })
   }
+  await emitFundingEvents(result.fundingEvents ?? [])
 }

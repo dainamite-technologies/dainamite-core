@@ -1,4 +1,4 @@
-import { ACTIVATION_BEFORE_BILLING_START_CODE, createActivationGuard, guards } from '../../data/guards'
+import { ACTIVATION_BEFORE_BILLING_START_CODE, createActivationGuard, guards, payloadEffectiveDate } from '../../data/guards'
 import type { MutationGuardInput } from '@open-mercato/shared/lib/crud/mutation-guard-registry'
 
 const ORDER = '22222222-2222-4222-8222-222222222222'
@@ -75,6 +75,46 @@ describe('cpq_billing_connector activation guard', () => {
     const resolve = jest.fn().mockResolvedValue(null)
     await guardWith(resolve).guard.validate(input({ mutationPayload: { action: 'activate' } }))
     expect(resolve).toHaveBeenCalledWith(expect.anything(), ORDER)
+  })
+
+  // Spec 2026-12-10 CPQ dated fulfillment operations, CA2 (UC-C5): a dated
+  // amendment takes effect on its effective date, so the guard compares that
+  // date instead of today.
+  it('compares the amend effective date instead of today', async () => {
+    const resolve = jest.fn().mockResolvedValue(earliest)
+    // Activated before billing starts, but effective on the bill start: allowed.
+    const early = guardWith(resolve, '2026-11-16').guard
+    const payload = { action: 'activate', orderId: ORDER, effectiveDate: '2026-11-20' }
+    expect((await early.validate(input({ mutationPayload: payload }))).ok).toBe(true)
+    // Activated after billing started, but effective before it: blocked.
+    const late = guardWith(resolve, '2026-12-01').guard
+    const blocked = await late.validate(input({ mutationPayload: { ...payload, effectiveDate: '2026-11-19' } }))
+    expect(blocked.ok).toBe(false)
+    expect(blocked.status).toBe(422)
+    expect(blocked.body).toMatchObject({
+      code: ACTIVATION_BEFORE_BILLING_START_CODE,
+      earliestActivationDate: '2026-11-20',
+      effectiveDate: '2026-11-19',
+    })
+    expect(blocked.body?.error).toContain('2026-11-19')
+    expect(blocked.body?.error).toContain('2026-11-20')
+  })
+
+  it('still guards a cancel order (no effective date) against today', async () => {
+    const resolve = jest.fn().mockResolvedValue(earliest)
+    const result = await guardWith(resolve, '2026-11-19').guard.validate(input())
+    expect(result.ok).toBe(false)
+    expect(result.body).not.toHaveProperty('effectiveDate')
+  })
+
+  it('ignores the new-sale activation date and a malformed effective date', async () => {
+    const resolve = jest.fn().mockResolvedValue(earliest)
+    const { guard } = guardWith(resolve, '2026-11-19')
+    // activationDate (UC-C1) is not the amend date: today still decides.
+    expect((await guard.validate(input({ mutationPayload: { action: 'activate', orderId: ORDER, activationDate: '2026-11-25' } }))).ok).toBe(false)
+    expect((await guard.validate(input({ mutationPayload: { action: 'activate', orderId: ORDER, effectiveDate: '20 Nov' } }))).ok).toBe(false)
+    expect(payloadEffectiveDate({ effectiveDate: 20261120 })).toBeNull()
+    expect(payloadEffectiveDate({ effectiveDate: '2026-11-20' })).toBe('2026-11-20')
   })
 
   it('passes when the order is missing (CPQ answers the 404) or the read fails', async () => {

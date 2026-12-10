@@ -23,7 +23,10 @@ import { formatMoney } from '../lib/money'
 import {
   getLowBalanceThresholdDefault,
   getNearLimitBufferDefault,
+  getPrepaidFundingMode,
 } from '../lib/prepaidConfig'
+import { withAccountLock } from '../lib/accountLock'
+import { refreshReservation } from '../lib/reservation'
 import { emitBillingEvent, type BillingEventId } from '../events'
 
 /**
@@ -90,8 +93,8 @@ const adjustTransactionCommand: CommandHandler<BillingTransactionAdjustInput, Ad
     const nearLimitBuffer = await getNearLimitBufferDefault(em, { tenantId: account.tenantId, organizationId: account.organizationId })
     const userId = (ctx.auth?.sub as string | undefined) ?? null
 
-    const outcome = await em.transactional(async (tem) =>
-      applyBalanceMovement(tem as EntityManager, {
+    const movement = (tem: EntityManager, clampReservation: boolean) =>
+      applyBalanceMovement(tem, {
         organizationId: parsed.organizationId,
         tenantId: parsed.tenantId,
         billAccountId: account.id,
@@ -102,8 +105,20 @@ const adjustTransactionCommand: CommandHandler<BillingTransactionAdjustInput, Ad
         sourceRef: parsed.sourceRef ?? null,
         userId,
         metadata: { manual: true },
-      }),
-    )
+        ...(clampReservation ? { clampReservation } : {}),
+      })
+    // Spec 2026-12-10 A2: in 'reserve' mode the adjustment runs under the
+    // account lock; a debit clamps the reservation in its statement, a
+    // credit refreshes it. 'off': the same transaction as before.
+    const reserveMode =
+      (await getPrepaidFundingMode(em, { tenantId: account.tenantId, organizationId: account.organizationId })) === 'reserve'
+    const outcome = reserveMode
+      ? await withAccountLock(em, { tenantId: parsed.tenantId, billAccountId: account.id }, async (tem) => {
+          const moved = await movement(tem, true)
+          if (!moved.deduplicated && parsed.amount > 0) await refreshReservation(tem, account)
+          return moved
+        })
+      : await em.transactional(async (tem) => movement(tem as EntityManager, false))
 
     // Index the transaction + emit threshold-crossing events after commit.
     const created = outcome.transaction

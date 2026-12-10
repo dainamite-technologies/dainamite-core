@@ -19,6 +19,7 @@ import {
   type StatusRowState,
 } from '../lib/statusSchedule'
 import {
+  CpqAssetAttributeValue,
   CpqInventorySubscription,
   CpqInventorySubscriptionItem,
   CpqInventoryAsset,
@@ -42,6 +43,21 @@ import {
   type InventoryAssetStatus,
   type TenantScope,
 } from './types'
+import {
+  claimAttributeValues,
+  concurrentClaimError,
+  findAssetIdsByAttributeValue,
+  isUniqueViolationError,
+  loadFulfillmentAttributes,
+  planFulfillmentCapture,
+} from './assetFulfillment'
+
+const INVENTORY_CODE_LOCK_SQL = 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))'
+
+/** Advisory lock key of the subscription / asset code allocation of one organization (`lockInventoryCodes`). */
+export function inventoryCodeLockKey(scope: TenantScope): string {
+  return `cpq-inventory-code:${scope.tenantId}:${scope.organizationId}`
+}
 
 // ─── Filter / Input / Result types ───────────────────────────────
 
@@ -73,7 +89,12 @@ interface AssetListFilters {
   productId?: string
   subscriptionId?: string
   subscriptionItemId?: string
+  /** Code, name, or a current searchable fulfillment value (exact, case-insensitive; UC-C2). */
   search?: string
+  /** UC-C2: with `attributeValue`, only that attribute code; alone, assets that have a current value for it. */
+  attributeKey?: string
+  /** UC-C2: assets whose current searchable fulfillment value is this (exact, case-insensitive). */
+  attributeValue?: string
   sortField?: 'createdAt' | 'updatedAt' | 'code' | 'name' | 'status' | 'assetType' | 'purchasePrice'
   sortDir?: 'asc' | 'desc'
   page?: number
@@ -127,6 +148,9 @@ const DUE_STATUS_MAX_ROUNDS = 50
 export const STATUS_CHANGE_APPLIED_REASON = 'scheduled_change_applied'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/** Result of the daily status job (`applyDueStatusChanges`): subscriptions touched and item changes made. */
+export type DueStatusChangesResult = { subscriptions: number; items: number }
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
@@ -184,9 +208,15 @@ export interface ApplyAmendmentInput {
   sourceQuoteId: string
   sourceOrderId: string
   performedByUserId?: string | null
+  /**
+   * UC-C5 rule 11: when the amendment takes effect (the change log's
+   * `effectiveAt`). Default now. The items are still replaced at activation;
+   * only the recorded date and the event's `effectiveDate` move.
+   */
+  effectiveAt?: Date | null
 }
 
-export interface ApplyRenewalInput extends ApplyAmendmentInput {
+export interface ApplyRenewalInput extends Omit<ApplyAmendmentInput, 'effectiveAt'> {
   term: ArcTermInput
 }
 
@@ -238,6 +268,8 @@ export interface CreateSubscriptionInput {
   autoRenew?: boolean
   sourceQuoteId?: string
   sourceOrderId?: string
+  /** UC-C5 rule 12: recorded on the `created` change log (the activating user). */
+  performedByUserId?: string | null
   metadata?: Record<string, unknown>
   items: CreateSubscriptionItemInput[]
 }
@@ -310,6 +342,19 @@ interface UpdateAssetInput {
   assetType?: string
   deliveryDate?: string
   metadata?: Record<string, unknown>
+  /** UC-C2, rule 7b: a patch of fulfillment-time values (other keys are refused). */
+  configuration?: Record<string, unknown>
+}
+
+/** Options of `captureFulfillmentValues` (spec 2026-12-10 UC-C2). */
+export interface CaptureFulfillmentOptions {
+  /** Activation: every required fulfillment-time attribute must end up with a value. */
+  requireAll?: boolean
+  /** Activation: the order line the asset comes from, echoed in refusals and the change log. */
+  orderLineId?: string
+  /** Activation: the CPQ order, recorded on the change-log entry. */
+  sourceOrderId?: string | null
+  performedByUserId?: string | null
 }
 
 interface PaginatedResult<T> {
@@ -357,6 +402,15 @@ export class DefaultCpqInventoryService {
 
   constructor(em: EntityManager) {
     this.em = em
+  }
+
+  /**
+   * The same service on another EntityManager, typically a transaction fork:
+   * the order activation (spec 2026-12-10 dated fulfillment, CA1) runs every
+   * inventory write of one activation in one transaction.
+   */
+  withEntityManager(em: EntityManager): DefaultCpqInventoryService {
+    return new DefaultCpqInventoryService(em)
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -537,7 +591,7 @@ export class DefaultCpqInventoryService {
       changeType: 'created',
       sourceQuoteId: input.sourceQuoteId ?? null,
       sourceOrderId: input.sourceOrderId ?? null,
-      performedByUserId: null,
+      performedByUserId: input.performedByUserId ?? null,
       beforeSnapshot: null,
       afterSnapshot,
       lineChanges: items.map((item) => ({
@@ -625,7 +679,17 @@ export class DefaultCpqInventoryService {
     return { success: true }
   }
 
-  async transitionSubscriptionStatus(id: string, targetStatus: string, scope: TenantScope) {
+  /**
+   * Plain state-machine move of a subscription with its items and assets.
+   * `options.activatedAt` (order activation with an installation date, spec
+   * 2026-12-10 UC-C1, CD6) replaces "now" as the first `activatedAt`.
+   */
+  async transitionSubscriptionStatus(
+    id: string,
+    targetStatus: string,
+    scope: TenantScope,
+    options: { activatedAt?: Date } = {},
+  ) {
     const sub = await this.em.findOne(CpqInventorySubscription, {
       id,
       organizationId: scope.organizationId,
@@ -643,7 +707,7 @@ export class DefaultCpqInventoryService {
     const now = new Date()
 
     if (targetStatus === 'active' && !sub.activatedAt) {
-      sub.activatedAt = now
+      sub.activatedAt = options.activatedAt ?? now
     }
     if (targetStatus === 'suspended') {
       sub.suspendedAt = now
@@ -894,8 +958,14 @@ export class DefaultCpqInventoryService {
    * holds these dates, so the events are replays there (no-ops).
    *
    * Idempotent: a row that was processed no longer matches the queries.
+   *
+   * `asOfDate` (spec 2026-12-10, UC-C10, CA4) runs it as of another day:
+   * changes due on or before that day are applied. The daily job and the CLI
+   * without `--as-of` pass nothing (today, UTC). The caller checks a future
+   * day against `allowFutureProcessingDates` (`lib/statusScheduleRun.ts`).
    */
-  async applyDueStatusChanges(scope: TenantScope, today: string = todayIso()): Promise<{ subscriptions: number; items: number }> {
+  async applyDueStatusChanges(scope: TenantScope, asOfDate: string = todayIso()): Promise<DueStatusChangesResult> {
+    const today = asOfDate
     const base = { organizationId: scope.organizationId, tenantId: scope.tenantId, deletedAt: null }
     const expired = { status: { $in: [...STOP_STATUSES] }, statusToDate: { $lt: today } }
     // JSON property query on the first scheduled date (`metadata.nextScheduledStatusDate`).
@@ -1205,10 +1275,27 @@ export class DefaultCpqInventoryService {
 
     const search = filters.search?.trim()
     if (search) {
+      // UC-C2: a searchable device detail (serial, MAC) matches exactly.
+      const byValue = await findAssetIdsByAttributeValue(this.em, scope, { value: search })
       where.$or = [
         { code: { $ilike: `%${search}%` } },
         { name: { $ilike: `%${search}%` } },
+        ...(byValue.length > 0 ? [{ id: { $in: byValue } }] : []),
       ]
+    }
+
+    const attributeValue = filters.attributeValue?.trim()
+    const attributeKey = filters.attributeKey?.trim()
+    if (attributeValue) {
+      where.id = { $in: await findAssetIdsByAttributeValue(this.em, scope, { value: attributeValue, attributeKey }) }
+    } else if (attributeKey) {
+      const rows = await this.em.find(CpqAssetAttributeValue, {
+        attributeKey,
+        releasedAt: null,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+      }, { limit: 500 })
+      where.id = { $in: [...new Set(rows.map((row) => row.assetId))] }
     }
 
     const sortField = filters.sortField ?? 'createdAt'
@@ -1295,7 +1382,28 @@ export class DefaultCpqInventoryService {
     return asset
   }
 
-  async updateAsset(id: string, updates: UpdateAssetInput, scope: TenantScope) {
+  /**
+   * Updates an asset's own fields. A `configuration` patch (spec 2026-12-10
+   * UC-C2, rule 7b) captures device details after installation: it runs in
+   * one transaction with the other fields, through `captureFulfillmentValues`.
+   */
+  async updateAsset(
+    id: string,
+    updates: UpdateAssetInput,
+    scope: TenantScope,
+    options: { performedByUserId?: string | null } = {},
+  ): Promise<CpqInventoryAsset> {
+    if (updates.configuration !== undefined) {
+      const { configuration: patch, ...fields } = updates
+      return this.em.transactional(async (transaction): Promise<CpqInventoryAsset> => {
+        const bound = this.withEntityManager(transaction as EntityManager)
+        const asset: CpqInventoryAsset = await bound.updateAsset(id, fields, scope)
+        return bound.captureFulfillmentValues(asset, patch, scope, {
+          performedByUserId: options.performedByUserId ?? null,
+        })
+      })
+    }
+
     const asset = await this.em.findOne(CpqInventoryAsset, {
       id,
       organizationId: scope.organizationId,
@@ -1311,6 +1419,89 @@ export class DefaultCpqInventoryService {
     if (updates.metadata !== undefined) asset.metadata = updates.metadata
 
     await this.em.flush()
+    return asset
+  }
+
+  /**
+   * Captures fulfillment-time values (device details) on an asset (spec
+   * 2026-12-10 CPQ dated fulfillment operations, UC-C2, rules 7-9): validates
+   * the patch against the attributes of the asset's specification, claims
+   * unique / searchable values in `CpqAssetAttributeValue` (advisory lock per
+   * value, holder must not be a live asset), merges the values into the
+   * asset's `configuration` and writes a `fulfillment` change-log entry on the
+   * asset's subscription. Design-time and run-time values stay as copied at
+   * sale (CD5).
+   *
+   * Needs an open transaction on this service's EntityManager: the order
+   * activation (bound service, CA1) and `updateAsset` provide it, so a
+   * refusal leaves nothing written. Refusals are coded 422
+   * `CpqCatalogRuleError`s: `cpq.asset.fulfillment_value_invalid`,
+   * `cpq.asset.fulfillment_value_required`, `cpq.asset.attribute_value_taken`.
+   */
+  async captureFulfillmentValues(
+    assetOrId: CpqInventoryAsset | string,
+    patch: Record<string, unknown>,
+    scope: TenantScope,
+    options: CaptureFulfillmentOptions = {},
+  ): Promise<CpqInventoryAsset> {
+    const asset = typeof assetOrId === 'string'
+      ? await this.em.findOne(CpqInventoryAsset, {
+          id: assetOrId,
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+      : assetOrId
+    if (!asset) throw { status: 404, error: 'Asset not found' }
+
+    const attributes = await loadFulfillmentAttributes(this.em, asset.specId, scope)
+    const plan = planFulfillmentCapture(attributes, asset, patch, {
+      requireAll: options.requireAll,
+      orderLineId: options.orderLineId,
+    })
+    if (plan.changes.length === 0) return asset
+
+    const now = new Date()
+    try {
+      await claimAttributeValues(this.em, asset, plan.changes, scope, now)
+      asset.configuration = plan.configuration
+
+      const subscription = asset.subscriptionId
+        ? await this.em.findOne(CpqInventorySubscription, {
+            id: asset.subscriptionId,
+            organizationId: scope.organizationId,
+            tenantId: scope.tenantId,
+          })
+        : null
+      if (subscription) {
+        // The order id goes on the entries, not on the row: the activation's
+        // `created` entry already holds (sourceOrderId, subscriptionId).
+        this.createChangeLog({
+          subscription,
+          changeType: 'fulfillment',
+          performedByUserId: options.performedByUserId ?? null,
+          beforeSnapshot: null,
+          afterSnapshot: null,
+          lineChanges: plan.changes.map((change) => ({
+            action: 'fulfillment',
+            assetId: asset.id,
+            assetCode: asset.code,
+            assetName: asset.name,
+            attributeKey: change.attribute.code,
+            attributeName: change.attribute.name,
+            previousValue: change.previous ?? null,
+            value: change.value ?? null,
+            ...(options.orderLineId ? { orderLineId: options.orderLineId } : {}),
+            ...(options.sourceOrderId ? { sourceOrderId: options.sourceOrderId } : {}),
+          })),
+        })
+      }
+      await this.em.flush()
+    } catch (err) {
+      // A concurrent claim of the same value passed the check and committed first.
+      if (isUniqueViolationError(err)) throw concurrentClaimError(plan.changes)
+      throw err
+    }
     return asset
   }
 
@@ -1549,6 +1740,7 @@ export class DefaultCpqInventoryService {
       sourceQuoteId: input.sourceQuoteId,
       sourceOrderId: input.sourceOrderId,
       performedByUserId: input.performedByUserId,
+      effectiveAt: input.effectiveAt ?? null,
       beforeSnapshot,
       afterSnapshot,
       lineChanges: lineChangeSummary,
@@ -2359,6 +2551,8 @@ export class DefaultCpqInventoryService {
     sourceQuoteId?: string | null
     sourceOrderId?: string | null
     performedByUserId?: string | null
+    /** Default now. */
+    effectiveAt?: Date | null
     beforeSnapshot: Record<string, unknown> | null
     afterSnapshot: Record<string, unknown> | null
     lineChanges: Array<Record<string, unknown>> | null
@@ -2370,6 +2564,7 @@ export class DefaultCpqInventoryService {
     etfAmount?: string | null
     etfCurrency?: string | null
   }): CpqSubscriptionChangeLog {
+    const now = new Date()
     const log = this.em.create(CpqSubscriptionChangeLog, {
       organizationId: args.subscription.organizationId,
       tenantId: args.subscription.tenantId,
@@ -2378,7 +2573,10 @@ export class DefaultCpqInventoryService {
       sourceQuoteId: args.sourceQuoteId ?? null,
       sourceOrderId: args.sourceOrderId ?? null,
       performedByUserId: args.performedByUserId ?? null,
-      effectiveAt: new Date(),
+      // UC-C5 rule 12: when the change was performed (the real time), next to
+      // when it takes effect.
+      performedAt: now,
+      effectiveAt: args.effectiveAt ?? now,
       beforeSnapshot: args.beforeSnapshot,
       afterSnapshot: args.afterSnapshot,
       lineChanges: args.lineChanges,
@@ -2444,7 +2642,26 @@ export class DefaultCpqInventoryService {
     return roots
   }
 
+  /**
+   * Serializes the `SUB-` / `AST-` code allocation of one organization: the
+   * next number is "count + 1", so two transactions that count at the same
+   * time (parallel order activations) used to pick the same code, and the
+   * second insert failed on `cpq_inventory_subscriptions_code_unique` /
+   * `cpq_inventory_assets_code_unique` with a 500. The transaction-scoped
+   * advisory lock is held until commit, so the next transaction counts after
+   * the previous one committed its row (READ COMMITTED reads the latest
+   * committed rows in each statement). One key for both kinds, so the two
+   * can never be taken in opposite orders; re-taking it in the same
+   * transaction (several assets of one activation) does not wait. Protects
+   * callers with an open transaction (the order activation, CA1); outside
+   * one it is released at once and changes nothing.
+   */
+  private async lockInventoryCodes(scope: TenantScope): Promise<void> {
+    await this.em.execute(INVENTORY_CODE_LOCK_SQL, [inventoryCodeLockKey(scope)])
+  }
+
   private async generateSubscriptionCode(scope: TenantScope): Promise<string> {
+    await this.lockInventoryCodes(scope)
     const year = new Date().getFullYear()
     const count = await this.em.count(CpqInventorySubscription, {
       organizationId: scope.organizationId,
@@ -2455,6 +2672,7 @@ export class DefaultCpqInventoryService {
   }
 
   private async generateAssetCode(scope: TenantScope): Promise<string> {
+    await this.lockInventoryCodes(scope)
     const year = new Date().getFullYear()
     const count = await this.em.count(CpqInventoryAsset, {
       organizationId: scope.organizationId,

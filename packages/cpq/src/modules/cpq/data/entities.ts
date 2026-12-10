@@ -335,7 +335,7 @@ export class CpqOfferingComponent {
   properties: ['organizationId', 'tenantId', 'productId', 'code'],
 })
 export class CpqProductAttribute {
-  [OptionalProps]?: 'resolutionTime' | 'isRequired' | 'isActive' | 'sortOrder' | 'createdAt' | 'updatedAt' | 'deletedAt'
+  [OptionalProps]?: 'resolutionTime' | 'isRequired' | 'isUnique' | 'isSearchable' | 'isActive' | 'sortOrder' | 'createdAt' | 'updatedAt' | 'deletedAt'
 
   @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
   id!: string
@@ -361,6 +361,12 @@ export class CpqProductAttribute {
   @Property({ name: 'attribute_type', type: 'text' })
   attributeType!: string
 
+  /**
+   * `design_time` (fixed per offering), `run_time` (chosen when quoting) or
+   * `fulfillment_time` (captured on the asset at installation, spec
+   * 2026-12-10 CPQ dated fulfillment operations, UC-C2; assetizable
+   * specifications only).
+   */
   @Property({ name: 'resolution_time', type: 'text', default: 'run_time' })
   resolutionTime: string = 'run_time'
 
@@ -390,6 +396,17 @@ export class CpqProductAttribute {
 
   @Property({ name: 'is_required', type: 'boolean', default: true })
   isRequired: boolean = true
+
+  /**
+   * UC-C2 (fulfillment-time attributes only): a value may be held by one live
+   * asset of the organization at a time (`CpqAssetAttributeValue`).
+   */
+  @Property({ name: 'is_unique', type: 'boolean', default: false })
+  isUnique: boolean = false
+
+  /** UC-C2 (fulfillment-time attributes only): assets can be found by this value. */
+  @Property({ name: 'is_searchable', type: 'boolean', default: false })
+  isSearchable: boolean = false
 
   @Property({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean = true
@@ -761,6 +778,12 @@ export class CpqQuoteConfiguration {
 
   @Property({ name: 'arc_merge_new_sub_name', type: 'text', nullable: true })
   arcMergeNewSubName?: string | null
+
+  // Amend meta (spec 2026-12-10 dated fulfillment operations, UC-C5, CD3):
+  // the operator-chosen effective date of an amendment, `YYYY-MM-DD`. Null =
+  // the activation moment, as before. Only set on quoteType='amend'.
+  @Property({ name: 'arc_effective_date', type: 'date', nullable: true })
+  arcEffectiveDate?: string | null
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()
@@ -1269,6 +1292,69 @@ export class CpqInventoryAsset {
   deletedAt?: Date | null
 }
 
+// ─── CpqAssetAttributeValue ─────────────────────────────────────
+
+/**
+ * Index of the fulfillment-time values of assets whose attribute is unique or
+ * searchable (spec 2026-12-10 CPQ dated fulfillment operations, UC-C2, rule
+ * 9). The value itself lives in the asset's `configuration`; this row only
+ * enforces uniqueness and serves the asset search.
+ *
+ * - `value_normalized`: trimmed, lower-cased text (numbers as their decimal
+ *   text), so `ztEG1234` and `ZTEG1234` are the same serial.
+ * - `released_at`: set when the value leaves the asset (changed or cleared),
+ *   or when another asset claims a value whose holder is no longer live
+ *   (returned, cancelled or deleted). A row without it is the asset's
+ *   current value.
+ * - The partial unique index over live unique rows is the final guard against
+ *   two activations claiming the same serial at the same moment; the service
+ *   check (under an advisory lock) gives the coded refusal.
+ */
+@Entity({ tableName: 'cpq_asset_attribute_values' })
+@Index({
+  name: 'cpq_asset_attribute_values_unique_live_uq',
+  properties: ['organizationId', 'attributeKey', 'valueNormalized'],
+  expression:
+    'CREATE UNIQUE INDEX "cpq_asset_attribute_values_unique_live_uq" ON "cpq_asset_attribute_values" ("organization_id", "attribute_key", "value_normalized") WHERE "is_unique" AND "released_at" IS NULL',
+})
+@Index({
+  name: 'cpq_asset_attribute_values_search_idx',
+  properties: ['organizationId', 'tenantId', 'valueNormalized', 'attributeKey'],
+})
+@Index({ name: 'cpq_asset_attribute_values_asset_idx', properties: ['organizationId', 'tenantId', 'assetId'] })
+export class CpqAssetAttributeValue {
+  [OptionalProps]?: 'isUnique' | 'releasedAt' | 'createdAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  // FK to CpqInventoryAsset.id (intra-module).
+  @Property({ name: 'asset_id', type: 'uuid' })
+  assetId!: string
+
+  /** The attribute code (the key in the asset's `configuration`). */
+  @Property({ name: 'attribute_key', type: 'text' })
+  attributeKey!: string
+
+  @Property({ name: 'value_normalized', type: 'text' })
+  valueNormalized!: string
+
+  @Property({ name: 'is_unique', type: 'boolean', default: false })
+  isUnique: boolean = false
+
+  @Property({ name: 'released_at', type: Date, nullable: true })
+  releasedAt: Date | null = null
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+}
+
 // ─── CpqOrderConfiguration ──────────────────────────────────────
 
 @Entity({ tableName: 'cpq_order_configurations' })
@@ -1312,6 +1398,11 @@ export class CpqOrderConfiguration {
 
   @Property({ name: 'activated_at', type: Date, nullable: true })
   activatedAt?: Date | null
+
+  // UC-C5: the amend effective date copied from the source quote at
+  // conversion (`YYYY-MM-DD`); null for other orders and undated amendments.
+  @Property({ name: 'arc_effective_date', type: 'date', nullable: true })
+  arcEffectiveDate?: string | null
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()
@@ -1516,6 +1607,12 @@ export class CpqSubscriptionChangeLog {
   @Property({ name: 'performed_by_user_id', type: 'uuid', nullable: true })
   performedByUserId?: string | null
 
+  // UC-C5 rule 12: when the operator performed the change (the real time).
+  // `effectiveAt` may differ: an amendment can take effect on a later day.
+  // Null on rows written before the column existed.
+  @Property({ name: 'performed_at', type: Date, nullable: true })
+  performedAt?: Date | null
+
   @Property({ name: 'effective_at', type: Date })
   effectiveAt: Date = new Date()
 
@@ -1639,6 +1736,55 @@ export class CpqQuotePriceAdjustment {
 
   @Property({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean = true
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+
+  @Property({ name: 'deleted_at', type: Date, nullable: true })
+  deletedAt: Date | null = null
+}
+
+// ─── CpqSettings ────────────────────────────────────────────────
+
+/**
+ * Per-organization CPQ settings (spec 2026-12-10 CPQ dated fulfillment
+ * operations, CD1 / CD2 / CD4). One live row per organization, created with
+ * the defaults on first read (`lib/cpqSettings.ts`, `getCpqSettings`).
+ *
+ * - `allowFutureProcessingDates`: operator-chosen dates after today (UTC)
+ *   are refused unless this is on (demo instances).
+ * - `statusScheduleTime`: `HH:MM` (24-hour, UTC) of the daily status
+ *   schedule; `00:15` keeps the historical cron `15 0 * * *`.
+ */
+@Entity({ tableName: 'cpq_settings' })
+// One live row per organization: partial unique index over live rows, so the
+// lazy getter's `INSERT ... ON CONFLICT ... DO NOTHING` is race-safe.
+@Index({
+  name: 'cpq_settings_org_uq',
+  properties: ['tenantId', 'organizationId'],
+  expression:
+    'CREATE UNIQUE INDEX "cpq_settings_org_uq" ON "cpq_settings" ("tenant_id", "organization_id") WHERE "deleted_at" IS NULL',
+})
+export class CpqSettings {
+  [OptionalProps]?: 'allowFutureProcessingDates' | 'statusScheduleTime' | 'createdAt' | 'updatedAt' | 'deletedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'allow_future_processing_dates', type: 'boolean', default: false })
+  allowFutureProcessingDates: boolean = false
+
+  @Property({ name: 'status_schedule_time', type: 'text', default: '00:15' })
+  statusScheduleTime: string = '00:15'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

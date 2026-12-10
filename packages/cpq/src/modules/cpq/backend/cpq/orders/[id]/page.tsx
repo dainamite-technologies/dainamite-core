@@ -15,6 +15,8 @@ import {
 import { StatusPath } from '../../../../components/StatusPath'
 import { ChargeBreakdownTable, type ChargeRowView } from '../../../../components/ChargeBreakdownTable'
 import { OrderPriceAdjustmentsPanel, type OrderPriceAdjustment } from './_components/OrderPriceAdjustmentsPanel'
+import { ActivateOrderDialog } from './_components/ActivateOrderDialog'
+import { activeFulfillmentAttributes, type FulfillmentAttributeView } from '../../../../lib/fulfillmentAttributes'
 import { PricingSummaryCard, type PricingSummaryView } from '../../../../components/PricingSummaryCard'
 import { ArcLineDiff, LineActionBadge } from '../../../../components/ArcLineDiff'
 import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
@@ -58,7 +60,10 @@ type ResolvedCharge = {
 
 /** Order lines carry the quote's stored waterfall verbatim (no recalculation at conversion). */
 /** Specification attributes per spec id, so line configurations show attribute names and option labels. */
-const SpecAttributesContext = React.createContext<Record<string, ConfigurationAttribute[]>>({})
+/** A specification attribute as the spec route returns it (fulfillment fields included, UC-C2). */
+type SpecAttribute = ConfigurationAttribute & FulfillmentAttributeView
+
+const SpecAttributesContext = React.createContext<Record<string, SpecAttribute[]>>({})
 
 function toChargeRow(c: ResolvedCharge): ChargeRowView {
   return { ...c, chargeName: c.chargeName ?? '—', chargeType: (c.chargeType ?? 'mrc') as 'nrc' | 'mrc' | 'usage', unitPrice: c.unitPrice ?? 0, totalPrice: c.totalPrice ?? null }
@@ -96,6 +101,8 @@ type OrderResult = {
   currencyCode: string
   pricingSummary: PricingSummaryView & { currencyCode: string }
   activatedAt: string | null
+  /** Amend orders (UC-C5): the chosen effective date, `YYYY-MM-DD`; null = the activation day. */
+  arcEffectiveDate?: string | null
   createdAt: string
   lines: OrderLineResult[]
   /** The source quote's negotiated prices, read-only (D8). */
@@ -139,10 +146,10 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
   const cpqOrderId = (props.params?.id ?? urlParams?.id) as string
 
   const [order, setOrder] = React.useState<OrderResult | null>(null)
-  const [specAttributes, setSpecAttributes] = React.useState<Record<string, ConfigurationAttribute[]>>({})
+  const [specAttributes, setSpecAttributes] = React.useState<Record<string, SpecAttribute[]>>({})
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [activating, setActivating] = React.useState(false)
+  const [activateOpen, setActivateOpen] = React.useState(false)
   const [expandedLines, setExpandedLines] = React.useState<Set<string>>(new Set())
   const [pricingDetail, setPricingDetail] = React.useState<{ lineIdx: number; chargeIdx: number } | null>(null)
   const [customerName, setCustomerName] = React.useState<string | null>(null)
@@ -240,24 +247,13 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
     return () => { cancelled = true }
   }, [cpqOrderId, fetchLinkedSubscriptions, t])
 
-  const activateOrder = async () => {
-    if (!order) return
-    try {
-      setActivating(true)
-      setError(null)
-      const result = await apiJson<OrderResult>(t, `/api/cpq/orders/${order.id}/activate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      })
-      setOrder(result)
-      void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setActivating(false)
-    }
-  }
+  // Activation goes through a dialog: installation date and, for a new sale,
+  // activating the subscription in the same step (spec 2026-12-10 UC-C1).
+  const onActivated = React.useCallback((result: OrderResult) => {
+    setError(null)
+    setOrder(result)
+    void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
+  }, [fetchLinkedSubscriptions])
 
   // Lets an injected header button refresh the order after it changed it.
   const reloadOrder = React.useCallback(async () => {
@@ -380,8 +376,8 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                 id: 'activate',
                 priority: CPQ_ORDER_HEADER_ACTIONS.priorities.activate,
                 node: canActivate ? (
-                  <Button type="button" onClick={activateOrder} disabled={activating}>
-                    {activating ? <Spinner /> : <Play className="h-4 w-4" />}
+                  <Button type="button" onClick={() => setActivateOpen(true)} disabled={activateOpen}>
+                    <Play className="h-4 w-4" />
                     {t('cpq.orders.detail.activate', 'Activate')}
                   </Button>
                 ) : null,
@@ -419,6 +415,27 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
       </div>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+      {activateOpen && (
+        <ActivateOrderDialog<OrderResult>
+          target={{
+            orderId: order.id,
+            quoteType: order.quoteType ?? 'new',
+            createdAt: order.createdAt,
+            arcEffectiveDate: order.arcEffectiveDate ?? null,
+            // UC-C2: lines whose specification has fulfillment-time attributes (assetizable only).
+            deviceLines: order.lines
+              .map((line) => ({
+                lineId: line.lineId,
+                name: line.offeringName,
+                attributes: activeFulfillmentAttributes(line.specId ? specAttributes[line.specId] ?? [] : []),
+              }))
+              .filter((line) => line.attributes.length > 0),
+          }}
+          onClose={() => setActivateOpen(false)}
+          onActivated={onActivated}
+        />
+      )}
 
       {/* Linked subscriptions — one card per subscription this order
           touches. NEW orders write one fresh subscription; ARC orders

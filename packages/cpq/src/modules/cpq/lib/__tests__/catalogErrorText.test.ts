@@ -297,3 +297,41 @@ describe('catalogErrorText with the real dictionaries', () => {
     )
   })
 })
+
+describe('device detail refusals (spec 2026-12-10 UC-C2)', () => {
+  const pl = dictionaryT('pl')
+  const en = dictionaryT('en')
+
+  it('names the device and subscription holding a serial, in the operator language', () => {
+    const err = new CpqCatalogRuleError('cpq.asset.attribute_value_taken', 'Serial ZTEG1234 is already held by the device AST-1.', 422, undefined, {
+      attributeKey: 'serial', attributeName: 'Serial', value: 'ZTEG1234', assetCode: 'AST-1', subscriptionCode: 'SUB-1', subscriptionName: 'Fiber 300',
+    })
+    expect(catalogErrorText(en, body(err), FALLBACK)).toBe('Serial "ZTEG1234" is already installed: device AST-1 on subscription SUB-1 (Fiber 300).')
+    expect(catalogErrorText(pl, body(err), FALLBACK)).toBe('Serial "ZTEG1234" jest już zainstalowany: urządzenie AST-1 w subskrypcji SUB-1 (Fiber 300).')
+  })
+
+  it('a concurrent claim (holder unknown) still reads as a sentence', () => {
+    const err = new CpqCatalogRuleError('cpq.asset.attribute_value_taken', 'x', 422, undefined, { attributeKey: 'serial', attributeName: 'Serial', value: 'ZTEG1234' })
+    expect(knownCatalogErrorText(en, body(err))).toBe('Serial "ZTEG1234" is already installed on another device.')
+  })
+
+  it('translates a missing required value and a value check', () => {
+    const required = new CpqCatalogRuleError('cpq.asset.fulfillment_value_required', 'x', 422, undefined, { attributeKey: 'serial', attributeName: 'Serial', assetName: 'ONT' })
+    expect(knownCatalogErrorText(en, body(required))).toBe('"Serial" is required for the device "ONT".')
+    const check = new CpqCatalogRuleError('cpq.asset.fulfillment_value_invalid', 'x', 422, undefined, { reason: 'check', check: 'max', attributeName: 'Port', max: 8 })
+    expect(knownCatalogErrorText(en, body(check))).toBe('"Port" must be at most 8')
+  })
+
+  it('translates the attribute rules on the specification page', () => {
+    const notAssetizable = new CpqCatalogRuleError('cpq.attribute.fulfillment_time_not_assetizable', 'x', 400, undefined, { specName: 'Fiber service', specCode: 'FIBER' })
+    expect(catalogErrorText(en, body(notAssetizable), FALLBACK)).toBe('Installation attributes need an assetizable specification; "Fiber service" creates no devices.')
+    const flags = new CpqCatalogRuleError('cpq.attribute.flags_not_supported', 'x', 400, undefined, { reason: 'attribute_type', attributeType: 'boolean' })
+    expect(catalogErrorText(en, body(flags), FALLBACK)).toBe('Unique and searchable need a text, number, select or reference attribute.')
+  })
+
+  it('falls back to the server text for an unknown reason', () => {
+    const err = new CpqCatalogRuleError('cpq.asset.fulfillment_value_invalid', 'Something new', 422, undefined, { reason: 'later' })
+    expect(knownCatalogErrorText(en, body(err))).toBeNull()
+    expect(catalogErrorText(en, body(err), FALLBACK)).toBe('cpq.asset.fulfillment_value_invalid: Something new')
+  })
+})

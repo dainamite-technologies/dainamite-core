@@ -14,7 +14,11 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCall, apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
+import { Plus, Trash2 } from 'lucide-react'
+import { IconButton } from '@open-mercato/ui/primitives/icon-button'
 import { DOCUMENT_SERIES, type DocumentSeries } from '../../../lib/numbering'
+import { SUPPORTED_INVOICE_LANGUAGES } from '../../../lib/invoiceLanguages'
+import { MAX_TAX_CATEGORIES, TAX_CATEGORY_CODE_PATTERN, type TaxCategory } from '../../../lib/taxCategories'
 
 /**
  * Billing settings (Spec 0) — per organization:
@@ -28,6 +32,12 @@ import { DOCUMENT_SERIES, type DocumentSeries } from '../../../lib/numbering'
  *     page shows what is missing.
  *   - xd-249: the opt-in daily scheduled Bill Run (switch + time, UTC). Off
  *     until the operator turns it on; disabled without the scheduler module.
+ *   - UC-B11: the VAT category list (code + label per invoice language).
+ *   - UC-B2: the funded prepaid switch (`prepaidFundingMode`: wallet reservation).
+ *   - UC-B1: the prepaid close document (`prepaidCloseDocument`: statement or
+ *     an invoice settled from the wallet; the invoice needs VAT at billing).
+ *   - UC-B3: the default grace days of funded prepaid accounts (renewal and
+ *     installation, 0-27), shown while funds are reserved.
  */
 
 type Settings = {
@@ -51,6 +61,13 @@ type Settings = {
   defaultTaxRate: number
   scheduledRunEnabled: boolean
   scheduledRunTime: string
+  allowFutureProcessingDates: boolean
+  taxCategories: TaxCategory[]
+  prepaidFundingMode: 'off' | 'reserve'
+  prepaidCloseDocument: 'statement' | 'invoice'
+  defaultRenewalGraceDays: number
+  defaultInstallationGraceDays: number
+  unfundedDaysPolicy: 'charge' | 'waive'
 }
 
 type SellerAddress = { line1: string; line2?: string; city: string; postal_code: string; country: string }
@@ -175,8 +192,11 @@ function ScheduledRunSection({
         </p>
       </div>
       <div className="flex items-center justify-between gap-3 sm:col-span-2">
-        <span className="text-sm">{t('billing.settings.schedule.enabled', 'Run the Bill Run every day')}</span>
+        <span id="billing-settings-schedule-enabled" className="text-sm">
+          {t('billing.settings.schedule.enabled', 'Run the Bill Run every day')}
+        </span>
         <Switch
+          aria-labelledby="billing-settings-schedule-enabled"
           checked={enabled}
           disabled={!available && !enabled}
           onCheckedChange={(next) => onChange('scheduledRunEnabled', next)}
@@ -210,6 +230,115 @@ function ScheduledRunSection({
           )}
         </div>
       ) : null}
+    </section>
+  )
+}
+
+/**
+ * UC-B11: the organization's VAT categories. Each row is a code (lowercase,
+ * used by items and the API) and a label per invoice language (printed on
+ * invoices; English, then the code, when a language is empty). The server
+ * refuses removing a code that items still use.
+ */
+function TaxCategoriesSection({
+  categories,
+  onChange,
+}: {
+  categories: TaxCategory[]
+  onChange: (next: TaxCategory[]) => void
+}) {
+  const t = useT()
+  const update = (index: number, next: TaxCategory) =>
+    onChange(categories.map((entry, i) => (i === index ? next : entry)))
+  const codes = categories.map((entry) => entry.code)
+  return (
+    <section className="rounded-lg border bg-card p-6 flex flex-col gap-4">
+      <div>
+        <h2 className="text-base font-semibold">{t('billing.settings.tax_categories.title', 'VAT categories')}</h2>
+        <p className="text-sm text-muted-foreground">
+          {t(
+            'billing.settings.tax_categories.help',
+            'Optional classification of billing items next to their VAT rate, for example exempt, excluded or reverse charge. A category never changes amounts. Invoices print the label in the invoice language and group the VAT summary by rate and category.',
+          )}
+        </p>
+      </div>
+      {categories.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t('billing.settings.tax_categories.empty', 'No VAT categories. Items are taxed at their rate only.')}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {categories.map((entry, index) => {
+            const invalid = entry.code !== '' && !TAX_CATEGORY_CODE_PATTERN.test(entry.code)
+            const duplicate = entry.code !== '' && codes.indexOf(entry.code) !== index
+            const rowLabel = entry.code || String(index + 1)
+            return (
+              <li key={index} className="grid grid-cols-1 gap-3 rounded-md border p-3 sm:grid-cols-[minmax(10rem,14rem)_1fr_auto]">
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="text-muted-foreground">{t('billing.settings.tax_categories.code', 'Code')}</span>
+                  <Input
+                    value={entry.code}
+                    maxLength={32}
+                    className="font-mono"
+                    placeholder="exempt"
+                    aria-invalid={invalid || duplicate}
+                    onChange={(e) => update(index, { ...entry, code: e.currentTarget.value.trim().toLowerCase() })}
+                  />
+                  {invalid ? (
+                    <span className="text-xs text-destructive">
+                      {t(
+                        'billing.settings.error.tax_category_code_invalid',
+                        'Use lowercase letters, digits and underscores, starting with a letter (at most 32).',
+                      )}
+                    </span>
+                  ) : duplicate ? (
+                    <span className="text-xs text-destructive">
+                      {t('billing.settings.error.tax_category_duplicate', 'Each VAT category code can be used once.')}
+                    </span>
+                  ) : null}
+                </label>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {SUPPORTED_INVOICE_LANGUAGES.map((language) => (
+                    <label key={language.code} className="flex flex-col gap-1 text-sm">
+                      <span className="text-muted-foreground">
+                        {t('billing.settings.tax_categories.label', 'Label')} ({language.label})
+                      </span>
+                      <Input
+                        value={entry.labels[language.code] ?? ''}
+                        maxLength={100}
+                        onChange={(e) =>
+                          update(index, { ...entry, labels: { ...entry.labels, [language.code]: e.currentTarget.value } })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="flex items-end">
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    aria-label={t('billing.settings.tax_categories.remove', 'Remove VAT category {code}', { code: rowLabel })}
+                    onClick={() => onChange(categories.filter((_, i) => i !== index))}
+                  >
+                    <Trash2 size={16} />
+                  </IconButton>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={categories.length >= MAX_TAX_CATEGORIES}
+          onClick={() => onChange([...categories, { code: '', labels: {} }])}
+        >
+          <Plus size={16} />
+          {t('billing.settings.tax_categories.add', 'Add VAT category')}
+        </Button>
+      </div>
     </section>
   )
 }
@@ -255,6 +384,11 @@ export default function BillingSettingsPage() {
         numberMasks: t('billing.settings.numbering.title', 'Document numbering'),
         scheduledRunEnabled: t('billing.settings.schedule.title', 'Scheduled Bill Run'),
         scheduledRunTime: t('billing.settings.schedule.time', 'Time (UTC)'),
+        taxCategories: t('billing.settings.tax_categories.title', 'VAT categories'),
+        prepaidCloseDocument: t('billing.settings.prepaid.close_document', 'Document at period close'),
+        defaultRenewalGraceDays: t('billing.settings.prepaid.renewal_grace_days', 'Renewal grace (days)'),
+        defaultInstallationGraceDays: t('billing.settings.prepaid.installation_grace_days', 'Installation grace (days)'),
+        unfundedDaysPolicy: t('billing.settings.prepaid.unfunded_days_policy', 'Unfunded days on reactivation'),
       }
       const root = field.split('.')[0]
       const rest = field.slice(root.length + 1)
@@ -477,6 +611,11 @@ export default function BillingSettingsPage() {
               </div>
             </section>
 
+            <TaxCategoriesSection
+              categories={values.taxCategories ?? []}
+              onChange={(next) => set('taxCategories', next)}
+            />
+
             <ScheduledRunSection
               values={values}
               initialEnabled={loaded.settings.scheduledRunEnabled === true}
@@ -592,8 +731,155 @@ export default function BillingSettingsPage() {
                 <Input value={values.topupProvider} onChange={(e) => set('topupProvider', e.currentTarget.value)} />
               </label>
               <div className="flex items-center justify-between gap-3 sm:col-span-2">
-                <span className="text-sm">{t('billing.settings.prepaid.statements', 'Generate consumption statements at period close')}</span>
-                <Switch checked={values.statementEnabled} onCheckedChange={(next) => set('statementEnabled', next)} />
+                <span id="billing-settings-statements" className="text-sm">
+                  {t('billing.settings.prepaid.statements', 'Generate consumption statements at period close')}
+                </span>
+                <Switch
+                  aria-labelledby="billing-settings-statements"
+                  checked={values.statementEnabled}
+                  onCheckedChange={(next) => set('statementEnabled', next)}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-3 sm:col-span-2">
+                <span className="flex flex-col gap-1 text-sm">
+                  <span id="billing-settings-future-dates">
+                    {t('billing.settings.prepaid.future_dates', 'Allow processing dates after today')}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'billing.settings.prepaid.future_dates_help',
+                      'For demo instances only: payments, closes and funding checks may then be dated in the future.',
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  aria-labelledby="billing-settings-future-dates"
+                  checked={values.allowFutureProcessingDates === true}
+                  onCheckedChange={(next) => set('allowFutureProcessingDates', next)}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-3 sm:col-span-2">
+                <span className="flex flex-col gap-1 text-sm">
+                  <span id="billing-settings-funding-mode">{t('billing.settings.prepaid.funding_mode', 'Reserve funds for the open period')}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'billing.settings.prepaid.funding_mode_help',
+                      'Funded prepaid: each prepaid account holds back what its next close will charge, and shows reserved, available and shortfall. Usage is never rejected. Turning it off releases the open reservations.',
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  aria-labelledby="billing-settings-funding-mode"
+                  checked={values.prepaidFundingMode === 'reserve'}
+                  onCheckedChange={(next) => set('prepaidFundingMode', next ? 'reserve' : 'off')}
+                />
+              </div>
+              {values.prepaidFundingMode === 'reserve' ? (
+                <>
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span className="text-muted-foreground">
+                      {t('billing.settings.prepaid.renewal_grace_days', 'Renewal grace (days)')}
+                    </span>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="27"
+                      step="1"
+                      value={String(values.defaultRenewalGraceDays ?? 0)}
+                      onChange={(e) => set('defaultRenewalGraceDays', Number.parseInt(e.currentTarget.value, 10) || 0)}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-sm">
+                    <span className="text-muted-foreground">
+                      {t('billing.settings.prepaid.installation_grace_days', 'Installation grace (days)')}
+                    </span>
+                    <Input
+                      type="number"
+                      min="0"
+                      max="27"
+                      step="1"
+                      value={String(values.defaultInstallationGraceDays ?? 0)}
+                      onChange={(e) => set('defaultInstallationGraceDays', Number.parseInt(e.currentTarget.value, 10) || 0)}
+                    />
+                  </label>
+                  <span className="text-xs text-muted-foreground sm:col-span-2">
+                    {t(
+                      'billing.settings.prepaid.grace_days_help',
+                      'Days of service an unfunded account keeps after a close (renewal) or after its first item starts (installation). With 0 it lapses the next day. An account can override both.',
+                    )}
+                  </span>
+                  <div className="flex flex-col gap-2 text-sm sm:col-span-2">
+                    <span className="text-muted-foreground" id="billing-settings-unfunded-days">
+                      {t('billing.settings.prepaid.unfunded_days_policy', 'Unfunded days on reactivation')}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t(
+                        'billing.settings.prepaid.unfunded_days_policy_help',
+                        'A lapsed account is reactivated by a payment that covers a full period. Its cycle day moves to the payment day.',
+                      )}
+                    </span>
+                    <RadioGroup
+                      aria-labelledby="billing-settings-unfunded-days"
+                      value={values.unfundedDaysPolicy ?? 'charge'}
+                      onValueChange={(next) => set('unfundedDaysPolicy', next === 'waive' ? 'waive' : 'charge')}
+                      className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                    >
+                      <RadioField
+                        value="charge"
+                        label={t('billing.settings.prepaid.unfunded_days_policy.charge', 'Charge them')}
+                        description={t(
+                          'billing.settings.prepaid.unfunded_days_policy.charge_help',
+                          'A payment must also cover the days from the first unfunded day to the payment day. The next invoice bills them on their own line.',
+                        )}
+                      />
+                      <RadioField
+                        value="waive"
+                        label={t('billing.settings.prepaid.unfunded_days_policy.waive', 'Waive them')}
+                        description={t(
+                          'billing.settings.prepaid.unfunded_days_policy.waive_help',
+                          'A payment that covers one full period reactivates the account. The days without funds are not charged.',
+                        )}
+                      />
+                    </RadioGroup>
+                  </div>
+                </>
+              ) : null}
+              <div className="flex flex-col gap-2 text-sm sm:col-span-2">
+                <span className="text-muted-foreground" id="billing-settings-close-document">
+                  {t('billing.settings.prepaid.close_document', 'Document at period close')}
+                </span>
+                <RadioGroup
+                  aria-labelledby="billing-settings-close-document"
+                  value={values.prepaidCloseDocument ?? 'statement'}
+                  onValueChange={(next) => set('prepaidCloseDocument', next === 'invoice' ? 'invoice' : 'statement')}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                >
+                  <RadioField
+                    value="statement"
+                    label={t('billing.settings.prepaid.close_document.statement', 'Statement')}
+                    description={t(
+                      'billing.settings.prepaid.close_document.statement_help',
+                      'Each close takes the charges from the balance and writes a non-fiscal consumption statement.',
+                    )}
+                  />
+                  <RadioField
+                    value="invoice"
+                    disabled={(values.prepaidTaxPoint ?? 'topup') !== 'consumption'}
+                    label={t('billing.settings.prepaid.close_document.invoice', 'Invoice settled from the wallet')}
+                    description={t(
+                      'billing.settings.prepaid.close_document.invoice_help',
+                      'Each close issues one invoice per account, dated at the bill date and paid from the wallet. What the wallet cannot cover stays open and the next payment settles it first. Top-ups then get no receipt.',
+                    )}
+                  />
+                </RadioGroup>
+                {(values.prepaidTaxPoint ?? 'topup') !== 'consumption' ? (
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'billing.settings.prepaid.close_document.needs_consumption',
+                      'An invoice at close needs VAT charged at billing.',
+                    )}
+                  </span>
+                ) : null}
               </div>
               <div className="flex items-center gap-2 text-sm sm:col-span-2">
                 <span className="text-muted-foreground">{t('billing.settings.prepaid.gateway', 'Online top-ups')}</span>

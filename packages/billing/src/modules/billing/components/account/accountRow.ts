@@ -30,6 +30,8 @@ export type AccountRow = {
   billing_mode: 'postpaid' | 'prepaid'
   credit_limit: string
   payment_terms_days: number | null
+  renewal_grace_days?: number | null
+  installation_grace_days?: number | null
   auto_send_invoice: boolean
   is_active: boolean
   created_at: string
@@ -67,8 +69,54 @@ export function toFormValues(row: AccountRow): AccountFormValues {
     creditLimit: row.credit_limit ?? '0',
     paymentTermsDays: row.payment_terms_days != null ? String(row.payment_terms_days) : '',
     autoSendInvoice: row.auto_send_invoice ?? false,
+    renewalGraceDays: row.renewal_grace_days != null ? String(row.renewal_grace_days) : '',
+    installationGraceDays: row.installation_grace_days != null ? String(row.installation_grace_days) : '',
     // The threshold lives on the balance row, not the account row — blank
     // means "leave unchanged" on save.
     lowBalanceThreshold: '',
   }
+}
+
+/**
+ * What the account form resets on: the content of its initial values, not the
+ * object. The account page builds a new `initial` on every render (a save that
+ * starts or fails re-renders it), and a reset on each of them threw away what
+ * the operator had typed, so a refused save also cleared the refused value.
+ */
+export function accountFormResetKey(initial: Partial<AccountFormValues> | undefined): string {
+  return JSON.stringify(initial ?? null)
+}
+
+/**
+ * Spec 2026-12-10 BD3: a grace-days field as sent to the API. Blank = organization
+ * default (`null`); anything else is sent as entered, so the server's 0-27 check
+ * refuses an out-of-range value instead of it being stored as the default.
+ */
+export function graceDaysPayload(value: string): number | string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const days = Number(trimmed)
+  return Number.isFinite(days) ? days : trimmed
+}
+
+type Translate = (key: string, fallback?: string) => string
+
+/**
+ * Account save errors as one readable line: i18n-key messages from the API
+ * (for example `billing.validation.grace_days_range`) are translated and the
+ * grace fields get their form label; other fields keep the text as sent.
+ */
+export function accountFieldErrorsText(fieldErrors: Record<string, unknown> | null | undefined, t: Translate): string | null {
+  const entries = Object.entries(fieldErrors ?? {})
+  if (!entries.length) return null
+  const labels: Record<string, string> = {
+    renewalGraceDays: t('billing.accounts.form.renewal_grace', 'Renewal grace (days)'),
+    installationGraceDays: t('billing.accounts.form.installation_grace', 'Installation grace (days)'),
+  }
+  return entries
+    .map(([field, fieldMessage]) => {
+      const text = String(fieldMessage)
+      return `${labels[field] ?? field}: ${text.startsWith('billing.') ? t(text, text) : text}`
+    })
+    .join('; ')
 }

@@ -149,7 +149,9 @@ export const cpqProductAttributeCreateSchema = z.object({
   code: z.string().min(1),
   name: z.string().min(1),
   attributeType: z.enum(['enum', 'number', 'text', 'boolean', 'select', 'multi-select', 'reference']),
-  resolutionTime: z.enum(['design_time', 'run_time']).optional().default('run_time'),
+  // `fulfillment_time` (spec 2026-12-10 UC-C2, rule 6): captured on the asset
+  // at installation, never asked at sale; assetizable specifications only.
+  resolutionTime: z.enum(['design_time', 'run_time', 'fulfillment_time']).optional().default('run_time'),
   options: z.array(z.object({ value: z.string(), label: z.string() })).nullish(),
   constraints: z.record(z.string(), z.unknown()).nullish(),
   referenceEntity: z.string().nullish(),
@@ -159,6 +161,12 @@ export const cpqProductAttributeCreateSchema = z.object({
   helpText: z.string().nullish(),
   sortOrder: z.number().int().optional().default(0),
   isRequired: z.boolean().optional().default(true),
+  // UC-C2, rule 9: fulfillment-time attributes of type text, number, select,
+  // enum or reference only. No default: the column defaults to false.
+  isUnique: z.boolean().optional()
+    .describe('Fulfillment-time attributes only: a value may be held by one live asset of the organization at a time (for example a device serial).'),
+  isSearchable: z.boolean().optional()
+    .describe('Fulfillment-time attributes only: assets can be found by this value (asset list `search`, or `attributeKey` + `attributeValue`).'),
   isActive: z.boolean().optional().default(true),
 })
 
@@ -530,6 +538,15 @@ export const cpqUpdateQuoteItemSchema = z.object({
 
 // ─── ARC (Amend / Renew / Cancel) — XD-250 ──────────────────────
 
+/** A real calendar day as `YYYY-MM-DD` (no 2026-02-30). */
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Expected a real calendar date')
+
+const AMEND_EFFECTIVE_DATE_DESCRIPTION =
+  'Amend only (spec 2026-12-10 dated fulfillment operations, UC-C5): the day the amendment takes effect, YYYY-MM-DD. ' +
+  'Not before today (UTC, no backdating); a day after today needs allowFutureProcessingDates in the CPQ settings. ' +
+  'Becomes the change log\'s effectiveAt and the cpq.subscription.amended event\'s effectiveDate. Omitted or null: the activation day, as before.'
+
 export const cpqCreateQuoteFromSubscriptionSchema = z.object({
   subscriptionId: z.string().uuid(),
   type: cpqArcQuoteTypeEnum,
@@ -540,7 +557,17 @@ export const cpqCreateQuoteFromSubscriptionSchema = z.object({
       newTermMonths: z.number().int().min(1).optional(),
     })
     .optional(),
+  effectiveDate: calendarDateSchema.nullish().describe(AMEND_EFFECTIVE_DATE_DESCRIPTION),
+}).refine((body) => body.effectiveDate == null || body.type === 'amend', {
+  message: 'effectiveDate is only allowed for type amend',
+  path: ['effectiveDate'],
 })
+
+/** `POST /api/cpq/quotes/{quoteId}/amend-meta` (UC-C5): set or clear the amend effective date. */
+export const cpqAmendMetaSchema = z.object({
+  effectiveDate: calendarDateSchema.nullable().describe(AMEND_EFFECTIVE_DATE_DESCRIPTION),
+})
+export type CpqAmendMetaInput = z.infer<typeof cpqAmendMetaSchema>
 
 export const cpqAttachTargetSubscriptionSchema = z.object({
   subscriptionId: z.string().uuid(),
@@ -816,6 +843,9 @@ export const cpqInventoryAssetUpdateSchema = z.object({
   assetType: z.enum(['one_time', 'license', 'physical', 'logical']).optional(),
   deliveryDate: z.string().nullish(),
   metadata: z.record(z.string(), z.unknown()).nullish(),
+  // Spec 2026-12-10 UC-C2, rule 7b: device details captured after installation.
+  configuration: z.record(z.string(), z.unknown()).optional()
+    .describe('Patch of fulfillment-time values (attribute code to value) of the asset\'s specification; null or an empty string clears a value. Other keys are refused: design-time and run-time values stay as copied at sale. Unique values are checked against the organization\'s live assets.'),
 })
 
 // ─── CPQ Orders ──────────────────────────────────────────────────
@@ -828,4 +858,44 @@ export const cpqOrderStatusTransitionSchema = z.object({
   targetStatus: z.string().min(1),
 })
 
+/**
+ * `POST /api/cpq/orders/{orderId}/activate` (spec 2026-12-10 dated fulfillment
+ * operations, UC-C1, rules 2-4). Every field is optional and an empty body
+ * activates as before (today, subscription left pending). Unknown keys are
+ * ignored, as the route ignored the whole body before.
+ */
+export const cpqOrderActivateSchema = z.object({
+  activationDate: calendarDateSchema.optional()
+    .describe('Installation (activation) date, YYYY-MM-DD. Default today (UTC). Not before the order date; a day after today needs allowFutureProcessingDates in the CPQ settings. Stamps the order\'s activatedAt, the subscription-activated event\'s activationDate (billing start) and the new assets\' purchaseDate.'),
+  activateSubscription: z.boolean().optional()
+    .describe('New-sale orders only: also move the new subscription and its items from pending to active in the same step, with activatedAt on the activation date. Ignored for amend / renew / cancel orders. Default false.'),
+  fulfillmentValues: z.record(z.string(), z.record(z.string(), z.unknown())).optional()
+    .describe('New-sale orders only (UC-C2): device details captured at installation, keyed by order line id (`lines[].lineId` of the order) and then by fulfillment-time attribute code, for example `{ "<lineId>": { "serial": "ZTEG1234" } }`. Only lines that become assets. A required fulfillment-time attribute without a value, an invalid value or a unique value already held by another live asset refuses the whole activation.'),
+  effectiveDate: calendarDateSchema.nullish()
+    .describe('Amend orders only (UC-C5): replaces the effective date chosen on the quote for this activation and is stored on the order, YYYY-MM-DD; null clears it (the amendment takes effect on the activation day). Omitted: the order\'s own date. Checked like the quote\'s date: not before today or a later activation date, not before a target subscription\'s start, after today only with allowFutureProcessingDates. A date on another order type is a 400.'),
+})
+export type CpqOrderActivateInput = z.infer<typeof cpqOrderActivateSchema>
+
 export { cpqPriceAdjustmentInputSchema, cpqPriceAdjustmentPatchSchema } from './price-adjustments'
+
+// ─── CPQ settings (spec 2026-12-10 dated fulfillment operations, Phase 1) ──
+
+/** `HH:MM`, 24-hour clock (UTC for the status schedule). */
+export const STATUS_SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+/** `PUT /api/cpq/settings`: partial update, no defaults (an omitted field keeps its value). */
+export const cpqSettingsPatchSchema = z.object({
+  allowFutureProcessingDates: z.boolean().optional()
+    .describe('Allow operator-chosen processing dates after today (UTC), for example the status schedule run as of a future date. Default false; meant for demo instances.'),
+  statusScheduleTime: z.string().trim().regex(STATUS_SCHEDULE_TIME_PATTERN, 'cpq.settings.errors.timeInvalid').optional()
+    .describe('Time of the daily subscription status schedule, HH:MM on a 24-hour clock in UTC (default 00:15). Saving it moves the organization\'s schedule.'),
+}).strict()
+export type CpqSettingsPatch = z.infer<typeof cpqSettingsPatchSchema>
+
+/** `POST /api/cpq/inventory/status-schedule/run`. */
+export const cpqStatusScheduleRunSchema = z.object({
+  asOfDate: calendarDateSchema
+    .optional()
+    .describe('Apply the status changes due on or before this day (YYYY-MM-DD). Default today (UTC). A day after today needs allowFutureProcessingDates in the CPQ settings.'),
+}).strict()
+export type CpqStatusScheduleRun = z.infer<typeof cpqStatusScheduleRunSchema>

@@ -3,7 +3,13 @@ jest.mock('../../lib/salesListCache', () => {
   return { ...actual, invalidateSalesListCache: jest.fn(async () => undefined) }
 })
 
+jest.mock('../../events', () => {
+  const actual = jest.requireActual('../../events')
+  return { ...actual, emitCpqEvent: jest.fn(async () => undefined) }
+})
+
 import { invalidateSalesListCache } from '../../lib/salesListCache'
+import { emitCpqEvent } from '../../events'
 import {
   CpqOrderConfiguration,
   CpqOrderLineConfiguration,
@@ -11,8 +17,14 @@ import {
   CpqQuoteConfiguration,
   CpqQuoteLineConfiguration,
   CpqQuoteTargetSubscription,
+  CpqProductSpecification,
+  CpqInventorySubscription,
+  CpqInventorySubscriptionItem,
+  CpqSettings,
 } from '../../data/entities'
+import { SalesOrder } from '@open-mercato/core/modules/sales/data/entities'
 import { DefaultCpqOrderService, OrderError } from '../cpqOrderService'
+import { CpqCatalogRuleError } from '../catalogRuleError'
 import type { TenantScope } from '../types'
 
 interface MockEm {
@@ -31,8 +43,24 @@ interface MockEm {
 }
 
 interface MockInventoryService {
+  withEntityManager: jest.MockedFunction<(em: unknown) => MockInventoryService>
   createSubscription: jest.MockedFunction<(input: unknown, scope: unknown) => Promise<unknown>>
   createAsset: jest.MockedFunction<(input: unknown, scope: unknown) => Promise<unknown>>
+  transitionSubscriptionStatus: jest.MockedFunction<(id: string, status: string, scope: unknown, options?: unknown) => Promise<unknown>>
+  captureFulfillmentValues: jest.MockedFunction<(asset: unknown, patch: unknown, scope: unknown, options?: unknown) => Promise<unknown>>
+}
+
+function createMockInventoryService(): MockInventoryService {
+  const inventoryService: MockInventoryService = {
+    withEntityManager: jest.fn(),
+    createSubscription: jest.fn(),
+    createAsset: jest.fn(),
+    transitionSubscriptionStatus: jest.fn().mockResolvedValue({}),
+    captureFulfillmentValues: jest.fn<Promise<unknown>, [unknown, unknown, unknown, unknown?]>(async (asset) => asset),
+  }
+  // The activation binds the service to its transaction; the mock stays itself.
+  inventoryService.withEntityManager.mockReturnValue(inventoryService)
+  return inventoryService
 }
 
 interface MockNumberGenerator {
@@ -62,10 +90,7 @@ function createService(): {
   service: DefaultCpqOrderService
 } {
   const em = createMockEm()
-  const inventoryService: MockInventoryService = {
-    createSubscription: jest.fn(),
-    createAsset: jest.fn(),
-  }
+  const inventoryService = createMockInventoryService()
   const numberGenerator: MockNumberGenerator = {
     generate: jest.fn().mockResolvedValue({ number: 'ORD-0001' }),
   }
@@ -848,5 +873,563 @@ describe('unpriceable charges block conversion and activation (PRICING_UNAVAILAB
       details: { errors: [expectedError] },
     })
     expect(em.flush).not.toHaveBeenCalled()
+  })
+})
+
+describe('activateOrder with an installation date (spec 2026-12-10 UC-C1, CD6, CA1)', () => {
+  const NOW = new Date('2026-12-09T10:30:00.000Z')
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask'] })
+    ;(invalidateSalesListCache as jest.Mock).mockClear()
+    ;(emitCpqEvent as jest.Mock).mockClear()
+  })
+  afterEach(() => jest.useRealTimers())
+
+  /** A new-sale order with one service line (MRC 50) and one ONT device line (NRC 100) under it. */
+  function arrangeNewSale(opts: { allowFutureProcessingDates?: boolean } = {}) {
+    const ctx = createService()
+    const order = {
+      id: 'oc1', orderId: 'o1', cpqStatus: 'pending_activation', customerId: 'cust', currencyCode: 'EUR',
+      pricingSummary: { nrcTotal: 100, mrcTotal: 50, currencyCode: 'EUR' }, sourceQuoteId: null,
+      activatedAt: null as Date | null, createdAt: new Date('2026-12-01T08:00:00.000Z'),
+    }
+    const salesOrder = { id: 'o1', status: 'draft', orderNumber: 'ORD-1', placedAt: null as Date | null }
+    const lines = [
+      { orderLineId: 'L1', specId: 'spec-svc', offeringId: null, parentLineId: null, quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '50', charges: [], configuration: { offeringName: 'Fiber 300' }, startDate: null },
+      { orderLineId: 'L2', specId: 'spec-ont', offeringId: null, parentLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '100', mrcTotal: '0', charges: [], configuration: { offeringName: 'ONT' }, startDate: null },
+    ]
+    ctx.em.findOne.mockImplementation(async (entity) => {
+      if (entity === CpqOrderConfiguration) return order
+      if (entity === SalesOrder) return salesOrder
+      if (entity === CpqSettings && opts.allowFutureProcessingDates !== undefined) {
+        return { id: 's-1', allowFutureProcessingDates: opts.allowFutureProcessingDates }
+      }
+      return null
+    })
+    ctx.em.find.mockImplementation(async (entity) => {
+      if (entity === CpqOrderLineConfiguration) return lines
+      if (entity === CpqProductSpecification) return [{ id: 'spec-svc', isAssetizable: false }, { id: 'spec-ont', isAssetizable: true }]
+      if (entity === CpqInventorySubscriptionItem) return [{ id: 'item-1', parentItemId: null }]
+      return []
+    })
+    ctx.inventoryService.createSubscription.mockResolvedValue({ id: 'sub-1' })
+    ctx.inventoryService.createAsset.mockResolvedValue({ id: 'asset-1' })
+    return { ...ctx, order, salesOrder }
+  }
+
+  function activatedEventPayload(): Record<string, unknown> {
+    const call = (emitCpqEvent as jest.Mock).mock.calls.find(([id]) => id === 'cpq.subscription.activated')
+    if (!call) throw new Error('cpq.subscription.activated was not emitted')
+    return call[1] as Record<string, unknown>
+  }
+
+  it('without options activates today and leaves the subscription pending (unchanged behaviour)', async () => {
+    const { em, inventoryService, service, order, salesOrder } = arrangeNewSale()
+
+    const result = await service.activateOrder('oc1', SCOPE)
+
+    expect(result.cpqStatus).toBe('active')
+    expect(order.activatedAt).toEqual(NOW)
+    expect(salesOrder.placedAt).toEqual(NOW)
+    expect(inventoryService.createAsset).toHaveBeenCalledWith(expect.objectContaining({ purchaseDate: '2026-12-09' }), SCOPE)
+    expect(inventoryService.transitionSubscriptionStatus).not.toHaveBeenCalled()
+    expect(activatedEventPayload()).toMatchObject({ subscriptionId: 'sub-1', activationDate: '2026-12-09' })
+    // CA1: one transaction on a clean fork; the settings are not read for today.
+    expect(em.transactional).toHaveBeenCalledWith(expect.any(Function), { clear: true })
+    expect(em.findOne).not.toHaveBeenCalledWith(CpqSettings, expect.anything())
+  })
+
+  it('a backdated activation stamps the order, the event, the assets and the subscription (CD6)', async () => {
+    const { inventoryService, service, order, salesOrder } = arrangeNewSale()
+
+    await service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-05', activateSubscription: true })
+
+    const installedAt = new Date('2026-12-05T00:00:00.000Z')
+    expect(order.cpqStatus).toBe('active')
+    expect(order.activatedAt).toEqual(installedAt)
+    // The sales order records when it was placed in the system, not the installation.
+    expect(salesOrder.placedAt).toEqual(NOW)
+    expect(inventoryService.createAsset).toHaveBeenCalledWith(expect.objectContaining({ purchaseDate: '2026-12-05' }), SCOPE)
+    expect(inventoryService.transitionSubscriptionStatus).toHaveBeenCalledWith('sub-1', 'active', SCOPE, { activatedAt: installedAt })
+    expect(activatedEventPayload()).toMatchObject({ subscriptionId: 'sub-1', activationDate: '2026-12-05' })
+    // The subscription moves inside the transaction, before the order is flushed.
+    const moved = inventoryService.transitionSubscriptionStatus.mock.invocationCallOrder[0]
+    expect(moved).toBeLessThan((emitCpqEvent as jest.Mock).mock.invocationCallOrder[0])
+  })
+
+  it('refuses a date before the order date and creates nothing', async () => {
+    const { em, inventoryService, service, order } = arrangeNewSale()
+
+    await expect(service.activateOrder('oc1', SCOPE, { activationDate: '2026-11-30' })).rejects.toMatchObject({
+      code: 'cpq.order.activation_date_out_of_range',
+      status: 422,
+      params: { activationDate: '2026-11-30', orderDate: '2026-12-01', today: '2026-12-09', reason: 'before_order_date' },
+    })
+    expect(inventoryService.createSubscription).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+  })
+
+  it('refuses a future date without allowFutureProcessingDates (CD2)', async () => {
+    const { em, inventoryService, service } = arrangeNewSale({ allowFutureProcessingDates: false })
+
+    await expect(service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-20' })).rejects.toMatchObject({
+      code: 'cpq.order.activation_date_out_of_range',
+      status: 422,
+      params: { reason: 'after_today', today: '2026-12-09' },
+    })
+    expect(inventoryService.createSubscription).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(invalidateSalesListCache).not.toHaveBeenCalled()
+  })
+
+  it('accepts a future date with allowFutureProcessingDates', async () => {
+    const { service, order } = arrangeNewSale({ allowFutureProcessingDates: true })
+
+    await service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-20' })
+
+    expect(order.activatedAt).toEqual(new Date('2026-12-20T00:00:00.000Z'))
+    expect(activatedEventPayload()).toMatchObject({ activationDate: '2026-12-20' })
+  })
+
+  it('CA1: a refusal half-way rolls the whole activation back and emits nothing', async () => {
+    const { em, inventoryService, service, order } = arrangeNewSale()
+    // The transaction runs on its own EntityManager; the outer one must see no write.
+    const transaction = createMockEm()
+    transaction.findOne.mockImplementation(em.findOne.getMockImplementation()!)
+    transaction.find.mockImplementation(em.find.getMockImplementation()!)
+    let rolledBack = false
+    em.transactional.mockImplementation(async (callback) => {
+      try {
+        return await callback(transaction)
+      } catch (err) {
+        rolledBack = true
+        throw err
+      }
+    })
+    const bound = createMockInventoryService()
+    bound.createSubscription.mockResolvedValue({ id: 'sub-1' })
+    // For example a device serial already installed elsewhere (UC-C2): refused after the subscription exists.
+    bound.createAsset.mockRejectedValue(new OrderError(422, 'Serial ZTEG1234 is already installed'))
+    inventoryService.withEntityManager.mockReturnValue(bound)
+
+    await expect(service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-05', activateSubscription: true })).rejects.toMatchObject({ status: 422 })
+
+    expect(rolledBack).toBe(true)
+    expect(inventoryService.withEntityManager).toHaveBeenCalledWith(transaction)
+    // Every write went through the transaction: the subscription was created there, then rolled back.
+    expect(bound.createSubscription).toHaveBeenCalledTimes(1)
+    expect(inventoryService.createSubscription).not.toHaveBeenCalled()
+    expect(bound.transitionSubscriptionStatus).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(em.persist).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(order.activatedAt).toBeNull()
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+    expect(invalidateSalesListCache).not.toHaveBeenCalled()
+  })
+})
+
+describe('activateOrder with device details (spec 2026-12-10 UC-C2, rules 7a, 8, 9)', () => {
+  const NOW = new Date('2026-12-09T10:30:00.000Z')
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask'] })
+    ;(invalidateSalesListCache as jest.Mock).mockClear()
+    ;(emitCpqEvent as jest.Mock).mockClear()
+  })
+  afterEach(() => jest.useRealTimers())
+
+  /** A new-sale order: a Fiber 300 service line (L1) and an ONT device line (L2) under it. */
+  function arrangeNewSale(opts: { quoteType?: string } = {}) {
+    const ctx = createService()
+    const order = {
+      id: 'oc1', orderId: 'o1', cpqStatus: 'pending_activation', customerId: 'cust', currencyCode: 'EUR',
+      pricingSummary: { nrcTotal: 100, mrcTotal: 50, currencyCode: 'EUR' }, sourceQuoteId: opts.quoteType ? 'qc1' : null,
+      activatedAt: null as Date | null, createdAt: new Date('2026-12-01T08:00:00.000Z'),
+    }
+    const salesOrder = { id: 'o1', status: 'draft', orderNumber: 'ORD-1', placedAt: null as Date | null }
+    const lines = [
+      { orderLineId: 'L1', specId: 'spec-svc', offeringId: null, parentLineId: null, quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '50', charges: [], configuration: { offeringName: 'Fiber 300' }, startDate: null },
+      { orderLineId: 'L2', specId: 'spec-ont', offeringId: null, parentLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '100', mrcTotal: '0', charges: [], configuration: { offeringName: 'ONT' }, startDate: null },
+    ]
+    ctx.em.findOne.mockImplementation(async (entity) => {
+      if (entity === CpqOrderConfiguration) return order
+      if (entity === SalesOrder) return salesOrder
+      if (entity === CpqQuoteConfiguration && opts.quoteType) return { id: 'qc1', quoteType: opts.quoteType }
+      return null
+    })
+    ctx.em.find.mockImplementation(async (entity) => {
+      if (entity === CpqOrderLineConfiguration) return lines
+      if (entity === CpqProductSpecification) return [{ id: 'spec-svc', isAssetizable: false }, { id: 'spec-ont', isAssetizable: true }]
+      if (entity === CpqInventorySubscriptionItem) return [{ id: 'item-1', parentItemId: null }]
+      return []
+    })
+    const ont = { id: 'asset-1', name: 'ONT', configuration: {} }
+    ctx.inventoryService.createSubscription.mockResolvedValue({ id: 'sub-1' })
+    ctx.inventoryService.createAsset.mockResolvedValue(ont)
+    return { ...ctx, order, ont }
+  }
+
+  it('captures the ONT serial on the asset the activation creates, inside the transaction', async () => {
+    const { em, inventoryService, service, order, ont } = arrangeNewSale()
+
+    await service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L2: { serial: 'ZTEG1234' } } })
+
+    expect(inventoryService.captureFulfillmentValues).toHaveBeenCalledTimes(1)
+    expect(inventoryService.captureFulfillmentValues).toHaveBeenCalledWith(ont, { serial: 'ZTEG1234' }, SCOPE, {
+      requireAll: true,
+      orderLineId: 'L2',
+      sourceOrderId: 'oc1',
+      performedByUserId: null,
+    })
+    // Captured on the bound (transaction) service, before the order is flushed active.
+    expect(inventoryService.withEntityManager).toHaveBeenCalledWith(em)
+    expect(order.cpqStatus).toBe('active')
+    const captured = inventoryService.captureFulfillmentValues.mock.invocationCallOrder[0]
+    expect(captured).toBeLessThan((emitCpqEvent as jest.Mock).mock.invocationCallOrder[0])
+  })
+
+  it('checks every new asset even without a body, so a required device detail is enforced (rule 8)', async () => {
+    const { inventoryService, service, ont } = arrangeNewSale()
+
+    await service.activateOrder('oc1', SCOPE)
+
+    expect(inventoryService.captureFulfillmentValues).toHaveBeenCalledWith(ont, {}, SCOPE, expect.objectContaining({ requireAll: true, orderLineId: 'L2' }))
+  })
+
+  it('refuses values for a line that does not become an asset before anything is written', async () => {
+    const { em, inventoryService, service, order } = arrangeNewSale()
+
+    await expect(service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L1: { serial: 'ZTEG1234' } } })).rejects.toMatchObject({
+      code: 'cpq.asset.fulfillment_value_invalid',
+      status: 422,
+      params: { reason: 'not_asset_line', orderLineId: 'L1' },
+    })
+    expect(inventoryService.createSubscription).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+  })
+
+  it('ignores an empty value map for a non-asset line', async () => {
+    const { service, order } = arrangeNewSale()
+    await service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L1: {} } })
+    expect(order.cpqStatus).toBe('active')
+  })
+
+  it('refuses device details on an ARC order (captured later through the asset update) and applies nothing', async () => {
+    const { em, service, order } = arrangeNewSale({ quoteType: 'amend' })
+
+    await expect(service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L2: { serial: 'ZTEG1234' } } })).rejects.toMatchObject({
+      code: 'cpq.asset.fulfillment_value_invalid',
+      params: { reason: 'not_asset_line', orderLineId: 'L2' },
+    })
+    // Refused before the ARC branch reads its targets.
+    expect(em.find).not.toHaveBeenCalledWith(CpqQuoteTargetSubscription, expect.anything())
+    expect(order.cpqStatus).toBe('pending_activation')
+  })
+
+  it('a second activation with a serial already installed is refused and activates nothing (rollback)', async () => {
+    const { em, inventoryService, service, order } = arrangeNewSale()
+    const transaction = createMockEm()
+    transaction.findOne.mockImplementation(em.findOne.getMockImplementation()!)
+    transaction.find.mockImplementation(em.find.getMockImplementation()!)
+    let rolledBack = false
+    em.transactional.mockImplementation(async (callback) => {
+      try {
+        return await callback(transaction)
+      } catch (err) {
+        rolledBack = true
+        throw err
+      }
+    })
+    const bound = createMockInventoryService()
+    bound.createSubscription.mockResolvedValue({ id: 'sub-1' })
+    bound.createAsset.mockResolvedValue({ id: 'asset-2', name: 'ONT', configuration: {} })
+    bound.captureFulfillmentValues.mockRejectedValue(
+      new CpqCatalogRuleError('cpq.asset.attribute_value_taken', 'Serial ZTEG1234 is already held by the device AST-1 (ONT) on subscription SUB-1 (Fiber 300).', 422, undefined, {
+        attributeKey: 'serial', attributeName: 'Serial', value: 'ZTEG1234', assetCode: 'AST-1', subscriptionCode: 'SUB-1',
+      }),
+    )
+    inventoryService.withEntityManager.mockReturnValue(bound)
+
+    await expect(
+      service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-05', activateSubscription: true, fulfillmentValues: { L2: { serial: 'ZTEG1234' } } }),
+    ).rejects.toMatchObject({ code: 'cpq.asset.attribute_value_taken', status: 422, params: { assetCode: 'AST-1', subscriptionCode: 'SUB-1' } })
+
+    expect(rolledBack).toBe(true)
+    // The subscription and the asset were written in the transaction, then rolled back with it.
+    expect(bound.createSubscription).toHaveBeenCalledTimes(1)
+    expect(bound.createAsset).toHaveBeenCalledTimes(1)
+    expect(bound.transitionSubscriptionStatus).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(order.activatedAt).toBeNull()
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+    expect(invalidateSalesListCache).not.toHaveBeenCalled()
+  })
+})
+
+describe('amend with an effective date and the performer (spec 2026-12-10 UC-C5, CD2, CD3)', () => {
+  const NOW = new Date('2026-12-10T09:00:00.000Z')
+  const USER = '77777777-7777-4777-8777-777777777777'
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask'] })
+    ;(emitCpqEvent as jest.Mock).mockClear()
+  })
+  afterEach(() => jest.useRealTimers())
+
+  type ArcInventory = MockInventoryService & {
+    applyAmendment: jest.Mock
+    applyCancel: jest.Mock
+    applyRenewal: jest.Mock
+  }
+
+  /** An amend (or cancel) order on SUB-1 (started 1 Nov): one modify line. */
+  function arrangeArc(opts: {
+    quoteType?: 'amend' | 'cancel' | 'renew'
+    effectiveDate?: string | null
+    allowFutureProcessingDates?: boolean
+    subscriptionStartDate?: string
+  } = {}) {
+    const ctx = createService()
+    const inventoryService = ctx.inventoryService as ArcInventory
+    const arcResult = (input: { effectiveAt?: Date | null }) => ({
+      changeLog: { effectiveAt: input.effectiveAt ?? new Date(), lineChanges: [] },
+      subscription: { id: 'sub-1', customerId: 'cust', currentTermStart: '2026-11-01', currentTermEnd: '2027-10-31' },
+    })
+    inventoryService.applyAmendment = jest.fn(async (input) => arcResult(input))
+    inventoryService.applyCancel = jest.fn(async (input) => arcResult(input))
+    inventoryService.applyRenewal = jest.fn(async (input) => arcResult(input))
+    const order = {
+      id: 'oc1', orderId: 'o1', cpqStatus: 'pending_activation', customerId: 'cust', currencyCode: 'EUR',
+      pricingSummary: { nrcTotal: 0, mrcTotal: 60, currencyCode: 'EUR' }, sourceQuoteId: 'q1',
+      activatedAt: null as Date | null, createdAt: new Date('2026-12-01T08:00:00.000Z'),
+      arcEffectiveDate: opts.effectiveDate ?? null,
+    }
+    const salesOrder = { id: 'o1', status: 'draft', orderNumber: 'ORD-1', placedAt: null as Date | null }
+    const quoteType = opts.quoteType ?? 'amend'
+    ctx.em.findOne.mockImplementation(async (entity) => {
+      if (entity === CpqOrderConfiguration) return order
+      if (entity === SalesOrder) return salesOrder
+      if (entity === CpqQuoteConfiguration) return { id: 'q1', quoteType, arcReasonCode: 'customer_request' }
+      if (entity === CpqSettings && opts.allowFutureProcessingDates !== undefined) {
+        return { id: 's-1', allowFutureProcessingDates: opts.allowFutureProcessingDates }
+      }
+      return null
+    })
+    ctx.em.find.mockImplementation(async (entity) => {
+      if (entity === CpqOrderLineConfiguration) {
+        return [{ orderLineId: 'OL1', quantity: 1, action: 'modify', nrcTotal: '0', mrcTotal: '60', charges: [], configuration: {} }]
+      }
+      if (entity === CpqQuoteTargetSubscription) {
+        return [{ id: 't1', subscriptionId: 'sub-1', mergeAction: quoteType === 'renew' ? 'standalone' : null, newTermStart: '2027-11-01', newTermEnd: '2028-10-31' }]
+      }
+      if (entity === CpqQuoteLineConfiguration) {
+        return [{ quoteLineId: 'L1', quantity: 1, action: 'modify', nrcTotal: '0', mrcTotal: '60', charges: [], configuration: {}, targetSubscriptionId: 'sub-1', sourceSubscriptionItemId: 'item-1' }]
+      }
+      if (entity === CpqInventorySubscription) {
+        return [{ id: 'sub-1', code: 'SUB-1', startDate: opts.subscriptionStartDate ?? '2026-11-01' }]
+      }
+      return []
+    })
+    return { ...ctx, inventoryService, order }
+  }
+
+  function amendedPayload(): Record<string, unknown> {
+    const call = (emitCpqEvent as jest.Mock).mock.calls.find(([id]) => id === 'cpq.subscription.amended')
+    if (!call) throw new Error('cpq.subscription.amended was not emitted')
+    return call[1] as Record<string, unknown>
+  }
+
+  it('without an effective date takes effect now, as before, and reads no settings', async () => {
+    const { em, inventoryService, service } = arrangeArc()
+
+    await service.activateOrder('oc1', SCOPE)
+
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(expect.objectContaining({ effectiveAt: NOW, performedByUserId: null }), SCOPE)
+    expect(amendedPayload()).toMatchObject({ subscriptionId: 'sub-1', effectiveDate: '2026-12-10' })
+    expect(em.findOne).not.toHaveBeenCalledWith(CpqSettings, expect.anything())
+    expect(em.find).not.toHaveBeenCalledWith(CpqInventorySubscription, expect.anything())
+  })
+
+  it('records the performer on the amendment change log (rule 12)', async () => {
+    const { inventoryService, service } = arrangeArc()
+    await service.activateOrder('oc1', SCOPE, { performedByUserId: USER })
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(expect.objectContaining({ performedByUserId: USER }), SCOPE)
+  })
+
+  it('records the performer on a cancel order too, which keeps taking effect now', async () => {
+    const { inventoryService, service } = arrangeArc({ quoteType: 'cancel' })
+    await service.activateOrder('oc1', SCOPE, { performedByUserId: USER })
+    expect(inventoryService.applyCancel).toHaveBeenCalledWith(expect.objectContaining({ performedByUserId: USER }), SCOPE)
+    expect(inventoryService.applyCancel.mock.calls[0][0]).not.toHaveProperty('effectiveAt')
+  })
+
+  it('an effective date of today takes effect now', async () => {
+    const { inventoryService, service } = arrangeArc({ effectiveDate: '2026-12-10' })
+    await service.activateOrder('oc1', SCOPE)
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(expect.objectContaining({ effectiveAt: NOW }), SCOPE)
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-10' })
+  })
+
+  it('a future effective date with allowFutureProcessingDates becomes effectiveAt and the event date (rule 11)', async () => {
+    const { inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-20', allowFutureProcessingDates: true })
+
+    await service.activateOrder('oc1', SCOPE)
+
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(
+      expect.objectContaining({ effectiveAt: new Date('2026-12-20T00:00:00.000Z') }),
+      SCOPE,
+    )
+    // Billing switches on 20 Dec: the connector ends the old line on 19 Dec.
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-20' })
+    // The order itself is still activated now.
+    expect(order.activatedAt).toEqual(NOW)
+  })
+
+  it('refuses a future effective date without allowFutureProcessingDates and changes nothing (CD2)', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-20', allowFutureProcessingDates: false })
+
+    await expect(service.activateOrder('oc1', SCOPE)).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      status: 422,
+      params: { effectiveDate: '2026-12-20', today: '2026-12-10', reason: 'after_today' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+  })
+
+  it('refuses an effective date before the processing date, even with future dates allowed (CD3, no backdating)', async () => {
+    const { inventoryService, service } = arrangeArc({ effectiveDate: '2026-12-08', allowFutureProcessingDates: true })
+
+    await expect(service.activateOrder('oc1', SCOPE)).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      params: { effectiveDate: '2026-12-08', processingDate: '2026-12-10', reason: 'before_processing_date' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+  })
+
+  it('uses a later activation date as the processing date', async () => {
+    const { inventoryService, service } = arrangeArc({ effectiveDate: '2026-12-15', allowFutureProcessingDates: true })
+
+    await expect(service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-18' })).rejects.toMatchObject({
+      params: { processingDate: '2026-12-18', reason: 'before_processing_date' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+  })
+
+  it('refuses an effective date before the start of a target subscription (CD3)', async () => {
+    const { inventoryService, service } = arrangeArc({ effectiveDate: '2026-12-12', allowFutureProcessingDates: true, subscriptionStartDate: '2026-12-15' })
+
+    await expect(service.activateOrder('oc1', SCOPE)).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      params: { reason: 'before_subscription_start', subscriptionCode: 'SUB-1', subscriptionStartDate: '2026-12-15' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+  })
+
+  it('an effectiveDate override replaces a stale order date, stamps the change log and event, and is stored on the order', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-08', allowFutureProcessingDates: true })
+
+    await service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-12' })
+
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(
+      expect.objectContaining({ effectiveAt: new Date('2026-12-12T00:00:00.000Z') }),
+      SCOPE,
+    )
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-12' })
+    expect(order.arcEffectiveDate).toBe('2026-12-12')
+    expect(order.cpqStatus).toBe('active')
+    expect(em.flush).toHaveBeenCalled()
+  })
+
+  it('refuses an out-of-range override like the order date: nothing activated, the order date kept', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-15', allowFutureProcessingDates: true })
+
+    await expect(service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-09' })).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      status: 422,
+      params: { effectiveDate: '2026-12-09', processingDate: '2026-12-10', reason: 'before_processing_date' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(order.arcEffectiveDate).toBe('2026-12-15')
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+  })
+
+  it('refuses a future override without allowFutureProcessingDates (same reasons as the quote date)', async () => {
+    const { inventoryService, service } = arrangeArc({ allowFutureProcessingDates: false })
+    await expect(service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-20' })).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      params: { effectiveDate: '2026-12-20', reason: 'after_today' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+  })
+
+  it('an override of null clears the order date: the amendment takes effect now and no settings are read', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-08' })
+
+    await service.activateOrder('oc1', SCOPE, { effectiveDate: null })
+
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(expect.objectContaining({ effectiveAt: NOW }), SCOPE)
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-10' })
+    expect(order.arcEffectiveDate).toBeNull()
+    expect(em.findOne).not.toHaveBeenCalledWith(CpqSettings, expect.anything())
+  })
+
+  it('without an override keeps the order date on the order', async () => {
+    const { service, order } = arrangeArc({ effectiveDate: '2026-12-20', allowFutureProcessingDates: true })
+    await service.activateOrder('oc1', SCOPE)
+    expect(order.arcEffectiveDate).toBe('2026-12-20')
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-20' })
+  })
+
+  it('refuses an effectiveDate on an order that is not an amendment with 400 and writes nothing', async () => {
+    for (const quoteType of ['cancel', 'renew'] as const) {
+      const { em, inventoryService, service, order } = arrangeArc({ quoteType })
+      await expect(service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-10' })).rejects.toMatchObject({ status: 400 })
+      expect(inventoryService.applyCancel).not.toHaveBeenCalled()
+      expect(inventoryService.applyRenewal).not.toHaveBeenCalled()
+      expect(em.flush).not.toHaveBeenCalled()
+      expect(order.cpqStatus).toBe('pending_activation')
+    }
+  })
+
+  it('getActivationGuardContext: the amend effective date for the guards (CA2)', async () => {
+    const dated = arrangeArc({ effectiveDate: '2026-12-20' })
+    await expect(dated.service.getActivationGuardContext('oc1', SCOPE)).resolves.toEqual({ quoteType: 'amend', effectiveDate: '2026-12-20' })
+    const cancel = arrangeArc({ quoteType: 'cancel', effectiveDate: '2026-12-20' })
+    await expect(cancel.service.getActivationGuardContext('oc1', SCOPE)).resolves.toEqual({ quoteType: 'cancel', effectiveDate: null })
+    const missing = createService()
+    missing.em.findOne.mockResolvedValue(null)
+    await expect(missing.service.getActivationGuardContext('nope', SCOPE)).resolves.toBeNull()
+  })
+})
+
+describe('conversion carries the amend effective date to the order (UC-C5)', () => {
+  it.each([
+    ['amend', '2026-12-20', '2026-12-20'],
+    ['renew', '2026-12-20', null],
+  ])('a %s quote with %s gives the order %s', async (quoteType, stored, expected) => {
+    const { em, service } = createService()
+    em.findOne.mockResolvedValueOnce({
+      id: 'quote', quoteId: 'sales', cpqStatus: 'accepted', currencyCode: 'USD', customerId: 'customer', quoteType,
+      pricingSummary: { nrcTotal: 0, mrcTotal: 0 }, validationResult: { valid: true, errors: [] }, arcEffectiveDate: stored,
+    }).mockResolvedValueOnce(null) // no existing order
+    em.find.mockResolvedValueOnce([{ quoteLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '0', charges: [], configuration: {}, offeringId: null }])
+      .mockResolvedValueOnce([])
+    em.create.mockImplementation((_entity, values: Record<string, unknown>) => ({ createdAt: new Date(), ...values }))
+
+    await service.convertQuoteToOrder('quote', SCOPE)
+
+    expect(em.create).toHaveBeenCalledWith(CpqOrderConfiguration, expect.objectContaining({ arcEffectiveDate: expected }))
   })
 })

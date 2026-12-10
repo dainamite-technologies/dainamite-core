@@ -9,6 +9,7 @@ import { lineVat, priceBasisOf, unitPriceNetOf, type PriceBasis } from './lineAm
 import { parseCreditReason, type CreditReason } from './creditReason'
 import { phaseName, type LabelTranslate } from './itemLabels'
 import { fallbackLabelTranslate } from './documentTranslator'
+import { createTaxCategoryLabeler } from './taxCategoryLabels'
 
 /**
  * Writes a billing-owned draft invoice (`billing_invoices` +
@@ -43,6 +44,13 @@ export type InvoiceLineDescriptor = {
   priceBasis: PriceBasis
   /** Spec B: VAT rate in percent (numeric string), from the item. */
   taxRate: string
+  /**
+   * UC-B11: VAT category code from the item (null = taxed at the rate). The
+   * label is resolved in the account's invoice language when the line is
+   * written (`createTaxCategoryLabeler`) unless already set.
+   */
+  taxCategoryCode?: string | null
+  taxCategoryLabel?: string | null
   /** Optional per-line metadata extension — e.g. usage tier breakdown. */
   metadataExtra?: Record<string, unknown>
   /**
@@ -62,6 +70,12 @@ export type WriteInvoiceParams = {
   period: BillPeriod
   billRunId: string
   lines: InvoiceLineDescriptor[]
+  /**
+   * Spec 2026-12-10 UC-B1: a prepaid close invoice paid from the wallet
+   * (`settled_from_wallet`). Its post dates it at the bill date and allocates
+   * the close's wallet debit to it.
+   */
+  settledFromWallet?: boolean
 }
 
 export type WrittenInvoice = {
@@ -109,6 +123,8 @@ export async function writeDraftInvoice(
   }
 
   const { account, period, billRunId, lines, mode } = params
+  // UC-B11: categorized lines snapshot the label in the invoice language.
+  await createTaxCategoryLabeler(em, account, account.invoiceLanguage).fill(lines)
   const invoiceNumber = mode === 'test' ? testNumber() : draftNumber()
   const now = new Date()
 
@@ -132,6 +148,7 @@ export async function writeDraftInvoice(
     paidTotal: '0',
     creditedTotal: '0',
     outstanding: totals.totalGross,
+    ...(params.settledFromWallet ? { settledFromWallet: true } : {}),
     createdAt: now,
     updatedAt: now,
   })
@@ -153,6 +170,8 @@ export async function writeDraftInvoice(
         unitPriceNet:
           line.priceBasis === 'gross' ? unitPriceNetOf(line.unitPrice, 'gross', line.taxRate) : line.unitPrice,
         taxRate: line.taxRate,
+        taxCategoryCode: line.taxCategoryCode ?? null,
+        taxCategoryLabel: line.taxCategoryCode ? (line.taxCategoryLabel ?? line.taxCategoryCode) : null,
         netAmount: format4dp(amount.net),
         taxAmount: format4dp(amount.tax),
         grossAmount: format4dp(amount.gross),
@@ -202,6 +221,8 @@ export function buildInvoiceLinesFromItems(
         lineAmount: amount,
         priceBasis: priceBasisOf(item.priceBasis),
         taxRate: itemTaxRate(item),
+        // UC-B11: only on categorized items, so other lines keep today's shape.
+        ...(item.taxCategory ? { taxCategoryCode: item.taxCategory } : {}),
       })
     } else if (item.type === 'recurring') {
       const rate = item.rateJson as { unit_price?: number } | null
@@ -216,6 +237,8 @@ export function buildInvoiceLinesFromItems(
         lineAmount: unitPrice,
         priceBasis: priceBasisOf(item.priceBasis),
         taxRate: itemTaxRate(item),
+        // UC-B11: only on categorized items, so other lines keep today's shape.
+        ...(item.taxCategory ? { taxCategoryCode: item.taxCategory } : {}),
       })
     }
   }
@@ -246,7 +269,7 @@ export function displayPeriod(lines: readonly InvoiceLineDescriptor[], fallback:
  */
 export function buildRecurringLineDescriptors(
   item: Pick<BillingItem, 'id' | 'description' | 'chargeTiming' | 'taxRate' | 'priceBasis'> &
-    Partial<Pick<BillingItem, 'creditReason' | 'billingPeriodUnit' | 'billingPeriodInterval'>>,
+    Partial<Pick<BillingItem, 'creditReason' | 'billingPeriodUnit' | 'billingPeriodInterval' | 'taxCategory'>>,
   lines: readonly RecurringLine[],
   options: {
     /**
@@ -267,12 +290,18 @@ export function buildRecurringLineDescriptors(
     const unitAmount = format4dp(line.unitAmount ?? line.amount)
     const phase = line.phase ?? null
     const reason = line.reason ?? null
+    // Spec 2026-12-10 UC-B4: days of a charged unfunded window, on their own labeled line.
+    const unfundedWindow = line.unfundedWindow ?? null
     // Dated when the line is not one plain full account period: prorated,
     // credit, phased ("Internet: Promo 50% · ..."), grouped or on its own period.
-    const dated = line.proration !== null || line.kind === 'credit' || phase !== null || quantity > 1 || ownPeriod || reason !== null
+    const dated =
+      line.proration !== null || line.kind === 'credit' || phase !== null || quantity > 1 || ownPeriod || reason !== null || unfundedWindow !== null
     // An unnamed phase prints the same fallback name as the item screens
     // ("Free period", "Phase 2"), in the invoice language.
-    const label = phase ? `${item.description}: ${phaseName(translate, phase.name, phase.index, phase.priceType, phase.value)}` : item.description
+    const named = phase ? `${item.description}: ${phaseName(translate, phase.name, phase.index, phase.priceType, phase.value)}` : item.description
+    const label = unfundedWindow
+      ? `${named}: ${translate('billing.funding.window.charged_line', 'Unfunded days, charged')}`
+      : named
     const lineReason = reason ? statusCreditReason(reason) : line.kind === 'credit' ? creditReason : null
     return {
       billingItemId: item.id,
@@ -284,6 +313,8 @@ export function buildRecurringLineDescriptors(
       // Proration and credit lines inherit the item's rate (Spec B) and basis (Spec F).
       priceBasis: priceBasisOf(item.priceBasis),
       taxRate: itemTaxRate(item),
+      // UC-B11: only on categorized items, so other lines keep today's shape.
+      ...(item.taxCategory ? { taxCategoryCode: item.taxCategory } : {}),
       servicePeriodStart: line.servicePeriodStart,
       servicePeriodEnd: line.servicePeriodEnd,
       metadataExtra: {
@@ -311,6 +342,15 @@ export function buildRecurringLineDescriptors(
                 from_date: isoDate(reason.fromDate),
                 to_date: reason.toDate ? isoDate(reason.toDate) : null,
                 effect: reason.kind === 'status' ? 'credit' : 'recharge',
+              },
+            }
+          : {}),
+        ...(unfundedWindow
+          ? {
+              unfunded_window: {
+                from_date: isoDate(unfundedWindow.fromDate),
+                to_date: isoDate(unfundedWindow.toDate),
+                policy: 'charge',
               },
             }
           : {}),

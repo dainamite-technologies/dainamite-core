@@ -83,6 +83,9 @@ type Attribute = {
   helpText: string | null
   sortOrder: number
   isRequired: boolean
+  /** Spec 2026-12-10 UC-C2: fulfillment-time attributes only. */
+  isUnique?: boolean
+  isSearchable?: boolean
   isActive: boolean
 }
 
@@ -201,6 +204,8 @@ const EMPTY_ATTRIBUTE: EditingAttribute = {
   helpText: null,
   sortOrder: 0,
   isRequired: true,
+  isUnique: false,
+  isSearchable: false,
   isActive: true,
 }
 
@@ -1099,9 +1104,22 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                 </div>
                 <div>
                   <label className="block text-xs font-medium mb-1">{t('cpq.specifications.attributes.fields.resolutionTime', 'Resolution Time')}</label>
-                  <select value={editingAttr.resolutionTime} onChange={(e) => setEditingAttr({ ...editingAttr, resolutionTime: e.target.value })} className="w-full rounded-md border px-2 py-1.5 text-sm">
+                  <select
+                    value={editingAttr.resolutionTime}
+                    onChange={(e) => {
+                      const resolutionTime = e.target.value
+                      // Unique / searchable belong to installation attributes only (UC-C2, rule 9).
+                      setEditingAttr(resolutionTime === 'fulfillment_time'
+                        ? { ...editingAttr, resolutionTime }
+                        : { ...editingAttr, resolutionTime, isUnique: false, isSearchable: false })
+                    }}
+                    className="w-full rounded-md border px-2 py-1.5 text-sm"
+                  >
                     <option value="run_time">{t('cpq.specifications.resolutionTime.runTime', 'Run-time (quoting)')}</option>
                     <option value="design_time">{t('cpq.specifications.resolutionTime.designTime', 'Design-time (offering)')}</option>
+                    {(form.isAssetizable || editingAttr.resolutionTime === 'fulfillment_time') && (
+                      <option value="fulfillment_time">{t('cpq.specifications.resolutionTime.fulfillmentTime', 'Fulfillment-time (installation)')}</option>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -1324,6 +1342,18 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                     <input type="checkbox" checked={editingAttr.isActive} onChange={(e) => setEditingAttr({ ...editingAttr, isActive: e.target.checked })} className="rounded border" />
                     {t('cpq.common.active', 'Active')}
                   </label>
+                  {editingAttr.resolutionTime === 'fulfillment_time' && (
+                    <>
+                      <label className="flex items-center gap-1.5 text-sm" title={t('cpq.specifications.attributes.fields.isUniqueHint', 'A value can be installed on one live device of the organization at a time, for example a serial number')}>
+                        <input type="checkbox" checked={editingAttr.isUnique === true} onChange={(e) => setEditingAttr({ ...editingAttr, isUnique: e.target.checked })} className="rounded border" data-testid="cpq-attribute-is-unique" />
+                        {t('cpq.specifications.attributes.fields.isUnique', 'Unique')}
+                      </label>
+                      <label className="flex items-center gap-1.5 text-sm" title={t('cpq.specifications.attributes.fields.isSearchableHint', 'Devices can be found by this value in the asset list search')}>
+                        <input type="checkbox" checked={editingAttr.isSearchable === true} onChange={(e) => setEditingAttr({ ...editingAttr, isSearchable: e.target.checked })} className="rounded border" data-testid="cpq-attribute-is-searchable" />
+                        {t('cpq.specifications.attributes.fields.isSearchable', 'Searchable')}
+                      </label>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="flex gap-2">
@@ -1360,8 +1390,12 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
                       <td className="px-4 py-3">{attr.name}</td>
                       <td className="px-4 py-3">{attr.attributeType}</td>
                       <td className="px-4 py-3">
-                        <Tag variant={attr.resolutionTime === 'design_time' ? 'info' : 'neutral'} className="px-2 text-xs">
-                          {attr.resolutionTime === 'design_time' ? t('cpq.specifications.attributes.resolutionShort.design', 'design') : t('cpq.specifications.attributes.resolutionShort.run', 'run')}
+                        <Tag variant={attr.resolutionTime === 'design_time' ? 'info' : attr.resolutionTime === 'fulfillment_time' ? 'warning' : 'neutral'} className="px-2 text-xs">
+                          {attr.resolutionTime === 'design_time'
+                            ? t('cpq.specifications.attributes.resolutionShort.design', 'design')
+                            : attr.resolutionTime === 'fulfillment_time'
+                              ? t('cpq.specifications.attributes.resolutionShort.fulfillment', 'installation')
+                              : t('cpq.specifications.attributes.resolutionShort.run', 'run')}
                         </Tag>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground">{attr.options ? t('cpq.specifications.attributes.optionsCount', '{count} options', { count: attr.options.length }) : '—'}</td>

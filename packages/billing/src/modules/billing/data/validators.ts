@@ -10,6 +10,16 @@ import {
   validatePhaseSchedule,
 } from '../lib/pricePhases'
 import { ITEM_STATUSES, STATUS_CHARGE_BEHAVIORS } from '../lib/itemStatusPeriods'
+import {
+  MAX_TAX_CATEGORIES,
+  TAX_CATEGORY_CODE_INVALID,
+  TAX_CATEGORY_CODE_PATTERN,
+  TAX_CATEGORY_DUPLICATE,
+  TAX_CATEGORY_LABEL_MAX,
+  TAX_CATEGORY_UNKNOWN,
+  type TaxCategory,
+  type TaxCategoryLabels,
+} from '../lib/taxCategories'
 
 // ─── Enums ───────────────────────────────────────────────────────
 
@@ -42,6 +52,22 @@ export type PriceBasis = (typeof PRICE_BASES)[number]
 // Spec F (F-D3): where prepaid VAT is charged.
 export const PREPAID_TAX_POINTS = ['topup', 'consumption'] as const
 export type PrepaidTaxPoint = (typeof PREPAID_TAX_POINTS)[number]
+
+// Spec 2026-12-10 (BD1): funded prepaid. 'off' = every prepaid path as before.
+export const PREPAID_FUNDING_MODES = ['off', 'reserve'] as const
+export type PrepaidFundingMode = (typeof PREPAID_FUNDING_MODES)[number]
+
+// Spec 2026-12-10 (BD7, UC-B1): the document a prepaid close writes.
+// 'statement' = today's non-fiscal statement; 'invoice' = one fiscal invoice
+// per account and bill date, settled from the wallet (needs VAT at consumption).
+export const PREPAID_CLOSE_DOCUMENTS = ['statement', 'invoice'] as const
+export type PrepaidCloseDocument = (typeof PREPAID_CLOSE_DOCUMENTS)[number]
+
+// Spec 2026-12-10 (BD6, UC-B4): the unfunded window of a reactivated account.
+// 'charge' (default) = the window days are billed at the next close, on their
+// own labeled line; 'waive' = an account no-charge window excludes them.
+export const UNFUNDED_DAYS_POLICIES = ['charge', 'waive'] as const
+export type UnfundedDaysPolicy = (typeof UNFUNDED_DAYS_POLICIES)[number]
 
 export const BILL_RUN_TRIGGERS = ['schedule', 'manual'] as const
 export type BillRunTrigger = (typeof BILL_RUN_TRIGGERS)[number]
@@ -83,6 +109,8 @@ export const TRANSACTION_TYPES = [
   'one_time',
   'adjustment',
   'reversal',
+  // Spec 2026-12-10 UC-B1: the wallet debit that settles a close invoice.
+  'invoice',
 ] as const
 export type TransactionType = (typeof TRANSACTION_TYPES)[number]
 
@@ -314,6 +342,16 @@ const moneyNonNegative = z.number().finite().nonnegative()
 // Case/whitespace-tolerant on input, canonical lowercase code on output.
 // Spec B: payment terms in days (0 = due on issue).
 const paymentTermsDaysSchema = z.coerce.number().int().min(0).max(365)
+// Spec 2026-12-10 (BD3, UC-B3): grace days of an unfunded prepaid account.
+export const GRACE_DAYS_MAX = 27
+// The message is an i18n key (en/de/es/pl), shown by the settings and account
+// forms instead of zod's raw English text.
+export const GRACE_DAYS_ERROR = 'billing.validation.grace_days_range'
+const graceDaysSchema = z.coerce
+  .number({ message: GRACE_DAYS_ERROR })
+  .int({ message: GRACE_DAYS_ERROR })
+  .min(0, { message: GRACE_DAYS_ERROR })
+  .max(GRACE_DAYS_MAX, { message: GRACE_DAYS_ERROR })
 
 const invoiceLanguageSchema = z.string().trim().toLowerCase().pipe(z.enum(INVOICE_LANGUAGE_CODES))
 
@@ -351,6 +389,9 @@ export const billingAccountCreateSchema = scopedSchema.extend({
   // Spec B: null/omitted = the organization default payment terms.
   paymentTermsDays: paymentTermsDaysSchema.nullable().optional(),
   autoSendInvoice: z.boolean().optional(),
+  // Spec 2026-12-10 BD3: null/omitted = the organization default grace days.
+  renewalGraceDays: graceDaysSchema.nullable().optional(),
+  installationGraceDays: graceDaysSchema.nullable().optional(),
 }).superRefine((value, ctx) => {
   // Full cross-field check only when the day is given; an omitted day is
   // defaulted by the create command, so only the interval range applies.
@@ -389,6 +430,9 @@ export const billingAccountUpdateSchema = scopedSchema.extend({
   lowBalanceThreshold: moneyNonNegative.nullable().optional(),
   paymentTermsDays: paymentTermsDaysSchema.nullable().optional(),
   autoSendInvoice: z.boolean().optional(),
+  // Spec 2026-12-10 BD3: null/omitted = the organization default grace days.
+  renewalGraceDays: graceDaysSchema.nullable().optional(),
+  installationGraceDays: graceDaysSchema.nullable().optional(),
   // `currencyCode` is intentionally NOT updatable — currency is frozen at
   // account create time so historical invoices keep their currency context.
   // `customerId` is also immutable; create a new account if the customer
@@ -433,6 +477,16 @@ export type BillingAccountListQuery = z.infer<typeof billingAccountListQuerySche
 // Spec B (B-D1): VAT rate in percent. Omitted on create → the command fills
 // the organization default; never re-filled on update.
 const taxRateSchema = z.coerce.number().finite().min(0).max(100)
+
+// Spec 2026-12-10 (UC-B11): VAT category code of an item, null = taxed at the
+// rate. The format is checked here; that the code exists in the
+// organization's list is checked by the item commands (422
+// `billing.item.tax_category_unknown`).
+const taxCategoryRefSchema = z
+  .string()
+  .trim()
+  .regex(TAX_CATEGORY_CODE_PATTERN, { message: TAX_CATEGORY_UNKNOWN })
+  .nullable()
 
 const chargeTimingFields = {
   chargeTiming: z.enum(CHARGE_TIMINGS).optional(),
@@ -577,6 +631,7 @@ export const billingItemCreateSchema = scopedSchema
     // `source_ref` is the idempotency key. NULL → no dedup, always create.
     sourceRef: z.string().trim().min(1).max(255).optional(),
     taxRate: taxRateSchema.optional(),
+    taxCategory: taxCategoryRefSchema.optional(),
     ...chargeTimingFields,
     ...linePeriodFields,
     // currency_mismatch and billed_to_date are system-managed, never set by
@@ -623,6 +678,7 @@ const billingItemBulkEntrySchema = z
     subscriptionItemId: z.string().trim().max(255).optional(),
     sourceRef: z.string().trim().min(1).max(255).optional(),
     taxRate: taxRateSchema.optional(),
+    taxCategory: taxCategoryRefSchema.optional(),
     ...chargeTimingFields,
     ...linePeriodFields,
   })
@@ -672,6 +728,8 @@ export const billingItemUpdateSchema = scopedSchema.extend({
   isActive: z.boolean().optional(),
   // Affects future invoices only — posted lines keep their snapshot.
   taxRate: taxRateSchema.optional(),
+  // Same: future lines only; null clears the category.
+  taxCategory: taxCategoryRefSchema.optional(),
   // Recurring only (enforced by the command, which knows the item type).
   // Safe to change after billing: the `billed_to_date` watermark prevents
   // any day from being billed twice.
@@ -939,6 +997,8 @@ const lineEditableFields = z.object({
   // the auto-compute path.
   totalNetAmount: z.coerce.number().finite().optional(),
   taxRate: taxRateSchema.optional(),
+  // UC-B11: VAT category code of the line (null clears); must be in the settings list.
+  taxCategory: taxCategoryRefSchema.optional(),
 })
 
 export const billingInvoiceEditLineSchema = scopedSchema.extend({
@@ -961,6 +1021,8 @@ export const billingInvoiceAddLineSchema = scopedSchema.extend({
   billingType: z.enum(BILLING_ITEM_TYPES).optional(),
   // Omitted → the organization default VAT rate.
   taxRate: taxRateSchema.optional(),
+  // UC-B11: optional VAT category code; must be in the settings list.
+  taxCategory: taxCategoryRefSchema.optional(),
 })
 
 export type BillingInvoiceAddLineInput = z.infer<typeof billingInvoiceAddLineSchema>
@@ -1134,6 +1196,45 @@ function optionalText(max: number) {
 // Seller address: same shape (and country rule) as the buyer's invoice address.
 const sellerAddressSchema = invoiceAddressSchema
 
+// Spec 2026-12-10 (UC-B11): one VAT category of the settings list. Labels per
+// invoice language; empty labels are dropped (the label falls back to English,
+// then to the code).
+const taxCategoryLabelsSchema = z
+  .object(
+    Object.fromEntries(
+      INVOICE_LANGUAGE_CODES.map((language) => [language, z.string().trim().max(TAX_CATEGORY_LABEL_MAX).optional()]),
+    ) as Record<(typeof INVOICE_LANGUAGE_CODES)[number], z.ZodOptional<z.ZodString>>,
+  )
+  .strict()
+  .transform((labels) => {
+    const out: TaxCategoryLabels = {}
+    for (const [language, text] of Object.entries(labels)) {
+      if (text) out[language as keyof TaxCategoryLabels] = text
+    }
+    return out
+  })
+
+export const taxCategorySchema = z
+  .object({
+    code: z.string().trim().regex(TAX_CATEGORY_CODE_PATTERN, { message: TAX_CATEGORY_CODE_INVALID }),
+    labels: taxCategoryLabelsSchema.optional(),
+  })
+  .strict()
+  .transform((entry): TaxCategory => ({ code: entry.code, labels: entry.labels ?? {} }))
+
+export const taxCategoriesSchema = z
+  .array(taxCategorySchema)
+  .max(MAX_TAX_CATEGORIES)
+  .superRefine((categories, ctx) => {
+    const seen = new Set<string>()
+    categories.forEach((entry, index) => {
+      if (seen.has(entry.code)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'code'], message: TAX_CATEGORY_DUPLICATE })
+      }
+      seen.add(entry.code)
+    })
+  })
+
 /** Daily scheduled Bill Run time, `HH:MM` on a 24-hour clock, UTC (xd-249). */
 export const SCHEDULED_RUN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -1183,6 +1284,22 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
     .trim()
     .regex(SCHEDULED_RUN_TIME_PATTERN, { message: 'billing.settings.error.schedule_time_invalid' })
     .optional(),
+  // Spec 2026-12-10 BD8: demo switch for processing dates after today.
+  allowFutureProcessingDates: z.boolean().optional(),
+  // Spec 2026-12-10 UC-B11: REPLACES the whole list when sent. Removing a code
+  // that items still use is refused by the command (409).
+  taxCategories: taxCategoriesSchema.optional(),
+  // Spec 2026-12-10 BD1 / UC-B2: 'reserve' keeps a wallet reservation per
+  // prepaid account. Switching back to 'off' releases the open reservations.
+  prepaidFundingMode: z.enum(PREPAID_FUNDING_MODES).optional(),
+  // Spec 2026-12-10 BD7 / UC-B1: 'invoice' needs `prepaidTaxPoint = consumption`
+  // (checked by the command against the saved value too).
+  prepaidCloseDocument: z.enum(PREPAID_CLOSE_DOCUMENTS).optional(),
+  // Spec 2026-12-10 BD3 / UC-B3: organization defaults of the account grace days.
+  defaultRenewalGraceDays: graceDaysSchema.optional(),
+  defaultInstallationGraceDays: graceDaysSchema.optional(),
+  // Spec 2026-12-10 BD6 / UC-B4: the unfunded window on reactivation.
+  unfundedDaysPolicy: z.enum(UNFUNDED_DAYS_POLICIES).optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>
@@ -1211,7 +1328,9 @@ export const PAYMENT_MATCH_REASONS = [
 ] as const
 export type PaymentMatchReason = (typeof PAYMENT_MATCH_REASONS)[number]
 
-export const ALLOCATION_SOURCE_TYPES = ['payment', 'credit_memo'] as const
+// 'wallet' (spec 2026-12-10, UC-B1): the wallet debit of a prepaid close that
+// settles its invoice; written by the post only, never by an API caller.
+export const ALLOCATION_SOURCE_TYPES = ['payment', 'credit_memo', 'wallet'] as const
 export type AllocationSourceType = (typeof ALLOCATION_SOURCE_TYPES)[number]
 
 export const ALLOCATED_BY = ['auto', 'credit', 'user', 'gateway'] as const
@@ -1219,6 +1338,24 @@ export type AllocatedBy = (typeof ALLOCATED_BY)[number]
 
 const isoDateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 const positiveMoney = z.coerce.number().finite().positive()
+
+/** How the money arrived: a lowercase code such as `cash`, `bank_transfer` or `digital`. */
+export const paymentMethodSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z][a-z0-9_]{0,31}$/, { message: 'billing.payment.error.method_invalid' })
+export const paymentExternalReferenceSchema = z.string().trim().min(1).max(255)
+
+export function requireMethodWithReference(value: { method?: string; externalReference?: string }, ctx: z.RefinementCtx): void {
+  if ((value.method === undefined) !== (value.externalReference === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [value.method === undefined ? 'method' : 'externalReference'],
+      message: 'billing.payment.error.method_reference_pair',
+    })
+  }
+}
 
 export const billingPaymentCreateSchema = scopedSchema.extend({
   receivedAt: isoDateString,
@@ -1229,8 +1366,28 @@ export const billingPaymentCreateSchema = scopedSchema.extend({
   payerAccount: z.string().trim().max(64).optional(),
   // Known account → status `matched` and credit auto-apply; else `unmatched`.
   billAccountId: z.string().uuid().optional(),
-})
+  // Spec 2026-12-10 UC-B5: both together make the entry idempotent.
+  method: paymentMethodSchema.optional(),
+  externalReference: paymentExternalReferenceSchema.optional(),
+}).superRefine(requireMethodWithReference)
 export type BillingPaymentCreateInput = z.infer<typeof billingPaymentCreateSchema>
+
+/**
+ * One-step wallet payment for a prepaid account (spec 2026-12-10 UC-B5):
+ * records the payment, settles open invoices oldest first and credits the
+ * rest to the wallet, idempotent on (method, externalReference).
+ */
+export const billingWalletPaymentRecordSchema = scopedSchema.extend({
+  accountId: z.string().uuid(),
+  amount: positiveMoney,
+  currencyCode: z.string().trim().toUpperCase().length(3),
+  receivedAt: isoDateString,
+  method: paymentMethodSchema,
+  externalReference: paymentExternalReferenceSchema,
+  payerName: z.string().trim().max(255).optional(),
+  note: z.string().trim().max(1000).optional(),
+})
+export type BillingWalletPaymentRecordInput = z.infer<typeof billingWalletPaymentRecordSchema>
 
 export const billingPaymentAssignSchema = scopedSchema.extend({
   paymentId: z.string().uuid(),
@@ -1337,3 +1494,74 @@ export const billingDraftDeleteSchema = scopedSchema.extend({
   invoiceId: z.string().uuid(),
 })
 export type BillingDraftDeleteInput = z.infer<typeof billingDraftDeleteSchema>
+
+// ─── Spec 2026-12-10 UC-B2: wallet reservation ─────────────────
+
+const reservationAmount = z.coerce.number().finite().positive().max(1_000_000_000)
+
+/** `POST /api/billing/accounts/{id}/reservation/increase` (rule 4). */
+export const billingReservationIncreaseSchema = scopedSchema.extend({
+  accountId: z.string().uuid(),
+  amount: reservationAmount,
+  reason: z.string().trim().min(1).max(255),
+  idempotencyKey: z.string().trim().min(1).max(255),
+})
+export type BillingReservationIncreaseInput = z.infer<typeof billingReservationIncreaseSchema>
+
+/** `POST /api/billing/accounts/{id}/reservation/release-increase` (rule 4). */
+export const billingReservationReleaseSchema = scopedSchema.extend({
+  accountId: z.string().uuid(),
+  idempotencyKey: z.string().trim().min(1).max(255),
+})
+export type BillingReservationReleaseInput = z.infer<typeof billingReservationReleaseSchema>
+
+/**
+ * A proposed item for the reservation preview (rule 5): the item-create
+ * shape without account, scope and idempotency fields. Phases are not
+ * previewed; usage items add nothing (usage is debited in real time).
+ */
+export const reservationPreviewItemSchema = z
+  .object({
+    type: z.enum(BILLING_ITEM_TYPES),
+    billStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    billEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    description: z.string().trim().min(1).max(500).optional(),
+    rateJson: z.unknown(),
+    taxRate: taxRateSchema.optional(),
+    chargeTiming: z.enum(CHARGE_TIMINGS).optional(),
+    prorate: z.boolean().optional(),
+    priceBasis: z.enum(PRICE_BASES).optional(),
+    billingPeriodUnit: z.enum(BILL_CYCLES).nullable().optional(),
+    billingPeriodInterval: z.coerce.number().int().min(1).nullable().optional(),
+  })
+  .superRefine((val, ctx) => {
+    refineChargeTiming(val, ctx)
+    const periodIssue = billingPeriodIssue(val.billingPeriodUnit, val.billingPeriodInterval)
+    if (periodIssue) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [periodIssue.path], message: periodIssue.message })
+    try {
+      validateRateJson(val.type, val.rateJson)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'rate_json is invalid for this type'
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rateJson'], message })
+    }
+  })
+export type ReservationPreviewItemInput = z.infer<typeof reservationPreviewItemSchema>
+
+/** `POST /api/billing/accounts/{id}/reservation/preview` (rule 5). */
+export const billingReservationPreviewSchema = z.object({
+  addItems: z.array(reservationPreviewItemSchema).max(100).optional(),
+  endItems: z
+    .array(z.object({ itemId: z.string().uuid(), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }))
+    .max(100)
+    .optional(),
+})
+export type BillingReservationPreviewInput = z.infer<typeof billingReservationPreviewSchema>
+
+// ─── Spec 2026-12-10 UC-B3: funding check ──────────────────────
+
+/** `POST /api/billing/funding-check` (rule 15, BD9). */
+export const billingFundingCheckSchema = scopedSchema.extend({
+  asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  accountIds: z.array(z.string().uuid()).max(1000).optional(),
+})
+export type BillingFundingCheckInput = z.infer<typeof billingFundingCheckSchema>

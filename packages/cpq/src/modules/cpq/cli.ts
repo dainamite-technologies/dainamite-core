@@ -4,6 +4,9 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { seedCpqDemo } from './lib/seeds/demo'
 import { seedPriceAdjustmentDefaults } from './lib/priceAdjustmentDefaults'
 import { registerStatusSchedule } from './setup'
+import { getCpqSettings } from './lib/cpqSettings'
+import { runStatusScheduleAsOf } from './lib/statusScheduleRun'
+import { cpqStatusScheduleRunSchema } from './data/validators'
 import type { DefaultCpqInventoryService } from './services/cpqInventoryService'
 
 /**
@@ -124,16 +127,32 @@ const seedPriceAdjustments: ModuleCli = {
 }
 
 /**
- * `mercato cpq status-schedule [--run] [--tenant <id>] [--org <id>]`
+ * `mercato cpq status-schedule [--run] [--as-of YYYY-MM-DD] [--tenant <id>] [--org <id>]`
  *
  * Review #3: registers the daily subscription status job for every active
- * organization (tenants created before it existed have no schedule), and with
- * `--run` applies the due status changes right away. Idempotent.
+ * organization (tenants created before it existed have no schedule), at the
+ * organization's `statusScheduleTime` (CPQ settings, default 00:15 UTC), and
+ * with `--run` applies the due status changes right away. `--as-of` (spec
+ * 2026-12-10, UC-C10) runs it as of that day; a day after today (UTC) is
+ * refused for an organization unless its CPQ settings allow future
+ * processing dates. Idempotent.
  */
 const statusSchedule: ModuleCli = {
   command: 'status-schedule',
   async run(rest) {
     const args = parseArgs(rest)
+    const asOf = args['as-of']
+    if (asOf !== undefined && (typeof asOf !== 'string' || !cpqStatusScheduleRunSchema.safeParse({ asOfDate: asOf }).success)) {
+      console.error('[cpq status-schedule] --as-of needs a date as YYYY-MM-DD.')
+      process.exitCode = 1
+      return
+    }
+    const asOfDate = typeof asOf === 'string' ? asOf : undefined
+    if (asOfDate && args.run !== true) {
+      console.error('[cpq status-schedule] --as-of needs --run.')
+      process.exitCode = 1
+      return
+    }
     const container = await createRequestContainer()
     const em = container.resolve<EntityManager>('em')
     const scopes = await resolveAllScopes(em, args)
@@ -142,15 +161,24 @@ const statusSchedule: ModuleCli = {
       return
     }
     const service = container.resolve<DefaultCpqInventoryService>('cpqInventoryService')
+    let failed = 0
     for (const scope of scopes) {
-      await registerStatusSchedule(container as never, scope.tenantId, scope.organizationId)
-      if (args.run === true) {
-        const result = await service.applyDueStatusChanges(scope)
-        console.log(`[cpq status-schedule] tenant=${scope.tenantId} org=${scope.organizationId} applied`, result)
-      } else {
-        console.log(`[cpq status-schedule] tenant=${scope.tenantId} org=${scope.organizationId} scheduled`)
+      const label = `tenant=${scope.tenantId} org=${scope.organizationId}`
+      try {
+        const settings = await getCpqSettings(em.fork(), scope)
+        await registerStatusSchedule(container as never, scope.tenantId, scope.organizationId, settings.statusScheduleTime)
+        if (args.run === true) {
+          const result = await runStatusScheduleAsOf(em.fork(), service, scope, asOfDate)
+          console.log(`[cpq status-schedule] ${label} applied as of ${result.asOfDate}`, { subscriptions: result.subscriptions, items: result.items })
+        } else {
+          console.log(`[cpq status-schedule] ${label} scheduled daily at ${settings.statusScheduleTime} UTC`)
+        }
+      } catch (error) {
+        failed++
+        console.error(`[cpq status-schedule] ${label} failed:`, error instanceof Error ? error.message : error)
       }
     }
+    if (failed) process.exitCode = 1
   },
 }
 

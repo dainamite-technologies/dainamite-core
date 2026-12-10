@@ -221,6 +221,11 @@ export interface QuoteResult {
    * the Convert button. Backed by `CpqOrderConfiguration.sourceQuoteId`.
    */
   convertedOrderId: string | null
+  /**
+   * Amend quotes (spec 2026-12-10 dated fulfillment operations, UC-C5): the
+   * operator-chosen effective date, `YYYY-MM-DD`; null = the activation day.
+   */
+  arcEffectiveDate?: string | null
   validationResult: {
     valid: boolean
     errors: ValidationError[]
@@ -419,6 +424,8 @@ export const CHANGE_LOG_TYPES = [
   'merge-source',
   // D6: pause / suspend / grace / resume / terminate from the inventory.
   'status',
+  // Spec 2026-12-10 UC-C2: device details captured on an asset (at activation or later).
+  'fulfillment',
 ] as const
 export type ChangeLogType = (typeof CHANGE_LOG_TYPES)[number]
 

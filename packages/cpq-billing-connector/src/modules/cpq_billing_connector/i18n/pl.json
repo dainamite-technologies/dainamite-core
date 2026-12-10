@@ -1,6 +1,7 @@
 {
   "cpq_billing_connector.audit.orderSetupSave": "Zapisz ustawienia rozliczeń zamówienia",
   "cpq_billing_connector.errors.activationBeforeBillingStart": "To zamówienie można aktywować od {date}, gdy rozpocznie się rozliczanie {item}. Wcześniejsza aktywacja jest zablokowana.",
+  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "Ta zmiana może wejść w życie od {date}, gdy rozpocznie się rozliczanie {item}. Jej data wejścia w życie {effectiveDate} jest wcześniejsza: wybierz {date} lub później w ofercie albo przy aktywacji.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_billing_period": "Rozliczenia nie utworzyły pozycji dla: {charge} ({product}) w subskrypcji {subscription} ({customer}), ponieważ rozliczenia obsługują okresy rozliczeniowe najwyżej co 24 miesiące lub co 5 lat. Popraw to w CPQ i wykonaj zmianę ponownie.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_phase": "Rozliczenia nie utworzyły pozycji dla: {charge} ({product}) w subskrypcji {subscription} ({customer}), ponieważ jedna z faz cenowych jest nieprawidłowa dla rozliczeń. Popraw to w CPQ i wykonaj zmianę ponownie.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.missing_amount": "Rozliczenia nie utworzyły pozycji dla: {charge} ({product}) w subskrypcji {subscription} ({customer}), ponieważ brakuje kwoty jednorazowej. Popraw to w CPQ i wykonaj zmianę ponownie.",
@@ -92,6 +93,7 @@
   "cpq_billing_connector.orderSetup.billStart.serviceStart": "Początek usługi",
   "cpq_billing_connector.orderSetup.billStart.title": "Początek rozliczeń",
   "cpq_billing_connector.orderSetup.earliestActivation": "Tę zmianę można aktywować od {date}, gdy rozpoczyna się rozliczanie tej subskrypcji. Wcześniejsza aktywacja jest zablokowana.",
+  "cpq_billing_connector.orderSetup.earliestEffectiveDate": "Ta zmiana wchodzi w życie {effectiveDate}, zanim rozliczanie tej subskrypcji rozpocznie się {date}. Aktywacja jest zablokowana, dopóki jej data wejścia w życie nie będzie {date} lub późniejsza.",
   "cpq_billing_connector.orderSetup.issues.accountRequired": "Wybierz konto rozliczeniowe.",
   "cpq_billing_connector.orderSetup.issues.addressIncomplete": "Adres wymaga linii 1, miasta, kodu pocztowego i kraju.",
   "cpq_billing_connector.orderSetup.issues.cycleInvalid": "Sprawdź cykl rozliczeniowy: liczba jednostek lub dzień nie pasuje do jednostki.",

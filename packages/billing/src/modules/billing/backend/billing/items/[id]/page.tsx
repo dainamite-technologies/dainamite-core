@@ -17,6 +17,7 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import {
+  apiCall,
   apiCallOrThrow,
   readApiResultOrThrow,
 } from '@open-mercato/ui/backend/utils/apiCall'
@@ -37,6 +38,7 @@ import { localTodayIso } from '../../../../lib/dateOnly'
 import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { itemTypeLabel } from '../../../../lib/itemLabels'
 import { itemWriteErrorMessage } from '../../../../lib/itemErrorMessages'
+import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../../../../lib/taxCategories'
 import { cpqSubscriptionHref } from '../../../../lib/navigation'
 import type { BillCycle } from '../../../../lib/billCycle'
 
@@ -76,6 +78,8 @@ type BillingItemRow = {
   prorate: boolean
   tax_rate: string | number | null
   price_basis?: 'net' | 'gross'
+  /** UC-B11: VAT category code; null = taxed at the rate. */
+  tax_category?: string | null
   is_active: boolean
   /** L §4.2: own billing period; null = follow the account cycle. */
   billing_period_unit?: BillCycle | null
@@ -120,6 +124,7 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
     prorate: row.prorate ?? true,
     taxRate: row.tax_rate != null ? String(Number(row.tax_rate)) : '',
     priceBasis: row.price_basis === 'gross' ? 'gross' : 'net',
+    taxCategory: row.tax_category ?? '',
     periodMode: row.billing_period_unit ? 'own' : 'account',
     periodUnit: row.billing_period_unit ?? 'monthly',
     periodInterval: String(row.billing_period_interval ?? 1),
@@ -143,6 +148,26 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
 }
 
 // ─── Read-only view ──────────────────────────────────────────────
+
+/**
+ * UC-B11: the VAT category label in the UI language (then English, then the
+ * code), read from the organization's settings like the item form does.
+ * Best effort: without settings access the code is shown.
+ */
+function TaxCategoryValue({ code, locale }: { code: string; locale: string }) {
+  const [categories, setCategories] = React.useState<TaxCategory[]>([])
+  React.useEffect(() => {
+    let cancelled = false
+    void apiCall<{ settings?: { taxCategories?: unknown } }>('/api/billing/settings').then((call) => {
+      if (cancelled || !call.ok) return
+      setCategories(normalizeTaxCategories(call.result?.settings?.taxCategories))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  return <>{taxCategoryLabel(categories, code, locale)}</>
+}
 
 function ItemView({ row }: { row: BillingItemRow }) {
   const t = useT()
@@ -198,6 +223,11 @@ function ItemView({ row }: { row: BillingItemRow }) {
       <DetailField label={t('billing.items.form.tax_rate', 'VAT rate (%)')}>
         {row.tax_rate != null ? `${Number(row.tax_rate)} %` : '—'}
       </DetailField>
+      {row.tax_category ? (
+        <DetailField label={t('billing.items.form.tax_category', 'VAT category')}>
+          <TaxCategoryValue code={row.tax_category} locale={locale} />
+        </DetailField>
+      ) : null}
       {row.type === 'recurring' ? (
         <>
           <DetailField label={t('billing.items.form.charge_timing', 'Charge timing')}>
@@ -314,6 +344,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
         if (assembled.prorate !== undefined) payload.prorate = assembled.prorate
         if (assembled.taxRate !== undefined) payload.taxRate = assembled.taxRate
         if (assembled.priceBasis !== undefined) payload.priceBasis = assembled.priceBasis
+        if (assembled.taxCategory !== undefined) payload.taxCategory = assembled.taxCategory
         if (assembled.creditReason) payload.creditReason = assembled.creditReason
         if (assembled.billingPeriodUnit !== undefined) {
           payload.billingPeriodUnit = assembled.billingPeriodUnit
@@ -511,6 +542,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
               subscriptionId={row.subscription_id}
               canSetStatus={row.is_active}
               onChanged={() => void load()}
+              accountId={row.bill_account_id}
             />
           </div>
         ) : null}

@@ -14,8 +14,15 @@ jest.mock('../../lib/prepaidPeriodClose', () => {
   return { ...actual, processPrepaidAccount: jest.fn(actual.processPrepaidAccount) }
 })
 
+// Pass-through by default; the invoice-at-close tests (spec 2026-12-10, UC-B1) stub it.
+jest.mock('../../lib/closeInvoices', () => {
+  const actual = jest.requireActual('../../lib/closeInvoices')
+  return { ...actual, postCloseInvoices: jest.fn(actual.postCloseInvoices) }
+})
+
 import { emitBillingEvent } from '../../events'
 import { TransactionContext } from '@mikro-orm/core'
+import { postCloseInvoices } from '../../lib/closeInvoices'
 import { processPrepaidAccount } from '../../lib/prepaidPeriodClose'
 import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { createLogger } from '@open-mercato/shared/lib/logger'
@@ -1904,5 +1911,114 @@ describe('runBillRun - parallel chunks (2026-12-08 billing performance spec, Pha
       status: 'failed',
       summary: { error: 'late failure', progress: { done: BILL_RUN_CHUNK_SIZE * 2, total } },
     })
+  })
+})
+
+describe('runBillRun - prepaid close invoices are posted after the chunk commits (spec 2026-12-10, UC-B1, A1)', () => {
+  const prepaidMock = processPrepaidAccount as jest.MockedFunction<typeof processPrepaidAccount>
+  const postMock = postCloseInvoices as jest.MockedFunction<typeof postCloseInvoices>
+  const prepaidAccounts = (n: number) =>
+    Array.from({ length: n }, (_, i) => Object.assign(makeAccount({ id: `acc-${String(i).padStart(4, '0')}` }), { billingMode: 'prepaid' }))
+
+  function trackChunks(em: unknown, log: string[]): void {
+    const shape = em as { transactional: jest.Mock }
+    const inner = shape.transactional.getMockImplementation()!
+    let depth = 0
+    shape.transactional.mockImplementation(async function (this: unknown, fn: (tem: unknown) => Promise<unknown>) {
+      depth += 1
+      const isChunk = depth === 2
+      if (isChunk) log.push('chunk-start')
+      try {
+        return await inner.call(this, fn)
+      } finally {
+        if (isChunk) log.push('chunk-end')
+        depth -= 1
+      }
+    })
+  }
+
+  const invoicedResult = (accountId: string) => ({
+    status: 'success' as const,
+    warnings: null,
+    statementId: null,
+    cyclesEmitted: 1,
+    cycles: [
+      {
+        bill_date: '2026-06-01',
+        period_start: '2026-05-01',
+        period_end: '2026-05-31',
+        status: 'invoiced' as const,
+        line_count: 2,
+        total_net: '76706.7200',
+        total_debit: '79900.0000',
+        invoice_id: `inv-${accountId}`,
+        statement_id: null,
+      },
+    ],
+    statementEvents: [],
+    invoiceDrafts: [{ id: `inv-${accountId}`, number: `DRAFT-${accountId}`, billDate: '2026-06-01' }],
+  })
+
+  beforeEach(() => {
+    // One chunk after another, so the order below is deterministic.
+    process.env.BILLING_RUN_CONCURRENCY = '1'
+    postMock.mockReset()
+    postMock.mockImplementation(async () => ({ posted: 0, failed: [], skippedReason: null }))
+  })
+  afterEach(() => {
+    delete process.env.BILLING_RUN_CONCURRENCY
+    prepaidMock.mockImplementation(jest.requireActual('../../lib/prepaidPeriodClose').processPrepaidAccount)
+    postMock.mockImplementation(jest.requireActual('../../lib/closeInvoices').postCloseInvoices)
+  })
+
+  it('posts each chunk\'s drafts once, after that chunk commits and before the next chunk starts', async () => {
+    const list = prepaidAccounts(BILL_RUN_CHUNK_SIZE + 1)
+    prepaidMock.mockImplementation(async (_em, account) => invoicedResult(account.id))
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const log: string[] = []
+    trackChunks(env.em, log)
+    postMock.mockImplementation(async (_em, _scope, drafts) => {
+      log.push(`post:${drafts.length}`)
+      return { posted: drafts.length, failed: [], skippedReason: null }
+    })
+
+    const { billRun, outcomes } = await runBillRun(env.em as never, env.container as never, params({}))
+
+    expect(log).toEqual(['chunk-start', 'chunk-end', `post:${BILL_RUN_CHUNK_SIZE}`, 'chunk-start', 'chunk-end', 'post:1'])
+    expect(postMock.mock.calls[0][1]).toEqual({ tenantId: 'tenant-1', organizationId: 'org-1' })
+    expect(postMock.mock.calls[1][2]).toEqual([{ id: `inv-${list[BILL_RUN_CHUNK_SIZE].id}`, number: `DRAFT-${list[BILL_RUN_CHUNK_SIZE].id}`, billDate: '2026-06-01' }])
+    // The outcome names the close invoice; the summary counts it as a draft the run wrote.
+    expect(outcomes[0].draftInvoiceId).toBe(`inv-${list[0].id}`)
+    expect(billRun.summary).toMatchObject({ drafts_created: BILL_RUN_CHUNK_SIZE + 1, statements_created: 0 })
+  })
+
+  it('posts nothing for a chunk that rolled back', async () => {
+    const list = prepaidAccounts(1)
+    prepaidMock.mockImplementation(async (_em, account) => invoicedResult(account.id))
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const shape = env.em as { flush: jest.Mock }
+    shape.flush.mockImplementation(async () => {
+      const last = env.captured.persisted.at(-1) as { cycles?: unknown } | undefined
+      if (last && 'cycles' in last) throw new Error('db gone')
+    })
+
+    await expect(runBillRun(env.em as never, env.container as never, params({}))).rejects.toThrow('db gone')
+    expect(postMock).not.toHaveBeenCalled()
+  })
+
+  it('statement mode: no drafts, no post', async () => {
+    const list = prepaidAccounts(2)
+    prepaidMock.mockImplementation(async (_em, account) => ({
+      status: 'success',
+      warnings: null,
+      statementId: `st-${account.id}`,
+      cyclesEmitted: 1,
+      cycles: [],
+      statementEvents: [],
+    }))
+    const env = createEnvironment({ accounts: list, itemsByAccount: new Map() })
+    const { outcomes } = await runBillRun(env.em as never, env.container as never, params({}))
+    expect(postMock).not.toHaveBeenCalled()
+    expect(outcomes.every((outcome) => outcome.draftInvoiceId === null)).toBe(true)
   })
 })

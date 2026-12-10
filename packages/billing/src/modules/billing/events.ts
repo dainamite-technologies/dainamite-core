@@ -188,6 +188,43 @@ const events = [
     category: 'lifecycle',
     clientBroadcast: true,
   },
+  // ─── Funded prepaid (spec 2026-12-10, UC-B3) ─────────────────
+  // Emitted after the commit of the decision that caused them (a close, a
+  // wallet payment, a funding check), once per transition. Billing never
+  // suspends a line: a consumer (CPQ status actions, an app subscriber)
+  // maps these to its own actions. Payloads carry `tenantId`,
+  // `organizationId` and `accountId` (see `lib/fundingState.ts`).
+  {
+    id: 'billing.account.funding_grace_started',
+    label: 'Account Funding Grace Started',
+    entity: 'account',
+    category: 'lifecycle',
+    clientBroadcast: true,
+  },
+  {
+    id: 'billing.account.funding_restored',
+    label: 'Account Funding Restored',
+    entity: 'account',
+    category: 'lifecycle',
+    clientBroadcast: true,
+  },
+  {
+    id: 'billing.account.funding_lapsed',
+    label: 'Account Funding Lapsed',
+    entity: 'account',
+    category: 'lifecycle',
+    clientBroadcast: true,
+  },
+  // UC-B4 (rule 21): a payment reactivated a lapsed account with a new cycle
+  // day. Payload: `restoredOn`, `billCycleDay`, `nextBillDate`,
+  // `unfundedFrom`, and `waivedFrom` / `waivedTo` with the `waive` policy.
+  {
+    id: 'billing.account.funding_reactivated',
+    label: 'Account Funding Reactivated',
+    entity: 'account',
+    category: 'lifecycle',
+    clientBroadcast: true,
+  },
 ] as const
 
 export const eventsConfig = createModuleEvents({

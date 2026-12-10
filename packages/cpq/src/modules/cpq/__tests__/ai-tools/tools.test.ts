@@ -118,6 +118,11 @@ const RAMP_TARGET_VIEW = {
   adjustmentIds: ['adj-1', 'adj-3'],
 }
 
+const SETTINGS_RESPONSE = {
+  settings: { id: SPEC_ID, allowFutureProcessingDates: false, statusScheduleTime: '00:15', updatedAt: '2026-12-10T09:00:00.000Z' },
+  capabilities: { scheduler: true },
+}
+
 type ToolCase = {
   name: string
   routeFile: string
@@ -585,6 +590,45 @@ const cases: ToolCase[] = [
     expectedPath: `/cpq/orders/${ORDER_ID}`,
     arrange: (fake) => fake.on('GET', `/cpq/orders/${ORDER_ID}`, { id: ORDER_ID, lines: [] }),
     expectedOutput: { order: { id: ORDER_ID, lines: [] } },
+  },
+  // ─── settings + status schedule (spec 2026-12-10, Phase 1) ──────────────
+  {
+    name: 'cpq.get_settings',
+    routeFile: 'settings/route.ts',
+    method: 'GET',
+    mutation: false,
+    input: {},
+    invalidInput: { organizationId: 'other' },
+    expectedPath: '/cpq/settings',
+    arrange: (fake) => fake.on('GET', '/cpq/settings', SETTINGS_RESPONSE),
+    expectedOutput: SETTINGS_RESPONSE,
+  },
+  {
+    name: 'cpq.update_settings',
+    routeFile: 'settings/route.ts',
+    method: 'PUT',
+    mutation: true,
+    // settings.view: the approval card reads the current settings.
+    extraFeatures: ['cpq.settings.view'],
+    input: { statusScheduleTime: '05:15' },
+    invalidInput: { statusScheduleTime: '5:15' },
+    expectedPath: '/cpq/settings',
+    expectedBody: { statusScheduleTime: '05:15' },
+    arrange: (fake) =>
+      fake.on('PUT', '/cpq/settings', { ...SETTINGS_RESPONSE, settings: { ...SETTINGS_RESPONSE.settings, statusScheduleTime: '05:15' } }),
+    expectedOutput: { ...SETTINGS_RESPONSE, settings: { ...SETTINGS_RESPONSE.settings, statusScheduleTime: '05:15' } },
+  },
+  {
+    name: 'cpq.run_status_schedule',
+    routeFile: 'inventory/status-schedule/run/route.ts',
+    method: 'POST',
+    mutation: true,
+    input: { asOfDate: '2027-01-06' },
+    invalidInput: { asOfDate: '06.01.2027' },
+    expectedPath: '/cpq/inventory/status-schedule/run',
+    expectedBody: { asOfDate: '2027-01-06' },
+    arrange: (fake) => fake.on('POST', '/cpq/inventory/status-schedule/run', { asOfDate: '2027-01-06', subscriptions: 1, items: 2 }),
+    expectedOutput: { asOfDate: '2027-01-06', subscriptions: 1, items: 2 },
   },
 ]
 

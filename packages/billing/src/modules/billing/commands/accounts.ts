@@ -112,6 +112,8 @@ const createAccountCommand: CommandHandler<BillingAccountCreateInput, { id: stri
       // Spec B: null = organization default terms.
       paymentTermsDays: parsed.paymentTermsDays ?? null,
       autoSendInvoice: parsed.autoSendInvoice ?? false,
+      renewalGraceDays: parsed.renewalGraceDays ?? null,
+      installationGraceDays: parsed.installationGraceDays ?? null,
       isActive: parsed.isActive ?? true,
       createdAt: now,
       updatedAt: now,
@@ -206,6 +208,8 @@ const updateAccountCommand: CommandHandler<BillingAccountUpdateInput, { id: stri
     if (parsed.creditLimit !== undefined) record.creditLimit = formatMoney(parsed.creditLimit)
     if (parsed.paymentTermsDays !== undefined) record.paymentTermsDays = parsed.paymentTermsDays
     if (parsed.autoSendInvoice !== undefined) record.autoSendInvoice = parsed.autoSendInvoice
+    if (parsed.renewalGraceDays !== undefined) record.renewalGraceDays = parsed.renewalGraceDays
+    if (parsed.installationGraceDays !== undefined) record.installationGraceDays = parsed.installationGraceDays
 
     record.updatedAt = new Date()
 

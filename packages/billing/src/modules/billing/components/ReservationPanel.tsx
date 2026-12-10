@@ -1,0 +1,250 @@
+"use client"
+import * as React from 'react'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { Tag } from '@open-mercato/ui/primitives/tag'
+import { Button } from '@open-mercato/ui/primitives/button'
+import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
+import { Stat, StatCard } from './DetailFields'
+import { formatBillingMoney } from '../lib/displayMoney'
+import { formatBillingDay } from '../lib/displayDate'
+
+/**
+ * Wallet reservation of a prepaid account (spec 2026-12-10, UC-B2), read
+ * only: Total, Reserved, Available and Shortfall from
+ * `GET /api/billing/accounts/{id}/funding`, plus the funding state (UC-B3):
+ * grace with its last day of service, lapsed with the first unfunded day,
+ * and the amount still to pay in. A lapsed account shows what a payment
+ * must bring to reactivate it and the period it would start (UC-B4, rule
+ * 18); a reactivated one lists its unfunded windows with their label (BD6).
+ * Shown only when the
+ * organization runs `prepaidFundingMode = 'reserve'` and the operator may
+ * read funding (`billing.funding.view`); otherwise it renders nothing.
+ */
+
+type ReservationView = {
+  periodStart: string
+  periodEnd: string
+  total: string
+  requirement: string
+  reserved: string
+  available: string
+  shortfall: string
+  status: 'open' | 'projected'
+}
+
+type ReactivationView = {
+  reactivationDate: string
+  nextBillDate: string
+  periodStart: string
+  periodEnd: string
+  amountNeeded: string
+}
+
+type UnfundedWindowView = { from: string; to: string; reason: 'unfunded_waived' | 'unfunded_charged' }
+
+type FundingView = {
+  mode: 'off' | 'reserve'
+  state: 'not_started' | 'funded' | 'grace' | 'lapsed' | null
+  graceUntil?: string | null
+  unfundedFrom?: string | null
+  amountNeeded?: string | null
+  reservation: ReservationView | null
+  reactivation?: ReactivationView | null
+  unfundedWindows?: UnfundedWindowView[]
+}
+
+export type PanelState =
+  | { kind: 'loading' }
+  | { kind: 'hidden' }
+  | { kind: 'error' }
+  | { kind: 'ready'; funding: FundingView & { reservation: ReservationView } }
+
+/** Statuses that mean "nothing to show here" rather than a failure. */
+const HIDDEN_STATUSES = new Set([403, 404, 409])
+
+/** What the panel shows for one answer of the funding route. */
+export function panelStateOf(call: { ok: boolean; status: number; result?: FundingView | null }): PanelState {
+  if (!call.ok) return HIDDEN_STATUSES.has(call.status) ? { kind: 'hidden' } : { kind: 'error' }
+  const funding = call.result
+  if (!funding || funding.mode !== 'reserve' || !funding.reservation) return { kind: 'hidden' }
+  return { kind: 'ready', funding: { ...funding, reservation: funding.reservation } }
+}
+
+export function ReservationPanel({ accountId, currencyCode }: { accountId: string; currencyCode: string }) {
+  const [state, setState] = React.useState<PanelState>({ kind: 'loading' })
+  const [reloadToken, setReloadToken] = React.useState(0)
+
+  React.useEffect(() => {
+    let cancelled = false
+    apiCall<FundingView>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`)
+      .then((call) => {
+        if (!cancelled) setState(panelStateOf(call))
+      })
+      .catch(() => {
+        if (!cancelled) setState({ kind: 'error' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [accountId, reloadToken])
+
+  const retry = React.useCallback(() => {
+    setState({ kind: 'loading' })
+    setReloadToken((token) => token + 1)
+  }, [])
+
+  return <ReservationPanelView state={state} currencyCode={currencyCode} onRetry={retry} />
+}
+
+/** The panel for one state (loading, hidden, error, ready); no data loading. */
+export function ReservationPanelView({
+  state,
+  currencyCode,
+  onRetry,
+}: {
+  state: PanelState
+  currencyCode: string
+  onRetry: () => void
+}) {
+  const t = useT()
+  const locale = useLocale()
+  const title = t('billing.funding.panel.title', 'Reservation')
+  if (state.kind === 'hidden') return null
+  if (state.kind === 'loading') {
+    return (
+      <StatCard title={title}>
+        <p className="text-sm text-muted-foreground" role="status" aria-busy="true">
+          {t('billing.funding.panel.loading', 'Loading the reservation...')}
+        </p>
+      </StatCard>
+    )
+  }
+  if (state.kind === 'error') {
+    return (
+      <StatCard title={title}>
+        <div className="flex items-center gap-3" role="alert">
+          <p className="text-sm text-status-error-text">
+            {t('billing.funding.panel.error', 'Could not load the reservation.')}
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+            {t('billing.funding.panel.retry', 'Retry')}
+          </Button>
+        </div>
+      </StatCard>
+    )
+  }
+
+  const { funding } = state
+  const reservation = funding.reservation
+  const shortfall = Number(reservation.shortfall)
+  const unfunded = funding.state === 'grace' || funding.state === 'lapsed'
+  const money = (value: string) => formatBillingMoney(value, currencyCode, locale)
+  return (
+    <StatCard title={title}>
+      {funding.state === 'not_started' ? (
+        <p className="w-full text-sm text-muted-foreground">
+          {t('billing.funding.panel.empty', 'Nothing to reserve yet: the account has no billable items.')}
+        </p>
+      ) : null}
+      <Stat label={t('billing.funding.panel.total', 'Total')} value={<span className="font-mono tabular-nums">{money(reservation.total)}</span>} />
+      <Stat
+        label={t('billing.funding.panel.reserved', 'Reserved')}
+        value={
+          <span className="flex items-center gap-2">
+            <span className="font-mono tabular-nums">{money(reservation.reserved)}</span>
+            {reservation.status === 'projected' ? (
+              <Tag variant="neutral">{t('billing.funding.panel.projected', 'Not reserved yet')}</Tag>
+            ) : null}
+          </span>
+        }
+      />
+      <Stat label={t('billing.funding.panel.available', 'Available')} value={<span className="font-mono tabular-nums">{money(reservation.available)}</span>} />
+      <Stat
+        label={t('billing.funding.panel.shortfall', 'Shortfall')}
+        value={
+          <span className="flex items-center gap-2">
+            <span className={`font-mono tabular-nums${shortfall > 0 ? ' text-status-error-text' : ''}`}>
+              {money(reservation.shortfall)}
+            </span>
+            {funding.state === 'funded' ? (
+              <Tag variant="success">{t('billing.funding.state.funded', 'Funded')}</Tag>
+            ) : funding.state === 'grace' ? (
+              <Tag variant="warning">{t('billing.funding.state.grace', 'Grace')}</Tag>
+            ) : funding.state === 'lapsed' ? (
+              <Tag variant="error">{t('billing.funding.state.lapsed', 'Lapsed')}</Tag>
+            ) : shortfall > 0 ? (
+              <Tag variant="warning">{t('billing.funding.state.unfunded', 'Not funded')}</Tag>
+            ) : null}
+          </span>
+        }
+      />
+      {unfunded ? (
+        <Stat
+          label={t('billing.funding.panel.amount_needed', 'Amount needed')}
+          value={<span className="font-mono tabular-nums text-status-error-text">{money(funding.amountNeeded ?? reservation.shortfall)}</span>}
+        />
+      ) : null}
+      {funding.state === 'grace' && funding.graceUntil ? (
+        <Stat
+          label={t('billing.funding.panel.grace_until', 'Grace until')}
+          value={<span className="text-sm font-normal">{formatBillingDay(funding.graceUntil, locale)}</span>}
+        />
+      ) : null}
+      {funding.state === 'lapsed' && funding.unfundedFrom ? (
+        <Stat
+          label={t('billing.funding.panel.unfunded_from', 'Unfunded since')}
+          value={<span className="text-sm font-normal">{formatBillingDay(funding.unfundedFrom, locale)}</span>}
+        />
+      ) : null}
+      {funding.state === 'lapsed' && funding.reactivation ? (
+        <Stat
+          label={t('billing.funding.panel.reactivate', 'To reactivate')}
+          value={
+            <span className="text-sm font-normal">
+              {t('billing.funding.panel.reactivate_hint', 'pay {amount}: new period {start} - {end}, next bill date {next}', {
+                amount: money(funding.reactivation.amountNeeded),
+                start: formatBillingDay(funding.reactivation.periodStart, locale),
+                end: formatBillingDay(funding.reactivation.periodEnd, locale),
+                next: formatBillingDay(funding.reactivation.nextBillDate, locale),
+              })}
+            </span>
+          }
+        />
+      ) : null}
+      {funding.unfundedWindows && funding.unfundedWindows.length > 0 ? (
+        <Stat
+          label={t('billing.funding.panel.windows', 'Unfunded windows')}
+          value={
+            <ul className="flex flex-col gap-1 text-sm font-normal">
+              {funding.unfundedWindows.map((window) => (
+                <li key={`${window.from}-${window.reason}`} className="flex items-center gap-2">
+                  <span>
+                    {formatBillingDay(window.from, locale)} - {formatBillingDay(window.to, locale)}
+                  </span>
+                  {window.reason === 'unfunded_waived' ? (
+                    <Tag variant="neutral">{t('billing.funding.window.waived', 'Not charged: unfunded, waived')}</Tag>
+                  ) : (
+                    <Tag variant="warning">{t('billing.funding.window.charged', 'Charged: unfunded days')}</Tag>
+                  )}
+                </li>
+              ))}
+            </ul>
+          }
+        />
+      ) : null}
+      <Stat
+        label={t('billing.funding.panel.period', 'Period')}
+        value={
+          <span className="text-sm font-normal">
+            {formatBillingDay(reservation.periodStart, locale)} - {formatBillingDay(reservation.periodEnd, locale)}
+            <span className="ml-1 text-xs text-muted-foreground">
+              ({t('billing.funding.panel.requirement', 'needs {amount}', { amount: money(reservation.requirement) })})
+            </span>
+          </span>
+        }
+      />
+    </StatCard>
+  )
+}
+
+export default ReservationPanel

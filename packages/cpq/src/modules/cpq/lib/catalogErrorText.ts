@@ -21,6 +21,13 @@
  * Client-safe and pure: the caller passes its `t` (from `useT()`).
  */
 import type { TranslateText } from './quoteErrorText'
+import {
+  ATTRIBUTE_FLAGS_NOT_SUPPORTED,
+  ATTRIBUTE_VALUE_TAKEN,
+  FULFILLMENT_TIME_NOT_ASSETIZABLE,
+  FULFILLMENT_VALUE_INVALID,
+  FULFILLMENT_VALUE_REQUIRED,
+} from './fulfillmentAttributes'
 
 type Params = Record<string, unknown>
 
@@ -326,6 +333,72 @@ function slotHasComponentsText(t: TranslateText, params: Params): string | null 
   )
 }
 
+/**
+ * Device details captured at installation (spec 2026-12-10 UC-C2): the asset
+ * capture refusals (activation, asset update) and the attribute rules.
+ */
+function fulfillmentText(t: TranslateText, code: string, params: Params): string | null {
+  switch (code) {
+    case ATTRIBUTE_VALUE_TAKEN: {
+      const attributeName = text(params.attributeName)
+      const value = text(params.value)
+      if (!attributeName || !value) return null
+      const assetCode = text(params.assetCode)
+      const subscriptionCode = text(params.subscriptionCode)
+      if (assetCode && subscriptionCode) {
+        return t(
+          'cpq.fulfillment.errors.valueTakenOnSubscription',
+          '{attributeName} "{value}" is already installed: device {assetCode} on subscription {subscriptionCode} ({subscriptionName}).',
+          { attributeName, value, assetCode, subscriptionCode, subscriptionName: text(params.subscriptionName) ?? subscriptionCode },
+        )
+      }
+      if (assetCode) {
+        return t('cpq.fulfillment.errors.valueTakenByAsset', '{attributeName} "{value}" is already installed: device {assetCode}.', {
+          attributeName,
+          value,
+          assetCode,
+        })
+      }
+      return t('cpq.fulfillment.errors.valueTaken', '{attributeName} "{value}" is already installed on another device.', { attributeName, value })
+    }
+    case FULFILLMENT_VALUE_REQUIRED: {
+      const attributeName = text(params.attributeName)
+      const assetName = text(params.assetName)
+      return attributeName && assetName
+        ? t('cpq.fulfillment.errors.required', '"{attributeName}" is required for the device "{assetName}".', { attributeName, assetName })
+        : null
+    }
+    case FULFILLMENT_VALUE_INVALID:
+      if (params.reason === 'check') return designTimeDetailText(t, { params })
+      if (params.reason === 'not_asset_line') {
+        return t('cpq.fulfillment.errors.notAssetLine', 'Device details were sent for an order line that does not create a device.')
+      }
+      if (params.reason === 'not_fulfillment_attribute') {
+        const attributeKey = text(params.attributeKey)
+        return attributeKey
+          ? t('cpq.fulfillment.errors.notFulfillmentAttribute', '"{attributeKey}" is not a device detail of this device; only details captured at installation can be changed.', { attributeKey })
+          : null
+      }
+      return null
+    case FULFILLMENT_TIME_NOT_ASSETIZABLE: {
+      const specName = text(params.specName)
+      return specName
+        ? t('cpq.fulfillment.errors.notAssetizable', 'Installation attributes need an assetizable specification; "{specName}" creates no devices.', { specName })
+        : t('cpq.fulfillment.errors.notAssetizableGeneric', 'Installation attributes need an assetizable specification.')
+    }
+    case ATTRIBUTE_FLAGS_NOT_SUPPORTED:
+      if (params.reason === 'not_fulfillment_time') {
+        return t('cpq.fulfillment.errors.flagsNeedFulfillmentTime', 'Unique and searchable apply only to installation attributes.')
+      }
+      if (params.reason === 'attribute_type') {
+        return t('cpq.fulfillment.errors.flagsAttributeType', 'Unique and searchable need a text, number, select or reference attribute.')
+      }
+      return null
+    default:
+      return null
+  }
+}
+
 /** The translated refusal, or null when the code or its params are not understood. */
 function translatedCatalogError(t: TranslateText, code: string, params: Params, details: unknown): string | null {
   switch (code) {
@@ -425,7 +498,7 @@ function translatedCatalogError(t: TranslateText, code: string, params: Params, 
     case 'CATALOG_BUSY':
       return t('cpq.catalogErrors.catalogBusy', 'The bundle specification changed while this change waited for it; try again')
     default:
-      return null
+      return fulfillmentText(t, code, params)
   }
 }
 

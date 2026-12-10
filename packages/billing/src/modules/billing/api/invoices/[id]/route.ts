@@ -3,6 +3,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { daysOverdueSql, isoDay } from '../../../lib/overdue'
+import { buildVatSummaryRows } from '../../../lib/vatSummary'
 
 /**
  * `GET /api/billing/invoices/[id]` — one billing document with its lines
@@ -62,7 +63,7 @@ export async function GET(
 
     const lineRows = (await em.execute(
       `SELECT id, line_number, billing_item_id, billing_type, description, quantity,
-              unit_price_net, tax_rate, net_amount, tax_amount, gross_amount,
+              unit_price_net, tax_rate, tax_category_code, tax_category_label, net_amount, tax_amount, gross_amount,
               service_period_start, service_period_end, corrects_line_id, metadata
        FROM billing_invoice_lines
        WHERE invoice_id = ? AND tenant_id = ? AND organization_id = ? AND deleted_at IS NULL
@@ -99,6 +100,17 @@ export async function GET(
       invoice,
       // Lines carry the document currency for display convenience.
       lines: lineRows.map((line) => ({ ...line, currency_code: invoice.currency_code })),
+      // UC-B11: VAT summary per (rate, VAT category), same grouping as the PDF.
+      vat_summary: buildVatSummaryRows(
+        lineRows.map((line) => ({
+          taxRate: line.tax_rate as string | number | null,
+          netAmount: line.net_amount as string | number | null,
+          taxAmount: line.tax_amount as string | number | null,
+          grossAmount: line.gross_amount as string | number | null,
+          taxCategoryCode: (line.tax_category_code as string | null) ?? null,
+          taxCategoryLabel: (line.tax_category_label as string | null) ?? null,
+        })),
+      ),
     })
   } catch (err) {
     console.error('[billing/invoices/[id].GET]', err)
@@ -115,6 +127,9 @@ export const openApi = {
         'Returns one billing document from `billing_invoices` (invoice, memo or receipt) with its ' +
         'lines, the frozen buyer / seller snapshots, `bill_account_name` and `allocations[]` (Spec C: ' +
         'payments / credit memos that settled it, with `source_label`) and `corrections[]` (Spec D memos). ' +
+        'Lines carry `tax_category_code` / `tax_category_label` (VAT category snapshot, null without one); ' +
+        '`vat_summary[]` lists `{ rate, net, tax, gross }` per rate and VAT category (rate descending, the row ' +
+        'without a category first; `category` and `categoryLabel` only on category rows). ' +
         '404 outside the ' +
         'caller\'s organization.',
       parameters: [

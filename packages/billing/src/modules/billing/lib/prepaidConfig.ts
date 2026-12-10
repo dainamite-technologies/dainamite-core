@@ -1,4 +1,5 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
+import type { BillingSettings } from '../data/entities'
 import { getBillingSettings, receiptTaxRate, type SettingsScope } from './billingSettings'
 
 /**
@@ -46,4 +47,25 @@ export async function getTopupTaxRate(em: EntityManager, scope: SettingsScope): 
 /** Where prepaid VAT is charged (Spec F, F-D3). Default `topup`. */
 export async function getPrepaidTaxPoint(em: EntityManager, scope: SettingsScope): Promise<'topup' | 'consumption'> {
   return (await getBillingSettings(em, scope)).prepaidTaxPoint === 'consumption' ? 'consumption' : 'topup'
+}
+
+/** Spec 2026-12-10 (BD1): `reserve` = funded prepaid with a wallet reservation; anything else is `off`. */
+export async function getPrepaidFundingMode(em: EntityManager, scope: SettingsScope): Promise<'off' | 'reserve'> {
+  return (await getBillingSettings(em, scope)).prepaidFundingMode === 'reserve' ? 'reserve' : 'off'
+}
+
+/**
+ * Spec 2026-12-10 (BD7, UC-B1): the document a prepaid close writes, as it
+ * takes effect. `invoice` only together with VAT at consumption (the save
+ * refuses anything else); any other combination reads as `statement`, so a
+ * close never writes a fiscal invoice over VAT-inclusive top-up money.
+ */
+export function closeDocumentOf(
+  settings: Pick<BillingSettings, 'prepaidCloseDocument' | 'prepaidTaxPoint'>,
+): 'statement' | 'invoice' {
+  return settings.prepaidCloseDocument === 'invoice' && settings.prepaidTaxPoint === 'consumption' ? 'invoice' : 'statement'
+}
+
+export async function getPrepaidCloseDocument(em: EntityManager, scope: SettingsScope): Promise<'statement' | 'invoice'> {
+  return closeDocumentOf(await getBillingSettings(em, scope))
 }

@@ -69,8 +69,19 @@ type SubscriptionSnapshot = {
 } | null
 
 type LineChangeEntry = {
-  /** `status`: a D6 status action on one item (`fromStatus` → `toStatus`). */
-  action: 'add' | 'modify' | 'cancel' | 'status'
+  /**
+   * `status`: a D6 status action on one item (`fromStatus` → `toStatus`).
+   * `fulfillment`: a device detail captured on an asset (spec 2026-12-10 UC-C2).
+   */
+  action: 'add' | 'modify' | 'cancel' | 'status' | 'fulfillment'
+  /** Fulfillment entries: the asset and the attribute whose value changed. */
+  assetId?: string
+  assetCode?: string
+  assetName?: string
+  attributeKey?: string
+  attributeName?: string
+  previousValue?: unknown
+  value?: unknown
   itemId?: string
   fromStatus?: string
   toStatus?: string
@@ -93,6 +104,11 @@ type ChangeLogRow = {
   sourceQuoteId: string | null
   sourceOrderId: string | null
   performedByUserId: string | null
+  /** UC-C5 rule 12: the performer's name and email (null for system jobs). */
+  performedByName?: string | null
+  performedByEmail?: string | null
+  /** When the change was performed; null on rows written before 2026-12-10. */
+  performedAt?: string | null
   effectiveAt: string
   createdAt: string
   reasonCode: string | null
@@ -116,6 +132,7 @@ function changeTypeLabel(t: TranslateFn, changeType: string): string {
     case 'merge-result': return t('cpq.inventory.subscriptions.detail.changeType.mergeResult', 'Created from merging contracts')
     case 'merge-source': return t('cpq.inventory.subscriptions.detail.changeType.mergeSource', 'Merged into a new contract')
     case 'status': return t('cpq.inventory.subscriptions.detail.changeType.status', 'Status changed')
+    case 'fulfillment': return t('cpq.inventory.subscriptions.detail.changeType.fulfillment', 'Device details')
     default: return t('cpq.inventory.subscriptions.detail.changeType.other', 'Changed')
   }
 }
@@ -128,6 +145,7 @@ const CHANGE_TYPE_VARIANTS: Record<string, 'info' | 'success' | 'error' | 'brand
   'merge-result': 'brand',
   'merge-source': 'warning',
   status: 'warning',
+  fulfillment: 'info',
 }
 
 type SubscriptionItem = {
@@ -1004,8 +1022,19 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     {changeTypeLabel(t, row.changeType)}
                   </Tag>
                   <span className="text-xs text-muted-foreground">
-                    {new Date(row.effectiveAt).toLocaleString()}
+                    {new Date(row.performedAt ?? row.effectiveAt).toLocaleString()}
                   </span>
+                  {/* UC-C5: an amendment that takes effect on another day than it was performed. */}
+                  {row.performedAt && row.effectiveAt.slice(0, 10) !== row.performedAt.slice(0, 10) && (
+                    <span className="text-xs text-muted-foreground" data-testid="cpq-change-log-effective">
+                      {t('cpq.inventory.subscriptions.detail.changeLog.effective', 'Effective {date}', { date: fmtDay(row.effectiveAt.slice(0, 10)) })}
+                    </span>
+                  )}
+                  {(row.performedByName || row.performedByEmail) && (
+                    <span className="text-xs text-muted-foreground" data-testid="cpq-change-log-performer">
+                      {t('cpq.inventory.subscriptions.detail.changeLog.performedBy', 'by {name}', { name: row.performedByName ?? row.performedByEmail ?? '' })}
+                    </span>
+                  )}
                   {row.sourceQuoteId && (
                     <button
                       onClick={() => router.push(`/backend/cpq/quotes/${row.sourceQuoteId}`)}
@@ -1199,8 +1228,39 @@ function ErrorBanner({ message }: { message: string }) {
 // XD-250 — render the per-line summary of an ARC change, with inline product
 // names and before/after MRC values. Falls back gracefully when snapshots are
 // missing (older log rows) or when lineChanges is null (cancel / merge).
+/** A captured device detail as text: lists joined, booleans as yes / no, empty as a dash. */
+function fulfillmentValueText(t: TranslateFn, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-'
+  if (typeof value === 'boolean') return value ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')
+  if (Array.isArray(value)) return value.map(String).join(', ')
+  return String(value)
+}
+
+/** Spec 2026-12-10 UC-C2: the device details a `fulfillment` entry captured, one line per value. */
+function FulfillmentChangeDetails({ entries }: { entries: LineChangeEntry[] }) {
+  const t = useT()
+  return (
+    <div className="mt-1.5 rounded border bg-muted/20 px-3 py-2 space-y-1" data-testid="cpq-change-log-fulfillment">
+      {entries.map((entry, index) => (
+        <div key={`${entry.assetId ?? ''}-${entry.attributeKey ?? ''}-${index}`} className="text-xs">
+          {t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentValue', '{asset}: {attribute} {from} → {to}', {
+            asset: entry.assetName ?? entry.assetCode ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device'),
+            attribute: entry.attributeName ?? entry.attributeKey ?? '',
+            from: fulfillmentValueText(t, entry.previousValue),
+            to: fulfillmentValueText(t, entry.value),
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: string }) {
   const t = useT()
+  if (row.changeType === 'fulfillment') {
+    const entries = (row.lineChanges ?? []).filter((entry) => entry.action === 'fulfillment')
+    return entries.length > 0 ? <FulfillmentChangeDetails entries={entries} /> : null
+  }
   const itemFallback = t('cpq.inventory.subscriptions.detail.changeLog.item', 'Item')
   const beforeItems = new Map<string, SnapshotItem>(
     (row.beforeSnapshot?.items ?? []).map((it) => [it.id, it]),
@@ -1329,6 +1389,7 @@ const ACTION_GLYPH: Record<ChangeLineAction, { sign: string; color: string }> = 
   modify: { sign: '~', color: 'text-status-info-text' },
   cancel: { sign: '−', color: 'text-destructive' },
   status: { sign: '•', color: 'text-status-warning-text' },
+  fulfillment: { sign: '•', color: 'text-status-info-text' },
 }
 
 function actionGlyphLabel(t: TranslateFn, action: ChangeLineAction): string {
@@ -1337,6 +1398,7 @@ function actionGlyphLabel(t: TranslateFn, action: ChangeLineAction): string {
     case 'modify': return t('cpq.inventory.subscriptions.detail.changeLog.action.modify', 'modified')
     case 'cancel': return t('cpq.inventory.subscriptions.detail.changeLog.action.cancel', 'removed')
     case 'status': return t('cpq.inventory.subscriptions.detail.changeLog.action.status', 'status changed')
+    case 'fulfillment': return t('cpq.inventory.subscriptions.detail.changeLog.action.fulfillment', 'device details captured')
     default: return String(action)
   }
 }

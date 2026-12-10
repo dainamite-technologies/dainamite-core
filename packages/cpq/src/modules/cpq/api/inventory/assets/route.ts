@@ -9,6 +9,8 @@ import {
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema } from '../../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../../_helpers/requestId'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../../_helpers/catalogRuleErrors'
+import { resolveAuditActor } from '../../../lib/auditActor'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.inventory.view'] },
@@ -48,6 +50,11 @@ export async function GET(req: Request) {
     if (subscriptionItemId) filters.subscriptionItemId = subscriptionItemId
     const search = url.searchParams.get('search')
     if (search) filters.search = search
+    // Spec 2026-12-10 UC-C2: find a device by a searchable fulfillment value (serial).
+    const attributeKey = url.searchParams.get('attributeKey')
+    if (attributeKey) filters.attributeKey = attributeKey
+    const attributeValue = url.searchParams.get('attributeValue')
+    if (attributeValue) filters.attributeValue = attributeValue
 
     const ALLOWED_SORT_FIELDS = ['createdAt', 'updatedAt', 'code', 'name', 'status', 'assetType', 'purchasePrice'] as const
     const sortFieldParam = url.searchParams.get('sortField') ?? ''
@@ -94,10 +101,11 @@ export async function PUT(req: Request) {
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
     const service = ctx.container.resolve('cpqInventoryService') as any
 
-    const result = await service.updateAsset(id, updates, scope)
+    const result = await service.updateAsset(id, updates, scope, { performedByUserId: resolveAuditActor(ctx.auth) })
     return NextResponse.json(result)
   } catch (err) {
-    return handleArcError(err, 'cpq/inventory/assets.PUT')
+    // UC-C2 refusals keep their code and params (before handleArcError, which would drop them).
+    return catalogRuleErrorResponse(err) ?? handleArcError(err, 'cpq/inventory/assets.PUT')
   }
 }
 
@@ -126,7 +134,11 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       summary: 'List customer assets in CPQ inventory, or get one by id',
-      description: 'With `id` returns a single asset; otherwise a paged list.',
+      description:
+        'With `id` returns a single asset; otherwise a paged list. `search` matches the code or name (contains) and the ' +
+        'current value of any searchable fulfillment-time attribute (exact, case-insensitive), so a device serial finds ' +
+        'its asset. `attributeValue` (exact, case-insensitive) and `attributeKey` (attribute code) filter by a ' +
+        'searchable fulfillment-time value; `attributeKey` alone keeps assets that have a value for it.',
       query: cpqPaginationQuery.extend({
         id: z.string().uuid().optional(),
         customerId: z.string().uuid().optional(),
@@ -136,6 +148,8 @@ export const openApi: OpenApiRouteDoc = {
         subscriptionId: z.string().uuid().optional(),
         subscriptionItemId: z.string().uuid().optional(),
         search: z.string().optional(),
+        attributeKey: z.string().optional(),
+        attributeValue: z.string().optional(),
         sortField: z.enum(['createdAt', 'updatedAt', 'code', 'name', 'status', 'assetType', 'purchasePrice']).optional(),
         sortDir: cpqSortDirQuery,
       }),
@@ -153,12 +167,19 @@ export const openApi: OpenApiRouteDoc = {
     },
     PUT: {
       summary: 'Update an asset in CPQ inventory',
-      description: 'Status changes go through `POST /api/cpq/inventory/assets/status`.',
+      description:
+        'Status changes go through `POST /api/cpq/inventory/assets/status`. `configuration` is a patch of ' +
+        'fulfillment-time values (device details such as a serial, spec 2026-12-10 UC-C2): only keys of the ' +
+        'fulfillment-time attributes of the asset\'s specification, null or an empty string clears a value, and the ' +
+        'other fields and the patch commit together. Each change writes a `fulfillment` entry in the change log of ' +
+        'the asset\'s subscription.',
       requestBody: { schema: cpqInventoryAssetUpdateSchema },
       responses: [{ status: 200, description: 'Updated asset' }],
       errors: [
         cpqErrorDoc(400, 'Validation error'),
-        cpqErrorDoc(404, 'Asset not found'), cpqErrorDoc(500, 'Internal error'),
+        cpqErrorDoc(404, 'Asset not found'),
+        catalogRuleErrorDoc(422, 'A device detail is refused and nothing is saved: `cpq.asset.fulfillment_value_invalid` (`params.reason` `not_fulfillment_attribute` or `check`), `cpq.asset.fulfillment_value_required` (a required value cleared) or `cpq.asset.attribute_value_taken` (a unique value held by another live asset, naming it and its subscription)'),
+        cpqErrorDoc(500, 'Internal error'),
       ],
     },
     DELETE: {

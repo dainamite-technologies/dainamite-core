@@ -13,6 +13,10 @@ import { computeDueDate, resolvePaymentTermsDays, todayUtc } from './dueDate'
 import { emitInvoicePostedEvents } from './invoicePostEvents'
 import { claimDocumentNumbers } from './numbering'
 import { queueInvoicePdfFreezes } from './pdf/freezeQueue'
+import { emptyEffects, mergeEffects, type AllocationEffects } from './allocation'
+import { emitAllocationEffects } from './allocationEvents'
+import { toIsoDate } from './dateOnly'
+import { issueDateForPost, settleInvoiceFromWallet } from './walletSettlement'
 
 const logger = createLogger('billing')
 
@@ -36,6 +40,12 @@ const logger = createLogger('billing')
  * After the commit: one Redis connection queues every PDF freeze, then each
  * invoice fires the same events as a single post, and the postpaid credit
  * crossing is checked per account, invoice by invoice in posting order.
+ *
+ * Prepaid close invoices (spec 2026-12-10, UC-B1, `settled_from_wallet`)
+ * are dated at their bill date (one number claim per issue date, in posting
+ * order) and, in the same transaction, settled by their wallet debits; the
+ * `billing.invoice.paid` / `partially_paid` events follow the posted events.
+ * A batch without such invoices posts exactly as before.
  *
  * Any error in the transaction rolls the whole batch back and returns null;
  * the caller then posts the batch one by one through `billing.invoices.post`,
@@ -66,7 +76,8 @@ export async function postDraftsInBulk(
   settings: BillingSettings,
 ): Promise<BulkPostResult | null> {
   if (drafts.length === 0) return { posted: 0, failed: [] }
-  const issueDate = todayUtc()
+  const today = todayUtc()
+  const settlement: AllocationEffects = emptyEffects()
   const mask = numberMaskFor(settings, 'invoice')
   const failed: BulkPostFailure[] = []
   let posted: BillingInvoice[] = []
@@ -119,10 +130,14 @@ export async function postDraftsInBulk(
       if (postable.length === 0) return
 
       await lockAccounts(tem as EntityManager, scope.tenantId, postable.map((target) => target.billAccountId))
-      const { numbers } = await claimDocumentNumbers(tem as EntityManager, scope, 'invoice', mask, issueDate, postable.length)
+      // One claim per issue date, in posting order: every invoice is dated
+      // today unless it is a wallet-settled close invoice (dated at its bill date).
+      const issueDates = postable.map((target) => (target.settledFromWallet ? issueDateForPost(target) : today))
+      const numbers = await claimNumbersByIssueDate(tem as EntityManager, scope, mask, issueDates)
       const now = new Date()
       postable.forEach((target, index) => {
         const account = accountsById.get(target.billAccountId) as BillingAccount
+        const issueDate = issueDates[index]
         target.metadata = { ...(target.metadata ?? {}), draft_number: target.number }
         target.number = numbers[index]
         target.series = 'invoice'
@@ -140,6 +155,14 @@ export async function postDraftsInBulk(
         target.updatedAt = now
       })
       await tem.flush()
+      for (const target of postable) {
+        if (!target.settledFromWallet) continue
+        const settled = await settleInvoiceFromWallet(tem as EntityManager, scope, target)
+        mergeEffects(settlement, settled.effects)
+        target.status = settled.status
+        target.paidTotal = settled.paidTotal
+        target.outstanding = settled.outstanding
+      }
       posted = postable
     })
   } catch (err) {
@@ -150,7 +173,7 @@ export async function postDraftsInBulk(
     return null
   }
 
-  if (posted.length > 0) await afterBulkCommit(em, scope, posted, accountsById)
+  if (posted.length > 0) await afterBulkCommit(em, scope, posted, accountsById, settlement)
   // Failures in draft order, like the one-by-one loop reports them.
   failed.sort((a, b) => (order.get(a.invoiceId) ?? 0) - (order.get(b.invoiceId) ?? 0))
   return { posted: posted.length, failed }
@@ -166,6 +189,7 @@ async function afterBulkCommit(
   scope: Scope,
   posted: BillingInvoice[],
   accountsById: Map<string, BillingAccount>,
+  settlement: AllocationEffects = emptyEffects(),
 ): Promise<void> {
   await queueInvoicePdfFreezes(posted.map((invoice) => ({ ...scope, invoiceId: invoice.id })))
 
@@ -198,6 +222,15 @@ async function afterBulkCommit(
     }
   }
 
+  // Spec 2026-12-10 UC-B1: wallet settlements of close invoices, after their posted events.
+  if (settlement.created.length > 0 || settlement.invoiceStatusChanges.length > 0) {
+    try {
+      await emitAllocationEffects(scope, settlement)
+    } catch (err) {
+      logger.error('Bulk post: wallet settlement events not emitted', { err })
+    }
+  }
+
   // SPEC-002 P6, per account: a catch-up account can have several drafts in
   // one batch; their amounts are checked in posting order.
   const postedByAccount = new Map<string, string[]>()
@@ -218,4 +251,28 @@ async function afterBulkCommit(
       logger.error('Bulk post: credit limit check failed for an account', { billAccountId: accountId, err })
     }
   }
+}
+
+/**
+ * Numbers for `issueDates.length` invoices in that order: consecutive
+ * invoices with the same issue date share one claim (the usual batch is one
+ * claim dated today, as before).
+ */
+async function claimNumbersByIssueDate(
+  em: EntityManager,
+  scope: Scope,
+  mask: string,
+  issueDates: Date[],
+): Promise<string[]> {
+  const numbers: string[] = []
+  let start = 0
+  while (start < issueDates.length) {
+    const day = toIsoDate(issueDates[start])
+    let end = start + 1
+    while (end < issueDates.length && toIsoDate(issueDates[end]) === day) end += 1
+    const claimed = await claimDocumentNumbers(em, scope, 'invoice', mask, issueDates[start], end - start)
+    numbers.push(...claimed.numbers)
+    start = end
+  }
+  return numbers
 }

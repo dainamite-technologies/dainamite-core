@@ -13,11 +13,13 @@ import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCall, apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { StatCard, Stat } from './DetailFields'
+import { ReservationPanel } from './ReservationPanel'
 
 /**
  * Prepaid panel (SPEC-002 P4) injected into the Billing Account detail page
  * for `billing_mode='prepaid'` accounts: balance + status, credit status,
- * a top-up launcher, and the recent balance transactions.
+ * a top-up launcher, and the recent balance transactions. In funded prepaid
+ * (spec 2026-12-10, UC-B2) it also shows the wallet reservation.
  */
 
 type BalanceSnapshot = {
@@ -293,6 +295,8 @@ export function PrepaidPanel({
           value={formatBillingDateTime(balance?.lastMovementAt, locale)}
         />
       </StatCard>
+
+      <ReservationPanel accountId={accountId} currencyCode={currencyCode} />
 
       <div className="flex flex-wrap items-center gap-2">
         {!topupOpen && !adjustOpen ? (

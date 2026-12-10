@@ -35,6 +35,12 @@ export type MockEmOptions = {
   configs?: Record<string, unknown>
   /** Postpaid outstanding total returned by the SUM(outstanding) query on billing_invoices. */
   postpaidOutstanding?: string | number
+  /** Funded prepaid (spec 2026-12-10, UC-B2): pre-seeded `BillingAccountReservation` rows. */
+  reservations?: Row[]
+  /** Funding state (spec 2026-12-10, UC-B3): pre-seeded `BillingAccountFunding` rows. */
+  fundings?: Row[]
+  /** Reactivation (spec 2026-12-10, UC-B4): pre-seeded `BillingAccountNoChargeWindow` rows. */
+  windows?: Row[]
 }
 
 export type MockEm = {
@@ -43,6 +49,12 @@ export type MockEm = {
   usages: Row[]
   balances: Map<string, Row>
   persisted: Row[]
+  /** Funded prepaid reservations (`BillingAccountReservation`), open and closed. */
+  reservations: Row[]
+  /** Funding state rows (`BillingAccountFunding`). */
+  fundings: Row[]
+  /** Account unfunded windows (`BillingAccountNoChargeWindow`). */
+  windows: Row[]
   // jest mocks
   findOne: jest.Mock
   find: jest.Mock
@@ -66,6 +78,9 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
   const transactions: Row[] = []
   const usages: Row[] = []
   const persisted: Row[] = []
+  const reservations: Row[] = [...(options.reservations ?? [])]
+  const fundings: Row[] = [...(options.fundings ?? [])]
+  const windows: Row[] = [...(options.windows ?? [])]
   const balances = new Map<string, Row>()
   if (options.balance) {
     balances.set(key(options.balance.tenantId, options.balance.billAccountId), {
@@ -82,6 +97,9 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
     usages,
     balances,
     persisted,
+    reservations,
+    fundings,
+    windows,
     sequenceClaims: [] as string[],
   } as MockEm
 
@@ -91,6 +109,9 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
     const created: Row = { ...data, id: (data.id as string) ?? `gen-${ctor}-${idCounter}` }
     if (ctor === 'BillingAccountTransaction') transactions.push(created)
     else if (ctor === 'BillingAccountUsage') usages.push(created)
+    else if (ctor === 'BillingAccountReservation') reservations.push(created)
+    else if (ctor === 'BillingAccountFunding') fundings.push(created)
+    else if (ctor === 'BillingAccountNoChargeWindow') windows.push(created)
     else if (ctor === 'BillingAccountBalance') {
       balances.set(key(created.tenantId, created.billAccountId), created)
     }
@@ -140,6 +161,27 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
       return item
     }
     if (ctor === 'BillingTopup') return options.topup ?? null
+    if (ctor === 'BillingAccountReservation') {
+      return (
+        reservations.find(
+          (r) =>
+            (where.billAccountId === undefined || r.billAccountId === where.billAccountId) &&
+            (where.status === undefined || r.status === where.status),
+        ) ?? null
+      )
+    }
+    if (ctor === 'BillingAccountFunding') {
+      return fundings.find((f) => where.billAccountId === undefined || f.billAccountId === where.billAccountId) ?? null
+    }
+    if (ctor === 'BillingAccountNoChargeWindow') {
+      return (
+        windows.find(
+          (w) =>
+            (where.billAccountId === undefined || w.billAccountId === where.billAccountId) &&
+            (where.sourceRef === undefined || w.sourceRef === where.sourceRef),
+        ) ?? null
+      )
+    }
     if (ctor === 'BillingStatement') {
       // A `periodEnd: { $lt }` range query is the prior-statement (opening
       // chaining) lookup; an exact period match is the anti-duplicate check.
@@ -164,15 +206,24 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
         topupTaxRate: String(pick('prepaid.topup_tax_rate', '0')),
         prepaidTaxPoint: pick('prepaid.tax_point', 'topup'),
         topupProvider: pick('prepaid.topup_provider', 'stripe'),
+        prepaidFundingMode: pick('prepaid.funding_mode', 'off'),
+        defaultRenewalGraceDays: pick('prepaid.renewal_grace_days', 0),
+        defaultInstallationGraceDays: pick('prepaid.installation_grace_days', 0),
+        unfundedDaysPolicy: pick('prepaid.unfunded_days_policy', 'charge'),
+        allowFutureProcessingDates: pick('allow_future_processing_dates', false),
+        defaultTaxRate: String(pick('default_tax_rate', '23')),
         numberMasks: null,
       }
     }
     return null
   }) as never
 
-  em.find = jest.fn(async (entity: unknown) => {
+  em.find = jest.fn(async (entity: unknown, where: Row = {}) => {
     const ctor = (entity as { name?: string }).name ?? ''
     if (ctor === 'BillingItem') return options.items ?? []
+    if (ctor === 'BillingAccountNoChargeWindow') {
+      return windows.filter((w) => where.billAccountId === undefined || w.billAccountId === where.billAccountId)
+    }
     return []
   }) as never
 
@@ -209,7 +260,29 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
       if (!row) return []
       row.balance = addMoney((row.balance as string) ?? '0', amount)
       row.lastMovementAt = params[1] as Date
+      // A2 clamp in the same statement: params [.., now, tenant, acct].
+      if (sql.includes('billing_account_reservations')) {
+        const holdable = Math.max(0, Number(row.balance))
+        for (const r of reservations) {
+          if (r.billAccountId !== params[7] || r.status !== 'open') continue
+          if (Number(r.reserved) > holdable) r.reserved = holdable.toFixed(4)
+        }
+      }
       return [{ balance: row.balance }]
+    }
+    if (sql.includes('SELECT balance FROM billing_account_balances')) {
+      // lockBalanceRow / readBalance: params [tenant, acct].
+      const row = balances.get(key(params[0], params[1]))
+      return row ? [{ balance: row.balance }] : []
+    }
+    if (sql.includes('UPDATE billing_account_reservations')) {
+      // releaseOpenReservations: params [tenant, org].
+      for (const r of reservations) {
+        if (r.status !== 'open' || r.tenantId !== params[0] || r.organizationId !== params[1]) continue
+        r.status = 'released'
+        r.releasedAmount = r.reserved
+      }
+      return []
     }
     if (sql.includes('SUM(amount)') && sql.includes('billing_account_transactions')) {
       // sumByTypeInWindow: params [tenant, org, acct, type, from, to]

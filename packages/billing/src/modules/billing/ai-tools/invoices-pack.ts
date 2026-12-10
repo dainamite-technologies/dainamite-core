@@ -94,6 +94,8 @@ export type GetInvoiceOutput =
       lines: Array<Record<string, unknown>>
       allocations: Array<Record<string, unknown>>
       corrections: Array<Record<string, unknown>>
+      /** UC-B11: `{ rate, net, tax, gross, category?, categoryLabel? }` per rate and VAT category. */
+      vatSummary: Array<Record<string, unknown>>
     }
 
 const PARTY_FIELDS = ['buyer_snapshot', 'seller_snapshot'] as const
@@ -104,9 +106,11 @@ export const getInvoiceTool = defineAiTool<GetInvoiceInput, GetInvoiceOutput>({
   name: GET_INVOICE.name,
   displayName: 'Get billing invoice',
   description:
-    'Fetch one billing document with its lines (description, quantity, unit_price_net, tax_rate, net / tax / gross ' +
-    'amounts, service period, billing_type), allocations (payments and credit memos that settled it) and corrections ' +
-    '(memos correcting it). Returns { found: false } when the document is missing or outside the caller scope.',
+    'Fetch one billing document with its lines (description, quantity, unit_price_net, tax_rate, tax_category_code / ' +
+    'tax_category_label (VAT category snapshot, null without one), net / tax / gross amounts, service period, ' +
+    'billing_type), vatSummary (net / tax / gross per VAT rate and category: { rate, net, tax, gross, category?, ' +
+    'categoryLabel? }), allocations (payments and credit memos that settled it) and corrections (memos correcting it). ' +
+    'Returns { found: false } when the document is missing or outside the caller scope.',
   inputSchema: getInvoiceInput,
   requiredFeatures: [...GET_INVOICE.requiredFeatures],
   tags: ['read', 'billing'],
@@ -135,6 +139,7 @@ export const getInvoiceTool = defineAiTool<GetInvoiceInput, GetInvoiceOutput>({
       lines: asRecordArray(data.lines).map(({ metadata: _metadata, ...line }) => line),
       allocations: asRecordArray(data.allocations),
       corrections: asRecordArray(data.corrections),
+      vatSummary: asRecordArray(data.vat_summary),
     }
   },
 })

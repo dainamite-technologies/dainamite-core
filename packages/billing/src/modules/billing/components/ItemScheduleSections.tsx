@@ -19,7 +19,7 @@ import {
 } from '@open-mercato/ui/primitives/dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
-import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { apiCall, apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useGuardedMutation } from '@open-mercato/ui/backend/injection/useGuardedMutation'
 import { formatBillingDay } from '../lib/displayDate'
 import { formatBillingMoney } from '../lib/displayMoney'
@@ -41,8 +41,62 @@ import { phaseDisplayName, phasePriceLabel, statusName, statusVariant, ItemStatu
  * Billing item detail sections for the line schedule (line-period-and-status
  * spec §4.3, price-phases spec §4.1): the read-only phase schedule and the
  * status periods with Pause / Suspend / Grace period / Resume. CPQ lines
- * (`subscriptionId` set) show their status read-only (D6).
+ * (`subscriptionId` set) show their status read-only (D6). A funded prepaid
+ * account's unfunded windows (spec 2026-12-10 UC-B4, BD6) are listed under
+ * the status periods with their own label, read only.
  */
+
+type AccountWindowRow = { from: string; to: string; reason: 'unfunded_waived' | 'unfunded_charged' }
+
+/**
+ * BD6: the account's unfunded windows apply to every line of the account,
+ * so the line view shows them too ("Not charged: unfunded, waived"), and an
+ * operator does not read those days as billed. Nothing renders without
+ * windows, in `off` mode, on a postpaid account or without `billing.funding.view`.
+ */
+export function AccountWindowsNote({ accountId }: { accountId: string }) {
+  const t = useT()
+  const locale = useLocale()
+  const [windows, setWindows] = React.useState<AccountWindowRow[]>([])
+  React.useEffect(() => {
+    let cancelled = false
+    apiCall<{ unfundedWindows?: AccountWindowRow[] }>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`)
+      .then((call) => {
+        if (!cancelled && call.ok) setWindows(call.result?.unfundedWindows ?? [])
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [accountId])
+  return <AccountWindowsList windows={windows} t={t} locale={locale} />
+}
+
+export function AccountWindowsList({
+  windows,
+  t,
+  locale,
+}: {
+  windows: readonly AccountWindowRow[]
+  t: ReturnType<typeof useT>
+  locale: string
+}) {
+  if (windows.length === 0) return null
+  return (
+    <ul className="mt-3 flex flex-col gap-1 text-sm" aria-label={t('billing.funding.panel.windows', 'Unfunded windows')}>
+      {windows.map((window) => (
+        <li key={`${window.from}-${window.reason}`} className="flex flex-wrap items-center gap-2">
+          {window.reason === 'unfunded_waived' ? (
+            <Tag variant="neutral">{t('billing.funding.window.waived', 'Not charged: unfunded, waived')}</Tag>
+          ) : (
+            <Tag variant="warning">{t('billing.funding.window.charged', 'Charged: unfunded days')}</Tag>
+          )}
+          <span className="tabular-nums">{dayRangeLabel(t, window.from, window.to, locale)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 function SectionCard({ title, actions, children }: { title: string; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -235,9 +289,12 @@ export function ItemStatusPeriodsCard({
   subscriptionId = null,
   canSetStatus,
   onChanged,
+  accountId = null,
 }: {
   itemId: string
   periods: readonly StatusPeriodRow[]
+  /** The line's billing account: its unfunded windows (UC-B4, BD6) are listed under the periods. */
+  accountId?: string | null
   /** CPQ line (D6): status comes from the CPQ subscription. */
   readOnly: boolean
   /** CPQ subscription of a read-only line, linked from the read-only note. */
@@ -403,6 +460,7 @@ export function ItemStatusPeriodsCard({
           </TableBody>
         </Table>
       )}
+      {accountId ? <AccountWindowsNote accountId={accountId} /> : null}
       {editable && dialogStatus ? (
         <ItemStatusDialog
           open={dialogStatus !== null}

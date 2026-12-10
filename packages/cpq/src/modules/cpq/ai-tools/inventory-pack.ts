@@ -115,7 +115,9 @@ export const listAssetsInput = z.object({
   subscriptionItemId: z.string().uuid().optional().describe('Only assets attached to this subscription item.'),
   assetType: z.enum(['one_time', 'license', 'physical', 'logical']).optional().describe('Asset type filter.'),
   status: z.string().trim().optional().describe('Asset status filter, for example "active".'),
-  search: z.string().trim().optional().describe('Free-text match on asset code, name or serial.'),
+  search: z.string().trim().optional().describe('Free-text match on asset code or name, or the exact value (case-insensitive) of a searchable device detail such as a serial number.'),
+  attributeKey: z.string().trim().min(1).optional().describe('Code of a searchable device detail (fulfillment-time attribute), for example "serial". With attributeValue, only that attribute is matched.'),
+  attributeValue: z.string().trim().min(1).optional().describe('Exact value (case-insensitive) of a searchable device detail, for example a serial number. Finds the device and, through its subscriptionId, its subscription.'),
   page: pageField,
   pageSize: pageSizeField,
 })
@@ -125,7 +127,7 @@ const listAssetsTool = defineCpqApiTool<ListAssetsInput, CpqPagedApiResponse, Re
   name: 'cpq.list_assets',
   displayName: 'List customer assets',
   description:
-    'List customer assets (hardware units, licenses, logical allocations, one-time items) from the installed base. Returns { items, total, page, pageSize, totalPages }.',
+    'List customer assets (hardware units, licenses, logical allocations, one-time items) from the installed base. Find a device by its serial with attributeValue (and attributeKey). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listAssetsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({
@@ -138,6 +140,8 @@ const listAssetsTool = defineCpqApiTool<ListAssetsInput, CpqPagedApiResponse, Re
       assetType: input.assetType,
       status: input.status,
       search: input.search,
+      attributeKey: input.attributeKey,
+      attributeValue: input.attributeValue,
       page: input.page,
       pageSize: input.pageSize,
     }),
@@ -256,7 +260,7 @@ const getSubscriptionChangeLogTool = defineCpqApiTool<
   name: 'cpq.get_subscription_change_log',
   displayName: 'Get subscription change log',
   description:
-    'List the amend / renew / cancel history of one subscription (which quote and order changed it, and how). Returns { items, total, page, pageSize, totalPages }.',
+    'List the amend / renew / cancel history of one subscription (which quote and order changed it, and how). Each entry has effectiveAt (when the change takes effect; an amendment can take effect on a later day), performedAt and the performer (performedByName, performedByEmail; null for system jobs). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: getSubscriptionChangeLogInput,
   requiredFeatures: ['cpq.arc.changelog.view'],
   toOperation: (input) => ({

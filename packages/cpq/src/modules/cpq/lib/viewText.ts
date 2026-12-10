@@ -386,6 +386,7 @@ export function arcStepLabel(t: Translate, step: string | null | undefined): str
     case 'pick-targets': return t('cpq.quotes.arc.drawer.steps.pickTargets', 'Choose subscriptions')
     case 'config-renew': return t('cpq.quotes.arc.drawer.steps.configRenew', 'New term')
     case 'config-cancel': return t('cpq.quotes.arc.drawer.steps.configCancel', 'Cancellation details')
+    case 'config-amend': return t('cpq.quotes.arc.drawer.steps.configAmend', 'Effective date')
     case 'review': return t('cpq.quotes.arc.drawer.steps.review', 'Review')
     case 'submitting': return t('cpq.quotes.arc.drawer.steps.submitting', 'Submitting')
     case 'done': return t('cpq.quotes.arc.drawer.steps.done', 'Done')

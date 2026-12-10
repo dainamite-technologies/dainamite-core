@@ -44,6 +44,8 @@ export class BillingAccount {
     | 'creditLimit'
     | 'paymentTermsDays'
     | 'autoSendInvoice'
+    | 'renewalGraceDays'
+    | 'installationGraceDays'
     | 'isActive'
     | 'createdAt'
     | 'updatedAt'
@@ -142,6 +144,16 @@ export class BillingAccount {
   @Property({ name: 'auto_send_invoice', type: 'boolean', default: false })
   autoSendInvoice: boolean = false
 
+  // Funded prepaid (spec 2026-12-10, BD3, UC-B3): grace days after an
+  // unfunded renewal at close / after an unfunded first activation. Null =
+  // the organization default (`billing_settings.default_renewal_grace_days`,
+  // `default_installation_grace_days`). 0-27.
+  @Property({ name: 'renewal_grace_days', type: 'integer', nullable: true })
+  renewalGraceDays?: number | null
+
+  @Property({ name: 'installation_grace_days', type: 'integer', nullable: true })
+  installationGraceDays?: number | null
+
   @Property({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean = true
 
@@ -198,6 +210,7 @@ export class BillingItem {
     | 'prorate'
     | 'taxRate'
     | 'priceBasis'
+    | 'taxCategory'
     | 'billingPeriodUnit'
     | 'billingPeriodInterval'
     | 'phasesEnabled'
@@ -295,6 +308,13 @@ export class BillingItem {
   // typed gross is reproduced exactly. Tiered usage rates are always 'net'.
   @Property({ name: 'price_basis', type: 'text', default: 'net' })
   priceBasis: 'net' | 'gross' = 'net'
+
+  // VAT category (spec 2026-12-10, UC-B11): a code from
+  // `billing_settings.tax_categories` (`exempt`, `excluded`, ...). Null =
+  // taxed at the rate, as before. Never changes an amount; invoice lines
+  // snapshot the code and its label.
+  @Property({ name: 'tax_category', type: 'text', nullable: true })
+  taxCategory?: string | null
 
   // Line-period spec (L §4.2): recurring items only. Own billing period
   // "every N <unit>", counted from `bill_start_date` (no stub, L-D3); the
@@ -860,6 +880,215 @@ export class BillingAccountBalance {
   updatedAt: Date = new Date()
 }
 
+// ─── BillingAccountReservation (spec 2026-12-10, UC-B2) ──────────
+//
+// The money held for the open period of a prepaid account when the
+// organization runs `prepaid_funding_mode = 'reserve'`. At most one `open`
+// row per account (partial unique index `billing_account_reservations_open_uq`
+// in Migration20261210020000_billing_reservation): `reserved` is never above
+// the balance (every debit clamps it in the same statement, see
+// `lib/balanceLedger.ts`) nor above `requirement`. The close settles the row
+// (`settled_amount` used by the charges, `released_amount` freed) and it is
+// kept as history. A separate table, so reservation writes never touch the
+// account row (A6). Written only under the account lock (`lib/reservation.ts`).
+
+@Entity({ tableName: 'billing_account_reservations' })
+@Index({
+  name: 'billing_account_reservations_account_idx',
+  properties: ['tenantId', 'organizationId', 'billAccountId'],
+})
+export class BillingAccountReservation {
+  [OptionalProps]?:
+    | 'status'
+    | 'settledAmount'
+    | 'releasedAmount'
+    | 'invoiceId'
+    | 'increases'
+    | 'settledOn'
+    | 'createdAt'
+    | 'updatedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'bill_account_id', type: 'uuid' })
+  billAccountId!: string
+
+  // Service period the next close charges (date-only).
+  @Property({ name: 'period_start', type: 'date', columnType: 'date' })
+  periodStart!: string
+
+  @Property({ name: 'period_end', type: 'date', columnType: 'date' })
+  periodEnd!: string
+
+  // What the next close is expected to debit, plus accepted increases.
+  // Grow-only within the period (rule 3); only release-increase lowers it.
+  @Property({ name: 'requirement', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  requirement: string = '0'
+
+  // Money held: min(requirement, balance) after a credit, clamped by debits.
+  @Property({ name: 'reserved', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  reserved: string = '0'
+
+  // open | settled | released
+  @Property({ name: 'status', type: 'text', default: 'open' })
+  status: 'open' | 'settled' | 'released' = 'open'
+
+  @Property({ name: 'settled_amount', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  settledAmount: string = '0'
+
+  @Property({ name: 'released_amount', type: 'numeric', columnType: 'numeric(18, 4)', default: '0' })
+  releasedAmount: string = '0'
+
+  // Invoice of the close in `invoice` mode (Phase 4). Null until then.
+  @Property({ name: 'invoice_id', type: 'uuid', nullable: true })
+  invoiceId?: string | null
+
+  // Accepted increases: `[{ key, amount, reason, at, released, releasedAt? }]`.
+  @Property({ name: 'increases', type: 'jsonb', default: '[]' })
+  increases: ReservationIncrease[] = []
+
+  // Bill date of the close that settled the row.
+  @Property({ name: 'settled_on', type: 'date', columnType: 'date', nullable: true })
+  settledOn?: string | null
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+}
+
+// ─── BillingAccountFunding (spec 2026-12-10, UC-B3) ──────────────
+//
+// Funding state read model of a prepaid account in `prepaid_funding_mode =
+// 'reserve'`: `not_started` | `funded` | `grace` | `lapsed` (rule 11) and the
+// dates of the last decision. One row per account (unique index
+// `billing_account_funding_account_uq` in
+// Migration20261210040000_billing_funding_state). A separate table so the
+// daily funding check never bumps the account row's `updated_at` (A6).
+// Written only under the account lock (`lib/fundingState.ts`).
+
+@Entity({ tableName: 'billing_account_funding' })
+export class BillingAccountFunding {
+  [OptionalProps]?:
+    | 'state'
+    | 'graceUntil'
+    | 'unfundedFrom'
+    | 'lastDecisionDate'
+    | 'lastTrigger'
+    | 'lastTransitionKey'
+    | 'createdAt'
+    | 'updatedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'bill_account_id', type: 'uuid' })
+  billAccountId!: string
+
+  // not_started | funded | grace | lapsed
+  @Property({ name: 'state', type: 'text', default: 'not_started' })
+  state: 'not_started' | 'funded' | 'grace' | 'lapsed' = 'not_started'
+
+  // Last day with service while unfunded (date-only); null unless grace / lapsed.
+  @Property({ name: 'grace_until', type: 'date', columnType: 'date', nullable: true })
+  graceUntil?: string | null
+
+  // First unfunded day (the bill date of the unfunded renewal, or the activation date).
+  @Property({ name: 'unfunded_from', type: 'date', columnType: 'date', nullable: true })
+  unfundedFrom?: string | null
+
+  // Date of the latest decision; payments and funding checks must not be dated before it (rule 17).
+  @Property({ name: 'last_decision_date', type: 'date', columnType: 'date', nullable: true })
+  lastDecisionDate?: string | null
+
+  // close | activation | payment | funding_check
+  @Property({ name: 'last_trigger', type: 'text', nullable: true })
+  lastTrigger?: string | null
+
+  // `<transition>:<trigger>:<date>` of the last event emitted (one event per transition).
+  @Property({ name: 'last_transition_key', type: 'text', nullable: true })
+  lastTransitionKey?: string | null
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+}
+
+// ─── BillingAccountNoChargeWindow (spec 2026-12-10, UC-B4) ───────
+//
+// The unfunded window `[unfundedFrom, reactivation date - 1]` of a lapsed
+// funded prepaid account that a payment reactivated (rule 20, BD6). One row
+// per unfunded episode (`source_ref` unique per account). The engine adds
+// the days of an `unfunded_waived` row to the no-charge set of every
+// recurring item of the account, for days not billed yet only (A3); the
+// days of an `unfunded_charged` row are billed at the next close on their
+// own labeled line. Written only by the reactivation, under the account lock
+// (`lib/fundingReactivation.ts`). Rows are never edited or deleted.
+
+@Entity({ tableName: 'billing_account_no_charge_windows' })
+export class BillingAccountNoChargeWindow {
+  [OptionalProps]?: 'createdAt' | 'updatedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'bill_account_id', type: 'uuid' })
+  billAccountId!: string
+
+  // First day of the window (inclusive, date-only).
+  @Property({ name: 'from_date', type: 'date', columnType: 'date' })
+  fromDate!: string
+
+  // Last day of the window (inclusive, date-only): the day before the reactivation.
+  @Property({ name: 'to_date', type: 'date', columnType: 'date' })
+  toDate!: string
+
+  // unfunded_waived (not charged) | unfunded_charged (charged on its own line)
+  @Property({ name: 'reason', type: 'text' })
+  reason!: 'unfunded_waived' | 'unfunded_charged'
+
+  // `unfunded:<unfundedFrom>`: one window per unfunded episode of the account.
+  @Property({ name: 'source_ref', type: 'text' })
+  sourceRef!: string
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+}
+
+export type ReservationIncrease = {
+  key: string
+  amount: string
+  reason: string
+  at: string
+  released: boolean
+  releasedAt?: string | null
+}
+
 // ─── BillingAccountTransaction (SPEC-002, append-only) ───────────
 //
 // The source of truth for every balance movement. Append-only — pattern
@@ -890,6 +1119,7 @@ export class BillingAccountTransaction {
     | 'billingItemId'
     | 'topupId'
     | 'statementId'
+    | 'invoiceId'
     | 'sourceRef'
     | 'metadata'
     | 'userId'
@@ -940,6 +1170,12 @@ export class BillingAccountTransaction {
   // FK (string) to the BillingStatement a period-close charge was rolled into.
   @Property({ name: 'statement_id', type: 'uuid', nullable: true })
   statementId?: string | null
+
+  // Spec 2026-12-10 UC-B1: the close invoice this wallet debit settles
+  // (`prepaidCloseDocument = 'invoice'`); the invoice's wallet allocation
+  // points back at this row.
+  @Property({ name: 'invoice_id', type: 'uuid', nullable: true })
+  invoiceId?: string | null
 
   @Property({ type: 'text' })
   description!: string
@@ -1141,7 +1377,7 @@ export class BillingStatement {
   // Spec F (F5) — `[{ rate, net, tax, gross }]` per VAT rate of the period's
   // prepaid debits. Empty in `topup` tax-point mode (VAT was on the receipt).
   @Property({ name: 'vat_summary', type: 'jsonb', nullable: true })
-  vatSummary?: Array<{ rate: string; net: string; tax: string; gross: string }> | null
+  vatSummary?: Array<{ rate: string; net: string; tax: string; gross: string; category?: string; categoryLabel?: string }> | null
 
   // 'generated' | 'sent'.
   @Property({ type: 'text' })
@@ -1225,6 +1461,7 @@ export class BillingInvoice {
     | 'sellerSnapshot'
     | 'pdfAttachmentId'
     | 'topupId'
+    | 'settledFromWallet'
     | 'postedAt'
     | 'metadata'
     | 'createdAt'
@@ -1331,6 +1568,11 @@ export class BillingInvoice {
   @Property({ name: 'topup_id', type: 'uuid', nullable: true })
   topupId?: string | null
 
+  // Spec 2026-12-10 UC-B1: a prepaid close invoice paid from the wallet. Its
+  // post dates it at the bill date and allocates its wallet debits to it.
+  @Property({ name: 'settled_from_wallet', type: 'boolean', default: false })
+  settledFromWallet: boolean = false
+
   @Property({ name: 'posted_at', type: Date, nullable: true })
   postedAt?: Date | null
 
@@ -1358,6 +1600,8 @@ export class BillingInvoiceLine {
     | 'servicePeriodStart'
     | 'servicePeriodEnd'
     | 'correctsLineId'
+    | 'taxCategoryCode'
+    | 'taxCategoryLabel'
     | 'metadata'
     | 'createdAt'
     | 'updatedAt'
@@ -1415,6 +1659,15 @@ export class BillingInvoiceLine {
   // Spec D groundwork: the original line a memo line corrects.
   @Property({ name: 'corrects_line_id', type: 'uuid', nullable: true })
   correctsLineId?: string | null
+
+  // VAT category snapshot (spec 2026-12-10, UC-B11): the item's code and its
+  // label in the account's invoice language at write time. Null on lines
+  // without a category. The VAT summary groups by (rate, category).
+  @Property({ name: 'tax_category_code', type: 'text', nullable: true })
+  taxCategoryCode?: string | null
+
+  @Property({ name: 'tax_category_label', type: 'text', nullable: true })
+  taxCategoryLabel?: string | null
 
   // Proration / credit / usage tier breakdown / charge timing.
   @Property({ type: 'jsonb', nullable: true })
@@ -1490,6 +1743,13 @@ export class BillingSettings {
     | 'defaultTaxRate'
     | 'scheduledRunEnabled'
     | 'scheduledRunTime'
+    | 'allowFutureProcessingDates'
+    | 'taxCategories'
+    | 'prepaidFundingMode'
+    | 'prepaidCloseDocument'
+    | 'defaultRenewalGraceDays'
+    | 'defaultInstallationGraceDays'
+    | 'unfundedDaysPolicy'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1572,6 +1832,44 @@ export class BillingSettings {
   @Property({ name: 'scheduled_run_time', type: 'text', default: '02:00' })
   scheduledRunTime: string = '02:00'
 
+  // Demo switch (spec 2026-12-10, BD8): lets operator-chosen processing dates
+  // (`receivedAt`, `asOfDate`) be after today. Off by default.
+  @Property({ name: 'allow_future_processing_dates', type: 'boolean', default: false })
+  allowFutureProcessingDates: boolean = false
+
+  // VAT categories (spec 2026-12-10, UC-B11): `[{ code, labels: { <lang>: text } }]`,
+  // see `lib/taxCategories.ts`. Empty = the feature is unused.
+  @Property({ name: 'tax_categories', type: 'jsonb', default: '[]' })
+  taxCategories: Array<{ code: string; labels: Record<string, string> }> = []
+
+  // Funded prepaid (spec 2026-12-10, BD1, UC-B2): 'reserve' keeps a reservation
+  // for the open period of every prepaid account (`BillingAccountReservation`).
+  // 'off' (default) leaves every prepaid path exactly as before.
+  @Property({ name: 'prepaid_funding_mode', type: 'text', default: 'off' })
+  prepaidFundingMode: 'off' | 'reserve' = 'off'
+
+  // Spec 2026-12-10 (BD7, UC-B1): what a prepaid close writes. 'statement'
+  // (default) = the non-fiscal statement, as before; 'invoice' = one fiscal
+  // invoice per account and bill date, settled from the wallet. 'invoice'
+  // requires `prepaidTaxPoint = 'consumption'` (validated on save).
+  @Property({ name: 'prepaid_close_document', type: 'text', default: 'statement' })
+  prepaidCloseDocument: 'statement' | 'invoice' = 'statement'
+
+  // Spec 2026-12-10 (BD3, UC-B3): organization defaults of the account grace
+  // days (0-27). 0 = an unfunded account keeps service through the decision
+  // day and lapses the next day.
+  @Property({ name: 'default_renewal_grace_days', type: 'integer', default: 0 })
+  defaultRenewalGraceDays: number = 0
+
+  @Property({ name: 'default_installation_grace_days', type: 'integer', default: 0 })
+  defaultInstallationGraceDays: number = 0
+
+  // Spec 2026-12-10 (BD6, UC-B4): the unfunded window of a reactivated
+  // account. 'charge' (default) bills those days at the next close on their
+  // own line; 'waive' writes an account no-charge window.
+  @Property({ name: 'unfunded_days_policy', type: 'text', default: 'charge' })
+  unfundedDaysPolicy: 'charge' | 'waive' = 'charge'
+
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()
 
@@ -1610,6 +1908,7 @@ export class BillingPayment {
     | 'matchReason'
     | 'externalRef'
     | 'topupId'
+    | 'method'
     | 'metadata'
     | 'createdAt'
     | 'updatedAt'
@@ -1676,6 +1975,12 @@ export class BillingPayment {
   // Set by "convert to top-up" (C-D3).
   @Property({ name: 'topup_id', type: 'uuid', nullable: true })
   topupId?: string | null
+
+  // How the money arrived (cash | bank_transfer | digital | ...). With a
+  // reference it makes the entry idempotent through `source_ref`
+  // (`ref:<method>:<reference>`, spec 2026-12-10 UC-B5). Null for older rows.
+  @Property({ type: 'text', nullable: true })
+  method?: string | null
 
   @Property({ type: 'jsonb', nullable: true })
   metadata?: Record<string, unknown> | null

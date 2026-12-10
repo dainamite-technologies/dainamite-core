@@ -10,6 +10,7 @@ import { emitCpqEvent } from '../../events'
 import { DefaultCpqInventoryService, STATUS_CHANGE_APPLIED_REASON, dueStatusSteps } from '../cpqInventoryService'
 import { CpqInventoryAsset, CpqInventorySubscription, CpqInventorySubscriptionItem, CpqSubscriptionChangeLog } from '../../data/entities'
 import { createMockEm, TEST_SCOPE as SCOPE } from './_helpers/mockEm'
+import { runStatusScheduleAsOf } from '../../lib/statusScheduleRun'
 
 type Row = Record<string, unknown> & { id: string; status: string }
 
@@ -145,6 +146,60 @@ describe('applyDueStatusChanges (daily job)', () => {
     const { service } = jobEm(sub, [])
     expect(await service.applyDueStatusChanges(SCOPE, '2026-12-01')).toEqual({ subscriptions: 0, items: 0 })
     expect(emitted).not.toHaveBeenCalled()
+  })
+
+  describe('as of a date (spec 2026-12-10, UC-C10)', () => {
+    const suspendJan6 = { action: 'suspend', status: 'suspended', fromDate: '2027-01-06', toDate: null, chargeBehavior: 'no_charge', reason: 'Non-payment' }
+    const NOW = new Date('2026-12-10T10:00:00Z')
+    const settingsEm = (allowFutureProcessingDates: boolean) => ({
+      findOne: jest.fn().mockResolvedValue({ id: 'settings-1', allowFutureProcessingDates, statusScheduleTime: '00:15' }),
+      execute: jest.fn(),
+    })
+    const scheduled = (): Row[] => [
+      { id: 'i1', subscriptionId: 'sub-1', status: 'active', metadata: { scheduledStatuses: [suspendJan6], nextScheduledStatusDate: '2027-01-06' } },
+    ]
+
+    it('runs the job as of the given day instead of today', async () => {
+      const items = scheduled()
+      const { em, service } = jobEm({ id: 'sub-1', name: 'Fleet', status: 'active', metadata: null }, items)
+      await service.applyDueStatusChanges(SCOPE, '2027-01-06')
+      const dueQuery = em.find.mock.calls.find(([, where]) => (where as { metadata?: unknown }).metadata !== undefined)
+      expect(dueQuery?.[1]).toMatchObject({ metadata: { nextScheduledStatusDate: { $lte: '2027-01-06' } } })
+    })
+
+    it('applies a suspension scheduled from 2027-01-06 when run as of 2027-01-06 (future dates allowed)', async () => {
+      const items = scheduled()
+      const { service, logs } = jobEm({ id: 'sub-1', name: 'Fleet', status: 'active', metadata: null }, items)
+      const result = await runStatusScheduleAsOf(settingsEm(true) as never, service, SCOPE, '2027-01-06', NOW)
+      expect(result).toEqual({ asOfDate: '2027-01-06', subscriptions: 1, items: 1 })
+      expect(items[0]).toMatchObject({ status: 'suspended', statusFromDate: '2027-01-06', statusChargeBehavior: 'no_charge', metadata: null })
+      expect(logs[0]).toMatchObject({ changeType: 'status', reasonCode: STATUS_CHANGE_APPLIED_REASON })
+      expect(emitted).toHaveBeenCalledWith('cpq.subscription_item.status_changed', expect.objectContaining({ status: 'suspended', fromDate: '2027-01-06' }))
+    })
+
+    it('refuses a day after today without allowFutureProcessingDates and applies nothing', async () => {
+      const items = scheduled()
+      const { service } = jobEm({ id: 'sub-1', name: 'Fleet', status: 'active', metadata: null }, items)
+      const apply = jest.spyOn(service, 'applyDueStatusChanges')
+      await expect(runStatusScheduleAsOf(settingsEm(false) as never, service, SCOPE, '2027-01-06', NOW)).rejects.toMatchObject({
+        code: 'cpq.status_schedule.future_not_allowed',
+        status: 422,
+        params: { date: '2027-01-06', today: '2026-12-10' },
+      })
+      expect(apply).not.toHaveBeenCalled()
+      expect(items[0].status).toBe('active')
+      expect(emitted).not.toHaveBeenCalled()
+    })
+
+    it('runs as of today without a date, and allows today or a past day without reading the settings', async () => {
+      const { service } = jobEm({ id: 'sub-1', name: 'Fleet', status: 'active', metadata: null }, [])
+      const apply = jest.spyOn(service, 'applyDueStatusChanges')
+      const em = settingsEm(false)
+      await expect(runStatusScheduleAsOf(em as never, service, SCOPE, undefined, NOW)).resolves.toEqual({ asOfDate: '2026-12-10', subscriptions: 0, items: 0 })
+      await runStatusScheduleAsOf(em as never, service, SCOPE, '2026-12-01', NOW)
+      expect(apply.mock.calls.map(([, day]) => day)).toEqual(['2026-12-10', '2026-12-01'])
+      expect(em.findOne).not.toHaveBeenCalled()
+    })
   })
 
   it('dueStatusSteps orders an ended stop before a later scheduled change', () => {

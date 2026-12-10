@@ -99,6 +99,8 @@ export async function GET(req: Request) {
           helpText: a.helpText,
           sortOrder: a.sortOrder,
           isRequired: a.isRequired,
+          isUnique: a.isUnique,
+          isSearchable: a.isSearchable,
           isActive: a.isActive,
         })),
         offerings: offerings.map((o) => ({

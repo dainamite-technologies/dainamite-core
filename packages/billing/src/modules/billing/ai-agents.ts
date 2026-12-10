@@ -33,11 +33,14 @@ export const BILLING_AGENT_READ_TOOLS: readonly string[] = [
   'billing.list_run_outcomes',
   'billing.list_item_status_periods',
   'billing.get_item_schedule',
+  'billing.get_account_funding',
+  'billing.preview_reservation',
 ]
 
 export const BILLING_AGENT_MUTATION_TOOLS: readonly string[] = [
   'billing.trigger_bill_run',
   'billing.record_payment',
+  'billing.record_wallet_payment',
   'billing.update_item_schedule',
   'billing.set_item_status',
   'billing.end_item_status',
@@ -46,6 +49,9 @@ export const BILLING_AGENT_MUTATION_TOOLS: readonly string[] = [
   'billing.import_payments',
   'billing.retry_payment_import',
   'billing.post_bill_run_drafts',
+  'billing.increase_reservation',
+  'billing.release_reservation_increase',
+  'billing.run_funding_check',
 ]
 
 /** General-purpose packs shipped by `@open-mercato/ai-assistant`. */
@@ -99,6 +105,20 @@ const SYSTEM_PROMPT = [
   '- Payment imports: a bank CSV is processed in the background (billing.get_payment_import shows the status). A',
   '  failed import whose file is still stored (file_stored) can be queued again with billing.retry_payment_import;',
   '  it resumes where it stopped. The file of a failed import is cleared after 30 days: then upload the CSV again.',
+  '- Funded prepaid (organization setting prepaidFundingMode = reserve): the wallet of a prepaid account holds a',
+  '  reservation for the open period. requirement = what the next close debits; reserved = min(requirement, balance);',
+  '  available = balance - reserved; shortfall = requirement - reserved. billing.get_account_funding reads it,',
+  '  billing.preview_reservation computes the requirement after proposed item changes without writing, and',
+  '  billing.increase_reservation reserves more only when available covers it (else nothing changes and the error',
+  '  carries the shortfall). Usage is never rejected; the reservation is settled at the period close.',
+  '  Funding state per account: funded, grace (unfunded, service on through graceUntil), lapsed (from the day after',
+  '  graceUntil; the consumer suspends the lines, billing never does). Each close reserves the next period; a',
+  '  shortfall starts grace (graceUntil = bill date + renewal grace days). A wallet payment in grace that covers the',
+  '  shortfall restores the account. billing.run_funding_check lapses accounts past their grace (daily as the last',
+  '  step of the scheduled Bill Run). A payment (wallet payment, top-up, converted bank payment) on a lapsed account',
+  '  reactivates it when the available funds cover one full period, plus the unfunded days with the charge policy',
+  '  (setting unfundedDaysPolicy; waive does not charge them). The cycle day moves to the payment day.',
+  '  billing.get_account_funding shows the amount still needed in reactivation.amountNeeded.',
   '',
   'TOOLS',
   'Use only the billing.* tools and the general search / attachments / meta tools you are given. List tools page with',

@@ -184,6 +184,8 @@ export async function processUsageForAccount(
       // Tiered rates are always net (P-D4); a simple rate keeps the item basis.
       priceBasis: isSimpleFlat ? priceBasisOf(item.priceBasis) : 'net',
       taxRate: itemTaxRate(item),
+      // UC-B11: only on categorized items, so other lines keep today's shape.
+      ...(item.taxCategory ? { taxCategoryCode: item.taxCategory } : {}),
       metadataExtra: {
         uom_code: uom,
         usage_record_count: recordCount,

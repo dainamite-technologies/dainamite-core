@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingItemPhase, BillingItemStatusPeriod, type BillingItem } from '../data/entities'
-import type { ItemBillingPeriod, ItemStatusPeriodState } from './servicePeriods'
+import type { AccountWindowState, ItemBillingPeriod, ItemStatusPeriodState } from './servicePeriods'
 import { resolvePhases, type PhaseDefinition, type ResolvedPhase } from './pricePhases'
 import { toIsoDate } from './dateOnly'
 import type { BillCycle } from './billCycle'
@@ -197,6 +197,12 @@ export async function loadRecurringSchedules(
     phases: Map<string, BillingItemPhase[]>
     statuses: Map<string, BillingItemStatusPeriod[]>
   },
+  /**
+   * Spec 2026-12-10 UC-B4: the account's unfunded windows (funded prepaid
+   * only, `lib/fundingReactivation.ts` `loadAccountWindows`), applied to
+   * every recurring item of the account. Omitted or empty = none.
+   */
+  accountWindows?: readonly AccountWindowState[],
 ): Promise<RecurringSchedules> {
   const ids = items.map((item) => item.id)
   const phases = preloaded?.phases ?? (await loadPhasesByItem(em, scope, ids))
@@ -225,6 +231,7 @@ export async function loadRecurringSchedules(
           ...statusRowToState(row),
           ...(applied.get(row.id) ?? {}),
         })),
+        ...(accountWindows && accountWindows.length > 0 ? { accountWindows } : {}),
       }
     },
     remember(updates) {

@@ -7,6 +7,7 @@ import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { AccountForm, type AccountFormValues } from '../../../../components/AccountForm'
+import { accountFieldErrorsText, graceDaysPayload } from '../../../../components/account/accountRow'
 import { billCyclePayload } from '../../../../lib/billCyclePayload'
 
 /**
@@ -53,6 +54,12 @@ export default function CreateBillingAccountPage() {
           payload.paymentTermsDays = termsDays
         }
         payload.autoSendInvoice = values.autoSendInvoice
+        if (values.billingMode === 'prepaid') {
+          const renewal = graceDaysPayload(values.renewalGraceDays)
+          const installation = graceDaysPayload(values.installationGraceDays)
+          if (renewal !== null) payload.renewalGraceDays = renewal
+          if (installation !== null) payload.installationGraceDays = installation
+        }
         if (values.billingMode === 'prepaid' && values.lowBalanceThreshold.trim()) {
           const threshold = Number.parseFloat(values.lowBalanceThreshold)
           if (Number.isFinite(threshold) && threshold >= 0) payload.lowBalanceThreshold = threshold
@@ -72,12 +79,7 @@ export default function CreateBillingAccountPage() {
         }
       } catch (err) {
         const { message, fieldErrors } = normalizeCrudServerError(err)
-        const fieldDetail =
-          fieldErrors && Object.keys(fieldErrors).length
-            ? Object.entries(fieldErrors)
-                .map(([field, msg]) => `${field}: ${msg}`)
-                .join('; ')
-            : null
+        const fieldDetail = accountFieldErrorsText(fieldErrors, t)
         const detailed =
           fieldDetail && message
             ? `${message} — ${fieldDetail}`

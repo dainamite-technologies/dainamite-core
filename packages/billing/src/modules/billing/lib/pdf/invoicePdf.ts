@@ -138,6 +138,8 @@ export async function renderBillingDocument(
       servicePeriodStart: line.servicePeriodStart ?? null,
       servicePeriodEnd: line.servicePeriodEnd ?? null,
       creditReason: parseCreditReason((line.metadata as Record<string, unknown> | null | undefined)?.credit_reason),
+      taxCategoryCode: line.taxCategoryCode ?? null,
+      taxCategoryLabel: line.taxCategoryLabel ?? null,
     })),
     seller: {
       legalName: str(seller.legal_name),

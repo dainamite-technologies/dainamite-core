@@ -113,6 +113,48 @@ describe('payment commands', () => {
     expect(applyAccountCredit).not.toHaveBeenCalled()
   })
 
+  it('a referenced entry is idempotent: same data returns the original, different data is refused', async () => {
+    const existing = payment({
+      id: PAY,
+      amount: '50.0000',
+      currencyCode: 'PLN',
+      receivedAt: new Date('2026-11-20T00:00:00Z'),
+      billAccountId: ACC,
+    })
+    const same = env({ account: account(), payment: existing })
+    const result = await createPaymentCommand.execute(
+      { ...base, receivedAt: '2026-11-20', amount: 50, currencyCode: 'PLN', billAccountId: ACC, method: 'cash', externalReference: 'R-1' },
+      same.ctx as never,
+    )
+    expect(result.paymentId).toBe(PAY)
+    expect(same.created).toHaveLength(0)
+    expect(emitBillingEvent).not.toHaveBeenCalled()
+
+    const different = env({ account: account(), payment: existing })
+    await expect(
+      createPaymentCommand.execute(
+        { ...base, receivedAt: '2026-11-20', amount: 60, currencyCode: 'PLN', billAccountId: ACC, method: 'cash', externalReference: 'R-1' },
+        different.ctx as never,
+      ),
+    ).rejects.toMatchObject({ status: 409, body: expect.objectContaining({ code: 'billing.payment.reference_conflict' }) })
+  })
+
+  it('a new referenced entry gets the deterministic source ref and the method', async () => {
+    const e = env({ account: account() })
+    await createPaymentCommand.execute(
+      { ...base, receivedAt: '2026-11-20', amount: 50, currencyCode: 'PLN', billAccountId: ACC, method: 'bank_transfer', externalReference: 'R-2' },
+      e.ctx as never,
+    )
+    expect(e.created[0]).toMatchObject({ sourceRef: 'ref:bank_transfer:R-2', method: 'bank_transfer', reference: 'R-2' })
+  })
+
+  it('needs the method and the reference together', async () => {
+    const e = env({ account: account() })
+    await expect(
+      createPaymentCommand.execute({ ...base, receivedAt: '2026-11-20', amount: 50, currencyCode: 'PLN', method: 'cash' }, e.ctx as never),
+    ).rejects.toThrow()
+  })
+
   it('assigns an unmatched payment and applies it as credit; refuses prepaid / currency / non-unmatched', async () => {
     const ok = env({ payment: payment(), account: account() })
     await assignPaymentCommand.execute({ ...base, paymentId: PAY, billAccountId: ACC }, ok.ctx as never)
@@ -176,6 +218,15 @@ describe('payment commands', () => {
     await restorePaymentCommand.execute({ ...base, paymentId: PAY }, ignored.ctx as never)
     expect(ignored.executed.some((x) => x.params[0] === 'matched')).toBe(true)
     expect(applyAccountCredit).toHaveBeenCalled()
+  })
+
+  it('convert-to-top-up is a payment for the funding rules: dated when received, its funding events emitted after the capture', async () => {
+    const fundingEvent = { id: 'billing.account.funding_reactivated', payload: { ...base, accountId: ACC, restoredOn: '2027-01-06' } }
+    ;(captureTopup as jest.Mock).mockResolvedValueOnce({ status: 'captured', fundingEvents: [fundingEvent] })
+    const e = env({ payment: payment({ receivedAt: new Date('2027-01-06T00:00:00Z') }), account: account({ billingMode: 'prepaid' }) })
+    await convertToTopupCommand.execute({ ...base, paymentId: PAY, billAccountId: ACC }, e.ctx as never)
+    expect(captureTopup).toHaveBeenCalledWith(e.em, expect.objectContaining({ funding: { date: '2027-01-06' } }), e.ctx.container)
+    expect(emitBillingEvent).toHaveBeenCalledWith('billing.account.funding_reactivated', fundingEvent.payload, { persistent: true })
   })
 
   it('converts an unmatched payment of a prepaid account into a captured top-up', async () => {

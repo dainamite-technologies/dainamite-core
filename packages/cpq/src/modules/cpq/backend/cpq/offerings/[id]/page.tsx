@@ -4,6 +4,8 @@ import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { useParams, useRouter } from 'next/navigation'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_OFFERING_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
@@ -566,22 +568,38 @@ export default function OfferingDetailPage(props: { params?: { id?: string } }) 
           )}
         </div>
         {!isNew && (
-          <div className="flex items-center gap-2">
-            {generalMode === 'view' && tab === 'general' && (
-              <Button
-                type="button"
-                onClick={() => {
-                  setFormSnapshot(form)
-                  setDesignTimeSnapshot(designTimeValues)
-                  setGeneralMode('edit')
-                }}
-              >
-                {t('cpq.common.edit', 'Edit')}
-              </Button>
-            )}
-            <Button type="button" variant="destructive" onClick={deleteOffering}>
-              {t('cpq.common.delete', 'Delete')}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <DetailHeaderActions
+              spotId={CPQ_OFFERING_HEADER_ACTIONS.spotId}
+              context={{ recordId: offeringId, record: savedHeader ?? header }}
+              actions={[
+                {
+                  id: 'edit',
+                  priority: CPQ_OFFERING_HEADER_ACTIONS.priorities.edit,
+                  node: generalMode === 'view' && tab === 'general' ? (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setFormSnapshot(form)
+                        setDesignTimeSnapshot(designTimeValues)
+                        setGeneralMode('edit')
+                      }}
+                    >
+                      {t('cpq.common.edit', 'Edit')}
+                    </Button>
+                  ) : null,
+                },
+                {
+                  id: 'delete',
+                  priority: CPQ_OFFERING_HEADER_ACTIONS.priorities.delete,
+                  node: (
+                    <Button type="button" variant="destructive" onClick={deleteOffering}>
+                      {t('cpq.common.delete', 'Delete')}
+                    </Button>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </div>

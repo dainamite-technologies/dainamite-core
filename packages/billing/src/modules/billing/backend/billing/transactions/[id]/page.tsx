@@ -6,6 +6,8 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../../../lib/displayDate'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_TRANSACTION_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
@@ -112,11 +114,23 @@ export default function BillingTransactionDetailPage(props: { params?: { id?: st
           </Tag>
         }
         actionsContent={
-          <Button asChild variant="outline">
-            <Link href={`/backend/billing/accounts/${row.bill_account_id}`}>
-              {t('billing.transactions.detail.view_account', 'View account')}
-            </Link>
-          </Button>
+          <DetailHeaderActions
+            spotId={BILLING_TRANSACTION_HEADER_ACTIONS.spotId}
+            context={{ recordId: transactionId, record: row }}
+            actions={[
+              {
+                id: 'view-account',
+                priority: BILLING_TRANSACTION_HEADER_ACTIONS.priorities.viewAccount,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/accounts/${row.bill_account_id}`}>
+                      {t('billing.transactions.detail.view_account', 'View account')}
+                    </Link>
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>

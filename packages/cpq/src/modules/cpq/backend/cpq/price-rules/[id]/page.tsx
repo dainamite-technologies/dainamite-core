@@ -2,6 +2,8 @@
 import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_PRICE_RULE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
@@ -260,26 +262,48 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
             {rule.isActive ? t('cpq.common.active', 'Active') : t('cpq.common.inactive', 'Inactive')}
           </Tag>
         </div>
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" onClick={handleToggleActive}>
-            {rule.isActive
-              ? t('cpq.priceRules.detail.deactivate', 'Deactivate')
-              : t('cpq.priceRules.detail.activate', 'Activate')}
-          </Button>
-          {!editing && (
-            <button
-              onClick={startEdit}
-              className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              {t('cpq.common.edit', 'Edit')}
-            </button>
-          )}
-          <button
-            onClick={() => setShowDeleteConfirm(true)}
-            className="rounded-md border border-destructive/30 px-3 py-1.5 text-sm font-medium text-destructive hover:bg-destructive/10 transition-colors"
-          >
-            {t('cpq.common.delete', 'Delete')}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <DetailHeaderActions
+            spotId={CPQ_PRICE_RULE_HEADER_ACTIONS.spotId}
+            context={{ recordId: ruleId, record: rule, reload: loadRule }}
+            actions={[
+              {
+                id: 'toggle-active',
+                priority: CPQ_PRICE_RULE_HEADER_ACTIONS.priorities.toggleActive,
+                node: (
+                  <Button type="button" variant="outline" onClick={handleToggleActive}>
+                    {rule.isActive
+                      ? t('cpq.priceRules.detail.deactivate', 'Deactivate')
+                      : t('cpq.priceRules.detail.activate', 'Activate')}
+                  </Button>
+                ),
+              },
+              {
+                id: 'edit',
+                priority: CPQ_PRICE_RULE_HEADER_ACTIONS.priorities.edit,
+                node: !editing ? (
+                  <button
+                    onClick={startEdit}
+                    className="rounded-md bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    {t('cpq.common.edit', 'Edit')}
+                  </button>
+                ) : null,
+              },
+              {
+                id: 'delete',
+                priority: CPQ_PRICE_RULE_HEADER_ACTIONS.priorities.delete,
+                node: (
+                  <button
+                    onClick={() => setShowDeleteConfirm(true)}
+                    className="rounded-md border border-destructive/30 px-3 py-1.5 text-sm font-medium text-destructive hover:bg-destructive/10 transition-colors"
+                  >
+                    {t('cpq.common.delete', 'Delete')}
+                  </button>
+                ),
+              },
+            ]}
+          />
         </div>
       </div>
 

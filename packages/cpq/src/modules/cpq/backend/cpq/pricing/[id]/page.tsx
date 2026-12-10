@@ -4,6 +4,8 @@ import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useParams, useRouter } from 'next/navigation'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_PRICING_TABLE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Tag } from '@open-mercato/ui/primitives/tag'
@@ -325,26 +327,9 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
           )}
         </div>
         {!isNew && mode === 'view' && (
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => exportPricingTableToXlsx(table, entries)}
-              title={t('cpq.pricing.export.tooltip', 'Download this pricing table as an Excel file')}
-            >
-              <Download className="h-4 w-4 mr-1.5" />
-              {t('cpq.pricing.export.button', 'Export to Excel')}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => fileInputRef.current?.click()}
-              title={t('cpq.pricing.import.tooltip', 'Upload an Excel file to add / update / delete entries')}
-              disabled={importDiff !== null}
-            >
-              <Upload className="h-4 w-4 mr-1.5" />
-              {t('cpq.pricing.import.button', 'Import from Excel')}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* The hidden file input sits outside the ordered row: the
+                "Import from Excel" button opens it. */}
             <input
               ref={fileInputRef}
               type="file"
@@ -357,10 +342,57 @@ export default function PricingTableDetailPage(props: { params?: { id?: string }
                 e.target.value = ''
               }}
             />
-            <Button type="button" onClick={startEdit}>{t('cpq.common.edit', 'Edit')}</Button>
-            <Button type="button" variant="destructive" onClick={deleteTable}>
-              {t('cpq.common.delete', 'Delete')}
-            </Button>
+            <DetailHeaderActions
+              spotId={CPQ_PRICING_TABLE_HEADER_ACTIONS.spotId}
+              context={{ recordId: id, record: table, reload: load }}
+              actions={[
+                {
+                  id: 'export-excel',
+                  priority: CPQ_PRICING_TABLE_HEADER_ACTIONS.priorities.exportExcel,
+                  node: (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => exportPricingTableToXlsx(table, entries)}
+                      title={t('cpq.pricing.export.tooltip', 'Download this pricing table as an Excel file')}
+                    >
+                      <Download className="h-4 w-4 mr-1.5" />
+                      {t('cpq.pricing.export.button', 'Export to Excel')}
+                    </Button>
+                  ),
+                },
+                {
+                  id: 'import-excel',
+                  priority: CPQ_PRICING_TABLE_HEADER_ACTIONS.priorities.importExcel,
+                  node: (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => fileInputRef.current?.click()}
+                      title={t('cpq.pricing.import.tooltip', 'Upload an Excel file to add / update / delete entries')}
+                      disabled={importDiff !== null}
+                    >
+                      <Upload className="h-4 w-4 mr-1.5" />
+                      {t('cpq.pricing.import.button', 'Import from Excel')}
+                    </Button>
+                  ),
+                },
+                {
+                  id: 'edit',
+                  priority: CPQ_PRICING_TABLE_HEADER_ACTIONS.priorities.edit,
+                  node: <Button type="button" onClick={startEdit}>{t('cpq.common.edit', 'Edit')}</Button>,
+                },
+                {
+                  id: 'delete',
+                  priority: CPQ_PRICING_TABLE_HEADER_ACTIONS.priorities.delete,
+                  node: (
+                    <Button type="button" variant="destructive" onClick={deleteTable}>
+                      {t('cpq.common.delete', 'Delete')}
+                    </Button>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </div>

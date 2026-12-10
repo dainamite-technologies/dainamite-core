@@ -94,6 +94,36 @@ To bill subscriptions sold through CPQ, add
 to CPQ subscription lifecycle events and creates/updates Billing Accounts and
 Items automatically. Register it **after** both `cpq` and `billing`.
 
+## Header action spots
+
+Every billing record page renders its header buttons through
+`DetailHeaderActions`. A module can add a button to the same row, in a chosen
+place, by mapping a widget to the page's spot. Higher `priority` renders
+further left; a widget without one goes after the page's buttons.
+
+| Page | Spot | Built-in buttons (priority) |
+|---|---|---|
+| Account | `billing.account.detail:header-actions` | Run billing 500, Add item 400, Add usage 300, Edit 200, Soft delete 100 |
+| Invoice | `billing.invoice.detail:header-actions` | Post 500, PDF 400, Send 300, Credit memo 200, Debit memo 150, Delete draft 100 |
+| Item | `billing.item.detail:header-actions` | Copy id 500, Change price 400, Edit 300, Delete 100 |
+| Payment | `billing.payment.detail:header-actions` | Assign / Allocate 500, Convert to top-up 400, Unassign 300, Ignore / Restore 200 |
+| Payment import | `billing.payment_import.detail:header-actions` | none |
+| Bill run | `billing.bill_run.detail:header-actions` | Retry failed 500, Post drafts 400, test-run cleanup 100 |
+| Statement | `billing.statement.detail:header-actions` | View account 500 |
+| Top-up | `billing.topup.detail:header-actions` | View account 500 |
+| Transaction | `billing.transaction.detail:header-actions` | View account 500 |
+
+```ts
+// widgets/injection-table.ts of your module
+'billing.invoice.detail:header-actions': [
+  { widgetId: '<your_module>.injection.invoice-export', priority: 350 }, // between PDF and Send
+],
+```
+
+The widget renders one `Button` (no wrapper, no helper text) and gets
+`context = { recordId, record, reload? }` and `data = record`. Source of truth:
+`src/modules/billing/lib/detailHeaderActions.ts`.
+
 ## Distribution rules (per SPEC-001)
 
 - **`peerDependencies`, never `dependencies`** for `@open-mercato/*` and

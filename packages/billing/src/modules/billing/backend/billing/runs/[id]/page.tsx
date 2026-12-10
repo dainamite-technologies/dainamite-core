@@ -8,6 +8,8 @@ import { useAppEvent } from '@open-mercato/ui/backend/injection/useAppEvent'
 import { formatBillingDateTime } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_BILL_RUN_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { BillingDataTable as DataTable } from '../../../../components/BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
@@ -335,37 +337,53 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
           <Tag variant={runStatusVariant(run.status)}>{billRunStatusLabel(run.status, t)}</Tag>
         }
         actionsContent={
-          <>
-            {failedCount > 0 ? (
-              <Button disabled={retrying} onClick={handleRetryFailed}>
-                {retrying
-                  ? t('billing.runs.retry.in_progress', 'Retrying…')
-                  : t('billing.runs.retry.action', 'Retry failed accounts')}
-                {` (${failedCount})`}
-              </Button>
-            ) : null}
-            {run.status !== 'running' && billRunMode(run) === 'real' ? (
-              <PostRunDraftsButton
-                runId={run.id}
-                onPosted={() => {
-                  void loadRun()
-                  void loadOutcomes()
-                }}
-              />
-            ) : null}
-            {run.status !== 'running' ? (
-              <TestRunActions
-                runId={run.id}
-                mode={billRunMode(run)}
-                draftsCount={run.summary?.drafts_created}
-                onWiped={() => {
-                  void loadRun()
-                  void loadOutcomes()
-                }}
-                onDeleted={() => router.push('/backend/billing/runs')}
-              />
-            ) : null}
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_BILL_RUN_HEADER_ACTIONS.spotId}
+            context={{ recordId: runId, record: run, reload: loadRun }}
+            actions={[
+              {
+                id: 'retry-failed',
+                priority: BILLING_BILL_RUN_HEADER_ACTIONS.priorities.retryFailed,
+                node: failedCount > 0 ? (
+                  <Button disabled={retrying} onClick={handleRetryFailed}>
+                    {retrying
+                      ? t('billing.runs.retry.in_progress', 'Retrying…')
+                      : t('billing.runs.retry.action', 'Retry failed accounts')}
+                    {` (${failedCount})`}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'post-drafts',
+                priority: BILLING_BILL_RUN_HEADER_ACTIONS.priorities.postDrafts,
+                node: run.status !== 'running' && billRunMode(run) === 'real' ? (
+                  <PostRunDraftsButton
+                    runId={run.id}
+                    onPosted={() => {
+                      void loadRun()
+                      void loadOutcomes()
+                    }}
+                  />
+                ) : null,
+              },
+              {
+                id: 'test-run-cleanup',
+                priority: BILLING_BILL_RUN_HEADER_ACTIONS.priorities.testRunCleanup,
+                node: run.status !== 'running' ? (
+                  <TestRunActions
+                    runId={run.id}
+                    mode={billRunMode(run)}
+                    draftsCount={run.summary?.drafts_created}
+                    onWiped={() => {
+                      void loadRun()
+                      void loadOutcomes()
+                    }}
+                    onDeleted={() => router.push('/backend/billing/runs')}
+                  />
+                ) : null,
+              },
+            ]}
+          />
         }
       />
       <PageBody>

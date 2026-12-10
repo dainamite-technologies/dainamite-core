@@ -11,6 +11,8 @@ import { Alert, AlertTitle, AlertDescription } from '@open-mercato/ui/primitives
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_QUOTE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import type { ActionItem } from '@open-mercato/ui/backend/forms/ActionsDropdown'
 import { NumberInput } from '../../../../components/NumberInput'
 import { IconAction } from '../../../../components/IconAction'
@@ -649,6 +651,9 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
   // ─── Render: detail ──────────────────────────────────────────
 
   const { pricingSummary: summary, currencyCode: currency } = cpqQuote
+  // The summary-view buttons (and the "More actions" menu) show only while
+  // the quote is not converted and no configuration is open.
+  const summaryActionsVisible = !cpqQuote.convertedOrderId && view === 'summary'
   const arcDelta = arcQuoteType === 'amend' || arcQuoteType === 'renew' ? arcRecurringDelta(cpqQuote.lines) : null
 
   const arcEditable = ['new', 'incomplete', 'ready'].includes(cpqQuote.cpqStatus)
@@ -721,61 +726,93 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           </div>
         }
         // FormHeader.detail ignores `utilityActions` whenever `actionsContent`
-        // is set, so we render the "View Sales Quote" link inline alongside
-        // the primary actions to keep it visible.
+        // is set, so every button of the row, injected ones included, goes
+        // through DetailHeaderActions (spot `cpq.quote.detail:header-actions`).
         actionsContent={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push(`/backend/sales/quotes/${cpqQuote.quoteId}`)}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t('cpq.quotes.detail.viewSalesQuote', 'View Sales Quote')}
-            </Button>
-            {cpqQuote.convertedOrderId ? (
-              <Button
-                type="button"
-                onClick={() => router.push(`/backend/cpq/orders/${cpqQuote.convertedOrderId}`)}
-              >
-                <ArrowRight className="h-4 w-4" />
-                {t('cpq.quotes.detail.goToOrder', 'Go to order')}
-              </Button>
-            ) : view !== 'summary' ? (
-              <Button type="button" variant="outline" onClick={() => { resetConfigState(); setView('summary') }}>
-                {t('cpq.common.cancel', 'Cancel')}
-              </Button>
-            ) : (
-              <>
-                <Button type="button" onClick={startAddOffering}>
-                  <Plus className="h-4 w-4" />
-                  {t('cpq.quotes.detail.addOffering', 'Add Offering')}
-                </Button>
-                {arcEditable && (
+          <DetailHeaderActions
+            spotId={CPQ_QUOTE_HEADER_ACTIONS.spotId}
+            context={{ recordId: cpqConfigId, record: cpqQuote, reload: reloadQuote }}
+            actions={[
+              {
+                id: 'view-sales-quote',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.viewSalesQuote,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => router.push(`/backend/sales/quotes/${cpqQuote.quoteId}`)}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t('cpq.quotes.detail.viewSalesQuote', 'View Sales Quote')}
+                  </Button>
+                ),
+              },
+              {
+                id: 'go-to-order',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.goToOrder,
+                node: cpqQuote.convertedOrderId ? (
+                  <Button
+                    type="button"
+                    onClick={() => router.push(`/backend/cpq/orders/${cpqQuote.convertedOrderId}`)}
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                    {t('cpq.quotes.detail.goToOrder', 'Go to order')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'cancel-configuration',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.cancelConfiguration,
+                node: !cpqQuote.convertedOrderId && view !== 'summary' ? (
+                  <Button type="button" variant="outline" onClick={() => { resetConfigState(); setView('summary') }}>
+                    {t('cpq.common.cancel', 'Cancel')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'add-offering',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.addOffering,
+                node: summaryActionsVisible ? (
+                  <Button type="button" onClick={startAddOffering}>
+                    <Plus className="h-4 w-4" />
+                    {t('cpq.quotes.detail.addOffering', 'Add Offering')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'modify-subscription',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.modifySubscription,
+                node: summaryActionsVisible && arcEditable ? (
                   <Button type="button" variant="outline" onClick={() => setArcDrawerOpen(true)}>
                     {t('cpq.quotes.detail.modifySubscription', 'Modify Subscription')}
                   </Button>
-                )}
-                {cpqQuote.cpqStatus === 'accepted' && (
+                ) : null,
+              },
+              {
+                id: 'convert-to-order',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.convertToOrder,
+                node: summaryActionsVisible && cpqQuote.cpqStatus === 'accepted' ? (
                   <Button type="button" onClick={convertToOrder} disabled={converting}>
                     {converting ? <Spinner /> : <ArrowRight className="h-4 w-4" />}
                     {t('cpq.quotes.detail.convertToOrder', 'Convert to Order')}
                   </Button>
-                )}
-                <MoreActionsDropdown
-                  items={buildMoreActions({
-                    t,
-                    recalculate,
-                    canRecalculate: canRecalculateQuote(grantedFeatures, cpqQuote.cpqStatus),
-                    submitting,
-                    deletable: !['accepted', 'rejected', 'cancelled'].includes(cpqQuote.cpqStatus),
-                    onDelete: () => setShowDeleteConfirm(true),
-                    deleting,
-                  })}
-                />
-              </>
-            )}
-          </>
+                ) : null,
+              },
+            ]}
+            trailing={summaryActionsVisible ? (
+              <MoreActionsDropdown
+                items={buildMoreActions({
+                  t,
+                  recalculate,
+                  canRecalculate: canRecalculateQuote(grantedFeatures, cpqQuote.cpqStatus),
+                  submitting,
+                  deletable: !['accepted', 'rejected', 'cancelled'].includes(cpqQuote.cpqStatus),
+                  onDelete: () => setShowDeleteConfirm(true),
+                  deleting,
+                })}
+              />
+            ) : null}
+          />
         }
       />
 

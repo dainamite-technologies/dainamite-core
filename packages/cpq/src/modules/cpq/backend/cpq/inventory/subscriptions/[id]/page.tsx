@@ -7,6 +7,8 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import {
@@ -608,51 +610,72 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           </div>
         }
         actionsContent={
-          showArc || subscriptionActions.length > 0 ? (
-            <>
-              {subscriptionActions.map((action) => (
-                <Button
-                  key={action}
-                  type="button"
-                  variant={action === 'terminate' ? 'destructive-outline' : 'outline'}
-                  disabled={transitioning}
-                  title={statusActionButtonHint(t, action)}
-                  onClick={() => setStatusTarget(subscriptionTarget(action))}
-                >
-                  {statusActionLabel(t, action)}
-                </Button>
-              ))}
-              {showArc && (<>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={arcInFlight !== null || !canArc}
-                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.amendHint', 'Starts an amend quote: the change applies when its order is activated.')}
-                onClick={() => startArcQuote('amend')}
-              >
-                {t('cpq.inventory.subscriptions.detail.arc.amend', 'Amend')}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={arcInFlight !== null || !canArc}
-                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.renewHint', 'Starts a renewal quote for a new term.')}
-                onClick={() => startArcQuote('renew')}
-              >
-                {t('cpq.inventory.subscriptions.detail.arc.renew', 'Renew')}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive-outline"
-                disabled={arcInFlight !== null || !canArc}
-                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.cancelHint', 'Starts a cancellation quote: the subscription ends when its order is activated (an early termination fee may apply). To stop the service right away without a quote, use Terminate.')}
-                onClick={() => startArcQuote('cancel')}
-              >
-                {t('cpq.inventory.subscriptions.detail.arc.cancel', 'Cancel')}
-              </Button>
-              </>)}
-            </>
-          ) : null
+          <DetailHeaderActions
+            spotId={CPQ_SUBSCRIPTION_HEADER_ACTIONS.spotId}
+            context={{ recordId: subId, record: sub, reload: reloadAfterStatusChange }}
+            actions={[
+              ...subscriptionActions.map((action) => ({
+                id: `status-${action}`,
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.statusActions,
+                node: (
+                  <Button
+                    type="button"
+                    variant={action === 'terminate' ? 'destructive-outline' : 'outline'}
+                    disabled={transitioning}
+                    title={statusActionButtonHint(t, action)}
+                    onClick={() => setStatusTarget(subscriptionTarget(action))}
+                  >
+                    {statusActionLabel(t, action)}
+                  </Button>
+                ),
+              })),
+              {
+                id: 'amend',
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.amend,
+                node: showArc ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={arcInFlight !== null || !canArc}
+                    title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.amendHint', 'Starts an amend quote: the change applies when its order is activated.')}
+                    onClick={() => startArcQuote('amend')}
+                  >
+                    {t('cpq.inventory.subscriptions.detail.arc.amend', 'Amend')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'renew',
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.renew,
+                node: showArc ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={arcInFlight !== null || !canArc}
+                    title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.renewHint', 'Starts a renewal quote for a new term.')}
+                    onClick={() => startArcQuote('renew')}
+                  >
+                    {t('cpq.inventory.subscriptions.detail.arc.renew', 'Renew')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'cancel',
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.cancel,
+                node: showArc ? (
+                  <Button
+                    type="button"
+                    variant="destructive-outline"
+                    disabled={arcInFlight !== null || !canArc}
+                    title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.cancelHint', 'Starts a cancellation quote: the subscription ends when its order is activated (an early termination fee may apply). To stop the service right away without a quote, use Terminate.')}
+                    onClick={() => startArcQuote('cancel')}
+                  >
+                    {t('cpq.inventory.subscriptions.detail.arc.cancel', 'Cancel')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
 

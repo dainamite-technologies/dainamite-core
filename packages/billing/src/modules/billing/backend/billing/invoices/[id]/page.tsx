@@ -9,6 +9,8 @@ import { formatBillingDateTime, formatBillingDay } from '../../../../lib/display
 import { localizeDescriptionPeriod } from '../../../../lib/linePeriod'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_INVOICE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { BillingDataTable as DataTable } from '../../../../components/BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
@@ -713,48 +715,78 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           </div>
         }
         actionsContent={
-          <>
-            {isDraft && !isTest ? (
-              <Button onClick={handlePost} disabled={posting}>
-                {posting
-                  ? t('billing.invoices.post.in_progress', 'Posting…')
-                  : t('billing.invoices.post.action', 'Post invoice')}
-              </Button>
-            ) : null}
-            <Button type="button" variant="outline" asChild>
-              <a href={invoicePdfHref(invoice.id)} target="_blank" rel="noopener noreferrer">
-                <FileDown size={16} />
-                {isDraft
-                  ? t('billing.invoices.actions.pdf_preview', 'Preview PDF')
-                  : t('billing.invoices.actions.pdf', 'Download PDF')}
-              </a>
-            </Button>
-            {!isDraft && !isTest && invoice.document_type !== 'receipt' ? (
-              <Button type="button" variant="outline" onClick={() => void handleSend()} disabled={sending}>
-                <Mail size={16} />
-                {sending
-                  ? t('billing.invoices.send.in_progress', 'Sending…')
-                  : (invoice.metadata?.deliveries ?? []).some((d) => d.status === 'sent')
-                    ? t('billing.invoices.send.resend', 'Resend')
-                    : t('billing.invoices.send.action', 'Send')}
-              </Button>
-            ) : null}
-            {invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid'].includes(invoice.status) ? (
-              <Button type="button" variant="outline" onClick={() => setMemoDialog('credit_memo')}>
-                {t('billing.memo.create_credit.action', 'Create credit memo')}
-              </Button>
-            ) : null}
-            {invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid', 'credited'].includes(invoice.status) ? (
-              <Button type="button" variant="outline" onClick={() => setMemoDialog('debit_memo')}>
-                {t('billing.memo.create_debit.action', 'Create debit memo')}
-              </Button>
-            ) : null}
-            {isDraft && (invoice.document_type === 'credit_memo' || invoice.document_type === 'debit_memo') ? (
-              <Button type="button" variant="outline" onClick={() => void handleDeleteDraftMemo()}>
-                {t('billing.memo.delete.action', 'Delete draft')}
-              </Button>
-            ) : null}
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_INVOICE_HEADER_ACTIONS.spotId}
+            context={{ recordId: invoiceId, record: invoice, reload: load }}
+            actions={[
+              {
+                id: 'post',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.post,
+                node: isDraft && !isTest ? (
+                  <Button onClick={handlePost} disabled={posting}>
+                    {posting
+                      ? t('billing.invoices.post.in_progress', 'Posting…')
+                      : t('billing.invoices.post.action', 'Post invoice')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'pdf',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.pdf,
+                node: (
+                  <Button type="button" variant="outline" asChild>
+                    <a href={invoicePdfHref(invoice.id)} target="_blank" rel="noopener noreferrer">
+                      <FileDown size={16} />
+                      {isDraft
+                        ? t('billing.invoices.actions.pdf_preview', 'Preview PDF')
+                        : t('billing.invoices.actions.pdf', 'Download PDF')}
+                    </a>
+                  </Button>
+                ),
+              },
+              {
+                id: 'send',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.send,
+                node: !isDraft && !isTest && invoice.document_type !== 'receipt' ? (
+                  <Button type="button" variant="outline" onClick={() => void handleSend()} disabled={sending}>
+                    <Mail size={16} />
+                    {sending
+                      ? t('billing.invoices.send.in_progress', 'Sending…')
+                      : (invoice.metadata?.deliveries ?? []).some((d) => d.status === 'sent')
+                        ? t('billing.invoices.send.resend', 'Resend')
+                        : t('billing.invoices.send.action', 'Send')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'create-credit-memo',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.createCreditMemo,
+                node: invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid'].includes(invoice.status) ? (
+                  <Button type="button" variant="outline" onClick={() => setMemoDialog('credit_memo')}>
+                    {t('billing.memo.create_credit.action', 'Create credit memo')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'create-debit-memo',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.createDebitMemo,
+                node: invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid', 'credited'].includes(invoice.status) ? (
+                  <Button type="button" variant="outline" onClick={() => setMemoDialog('debit_memo')}>
+                    {t('billing.memo.create_debit.action', 'Create debit memo')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'delete-draft-memo',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.deleteDraftMemo,
+                node: isDraft && (invoice.document_type === 'credit_memo' || invoice.document_type === 'debit_memo') ? (
+                  <Button type="button" variant="outline" onClick={() => void handleDeleteDraftMemo()}>
+                    {t('billing.memo.delete.action', 'Delete draft')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
       <PageBody>

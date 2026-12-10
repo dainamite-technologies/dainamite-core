@@ -1649,3 +1649,52 @@ export class CpqQuotePriceAdjustment {
   @Property({ name: 'deleted_at', type: Date, nullable: true })
   deletedAt: Date | null = null
 }
+
+// ─── CpqSettings ────────────────────────────────────────────────
+
+/**
+ * Per-organization CPQ settings (spec 2026-12-10 CPQ dated fulfillment
+ * operations, CD1 / CD2 / CD4). One live row per organization, created with
+ * the defaults on first read (`lib/cpqSettings.ts`, `getCpqSettings`).
+ *
+ * - `allowFutureProcessingDates`: operator-chosen dates after today (UTC)
+ *   are refused unless this is on (demo instances).
+ * - `statusScheduleTime`: `HH:MM` (24-hour, UTC) of the daily status
+ *   schedule; `00:15` keeps the historical cron `15 0 * * *`.
+ */
+@Entity({ tableName: 'cpq_settings' })
+// One live row per organization: partial unique index over live rows, so the
+// lazy getter's `INSERT ... ON CONFLICT ... DO NOTHING` is race-safe.
+@Index({
+  name: 'cpq_settings_org_uq',
+  properties: ['tenantId', 'organizationId'],
+  expression:
+    'CREATE UNIQUE INDEX "cpq_settings_org_uq" ON "cpq_settings" ("tenant_id", "organization_id") WHERE "deleted_at" IS NULL',
+})
+export class CpqSettings {
+  [OptionalProps]?: 'allowFutureProcessingDates' | 'statusScheduleTime' | 'createdAt' | 'updatedAt' | 'deletedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'allow_future_processing_dates', type: 'boolean', default: false })
+  allowFutureProcessingDates: boolean = false
+
+  @Property({ name: 'status_schedule_time', type: 'text', default: '00:15' })
+  statusScheduleTime: string = '00:15'
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+
+  @Property({ name: 'deleted_at', type: Date, nullable: true })
+  deletedAt: Date | null = null
+}

@@ -128,6 +128,9 @@ export const STATUS_CHANGE_APPLIED_REASON = 'scheduled_change_applied'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
+/** Result of the daily status job (`applyDueStatusChanges`): subscriptions touched and item changes made. */
+export type DueStatusChangesResult = { subscriptions: number; items: number }
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
 }
@@ -894,8 +897,14 @@ export class DefaultCpqInventoryService {
    * holds these dates, so the events are replays there (no-ops).
    *
    * Idempotent: a row that was processed no longer matches the queries.
+   *
+   * `asOfDate` (spec 2026-12-10, UC-C10, CA4) runs it as of another day:
+   * changes due on or before that day are applied. The daily job and the CLI
+   * without `--as-of` pass nothing (today, UTC). The caller checks a future
+   * day against `allowFutureProcessingDates` (`lib/statusScheduleRun.ts`).
    */
-  async applyDueStatusChanges(scope: TenantScope, today: string = todayIso()): Promise<{ subscriptions: number; items: number }> {
+  async applyDueStatusChanges(scope: TenantScope, asOfDate: string = todayIso()): Promise<DueStatusChangesResult> {
+    const today = asOfDate
     const base = { organizationId: scope.organizationId, tenantId: scope.tenantId, deletedAt: null }
     const expired = { status: { $in: [...STOP_STATUSES] }, statusToDate: { $lt: today } }
     // JSON property query on the first scheduled date (`metadata.nextScheduledStatusDate`).

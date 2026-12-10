@@ -829,3 +829,26 @@ export const cpqOrderStatusTransitionSchema = z.object({
 })
 
 export { cpqPriceAdjustmentInputSchema, cpqPriceAdjustmentPatchSchema } from './price-adjustments'
+
+// ─── CPQ settings (spec 2026-12-10 dated fulfillment operations, Phase 1) ──
+
+/** `HH:MM`, 24-hour clock (UTC for the status schedule). */
+export const STATUS_SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+/** `PUT /api/cpq/settings`: partial update, no defaults (an omitted field keeps its value). */
+export const cpqSettingsPatchSchema = z.object({
+  allowFutureProcessingDates: z.boolean().optional()
+    .describe('Allow operator-chosen processing dates after today (UTC), for example the status schedule run as of a future date. Default false; meant for demo instances.'),
+  statusScheduleTime: z.string().trim().regex(STATUS_SCHEDULE_TIME_PATTERN, 'cpq.settings.errors.timeInvalid').optional()
+    .describe('Time of the daily subscription status schedule, HH:MM on a 24-hour clock in UTC (default 00:15). Saving it moves the organization\'s schedule.'),
+}).strict()
+export type CpqSettingsPatch = z.infer<typeof cpqSettingsPatchSchema>
+
+/** `POST /api/cpq/inventory/status-schedule/run`. */
+export const cpqStatusScheduleRunSchema = z.object({
+  asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+    .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Expected a real calendar date')
+    .optional()
+    .describe('Apply the status changes due on or before this day (YYYY-MM-DD). Default today (UTC). A day after today needs allowFutureProcessingDates in the CPQ settings.'),
+}).strict()
+export type CpqStatusScheduleRun = z.infer<typeof cpqStatusScheduleRunSchema>

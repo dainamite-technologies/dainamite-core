@@ -1,8 +1,8 @@
 # CPQ: Dated Fulfillment Operations (installation date, device details at installation, dated amend, as-of status schedule)
 
 **Date**: 2026-12-10
-**Status**: Approved (2026-12-10, Kamil)
-**Last synced with code**: not started (base: main ca0df5fa, cpq 1.5.0, connector 6.0.0)
+**Status**: In progress (approved 2026-12-10, Kamil)
+**Last synced with code**: 2026-12-10, feat/prepaid-funding-and-dated-cpq (Phase 1, uncommitted; base: main ca0df5fa, cpq 1.5.0, connector 6.0.0)
 **Package**: `@dainamite/cpq` (+ `@dainamite/cpq-billing-connector`: one guard and one subscriber read)
 **Jira**: none
 **Related**:
@@ -153,8 +153,38 @@ Unit tests next to the code (`__tests__/`); API integration tests `__integration
 | Unique values race between two activations | Medium | Partial unique index is the final guard; the service check gives the coded error | none |
 | Re-registering the schedule leaves a stale row | Low | Stable schedule id per organization (`setup.ts:9`), updated in place | none |
 
+## Design addendum after impact analysis (2026-12-10)
+
+These rules complete the spec and win over the sections above where they differ.
+
+| # | Gap | Rule |
+|---|---|---|
+| CA1 | Activation saves several times and opens no transaction, so "nothing is activated" on a refusal cannot hold | Phase 2 wraps `activateOrder` (inventory creation, assets, status move, fulfillment values) in one `em.transactional`. Events are emitted after the commit, as today. |
+| CA2 | The connector guard `activation-before-billing-start` only checks amend and cancel orders (`lib/earliestActivation.ts:20-27`), so passing `activationDate` for new sales changes nothing | Rule 5 moves to Phase 4: the guard payload carries the amend `effectiveDate`, and the guard compares against it instead of today. New sales need no connector change. |
+| CA3 | The asset update route is `PUT /api/cpq/inventory/assets` with the id in the body | Section 5 means that route. |
+| CA4 | `applyDueStatusChanges` already takes a date and returns `{ subscriptions, items }` | Phase 1 passes `asOfDate` through and keeps the return shape; the new run route returns the same counts. |
+
+## Implementation Status
+
+| Phase | Status | Notes |
+|---|---|---|
+| Phase 1: Settings + status schedule as of a date (UC-C10) | Done (2026-12-10, feat/prepaid-funding-and-dated-cpq) | `CpqSettings`, `GET/PUT /api/cpq/settings`, `/backend/config/cpq`, `POST /api/cpq/inventory/status-schedule/run`, CLI `--as-of`, schedule at `statusScheduleTime`, AI tools `cpq.get_settings`, `cpq.update_settings`, `cpq.run_status_schedule` |
+| Phase 2: Activate with an installation date (UC-C1) | Not started | |
+| Phase 3: Device details at installation (UC-C2) | Not started | |
+| Phase 4: Amend with an effective date (UC-C5) | Not started | |
+
+## As-built notes
+
+- **Phase 1, settings row (rule 1, section 4).** `cpq_settings` also has `deleted_at` (package convention); the one-row-per-organization rule is the partial unique index `cpq_settings_org_uq` on (`tenant_id`, `organization_id`) where `deleted_at is null`, which the getter's `INSERT ... ON CONFLICT DO NOTHING` relies on (`lib/cpqSettings.ts`, `getCpqSettings`). `setup.seedDefaults` creates the row for every new organization.
+- **Phase 1, settings write.** `PUT /api/cpq/settings` writes the entity directly in the route (no command, no undo), like a configuration toggle; it is a partial update with `cpqSettingsPatchSchema` (strict). A `statusScheduleTime` in the body re-registers the schedule first (same stable id, updated in place, CD4); when the scheduler refuses the row the route answers 422 `cpq.settings.schedule_rejected` and saves nothing. Without the scheduler module the time is saved (`capabilities.scheduler: false` tells the UI). Features `cpq.settings.view` / `cpq.settings.manage` are granted to `admin` only.
+- **Phase 1, run route (rule 13, CA4).** `POST /api/cpq/inventory/status-schedule/run` returns `{ asOfDate, subscriptions, items }` (the counts of `applyDueStatusChanges`, plus the day it ran as of), not `{ applied, expired }`. The future-date check (CD2) lives in `lib/statusScheduleRun.ts` (`runStatusScheduleAsOf`), shared by the route and the CLI; the refusal is a `CpqCatalogRuleError` with code `cpq.status_schedule.future_not_allowed`, status 422 and params `{ date, today }`. The settings are read only when the day is after today. The daily worker still passes no date.
+- **Phase 1, CLI.** `mercato cpq status-schedule --run --as-of YYYY-MM-DD`; `--as-of` without `--run` is refused. Each organization is registered at its own `statusScheduleTime`, and a refusal for one organization does not stop the others (exit code 1).
+- **Phase 1, AI tools.** `cpq.get_settings` (read), `cpq.update_settings` and `cpq.run_status_schedule` (approval card) are on `cpq.quoting_assistant`, which allowlists every CPQ tool except the catalog writes; each tool keeps its own feature check (`cpq.settings.*`, `cpq.inventory.manage`).
+- **Phase 1, not built.** No backoffice button to run the status schedule as of a day (API, CLI and AI tool only), so `cpq.status_schedule.future_not_allowed` has no i18n key yet: the English `error` names it for API and AI callers. Add the key with the first UI that calls the route.
+
 ## Changelog
 
 | Date | Change |
 |---|---|
 | 2026-12-10 | Initial spec from the Walix Phase 1 register (UC-C1, C2, C5, C10) with the decisions of 2026-12-10 (CD1-CD6) |
+| 2026-12-10 | Phase 1 implemented (settings, status schedule as of a date): status In progress, Implementation Status and As-built notes added |

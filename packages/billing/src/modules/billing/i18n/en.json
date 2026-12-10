@@ -1101,6 +1101,7 @@
   "billing.settings.prepaid.renewal_grace_days": "Renewal grace (days)",
   "billing.settings.prepaid.installation_grace_days": "Installation grace (days)",
   "billing.settings.prepaid.grace_days_help": "Days of service an unfunded account keeps after a close (renewal) or after its first item starts (installation). With 0 it lapses the next day. An account can override both.",
+  "billing.validation.grace_days_range": "Enter whole days from 0 to 27",
   "billing.settings.prepaid.unfunded_days_policy": "Unfunded days on reactivation",
   "billing.settings.prepaid.unfunded_days_policy.charge": "Charge them",
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "A payment must also cover the days from the first unfunded day to the payment day. The next invoice bills them on their own line.",

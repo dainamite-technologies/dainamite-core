@@ -32,6 +32,8 @@ const billingTransactionListItemSchema = z.object({
   billing_item_id: z.string().uuid().nullable(),
   topup_id: z.string().uuid().nullable(),
   statement_id: z.string().uuid().nullable(),
+  // Spec 2026-12-10 UC-B1: the close invoice a wallet debit settles (null otherwise).
+  invoice_id: z.string().uuid().nullable(),
   description: z.string(),
   source_ref: z.string().nullable(),
   metadata: z.record(z.string(), z.unknown()).nullable(),
@@ -64,6 +66,7 @@ const crud = makeCrudRoute({
       'billing_item_id',
       'topup_id',
       'statement_id',
+      'invoice_id',
       'description',
       'source_ref',
       'metadata',

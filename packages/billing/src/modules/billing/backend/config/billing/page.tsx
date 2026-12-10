@@ -192,8 +192,11 @@ function ScheduledRunSection({
         </p>
       </div>
       <div className="flex items-center justify-between gap-3 sm:col-span-2">
-        <span className="text-sm">{t('billing.settings.schedule.enabled', 'Run the Bill Run every day')}</span>
+        <span id="billing-settings-schedule-enabled" className="text-sm">
+          {t('billing.settings.schedule.enabled', 'Run the Bill Run every day')}
+        </span>
         <Switch
+          aria-labelledby="billing-settings-schedule-enabled"
           checked={enabled}
           disabled={!available && !enabled}
           onCheckedChange={(next) => onChange('scheduledRunEnabled', next)}
@@ -728,12 +731,20 @@ export default function BillingSettingsPage() {
                 <Input value={values.topupProvider} onChange={(e) => set('topupProvider', e.currentTarget.value)} />
               </label>
               <div className="flex items-center justify-between gap-3 sm:col-span-2">
-                <span className="text-sm">{t('billing.settings.prepaid.statements', 'Generate consumption statements at period close')}</span>
-                <Switch checked={values.statementEnabled} onCheckedChange={(next) => set('statementEnabled', next)} />
+                <span id="billing-settings-statements" className="text-sm">
+                  {t('billing.settings.prepaid.statements', 'Generate consumption statements at period close')}
+                </span>
+                <Switch
+                  aria-labelledby="billing-settings-statements"
+                  checked={values.statementEnabled}
+                  onCheckedChange={(next) => set('statementEnabled', next)}
+                />
               </div>
               <div className="flex items-start justify-between gap-3 sm:col-span-2">
                 <span className="flex flex-col gap-1 text-sm">
-                  <span>{t('billing.settings.prepaid.future_dates', 'Allow processing dates after today')}</span>
+                  <span id="billing-settings-future-dates">
+                    {t('billing.settings.prepaid.future_dates', 'Allow processing dates after today')}
+                  </span>
                   <span className="text-xs text-muted-foreground">
                     {t(
                       'billing.settings.prepaid.future_dates_help',
@@ -742,6 +753,7 @@ export default function BillingSettingsPage() {
                   </span>
                 </span>
                 <Switch
+                  aria-labelledby="billing-settings-future-dates"
                   checked={values.allowFutureProcessingDates === true}
                   onCheckedChange={(next) => set('allowFutureProcessingDates', next)}
                 />

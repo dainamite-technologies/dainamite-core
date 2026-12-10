@@ -76,6 +76,8 @@ export function ActivateOrderDialog<TResult>({
   const [effectiveDate, setEffectiveDate] = React.useState(quoteEffectiveDate)
   const [deviceValues, setDeviceValues] = React.useState<Record<string, Record<string, unknown>>>({})
   const [saving, setSaving] = React.useState(false)
+  // A server refusal (for example a future activation date) is cleared as soon
+  // as the operator changes any input, so it never describes stale values.
   const [error, setError] = React.useState<string | null>(null)
 
   const deviceLines = isNewSale ? target?.deviceLines ?? [] : []
@@ -125,6 +127,8 @@ export function ActivateOrderDialog<TResult>({
     }
   }
 
+  const submitLabel = saving ? t('cpq.orders.activate.saving', 'Activating…') : t('cpq.orders.detail.activate', 'Activate')
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void save() }
   }
@@ -147,7 +151,7 @@ export function ActivateOrderDialog<TResult>({
               autoFocus
               value={activationDate}
               min={minDate}
-              onChange={(event) => setActivationDate(event.target.value)}
+              onChange={(event) => { setActivationDate(event.target.value); setError(null) }}
               data-testid="cpq-activate-order-date"
             />
           </label>
@@ -163,7 +167,7 @@ export function ActivateOrderDialog<TResult>({
                 type="date"
                 value={effectiveDate}
                 min={activationDate > localToday() ? activationDate : localToday()}
-                onChange={(event) => setEffectiveDate(event.target.value)}
+                onChange={(event) => { setEffectiveDate(event.target.value); setError(null) }}
                 aria-describedby="cpq-activate-order-effective-date-hint"
                 data-testid="cpq-activate-order-effective-date"
               />
@@ -178,7 +182,7 @@ export function ActivateOrderDialog<TResult>({
             <label className="flex items-start gap-2 rounded-md border bg-background px-3 py-2 text-sm cursor-pointer">
               <Checkbox
                 checked={activateSubscription}
-                onCheckedChange={(checked) => setActivateSubscription(checked === true)}
+                onCheckedChange={(checked) => { setActivateSubscription(checked === true); setError(null) }}
                 data-testid="cpq-activate-order-subscription"
               />
               <span className="space-y-0.5">
@@ -203,7 +207,7 @@ export function ActivateOrderDialog<TResult>({
                   <FulfillmentValuesEditor
                     attributes={line.attributes}
                     values={deviceValues[line.lineId] ?? {}}
-                    onChange={(next) => setDeviceValues((prev) => ({ ...prev, [line.lineId]: next }))}
+                    onChange={(next) => { setDeviceValues((prev) => ({ ...prev, [line.lineId]: next })); setError(null) }}
                     disabled={saving}
                     testIdPrefix={`cpq-activate-order-device-${line.lineId}`}
                   />
@@ -220,13 +224,16 @@ export function ActivateOrderDialog<TResult>({
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>{t('cpq.common.cancel', 'Cancel')}</Button>
+          {/* The shortcut stays a hover hint (title); the accessible name is the button text. */}
           <Button
             onClick={() => void save()}
             disabled={!canSave}
             title={t('cpq.inventory.statusActions.saveShortcut', 'Ctrl/Cmd+Enter')}
+            aria-label={submitLabel}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
             data-testid="cpq-activate-order-submit"
           >
-            {saving ? t('cpq.orders.activate.saving', 'Activating…') : t('cpq.orders.detail.activate', 'Activate')}
+            {submitLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1101,6 +1101,7 @@
   "billing.settings.prepaid.renewal_grace_days": "Gracia de renovación (días)",
   "billing.settings.prepaid.installation_grace_days": "Gracia de instalación (días)",
   "billing.settings.prepaid.grace_days_help": "Días de servicio que conserva una cuenta sin fondos después de un cierre (renovación) o del inicio de su primera partida (instalación). Con 0 vence al día siguiente. Una cuenta puede sobrescribir ambos valores.",
+  "billing.validation.grace_days_range": "Introduce días enteros de 0 a 27",
   "billing.settings.prepaid.unfunded_days_policy": "Días sin fondos al reactivar",
   "billing.settings.prepaid.unfunded_days_policy.charge": "Cobrarlos",
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "Un pago debe cubrir también los días desde el primer día sin fondos hasta el día del pago. La próxima factura los cobra en una línea propia.",

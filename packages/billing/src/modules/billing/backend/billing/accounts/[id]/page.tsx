@@ -28,7 +28,7 @@ import { AccountRunsTab } from '../../../../components/account/AccountRunsTab'
 import { AccountStatementsTab } from '../../../../components/account/AccountStatementsTab'
 import { AccountSummaryCards } from '../../../../components/account/AccountSummaryCards'
 import { AccountRunBillingDialog } from '../../../../components/account/AccountRunBillingDialog'
-import { graceDaysPayload, toFormValues, type AccountRow } from '../../../../components/account/accountRow'
+import { accountFieldErrorsText, graceDaysPayload, toFormValues, type AccountRow } from '../../../../components/account/accountRow'
 import { accountHref, isAccountTab, type AccountTab } from '../../../../lib/navigation'
 import { AccountBillingPill } from '../../../../components/account/AccountBillingPill'
 import { localTodayIso } from '../../../../lib/dateOnly'
@@ -167,12 +167,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         void load({ silent: true })
       } catch (err) {
         const { message, fieldErrors } = normalizeCrudServerError(err)
-        const fieldDetail =
-          fieldErrors && Object.keys(fieldErrors).length
-            ? Object.entries(fieldErrors)
-                .map(([field, msg]) => `${field}: ${msg}`)
-                .join('; ')
-            : null
+        const fieldDetail = accountFieldErrorsText(fieldErrors, t)
         const detailed =
           fieldDetail && message
             ? `${message} — ${fieldDetail}`

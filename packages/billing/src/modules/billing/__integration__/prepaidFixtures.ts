@@ -116,7 +116,15 @@ export async function balance(request: APIRequestContext, token: string, account
   return res.body.balance as string
 }
 
-export type Txn = { id: string; type: string; amount: string; source_ref: string | null; description: string | null; metadata: Json | null }
+export type Txn = {
+  id: string
+  type: string
+  amount: string
+  source_ref: string | null
+  invoice_id?: string | null
+  description: string | null
+  metadata: Json | null
+}
 
 export async function transactions(request: APIRequestContext, token: string, accountId: string): Promise<Txn[]> {
   const res = await call(request, token, 'GET', `/api/billing/transactions?billAccountId=${accountId}&pageSize=100`)

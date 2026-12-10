@@ -63,6 +63,8 @@ export function AssetDeviceDetailsDialog<TAsset>({
     }
   }
 
+  const saveLabel = saving ? t('cpq.common.saving', 'Saving...') : t('cpq.common.save', 'Save')
+
   const onKeyDown = (event: React.KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void save() }
   }
@@ -90,13 +92,16 @@ export function AssetDeviceDetailsDialog<TAsset>({
         )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>{t('cpq.common.cancel', 'Cancel')}</Button>
+          {/* The shortcut stays a hover hint (title); the accessible name is the button text. */}
           <Button
             onClick={() => void save()}
             disabled={!canSave}
             title={t('cpq.inventory.statusActions.saveShortcut', 'Ctrl/Cmd+Enter')}
+            aria-label={saveLabel}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
             data-testid="cpq-asset-device-details-save"
           >
-            {saving ? t('cpq.common.saving', 'Saving...') : t('cpq.common.save', 'Save')}
+            {saveLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

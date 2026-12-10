@@ -15,6 +15,7 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import {
+  apiCall,
   apiCallOrThrow,
   readApiResultOrThrow,
 } from '@open-mercato/ui/backend/utils/apiCall'
@@ -35,6 +36,7 @@ import { localTodayIso } from '../../../../lib/dateOnly'
 import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { itemTypeLabel } from '../../../../lib/itemLabels'
 import { itemWriteErrorMessage } from '../../../../lib/itemErrorMessages'
+import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../../../../lib/taxCategories'
 import { cpqSubscriptionHref } from '../../../../lib/navigation'
 import type { BillCycle } from '../../../../lib/billCycle'
 
@@ -145,6 +147,26 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
 
 // ─── Read-only view ──────────────────────────────────────────────
 
+/**
+ * UC-B11: the VAT category label in the UI language (then English, then the
+ * code), read from the organization's settings like the item form does.
+ * Best effort: without settings access the code is shown.
+ */
+function TaxCategoryValue({ code, locale }: { code: string; locale: string }) {
+  const [categories, setCategories] = React.useState<TaxCategory[]>([])
+  React.useEffect(() => {
+    let cancelled = false
+    void apiCall<{ settings?: { taxCategories?: unknown } }>('/api/billing/settings').then((call) => {
+      if (cancelled || !call.ok) return
+      setCategories(normalizeTaxCategories(call.result?.settings?.taxCategories))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  return <>{taxCategoryLabel(categories, code, locale)}</>
+}
+
 function ItemView({ row }: { row: BillingItemRow }) {
   const t = useT()
   const locale = useLocale()
@@ -201,7 +223,7 @@ function ItemView({ row }: { row: BillingItemRow }) {
       </DetailField>
       {row.tax_category ? (
         <DetailField label={t('billing.items.form.tax_category', 'VAT category')}>
-          <span className="font-mono text-xs">{row.tax_category}</span>
+          <TaxCategoryValue code={row.tax_category} locale={locale} />
         </DetailField>
       ) : null}
       {row.type === 'recurring' ? (

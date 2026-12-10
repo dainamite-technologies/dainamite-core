@@ -128,6 +128,7 @@ test.describe.serial('TC-BILL-017: invoice at prepaid close (UC-B1)', () => {
     const debits = ledger.filter((txn) => txn.amount.startsWith('-'))
     expect(debits.map((txn) => [txn.type, txn.amount, txn.source_ref])).toEqual([['invoice', '-79900.0000', 'close-invoice-2027-01-05']])
     expect(debits[0].metadata).toMatchObject({ invoice_id: invoice.id, invoice_gross: '79900.0000', open_after_debit: '0.0000' })
+    expect(debits[0].invoice_id).toBe(invoice.id)
     const allocations = (detail.body.allocations ?? []) as Json[]
     expect(allocations.map((row) => [row.source_type, row.source_id, row.amount])).toEqual([['wallet', debits[0].id, '79900.0000']])
     expect(await balance(request, token, accountId)).toBe('0.0000')

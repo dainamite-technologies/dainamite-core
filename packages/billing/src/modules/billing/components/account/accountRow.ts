@@ -77,8 +77,36 @@ export function toFormValues(row: AccountRow): AccountFormValues {
   }
 }
 
-/** Spec 2026-12-10 BD3: a grace-days field as sent to the API (blank = organization default). */
-export function graceDaysPayload(value: string): number | null {
-  const days = Number.parseInt(value, 10)
-  return value.trim() && Number.isInteger(days) && days >= 0 && days <= 27 ? days : null
+/**
+ * Spec 2026-12-10 BD3: a grace-days field as sent to the API. Blank = organization
+ * default (`null`); anything else is sent as entered, so the server's 0-27 check
+ * refuses an out-of-range value instead of it being stored as the default.
+ */
+export function graceDaysPayload(value: string): number | string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const days = Number(trimmed)
+  return Number.isFinite(days) ? days : trimmed
+}
+
+type Translate = (key: string, fallback?: string) => string
+
+/**
+ * Account save errors as one readable line: i18n-key messages from the API
+ * (for example `billing.validation.grace_days_range`) are translated and the
+ * grace fields get their form label; other fields keep the text as sent.
+ */
+export function accountFieldErrorsText(fieldErrors: Record<string, unknown> | null | undefined, t: Translate): string | null {
+  const entries = Object.entries(fieldErrors ?? {})
+  if (!entries.length) return null
+  const labels: Record<string, string> = {
+    renewalGraceDays: t('billing.accounts.form.renewal_grace', 'Renewal grace (days)'),
+    installationGraceDays: t('billing.accounts.form.installation_grace', 'Installation grace (days)'),
+  }
+  return entries
+    .map(([field, fieldMessage]) => {
+      const text = String(fieldMessage)
+      return `${labels[field] ?? field}: ${text.startsWith('billing.') ? t(text, text) : text}`
+    })
+    .join('; ')
 }

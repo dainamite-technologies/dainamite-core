@@ -344,7 +344,14 @@ const moneyNonNegative = z.number().finite().nonnegative()
 const paymentTermsDaysSchema = z.coerce.number().int().min(0).max(365)
 // Spec 2026-12-10 (BD3, UC-B3): grace days of an unfunded prepaid account.
 export const GRACE_DAYS_MAX = 27
-const graceDaysSchema = z.coerce.number().int().min(0).max(GRACE_DAYS_MAX)
+// The message is an i18n key (en/de/es/pl), shown by the settings and account
+// forms instead of zod's raw English text.
+export const GRACE_DAYS_ERROR = 'billing.validation.grace_days_range'
+const graceDaysSchema = z.coerce
+  .number({ message: GRACE_DAYS_ERROR })
+  .int({ message: GRACE_DAYS_ERROR })
+  .min(0, { message: GRACE_DAYS_ERROR })
+  .max(GRACE_DAYS_MAX, { message: GRACE_DAYS_ERROR })
 
 const invoiceLanguageSchema = z.string().trim().toLowerCase().pipe(z.enum(INVOICE_LANGUAGE_CODES))
 

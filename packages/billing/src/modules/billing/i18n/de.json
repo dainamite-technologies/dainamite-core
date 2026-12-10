@@ -1101,6 +1101,7 @@
   "billing.settings.prepaid.renewal_grace_days": "Kulanz nach Verlängerung (Tage)",
   "billing.settings.prepaid.installation_grace_days": "Kulanz nach Installation (Tage)",
   "billing.settings.prepaid.grace_days_help": "Tage mit Leistung, die ein ungedecktes Konto nach einem Abschluss (Verlängerung) oder nach dem Start seiner ersten Position (Installation) behält. Bei 0 läuft es am nächsten Tag ab. Ein Konto kann beide Werte überschreiben.",
+  "billing.validation.grace_days_range": "Ganze Tage von 0 bis 27 eingeben",
   "billing.settings.prepaid.unfunded_days_policy": "Ungedeckte Tage bei Reaktivierung",
   "billing.settings.prepaid.unfunded_days_policy.charge": "Berechnen",
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "Eine Zahlung muss auch die Tage vom ersten ungedeckten Tag bis zum Zahlungstag decken. Die nächste Rechnung berechnet sie in einer eigenen Zeile.",

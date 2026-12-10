@@ -1101,6 +1101,7 @@
   "billing.settings.prepaid.renewal_grace_days": "Karencja po odnowieniu (dni)",
   "billing.settings.prepaid.installation_grace_days": "Karencja po instalacji (dni)",
   "billing.settings.prepaid.grace_days_help": "Dni usługi, które nieopłacone konto zachowuje po zamknięciu okresu (odnowienie) lub po starcie pierwszej pozycji (instalacja). Przy 0 wygasa następnego dnia. Konto może nadpisać obie wartości.",
+  "billing.validation.grace_days_range": "Podaj pełne dni od 0 do 27",
   "billing.settings.prepaid.unfunded_days_policy": "Dni bez środków przy reaktywacji",
   "billing.settings.prepaid.unfunded_days_policy.charge": "Naliczaj",
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "Wpłata musi pokryć także dni od pierwszego dnia bez środków do dnia wpłaty. Następna faktura nalicza je w osobnej pozycji.",

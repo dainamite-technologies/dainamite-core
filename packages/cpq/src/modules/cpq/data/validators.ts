@@ -871,6 +871,8 @@ export const cpqOrderActivateSchema = z.object({
     .describe('New-sale orders only: also move the new subscription and its items from pending to active in the same step, with activatedAt on the activation date. Ignored for amend / renew / cancel orders. Default false.'),
   fulfillmentValues: z.record(z.string(), z.record(z.string(), z.unknown())).optional()
     .describe('New-sale orders only (UC-C2): device details captured at installation, keyed by order line id (`lines[].lineId` of the order) and then by fulfillment-time attribute code, for example `{ "<lineId>": { "serial": "ZTEG1234" } }`. Only lines that become assets. A required fulfillment-time attribute without a value, an invalid value or a unique value already held by another live asset refuses the whole activation.'),
+  effectiveDate: calendarDateSchema.nullish()
+    .describe('Amend orders only (UC-C5): replaces the effective date chosen on the quote for this activation and is stored on the order, YYYY-MM-DD; null clears it (the amendment takes effect on the activation day). Omitted: the order\'s own date. Checked like the quote\'s date: not before today or a later activation date, not before a target subscription\'s start, after today only with allowFutureProcessingDates. A date on another order type is a 400.'),
 })
 export type CpqOrderActivateInput = z.infer<typeof cpqOrderActivateSchema>
 

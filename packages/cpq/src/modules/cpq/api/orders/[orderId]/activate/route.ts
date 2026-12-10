@@ -7,7 +7,7 @@ import { CPQ_ORDER_RESOURCE_KIND, runCpqMutationGuards } from '../../../_helpers
 import { cpqErrorDoc } from '../../../_helpers/quoteRouteOpenApi'
 import { catalogRuleErrorResponse } from '../../../_helpers/catalogRuleErrors'
 import { cpqOrderActivateSchema } from '../../../../data/validators'
-import { isOrderError } from '../../../../services/cpqOrderService'
+import { AMEND_ONLY_EFFECTIVE_DATE_ERROR, isOrderError } from '../../../../services/cpqOrderService'
 import { resolveAuditActor } from '../../../../lib/auditActor'
 import type { DefaultCpqOrderService } from '../../../../services/cpqOrderService'
 
@@ -36,6 +36,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
     // that date, so a billing guard compares it instead of today. Null for
     // other orders, undated amendments and a missing order (answered 404 below).
     const guardContext = await service.getActivationGuardContext(orderId, scope)
+    // UC-C5 follow-up: `effectiveDate` overrides the amend date at activation;
+    // on another order type it is a validation error, like from-subscription.
+    if (body.effectiveDate != null && guardContext && guardContext.quoteType !== 'amend') {
+      return NextResponse.json(
+        { error: 'Validation error', details: { fieldErrors: { effectiveDate: [AMEND_ONLY_EFFECTIVE_DATE_ERROR] } } },
+        { status: 400 },
+      )
+    }
+    // The date the activation will use: the body's override (null clears),
+    // otherwise the order's own.
+    const effectiveDate = body.effectiveDate !== undefined ? body.effectiveDate : guardContext?.effectiveDate ?? null
 
     // Registered mutation guards run first (resource kind `cpq.order`,
     // action `activate`). CPQ owns no rule here: add-on packages use the hook
@@ -51,7 +62,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
         orderId,
         // Rule 5: guards see the chosen installation date (absent = today).
         ...(body.activationDate ? { activationDate: body.activationDate } : {}),
-        ...(guardContext?.effectiveDate ? { effectiveDate: guardContext.effectiveDate } : {}),
+        ...(guardContext?.quoteType === 'amend' && effectiveDate ? { effectiveDate } : {}),
       },
     })
     if (!guard.ok) return guard.response
@@ -61,6 +72,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
       activateSubscription: body.activateSubscription,
       // UC-C5 rule 12: the operator, on every change log the activation writes.
       performedByUserId: resolveAuditActor(ctx.auth),
+      // UC-C5 follow-up: amend orders only (checked above and in the service).
+      ...(body.effectiveDate !== undefined ? { effectiveDate: body.effectiveDate } : {}),
       // UC-C2: device details per order line that becomes an asset.
       ...(body.fulfillmentValues ? { fulfillmentValues: body.fulfillmentValues } : {}),
     })
@@ -120,20 +133,24 @@ export const openApi: OpenApiRouteDoc = {
         'activation date. `fulfillmentValues` (new sales only) captures device details on the new assets, keyed by ' +
         'order line id and then fulfillment-time attribute code; every new asset is checked, so a required ' +
         'fulfillment-time attribute without a value refuses the activation even without a body. ' +
-        'An amend order with an effective date (chosen on the quote) records it as the change log\'s `effectiveAt` and the ' +
+        '`effectiveDate` (amend orders only, YYYY-MM-DD or null) replaces the date chosen on the quote for this activation, ' +
+        'so a date that went stale can be fixed without re-quoting: it is stored on the order (`arcEffectiveDate`) in the ' +
+        'activation transaction, null clears it (the amendment takes effect on the activation day), omitted keeps the ' +
+        'order\'s date; sent with a non-null value for another order type it is a 400. ' +
+        'An amend order with an effective date (chosen on the quote or sent here) records it as the change log\'s `effectiveAt` and the ' +
         '`cpq.subscription.amended` event\'s `effectiveDate`; it is checked again here: not before today (or a later ' +
         'activation date), not after today without `allowFutureProcessingDates`, not before a target subscription\'s start. ' +
         'Every change log the activation writes records the authenticated user (`performedByUserId`) and `performedAt`. ' +
         'An empty body activates as before. Registered mutation guards run first (resource ' +
         'kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId, activationDate?, effectiveDate? }`; ' +
-        '`effectiveDate` is the amend effective date chosen on the quote, sent for amend orders that have one). A guard that blocks returns ' +
+        '`effectiveDate` is the amend effective date the activation uses, the body\'s override or the one chosen on the quote, sent for amend orders that have one). A guard that blocks returns ' +
         'its own status and body, typically 422 `{ error, code, ...details }` — add-on packages use this to enforce ' +
         'rules CPQ does not own (e.g. no activation before a date). A concurrent activation touching the same ' +
         'subscription returns 409 and the order stays retryable.',
       requestBody: { schema: cpqOrderActivateSchema },
       responses: [{ status: 200, description: 'Activated order' }],
       errors: [
-        cpqErrorDoc(400, 'Validation error, invalid JSON, or no organization selected'),
+        cpqErrorDoc(400, 'Validation error (also `effectiveDate` on an order that is not an amendment), invalid JSON, or no organization selected'),
         cpqErrorDoc(401, 'Unauthorized'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Order cannot be activated in its status, or concurrent modification detected'),

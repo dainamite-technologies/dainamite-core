@@ -195,7 +195,8 @@ export const openApi: OpenApiRouteDoc = {
         '`GET /api/billing/accounts?customerId&currencyCode&isActive=true`. For ARC amend / cancel orders, ' +
         '`earliestActivationDate` (YYYY-MM-DD) is the first day the order may be activated — the day billing of every ' +
         "target subscription has begun (per subscription its earliest active item's bill start) — with `earliestActivationReason { subscriptionId, itemDescription }`; " +
-        'both are null for other orders. Activating earlier is rejected by the connector guard (422 ' +
+        'both are null for other orders. `effectiveDate` (YYYY-MM-DD) is the effective date of an amend order that has one ' +
+        '(null otherwise): the guard compares it, not today, with `earliestActivationDate`. Activating earlier is rejected by the connector guard (422 ' +
         '`cpq_billing_connector.activation_before_billing_start`).',
       responses: [{ status: 200, description: 'The order billing setup view' }],
       errors: [errorDoc(400, 'Invalid order id'), errorDoc(401, 'Unauthorized'), errorDoc(404, 'CPQ order not found')],

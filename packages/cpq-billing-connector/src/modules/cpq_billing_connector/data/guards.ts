@@ -54,7 +54,7 @@ function blockedResult(
   const error = effectiveDate
     ? translate(
         'cpq_billing_connector.errors.effectiveDateBeforeBillingStart',
-        'This amendment can take effect from {date}, when billing for {item} starts. Its effective date {effectiveDate} is earlier: choose {date} or later on the quote.',
+        'This amendment can take effect from {date}, when billing for {item} starts. Its effective date {effectiveDate} is earlier: choose {date} or later on the quote or when activating.',
         { date: earliest.date, item: earliest.itemDescription, effectiveDate },
       )
     : translate(

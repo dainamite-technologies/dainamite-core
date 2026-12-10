@@ -1,7 +1,7 @@
 {
   "cpq_billing_connector.audit.orderSetupSave": "Save order billing setup",
   "cpq_billing_connector.errors.activationBeforeBillingStart": "This order can be activated from {date}, when billing for {item} starts. Activating earlier is blocked.",
-  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "This amendment can take effect from {date}, when billing for {item} starts. Its effective date {effectiveDate} is earlier: choose {date} or later on the quote.",
+  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "This amendment can take effect from {date}, when billing for {item} starts. Its effective date {effectiveDate} is earlier: choose {date} or later on the quote or when activating.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_billing_period": "Billing did not create {charge} of {product} on subscription {subscription} ({customer}): billing supports billing periods of up to every 24 months or every 5 years. Fix it in CPQ and run the change again.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_phase": "Billing did not create {charge} of {product} on subscription {subscription} ({customer}): one of its price phases is not valid for billing. Fix it in CPQ and run the change again.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.missing_amount": "Billing did not create {charge} of {product} on subscription {subscription} ({customer}): it has no one-time amount. Fix it in CPQ and run the change again.",
@@ -93,6 +93,7 @@
   "cpq_billing_connector.orderSetup.billStart.serviceStart": "Service start",
   "cpq_billing_connector.orderSetup.billStart.title": "Bill start",
   "cpq_billing_connector.orderSetup.earliestActivation": "This amendment can be activated from {date}, when billing for this subscription starts. Activating earlier is blocked.",
+  "cpq_billing_connector.orderSetup.earliestEffectiveDate": "This amendment takes effect on {effectiveDate}, before billing for this subscription starts on {date}. Activation is blocked until its effective date is {date} or later.",
   "cpq_billing_connector.orderSetup.issues.accountRequired": "Select a billing account.",
   "cpq_billing_connector.orderSetup.issues.addressIncomplete": "An address needs line 1, city, postal code and country.",
   "cpq_billing_connector.orderSetup.issues.cycleInvalid": "Check the bill cycle: the number of units or the day does not fit the unit.",

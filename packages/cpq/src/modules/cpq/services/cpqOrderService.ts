@@ -408,6 +408,10 @@ export class DefaultCpqOrderService {
    *     another live asset refuses the activation (coded 422).
    *     `captureFulfillmentValues` runs for every new asset, so required
    *     fulfillment-time attributes are enforced even without a body.
+   *   - `options.effectiveDate` (amend orders only, UC-C5 follow-up) replaces
+   *     the order's `arcEffectiveDate` for this activation (null clears it)
+   *     and is stored on the order in the same transaction; it is checked
+   *     like the order's own date. A date on another order type is a 400.
    *   - CA1: every write of the activation (inventory, assets, status moves)
    *     runs in one transaction, so a refusal half-way leaves nothing
    *     activated. Lifecycle events are emitted after the commit.
@@ -542,6 +546,14 @@ export class DefaultCpqOrderService {
 
     const quoteType = sourceQuote?.quoteType ?? 'new'
 
+    // UC-C5 follow-up: only an amendment has an effective date to override
+    // (the route answers the same 400 before the guards run).
+    if (options.effectiveDate != null && quoteType !== 'amend') {
+      throw new OrderError(400, AMEND_ONLY_EFFECTIVE_DATE_ERROR, {
+        details: { fieldErrors: { effectiveDate: [AMEND_ONLY_EFFECTIVE_DATE_ERROR] } },
+      })
+    }
+
     // Defence in depth (conversion already refuses): never activate a charge
     // the engine could not price; it would be billed as 0 or end billing.
     const unpriced = findUnpricedCharges(orderLines.map((line) => ({ lineId: line.orderLineId, charges: line.charges })))
@@ -575,6 +587,7 @@ export class DefaultCpqOrderService {
         activation,
         now,
         performedByUserId: options.performedByUserId ?? null,
+        ...(options.effectiveDate !== undefined ? { effectiveDate: options.effectiveDate } : {}),
       })
     }
 
@@ -676,7 +689,10 @@ export class DefaultCpqOrderService {
       // UC-C5 rules 10-11, CD3: the chosen effective date is checked again
       // now, against the processing date (today, or a later activation date)
       // and the start of every target subscription, before anything changes.
-      const effectiveDate = toDateColumn(orderConfig.arcEffectiveDate)
+      // A date sent with the activation (UC-C5 follow-up) replaces the
+      // order's one; null clears it.
+      const override = context.effectiveDate !== undefined
+      const effectiveDate = override ? context.effectiveDate ?? null : toDateColumn(orderConfig.arcEffectiveDate)
       if (effectiveDate) {
         const subscriptions = await em.find(CpqInventorySubscription, {
           id: { $in: targets.map((target) => target.subscriptionId) },
@@ -691,6 +707,8 @@ export class DefaultCpqOrderService {
           context.now,
         )
       }
+      // Stored on the order once accepted, in the activation transaction.
+      if (override) orderConfig.arcEffectiveDate = effectiveDate
       const effectiveAt = amendEffectiveAt(effectiveDate, context.now)
       for (const target of targets) {
         const lines = linesByTarget.get(target.subscriptionId) ?? []
@@ -1481,7 +1499,16 @@ export type ActivateOrderOptions = {
   fulfillmentValues?: FulfillmentValuesByLine
   /** UC-C5 rule 12: the authenticated user, recorded on every change log the activation writes. */
   performedByUserId?: string | null
+  /**
+   * Amend orders only (UC-C5 follow-up): replaces the order's effective date
+   * for this activation and is stored on the order; null clears it, omitted
+   * keeps it. A date on another order type is refused with 400.
+   */
+  effectiveDate?: string | null
 }
+
+/** 400 message of an effective date sent with a non-amend activation. */
+export const AMEND_ONLY_EFFECTIVE_DATE_ERROR = 'effectiveDate is only allowed for amend orders'
 
 /**
  * UC-C2: every order line named in `fulfillmentValues` must become an asset
@@ -1508,6 +1535,8 @@ type ArcActivationContext = {
   /** The activation moment (default `effectiveAt`). */
   now: Date
   performedByUserId: string | null
+  /** Amend only: the effective date sent with the activation (null clears); absent keeps the order's. */
+  effectiveDate?: string | null
 }
 
 /** What the activation transaction committed, for the post-commit events and the result. */

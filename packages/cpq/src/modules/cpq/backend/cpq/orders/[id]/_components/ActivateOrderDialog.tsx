@@ -28,7 +28,10 @@ import { FulfillmentValuesEditor } from '../../../../../components/FulfillmentVa
  * the default stays the server's today. New sales can also activate the
  * subscription in the same step, and capture the device details of the lines
  * that become assets (UC-C2: fulfillment-time attributes such as the ONT
- * serial). Cmd/Ctrl+Enter submits, Escape cancels.
+ * serial). An amend order shows its effective date (UC-C5), prefilled with
+ * the date chosen on the quote and sent only when changed, so a date that
+ * went stale can be fixed here (empty = the activation day).
+ * Cmd/Ctrl+Enter submits, Escape cancels.
  * The page mounts it only while open, so every opening starts from the defaults.
  */
 
@@ -65,9 +68,12 @@ export function ActivateOrderDialog<TResult>({
   const fmtDay = React.useCallback((day: string) => formatDisplayDate(day, locale) ?? day, [locale])
   const open = target !== null
   const isNewSale = (target?.quoteType ?? 'new') === 'new'
+  const isAmend = target?.quoteType === 'amend'
+  const quoteEffectiveDate = target?.arcEffectiveDate ?? ''
   const minDate = target?.createdAt ? target.createdAt.slice(0, 10) : undefined
   const [activationDate, setActivationDate] = React.useState(localToday())
   const [activateSubscription, setActivateSubscription] = React.useState(false)
+  const [effectiveDate, setEffectiveDate] = React.useState(quoteEffectiveDate)
   const [deviceValues, setDeviceValues] = React.useState<Record<string, Record<string, unknown>>>({})
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
@@ -75,6 +81,8 @@ export function ActivateOrderDialog<TResult>({
   const deviceLines = isNewSale ? target?.deviceLines ?? [] : []
   const missingDetails = deviceLines.some((line) => missingRequiredFulfillment(line.attributes, deviceValues[line.lineId] ?? {}).length > 0)
   const beforeOrder = !!minDate && !!activationDate && activationDate < minDate
+  // The quote's date is before today: the server would refuse it (no backdating).
+  const staleEffectiveDate = isAmend && !!effectiveDate && effectiveDate === quoteEffectiveDate && effectiveDate < localToday()
   const canSave = open && !saving && !!activationDate && !beforeOrder && !missingDetails
 
   const save = async () => {
@@ -90,6 +98,8 @@ export function ActivateOrderDialog<TResult>({
       ...(activationDate !== localToday() ? { activationDate } : {}),
       ...(isNewSale && activateSubscription ? { activateSubscription: true } : {}),
       ...(Object.keys(fulfillmentValues).length > 0 ? { fulfillmentValues } : {}),
+      // Amend only: the override, sent when changed (empty clears the quote's date).
+      ...(isAmend && effectiveDate !== quoteEffectiveDate ? { effectiveDate: effectiveDate || null } : {}),
     }
     try {
       const call = await apiCall<TResult>(`/api/cpq/orders/${target.orderId}/activate`, {
@@ -146,12 +156,23 @@ export function ActivateOrderDialog<TResult>({
               {t('cpq.orders.activate.errors.beforeOrderDate', 'The activation date cannot be before the order date ({orderDate}).', { orderDate: fmtDay(minDate) })}
             </p>
           )}
-          {target?.quoteType === 'amend' && (
-            <p className="text-xs text-muted-foreground" data-testid="cpq-activate-order-effective-date">
-              {target.arcEffectiveDate
-                ? t('cpq.quotes.detail.amendEffectiveDate', 'Takes effect on {date}', { date: fmtDay(target.arcEffectiveDate) })
-                : t('cpq.quotes.detail.amendEffectiveOnActivation', 'Takes effect on the activation day')}
-            </p>
+          {isAmend && (
+            <label className="block space-y-1">
+              <span className="text-xs font-medium">{t('cpq.orders.activate.fields.effectiveDate', 'Effective date')}</span>
+              <Input
+                type="date"
+                value={effectiveDate}
+                min={activationDate > localToday() ? activationDate : localToday()}
+                onChange={(event) => setEffectiveDate(event.target.value)}
+                aria-describedby="cpq-activate-order-effective-date-hint"
+                data-testid="cpq-activate-order-effective-date"
+              />
+              <span id="cpq-activate-order-effective-date-hint" className="block text-xs text-muted-foreground">
+                {staleEffectiveDate
+                  ? t('cpq.orders.activate.fields.effectiveDateStale', 'The date chosen on the quote ({date}) has passed. Pick a new date or clear it.', { date: fmtDay(quoteEffectiveDate) })
+                  : t('cpq.orders.activate.fields.effectiveDateHint', 'The day the amendment takes effect. Empty: the activation day.')}
+              </span>
+            </label>
           )}
           {isNewSale && (
             <label className="flex items-start gap-2 rounded-md border bg-background px-3 py-2 text-sm cursor-pointer">

@@ -239,6 +239,64 @@ describe('POST /api/cpq/orders/{orderId}/activate: amend effective date and perf
     expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), expect.objectContaining({ performedByUserId: USER_ID }))
   })
 
+  it('an effectiveDate in the body overrides the amend date: guards and service get it', async () => {
+    getActivationGuardContext.mockResolvedValue({ quoteType: 'amend', effectiveDate: '2026-12-08' })
+
+    const res = await POST(postActivate({ effectiveDate: '2026-12-12' }), params)
+
+    expect(res.status).toBe(200)
+    expect(runCpqMutationGuards).toHaveBeenCalledWith(expect.anything(), expect.any(Request), expect.objectContaining({
+      mutationPayload: { action: 'activate', orderId: ORDER_ID, effectiveDate: '2026-12-12' },
+    }))
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), expect.objectContaining({ effectiveDate: '2026-12-12' }))
+  })
+
+  it('effectiveDate null clears the amend date: no date for the guards, null for the service', async () => {
+    getActivationGuardContext.mockResolvedValue({ quoteType: 'amend', effectiveDate: '2026-12-08' })
+
+    const res = await POST(postActivate({ effectiveDate: null }), params)
+
+    expect(res.status).toBe(200)
+    expect(runCpqMutationGuards).toHaveBeenCalledWith(expect.anything(), expect.any(Request), expect.objectContaining({
+      mutationPayload: { action: 'activate', orderId: ORDER_ID },
+    }))
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), expect.objectContaining({ effectiveDate: null }))
+  })
+
+  it('without effectiveDate the service keeps the order date (no override key)', async () => {
+    getActivationGuardContext.mockResolvedValue({ quoteType: 'amend', effectiveDate: '2026-12-20' })
+    await POST(postActivate({}), params)
+    expect(activateOrder.mock.calls[0][2]).not.toHaveProperty('effectiveDate')
+  })
+
+  it('refuses effectiveDate on an order that is not an amendment with 400, before guards and writes', async () => {
+    for (const quoteType of ['new', 'cancel', 'renew']) {
+      activateOrder.mockClear()
+      runCpqMutationGuards.mockClear()
+      getActivationGuardContext.mockResolvedValue({ quoteType, effectiveDate: null })
+
+      const res = await POST(postActivate({ effectiveDate: '2026-12-12' }), params)
+
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ error: 'Validation error', details: { fieldErrors: { effectiveDate: [expect.any(String)] } } })
+      expect(runCpqMutationGuards).not.toHaveBeenCalled()
+      expect(activateOrder).not.toHaveBeenCalled()
+    }
+  })
+
+  it('refuses a malformed effectiveDate with 400', async () => {
+    getActivationGuardContext.mockResolvedValue({ quoteType: 'amend', effectiveDate: null })
+    const res = await POST(postActivate({ effectiveDate: '2026-02-30' }), params)
+    expect(res.status).toBe(400)
+    expect(activateOrder).not.toHaveBeenCalled()
+  })
+
+  it('documents the effectiveDate override in openApi', () => {
+    const post = openApi.methods.POST as { description?: string; requestBody?: { schema: { shape: Record<string, unknown> } } }
+    expect(post.description).toContain('`effectiveDate` (amend orders only')
+    expect(post.requestBody?.schema.shape).toHaveProperty('effectiveDate')
+  })
+
   it('answers the coded effective-date refusal with 422, code and params', async () => {
     const { CpqCatalogRuleError } = jest.requireActual('../../../../../services/catalogRuleError')
     const refusal = { effectiveDate: '2026-12-08', processingDate: '2026-12-10', today: '2026-12-10', reason: 'before_processing_date' }

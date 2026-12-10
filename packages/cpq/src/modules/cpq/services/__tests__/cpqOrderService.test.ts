@@ -1335,6 +1335,74 @@ describe('amend with an effective date and the performer (spec 2026-12-10 UC-C5,
     expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
   })
 
+  it('an effectiveDate override replaces a stale order date, stamps the change log and event, and is stored on the order', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-08', allowFutureProcessingDates: true })
+
+    await service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-12' })
+
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(
+      expect.objectContaining({ effectiveAt: new Date('2026-12-12T00:00:00.000Z') }),
+      SCOPE,
+    )
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-12' })
+    expect(order.arcEffectiveDate).toBe('2026-12-12')
+    expect(order.cpqStatus).toBe('active')
+    expect(em.flush).toHaveBeenCalled()
+  })
+
+  it('refuses an out-of-range override like the order date: nothing activated, the order date kept', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-15', allowFutureProcessingDates: true })
+
+    await expect(service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-09' })).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      status: 422,
+      params: { effectiveDate: '2026-12-09', processingDate: '2026-12-10', reason: 'before_processing_date' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(order.arcEffectiveDate).toBe('2026-12-15')
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+  })
+
+  it('refuses a future override without allowFutureProcessingDates (same reasons as the quote date)', async () => {
+    const { inventoryService, service } = arrangeArc({ allowFutureProcessingDates: false })
+    await expect(service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-20' })).rejects.toMatchObject({
+      code: 'cpq.arc.effective_date_out_of_range',
+      params: { effectiveDate: '2026-12-20', reason: 'after_today' },
+    })
+    expect(inventoryService.applyAmendment).not.toHaveBeenCalled()
+  })
+
+  it('an override of null clears the order date: the amendment takes effect now and no settings are read', async () => {
+    const { em, inventoryService, service, order } = arrangeArc({ effectiveDate: '2026-12-08' })
+
+    await service.activateOrder('oc1', SCOPE, { effectiveDate: null })
+
+    expect(inventoryService.applyAmendment).toHaveBeenCalledWith(expect.objectContaining({ effectiveAt: NOW }), SCOPE)
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-10' })
+    expect(order.arcEffectiveDate).toBeNull()
+    expect(em.findOne).not.toHaveBeenCalledWith(CpqSettings, expect.anything())
+  })
+
+  it('without an override keeps the order date on the order', async () => {
+    const { service, order } = arrangeArc({ effectiveDate: '2026-12-20', allowFutureProcessingDates: true })
+    await service.activateOrder('oc1', SCOPE)
+    expect(order.arcEffectiveDate).toBe('2026-12-20')
+    expect(amendedPayload()).toMatchObject({ effectiveDate: '2026-12-20' })
+  })
+
+  it('refuses an effectiveDate on an order that is not an amendment with 400 and writes nothing', async () => {
+    for (const quoteType of ['cancel', 'renew'] as const) {
+      const { em, inventoryService, service, order } = arrangeArc({ quoteType })
+      await expect(service.activateOrder('oc1', SCOPE, { effectiveDate: '2026-12-10' })).rejects.toMatchObject({ status: 400 })
+      expect(inventoryService.applyCancel).not.toHaveBeenCalled()
+      expect(inventoryService.applyRenewal).not.toHaveBeenCalled()
+      expect(em.flush).not.toHaveBeenCalled()
+      expect(order.cpqStatus).toBe('pending_activation')
+    }
+  })
+
   it('getActivationGuardContext: the amend effective date for the guards (CA2)', async () => {
     const dated = arrangeArc({ effectiveDate: '2026-12-20' })
     await expect(dated.service.getActivationGuardContext('oc1', SCOPE)).resolves.toEqual({ quoteType: 'amend', effectiveDate: '2026-12-20' })

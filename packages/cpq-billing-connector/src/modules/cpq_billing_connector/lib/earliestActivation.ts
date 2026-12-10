@@ -87,14 +87,17 @@ const ACTIVATABLE_ORDER_STATUSES = new Set(['draft', 'pending_activation'])
 
 /**
  * The date the Billing tab warns about: the earliest activation date while
- * it is still in the future and the order can still be activated; `null`
- * (no callout) otherwise.
+ * the order can still be activated and the guard would block it; `null`
+ * (no callout) otherwise. Same day as the guard (CA2): a dated amendment is
+ * compared on its `effectiveDate`, a cancel and an undated amendment on today.
  */
 export function activationHintDate(
-  view: { orderStatus: string; earliestActivationDate: string | null },
+  view: { orderStatus: string; earliestActivationDate: string | null; effectiveDate?: string | null },
   today: string,
 ): string | null {
   if (!ACTIVATABLE_ORDER_STATUSES.has(view.orderStatus)) return null
-  const date = view.earliestActivationDate
-  return date && date > today ? date : null
+  const earliest = view.earliestActivationDate
+  if (!earliest) return null
+  const day = view.effectiveDate ?? today
+  return day < earliest ? earliest : null
 }

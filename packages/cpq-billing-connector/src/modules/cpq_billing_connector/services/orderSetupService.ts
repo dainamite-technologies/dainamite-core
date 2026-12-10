@@ -39,6 +39,8 @@ export type CpqOrderReader = {
     quoteType: string
     /** `CpqQuoteConfiguration.id` of the source quote — the key of its ARC targets. */
     sourceQuoteId?: string | null
+    /** Amend orders (UC-C5): the chosen effective date, `YYYY-MM-DD`; null or absent = the activation day. */
+    arcEffectiveDate?: string | null
     lines: Array<{
       lineId: string
       offeringName: string
@@ -77,6 +79,11 @@ export type EarliestActivationView = {
   /** YYYY-MM-DD, or null when activation is not constrained. */
   earliestActivationDate: string | null
   earliestActivationReason: { subscriptionId: string; itemDescription: string } | null
+  /**
+   * Amend orders with a chosen effective date (UC-C5, CA2): YYYY-MM-DD, the
+   * day the activation guard compares instead of today; null otherwise.
+   */
+  effectiveDate?: string | null
 }
 
 export function toEarliestActivationView(earliest: EarliestActivation | null): EarliestActivationView {
@@ -324,6 +331,8 @@ export class CpqBillingOrderSetupService {
     ])
     return {
       ...toEarliestActivationView(earliest),
+      // CA2: the day the activation guard compares (CPQ sends it for amend orders only).
+      effectiveDate: order.quoteType === 'amend' ? toIsoDate(order.arcEffectiveDate) : null,
       orderId: order.id,
       orderStatus: order.cpqStatus,
       quoteType: order.quoteType,

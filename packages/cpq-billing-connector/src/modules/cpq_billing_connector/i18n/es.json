@@ -1,7 +1,7 @@
 {
   "cpq_billing_connector.audit.orderSetupSave": "Guardar configuración de facturación del pedido",
   "cpq_billing_connector.errors.activationBeforeBillingStart": "Este pedido se puede activar a partir del {date}, cuando empieza la facturación de {item}. No se permite activarlo antes.",
-  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "Esta modificación puede entrar en vigor a partir del {date}, cuando empieza la facturación de {item}. Su fecha efectiva {effectiveDate} es anterior: elija {date} o posterior en el presupuesto.",
+  "cpq_billing_connector.errors.effectiveDateBeforeBillingStart": "Esta modificación puede entrar en vigor a partir del {date}, cuando empieza la facturación de {item}. Su fecha efectiva {effectiveDate} es anterior: elija {date} o posterior en el presupuesto o al activar.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_billing_period": "Facturación no creó {charge} de {product} en la suscripción {subscription} ({customer}): facturación admite periodos de facturación de hasta 24 meses o 5 años. Corríjalo en CPQ y vuelva a ejecutar el cambio.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.invalid_phase": "Facturación no creó {charge} de {product} en la suscripción {subscription} ({customer}): una de sus fases de precio no es válida para facturación. Corríjalo en CPQ y vuelva a ejecutar el cambio.",
   "cpq_billing_connector.notifications.chargeRefused.body.create.missing_amount": "Facturación no creó {charge} de {product} en la suscripción {subscription} ({customer}): no tiene importe único. Corríjalo en CPQ y vuelva a ejecutar el cambio.",
@@ -93,6 +93,7 @@
   "cpq_billing_connector.orderSetup.billStart.serviceStart": "Inicio del servicio",
   "cpq_billing_connector.orderSetup.billStart.title": "Inicio de facturación",
   "cpq_billing_connector.orderSetup.earliestActivation": "Esta modificación se puede activar a partir del {date}, cuando empieza la facturación de esta suscripción. No se puede activar antes.",
+  "cpq_billing_connector.orderSetup.earliestEffectiveDate": "Esta modificación entra en vigor el {effectiveDate}, antes de que empiece la facturación de esta suscripción el {date}. La activación está bloqueada hasta que su fecha efectiva sea el {date} o posterior.",
   "cpq_billing_connector.orderSetup.issues.accountRequired": "Seleccione una cuenta de facturación.",
   "cpq_billing_connector.orderSetup.issues.addressIncomplete": "Una dirección necesita línea 1, ciudad, código postal y país.",
   "cpq_billing_connector.orderSetup.issues.cycleInvalid": "Revisa el ciclo de facturación: el número de unidades o el día no encaja con la unidad.",

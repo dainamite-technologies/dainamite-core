@@ -85,4 +85,16 @@ describe('activationHintDate', () => {
     expect(activationHintDate({ ...view, orderStatus: 'active' }, '2026-11-16')).toBeNull()
     expect(activationHintDate({ ...view, earliestActivationDate: null }, '2026-11-16')).toBeNull()
   })
+
+  it('compares a dated amendment on its effective date, like the guard (CA2)', () => {
+    const view = { orderStatus: 'pending_activation', earliestActivationDate: '2026-11-20' }
+    // Effective on or after the billing start: the guard passes, so no hint even though today is earlier.
+    expect(activationHintDate({ ...view, effectiveDate: '2026-11-20' }, '2026-11-16')).toBeNull()
+    expect(activationHintDate({ ...view, effectiveDate: '2026-12-01' }, '2026-11-16')).toBeNull()
+    // Effective before the billing start: blocked even when today is later.
+    expect(activationHintDate({ ...view, effectiveDate: '2026-11-18' }, '2026-11-25')).toBe('2026-11-20')
+    // Cancels and undated amendments (null) still compare today.
+    expect(activationHintDate({ ...view, effectiveDate: null }, '2026-11-16')).toBe('2026-11-20')
+    expect(activationHintDate({ ...view, effectiveDate: null }, '2026-11-25')).toBeNull()
+  })
 })

@@ -5,6 +5,8 @@ import { useParams, useRouter } from 'next/navigation'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_SPECIFICATION_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { NumberInput } from '../../../../components/NumberInput'
 import { DesignTimeValuesEditor } from '../../../../components/DesignTimeValuesEditor'
@@ -798,24 +800,40 @@ export default function SpecificationDetailPage(props: { params?: { id?: string 
           )}
         </div>
         {!isNew && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Edit lives in the page header next to Delete (OM standard
                 detail-page layout). The inline Edit button inside the
                 General card is removed in favour of this one. */}
-            {generalMode === 'view' && tab === 'general' && (
-              <Button
-                type="button"
-                onClick={() => {
-                  setFormSnapshot(form)
-                  setGeneralMode('edit')
-                }}
-              >
-                {t('cpq.common.edit', 'Edit')}
-              </Button>
-            )}
-            <Button type="button" variant="destructive" onClick={deleteSpec}>
-              {t('cpq.common.delete', 'Delete')}
-            </Button>
+            <DetailHeaderActions
+              spotId={CPQ_SPECIFICATION_HEADER_ACTIONS.spotId}
+              context={{ recordId: specId, record: savedHeader ?? header }}
+              actions={[
+                {
+                  id: 'edit',
+                  priority: CPQ_SPECIFICATION_HEADER_ACTIONS.priorities.edit,
+                  node: generalMode === 'view' && tab === 'general' ? (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setFormSnapshot(form)
+                        setGeneralMode('edit')
+                      }}
+                    >
+                      {t('cpq.common.edit', 'Edit')}
+                    </Button>
+                  ) : null,
+                },
+                {
+                  id: 'delete',
+                  priority: CPQ_SPECIFICATION_HEADER_ACTIONS.priorities.delete,
+                  node: (
+                    <Button type="button" variant="destructive" onClick={deleteSpec}>
+                      {t('cpq.common.delete', 'Delete')}
+                    </Button>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </div>

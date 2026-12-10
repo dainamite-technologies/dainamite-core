@@ -6,6 +6,8 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_ACCOUNT_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tabs, TabsList, TabsTrigger } from '@open-mercato/ui/primitives/tabs'
@@ -305,46 +307,78 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
           </span>
         }
         actionsContent={
-          <>
-            <Button type="button" variant="outline" onClick={() => setRunDialogOpen(true)}>
-              <Play size={16} />
-              {t('billing.accounts.run.action', 'Run billing')}
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={`/backend/billing/items/create?billAccountId=${row.id}`}>
-                <Plus size={16} />
-                {t('billing.accounts.detail.add_item', 'Add item')}
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={`/backend/billing/usage/create?billAccountId=${row.id}`}>
-                <Plus size={16} />
-                {t('billing.accounts.detail.add_usage', 'Add usage')}
-              </Link>
-            </Button>
-            {!editing ? (
-              <Button
-                type="button"
-                onClick={() => {
-                  setEditing(true)
-                  selectTab('overview')
-                }}
-              >
-                <Pencil size={16} />
-                {t('billing.common.edit', 'Edit')}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleDelete}
-              disabled={deleting}
-            >
-              {deleting
-                ? t('billing.accounts.detail.delete.in_progress', 'Deleting…')
-                : t('billing.accounts.detail.delete.action', 'Soft delete')}
-            </Button>
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_ACCOUNT_HEADER_ACTIONS.spotId}
+            context={{ recordId: accountId, record: row, reload: () => load({ silent: true }) }}
+            actions={[
+              {
+                id: 'run-billing',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.runBilling,
+                node: (
+                  <Button type="button" variant="outline" onClick={() => setRunDialogOpen(true)}>
+                    <Play size={16} />
+                    {t('billing.accounts.run.action', 'Run billing')}
+                  </Button>
+                ),
+              },
+              {
+                id: 'add-item',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.addItem,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/items/create?billAccountId=${row.id}`}>
+                      <Plus size={16} />
+                      {t('billing.accounts.detail.add_item', 'Add item')}
+                    </Link>
+                  </Button>
+                ),
+              },
+              {
+                id: 'add-usage',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.addUsage,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/usage/create?billAccountId=${row.id}`}>
+                      <Plus size={16} />
+                      {t('billing.accounts.detail.add_usage', 'Add usage')}
+                    </Link>
+                  </Button>
+                ),
+              },
+              {
+                id: 'edit',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.edit,
+                node: !editing ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setEditing(true)
+                      selectTab('overview')
+                    }}
+                  >
+                    <Pencil size={16} />
+                    {t('billing.common.edit', 'Edit')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'delete',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.delete,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleDelete}
+                    disabled={deleting}
+                  >
+                    {deleting
+                      ? t('billing.accounts.detail.delete.in_progress', 'Deleting…')
+                      : t('billing.accounts.detail.delete.action', 'Soft delete')}
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>

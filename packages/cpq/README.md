@@ -56,6 +56,36 @@ The package ships `src/` (for TypeScript consumers' types) and
 build convention, no `.d.ts` is emitted — `exports.types` resolves
 directly to source.
 
+## Header action spots
+
+Every CPQ record page renders its header buttons through `DetailHeaderActions`.
+A module can add a button to the same row, in a chosen place, by mapping a
+widget to the page's spot. Higher `priority` renders further left; a widget
+without one goes after the page's buttons, before the trailing menu.
+
+| Page | Spot | Built-in buttons (priority) |
+|---|---|---|
+| Quote | `cpq.quote.detail:header-actions` | View Sales Quote 500, Go to order / Cancel / Add Offering 400, Modify Subscription 300, Convert to Order 200, then the "More actions" menu |
+| Order | `cpq.order.detail:header-actions` | View Sales Order 500, Source Quote 400, Activate 300, Cancel 200 |
+| Subscription | `cpq.subscription.detail:header-actions` | Status actions 500, Amend 400, Renew 300, Cancel 200 |
+| Asset | `cpq.asset.detail:header-actions` | none |
+| Offering | `cpq.offering.detail:header-actions` | Edit 500, Delete 100 |
+| Specification | `cpq.specification.detail:header-actions` | Edit 500, Delete 100 |
+| Price rule | `cpq.price_rule.detail:header-actions` | Activate / Deactivate 500, Edit 400, Delete 100 |
+| Pricing table | `cpq.pricing_table.detail:header-actions` | Export to Excel 500, Import from Excel 400, Edit 300, Delete 100 |
+| Wizard definition | `cpq.wizard_definition.detail:header-actions` | none, then the "..." menu |
+
+```ts
+// widgets/injection-table.ts of your module
+'cpq.quote.detail:header-actions': [
+  { widgetId: '<your_module>.injection.quote-pdf', priority: 450 }, // between View Sales Quote and Add Offering
+],
+```
+
+The widget renders one `Button` (no wrapper, no helper text) and gets
+`context = { recordId, record, reload? }` and `data = record`. Source of truth:
+`src/modules/cpq/lib/detailHeaderActions.ts`.
+
 ## Distribution model (per SPEC-001)
 
 - **L1** — Open Mercato core consumed from `@open-mercato/*` (npm).

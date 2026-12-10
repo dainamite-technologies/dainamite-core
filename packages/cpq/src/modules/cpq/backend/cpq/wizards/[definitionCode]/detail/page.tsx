@@ -4,6 +4,8 @@ import { useRouter } from 'next/navigation'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
+import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { CPQ_WIZARD_DEFINITION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import type {
   WizardDefinitionResult,
@@ -266,15 +268,22 @@ export default function CpqWizardDetailPage({ params }: { params: Record<string,
         </div>
         {/* Actions live in a 3-dot menu — wizards are read-only in admin UI
             for the time being, so only `Preview` is exposed. */}
-        <div className="shrink-0">
-          <RowActions
-            items={[
-              {
-                id: 'preview',
-                label: t('cpq.wizards.actions.preview', 'Preview'),
-                onSelect: () => router.push(`/backend/cpq/wizards/${definitionCode}`),
-              },
-            ]}
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <DetailHeaderActions
+            spotId={CPQ_WIZARD_DEFINITION_HEADER_ACTIONS.spotId}
+            context={{ recordId: definitionCode, record: definition }}
+            actions={[]}
+            trailing={
+              <RowActions
+                items={[
+                  {
+                    id: 'preview',
+                    label: t('cpq.wizards.actions.preview', 'Preview'),
+                    onSelect: () => router.push(`/backend/cpq/wizards/${definitionCode}`),
+                  },
+                ]}
+              />
+            }
           />
         </div>
       </div>

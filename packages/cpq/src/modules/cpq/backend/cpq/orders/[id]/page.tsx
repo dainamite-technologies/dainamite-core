@@ -6,6 +6,8 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_ORDER_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import {
   orderCpqStatusMap,
   type OrderCpqStatus,
@@ -257,6 +259,15 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
     }
   }
 
+  // Lets an injected header button refresh the order after it changed it.
+  const reloadOrder = React.useCallback(async () => {
+    try {
+      setOrder(await apiJson<OrderResult>(t, `/api/cpq/orders/${cpqOrderId}`))
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }, [cpqOrderId, t])
+
   const cancelOrder = async () => {
     if (!order) return
     try {
@@ -334,37 +345,59 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
           </div>
         }
         actionsContent={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push(`/backend/sales/orders/${order.orderId}`)}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t('cpq.orders.detail.viewSalesOrder', 'View Sales Order')}
-            </Button>
-            {order.sourceQuoteId && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => router.push(`/backend/cpq/quotes/${order.sourceQuoteId}`)}
-              >
-                {t('cpq.orders.detail.sourceQuote', 'Source Quote')}
-              </Button>
-            )}
-            {canActivate && (
-              <Button type="button" onClick={activateOrder} disabled={activating}>
-                {activating ? <Spinner /> : <Play className="h-4 w-4" />}
-                {t('cpq.orders.detail.activate', 'Activate')}
-              </Button>
-            )}
-            {canCancel && (
-              <Button type="button" variant="destructive-outline" onClick={cancelOrder}>
-                <X className="h-4 w-4" />
-                {t('cpq.common.cancel', 'Cancel')}
-              </Button>
-            )}
-          </>
+          <DetailHeaderActions
+            spotId={CPQ_ORDER_HEADER_ACTIONS.spotId}
+            context={{ recordId: cpqOrderId, record: order, reload: reloadOrder }}
+            actions={[
+              {
+                id: 'view-sales-order',
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.viewSalesOrder,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => router.push(`/backend/sales/orders/${order.orderId}`)}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t('cpq.orders.detail.viewSalesOrder', 'View Sales Order')}
+                  </Button>
+                ),
+              },
+              {
+                id: 'source-quote',
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.sourceQuote,
+                node: order.sourceQuoteId ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => router.push(`/backend/cpq/quotes/${order.sourceQuoteId}`)}
+                  >
+                    {t('cpq.orders.detail.sourceQuote', 'Source Quote')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'activate',
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.activate,
+                node: canActivate ? (
+                  <Button type="button" onClick={activateOrder} disabled={activating}>
+                    {activating ? <Spinner /> : <Play className="h-4 w-4" />}
+                    {t('cpq.orders.detail.activate', 'Activate')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'cancel',
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.cancel,
+                node: canCancel ? (
+                  <Button type="button" variant="destructive-outline" onClick={cancelOrder}>
+                    <X className="h-4 w-4" />
+                    {t('cpq.common.cancel', 'Cancel')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
 

@@ -44,7 +44,7 @@ Every tool calls an existing billing REST route in-process. So the tool needs th
 | `billing.list_items` | `GET /api/billing/items` | `billing.item.view` |
 | `billing.list_usage` | `GET /api/billing/usage` | `billing.usage.view` |
 | `billing.list_invoices` | `GET /api/billing/invoices` | `billing.invoice.view` |
-| `billing.get_invoice` | `GET /api/billing/invoices/:id` (lines, allocations, corrections) | `billing.invoice.view` |
+| `billing.get_invoice` | `GET /api/billing/invoices/:id` (lines with their VAT category code and label, allocations including `wallet` settlements, corrections, `vatSummary` grouped by rate and VAT category) | `billing.invoice.view` |
 | `billing.list_payments` | `GET /api/billing/payments` | `billing.payment.view` |
 | `billing.get_payment` | `GET /api/billing/payments/:id` (with allocations) | `billing.payment.view` |
 | `billing.get_payment_import` | `GET /api/billing/payment-imports/:id` (status `queued` / `processing` / `completed` / `failed`, failure reason, counts per outcome, rejected row errors) | `billing.payment.view` |
@@ -56,6 +56,8 @@ Every tool calls an existing billing REST route in-process. So the tool needs th
 | `billing.list_run_outcomes` | `GET /api/billing/run-outcomes` | `billing.run.view` |
 | `billing.list_item_status_periods` | `GET /api/billing/items/status-periods` (rows with the line name and status / charging / dates labels) | `billing.item.view` |
 | `billing.get_item_schedule` | `GET /api/billing/items?id=` (one line: regular price, own period, billed-through day, phases with dates, names and prices, status periods, all with labels) | `billing.item.view` |
+| `billing.get_account_funding` | `GET /api/billing/accounts/:id/funding` (funding state `not_started` / `funded` / `grace` / `lapsed`, `graceUntil`, `unfundedFrom`, reservation: period, requirement, reserved, available, shortfall, and `amountNeeded`; for a `lapsed` account `amountNeeded` is the payment that reactivates it, with the `reactivation` quote; `unfundedWindows` lists waived or charged unfunded days) | `billing.funding.view` |
+| `billing.preview_reservation` | `POST /api/billing/accounts/:id/reservation/preview` (saves nothing: the requirement, reserved, available and `amountNeeded` if items were added or ended) | `billing.funding.view` |
 | `cpq_billing_connector.get_order_setup` (connector) | `GET /api/cpq_billing_connector/order-setups/:orderId` | `cpq_billing_connector.order_setup.view` |
 
 Notes:
@@ -64,6 +66,7 @@ Notes:
 - `billing.get_invoice` drops the buyer / seller snapshots (names, addresses, tax ids) unless the call asks for them with `includeParties: true`.
 - A Bill Run commits its accounts in chunks, so `billing.get_bill_run` on a `running` run shows `summary.progress` (accounts done of total) and the outcomes written so far; a run stopped by an error is `failed` with `summary.error` and keeps those outcomes.
 - A bank CSV import runs in the background, so `billing.get_payment_import` is how the agent learns the result: the counts are final only when `status` is `completed`. `billing.list_payments` with `importId` lists the payments of one import.
+- Funding (`billing.get_account_funding`, the reservation tools and `billing.run_funding_check`) applies only when the organization's `prepaidFundingMode` is `reserve`. With `off` (the default) the figures are null and the write tools answer `billing.reservation.mode_off`.
 - The "active only" and "rated only" filters can only narrow to `true`. The accounts, items and usage routes read the query value `false` as `true`, so the tools never send it.
 
 ### Write tools
@@ -71,7 +74,11 @@ Notes:
 | Tool | Backing route | Permission | What it does |
 |---|---|---|---|
 | `billing.trigger_bill_run` | `POST /api/billing/runs` | `billing.run.trigger` | Starts a **dry** or **test** run, optionally for an as-of date and selected accounts. Real runs are not available to the agent. |
-| `billing.record_payment` | `POST /api/billing/payments` | `billing.payment.manage` | Records a manual payment. With an account it is matched and applied to that account's open invoices, oldest due first. |
+| `billing.record_payment` | `POST /api/billing/payments` | `billing.payment.manage` | Records a manual payment. With an account it is matched and applied to that account's open invoices, oldest due first. With `method` and `externalReference` it is idempotent: the same reference with the same data returns the first payment, with different data it is refused (`billing.payment.reference_conflict`). |
+| `billing.record_wallet_payment` | `POST /api/billing/wallet-payments` | `billing.payment.manage` | One-step payment to a prepaid account's wallet (`accountId`, `amount`, `currencyCode`, `receivedAt`, `method`, `externalReference`). Pays the account's open invoices first, oldest due first, and credits the rest to the wallet. Idempotent on `method` + `externalReference` (`replayed: true` on a repeat). A `receivedAt` after today needs `allowFutureProcessingDates`. In `reserve` mode it also refreshes the reservation, can restore a grace account, and reactivates a lapsed account when the money covers the next period (the cycle restarts on the payment day; the result then carries `funding.reactivated`, otherwise `funding.amountNeeded`). Returns `{ paymentId, status, topupId, allocatedAmount, creditedAmount, replayed }`. |
+| `billing.increase_reservation` | `POST /api/billing/accounts/:id/reservation/increase` | `billing.funding.manage` | Reserves `amount` more of the wallet for the open period (`reason`, `idempotencyKey`). All or nothing: without enough available money it is refused with `billing.reservation.insufficient_funds` and the `shortfall`. A repeat with the same key changes nothing. |
+| `billing.release_reservation_increase` | `POST /api/billing/accounts/:id/reservation/release-increase` | `billing.funding.manage` | Undoes one earlier increase by its `idempotencyKey` (for a caller whose own change failed). |
+| `billing.run_funding_check` | `POST /api/billing/funding-check` | `billing.funding.manage` | Runs the funding check now (optionally as of a date): accounts whose grace has ended become `lapsed`, and accounts with enough money are restored. The scheduled Bill Run runs it as its last step. |
 | `billing.update_item_schedule` | `PUT /api/billing/items` | `billing.item.manage` + `billing.item.view` | Sets a recurring item's own billing period and / or its price phases (trial, promotion, ramp; the description has worked examples). Refused when invoiced days would be re-priced (`billing.item.phase_edit_billed`). An unsupported billing period (past every 24 months or 5 years) or a phase schedule that does not resolve is refused before the approval card, with the reason in the operator's language ("Not proposed: ..."). Returns the saved schedule in the `billing.get_item_schedule` shape. |
 | `billing.set_item_status` | `POST /api/billing/items/status-periods` | `billing.item.manage` + `billing.item.view` | Pauses, suspends or flags (grace) one line for a date range. Refused for CPQ lines and overlapping periods. |
 | `billing.end_item_status` | `PUT /api/billing/items/status-periods` | `billing.item.manage` + `billing.item.view` | Resumes a line: sets the last day of its status period. |

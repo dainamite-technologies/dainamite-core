@@ -1,7 +1,7 @@
 # Header action spots on every CPQ and billing record page
 
 **Date**: 2026-12-10
-**Status**: Approved
+**Status**: Implemented
 **Last synced with code**: 2026-12-10, branch feat/detail-header-actions-spot db0b27ee
 
 **Packages**:
@@ -102,7 +102,7 @@ adding one is a minor change.
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| 1. Spots, component, guard, docs | In review | 319eaf03, db0b27ee | 2026-12-10 | 9 cpq + 9 billing pages; review fixes: sharedState in widget context, silent reload |
+| 1. Spots, component, guard, docs | Done | PR #175 | 2026-12-10 | 9 cpq + 9 billing pages; review fixes: sharedState in widget context, silent reload, widget onLoad |
 
 ## As-built notes
 

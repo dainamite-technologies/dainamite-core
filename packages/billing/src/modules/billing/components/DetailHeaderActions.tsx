@@ -40,7 +40,8 @@ export function DetailHeaderActions<TRecord>({
   actions,
   trailing,
 }: DetailHeaderActionsProps<TRecord>) {
-  const { widgets } = useInjectionWidgets(spotId, { context })
+  // Like Open Mercato's InjectionSpot: widgets' `eventHandlers.onLoad` runs once they load.
+  const { widgets } = useInjectionWidgets(spotId, { context, triggerOnLoad: true })
 
   const items = React.useMemo<RowItem[]>(() => {
     const own: RowItem[] = actions

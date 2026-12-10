@@ -62,7 +62,7 @@ it('renders only the page buttons, in the given order, when nothing is injected'
     />,
   )
   expect(order(html)).toEqual(['View', 'Add', 'More'])
-  expect(useInjectionWidgets).toHaveBeenCalledWith('billing.invoice.detail:header-actions', { context })
+  expect(useInjectionWidgets).toHaveBeenCalledWith('billing.invoice.detail:header-actions', { context, triggerOnLoad: true })
 })
 
 it('places injected buttons by priority between page buttons and keeps the trailing menu last', () => {

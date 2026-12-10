@@ -5,6 +5,8 @@ import { ensureOrganizationScope, ensureTenantScope } from '@open-mercato/shared
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { billingSettingsUpdateSchema, type BillingSettingsUpdateInput } from '../data/validators'
 import { getBillingSettings, serializeBillingSettings, taxRateColumn } from '../lib/billingSettings'
+import { BillingItem, type BillingSettings } from '../data/entities'
+import { normalizeTaxCategories, TAX_CATEGORY_IN_USE } from '../lib/taxCategories'
 import { isSchedulerAvailable, registerTenantSchedules, syncBillRunSchedule, type SchedulerContainer } from '../lib/billingSchedules'
 
 /**
@@ -73,6 +75,10 @@ const updateSettingsCommand: CommandHandler<
     if (parsed.allowFutureProcessingDates !== undefined) {
       settings.allowFutureProcessingDates = parsed.allowFutureProcessingDates
     }
+    if (parsed.taxCategories !== undefined) {
+      await assertRemovedCategoriesUnused(em, settings, parsed.taxCategories)
+      settings.taxCategories = parsed.taxCategories.map((entry) => ({ code: entry.code, labels: { ...entry.labels } }))
+    }
 
     const nextEnabled = parsed.scheduledRunEnabled ?? settings.scheduledRunEnabled === true
     const nextTime = parsed.scheduledRunTime ?? settings.scheduledRunTime
@@ -96,6 +102,41 @@ const updateSettingsCommand: CommandHandler<
     }
     return serializeBillingSettings(settings)
   },
+}
+
+/**
+ * UC-B11: a VAT category still set on a (not deleted) item cannot leave the
+ * list, so no item keeps a code the organization no longer defines. Posted
+ * lines are unaffected either way: they carry their own snapshot.
+ */
+async function assertRemovedCategoriesUnused(
+  em: EntityManager,
+  settings: BillingSettings,
+  next: ReadonlyArray<{ code: string }>,
+): Promise<void> {
+  const kept = new Set(next.map((entry) => entry.code))
+  const removed = normalizeTaxCategories(settings.taxCategories)
+    .map((entry) => entry.code)
+    .filter((code) => !kept.has(code))
+  if (removed.length === 0) return
+  const inUse = await em.find(
+    BillingItem,
+    {
+      tenantId: settings.tenantId,
+      organizationId: settings.organizationId,
+      taxCategory: { $in: removed },
+      deletedAt: null,
+    } as never,
+    { fields: ['id', 'taxCategory'] as never, limit: 100 },
+  )
+  const codes = [...new Set(inUse.map((item) => item.taxCategory).filter((code): code is string => Boolean(code)))]
+  if (codes.length === 0) return
+  throw new CrudHttpError(409, {
+    error: `VAT categories still used by billing items cannot be removed: ${codes.join(', ')}`,
+    code: TAX_CATEGORY_IN_USE,
+    codes,
+    fieldErrors: { taxCategories: TAX_CATEGORY_IN_USE },
+  })
 }
 
 const SCHEDULER_UNAVAILABLE = 'billing.settings.error.scheduler_unavailable'

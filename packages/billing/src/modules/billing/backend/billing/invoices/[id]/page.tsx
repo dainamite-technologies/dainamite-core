@@ -17,6 +17,7 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import {
+  apiCall,
   apiCallOrThrow,
   readApiResultOrThrow,
 } from '@open-mercato/ui/backend/utils/apiCall'
@@ -35,6 +36,8 @@ import { invoiceStatusLabel } from '../../../../lib/invoiceStatusLabel'
 import { InvoiceLineExtras } from '../../../../components/InvoiceLineExtras'
 import { invoicePdfHref, resolveInvoiceReturnTarget } from '../../../../lib/navigation'
 import { CreateMemoDialog } from '../../../../components/CreateMemoDialog'
+import { groupVatSummary, type VatSummaryGroup } from '../../../../lib/vatSummary'
+import { normalizeTaxCategories, type TaxCategory } from '../../../../lib/taxCategories'
 
 // Spec 0: billing_invoices / billing_invoice_lines field names.
 type BillingInvoice = {
@@ -87,6 +90,9 @@ type InvoiceLine = {
   currency_code: string
   unit_price_net: string
   tax_rate: string | number | null
+  /** UC-B11: VAT category snapshot (null without one). */
+  tax_category_code?: string | null
+  tax_category_label?: string | null
   net_amount: string
   tax_amount: string
   gross_amount: string
@@ -438,6 +444,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
               quantity: values.quantity,
               unitPriceNet: values.unitPriceNet,
               ...(values.taxRate !== undefined ? { taxRate: values.taxRate } : {}),
+              ...(values.taxCategory ? { taxCategory: values.taxCategory } : {}),
             }),
           })
           flash(t('billing.invoices.lines.add.success', 'Line added'), 'success')
@@ -456,6 +463,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
                   ? { totalNetAmount: values.totalNetAmount }
                   : {}),
                 ...(values.taxRate !== undefined ? { taxRate: values.taxRate } : {}),
+                ...(values.taxCategory !== undefined ? { taxCategory: values.taxCategory } : {}),
               },
             }),
           })
@@ -507,6 +515,19 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
   )
 
   const canEditLines = invoice?.status === 'draft'
+  // UC-B11: VAT categories for the line dialog. Best effort: without access to
+  // the billing settings the picker stays hidden.
+  const [taxCategories, setTaxCategories] = React.useState<TaxCategory[]>([])
+  React.useEffect(() => {
+    if (!canEditLines) return
+    let cancelled = false
+    void apiCall<{ settings?: { taxCategories?: unknown } }>('/api/billing/settings').then((call) => {
+      if (!cancelled && call.ok) setTaxCategories(normalizeTaxCategories(call.result?.settings?.taxCategories))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canEditLines])
 
   // Newest first; deliveries are a short, append-only log on the invoice.
   const deliveries = React.useMemo(
@@ -549,6 +570,52 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
     [t, locale],
   )
 
+  // UC-B11 (addendum A9): VAT summary per rate and VAT category, the same
+  // grouping as the PDF and the JSON read (`lib/vatSummary.ts`).
+  const vatSummary = React.useMemo<VatSummaryGroup[]>(
+    () =>
+      groupVatSummary(
+        lines.map((line) => ({
+          taxRate: line.tax_rate,
+          netAmount: line.net_amount,
+          taxAmount: line.tax_amount,
+          grossAmount: line.gross_amount,
+          taxCategoryCode: line.tax_category_code ?? null,
+          taxCategoryLabel: line.tax_category_label ?? null,
+        })),
+      ),
+    [lines],
+  )
+  const vatSummaryColumns = React.useMemo<ColumnDef<VatSummaryGroup>[]>(() => {
+    const currency = invoice?.currency_code ?? ''
+    return [
+      {
+        accessorKey: 'rate',
+        header: t('billing.invoices.vat_summary.rate', 'VAT rate'),
+        cell: ({ row }) => `${row.original.rate} %`,
+      },
+      {
+        accessorKey: 'category',
+        header: t('billing.invoices.vat_summary.category', 'VAT category'),
+        cell: ({ row }) => (row.original.category ? row.original.categoryLabel ?? row.original.category : '-'),
+      },
+      {
+        accessorKey: 'net',
+        header: t('billing.invoices.lines.columns.total', 'Total net'),
+        cell: ({ row }) => formatMoney(String(row.original.net), currency),
+      },
+      {
+        accessorKey: 'tax',
+        header: t('billing.invoices.lines.columns.tax_amount', 'VAT'),
+        cell: ({ row }) => formatMoney(String(row.original.tax), currency),
+      },
+      {
+        accessorKey: 'gross',
+        header: t('billing.invoices.lines.columns.gross', 'Gross'),
+        cell: ({ row }) => formatMoney(String(row.original.gross), currency),
+      },
+    ]
+  }, [invoice?.currency_code, t])
   const lineColumns = React.useMemo<ColumnDef<InvoiceLine>[]>(
     () => [
       {
@@ -575,6 +642,12 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
                 {operatorAdded ? (
                   <Tag variant="info">
                     {t('billing.invoices.lines.operator_added', 'Operator-added')}
+                  </Tag>
+                ) : null}
+                {row.original.tax_category_code ? (
+                  <Tag variant="neutral">
+                    {t('billing.invoices.lines.tax_category', 'VAT category')}:{' '}
+                    {row.original.tax_category_label || row.original.tax_category_code}
                   </Tag>
                 ) : null}
               </div>
@@ -654,6 +727,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       quantity: Number.parseFloat(dialogTargetLine.quantity),
       unitPriceNet: Number.parseFloat(dialogTargetLine.unit_price_net),
       taxRate: dialogTargetLine.tax_rate != null ? Number.parseFloat(String(dialogTargetLine.tax_rate)) : undefined,
+      taxCategory: dialogTargetLine.tax_category_code ?? null,
     }
   }, [dialogMode, dialogTargetLine])
 
@@ -879,6 +953,24 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
             />
           </div>
 
+          {vatSummary.length > 0 ? (
+            <div>
+              <h2 className="text-base font-semibold mb-2">{t('billing.invoices.vat_summary.title', 'VAT summary')}</h2>
+              <DataTable
+                columns={vatSummaryColumns}
+                data={vatSummary}
+                isLoading={false}
+                pagination={{
+                  page: 1,
+                  pageSize: Math.max(vatSummary.length, 1),
+                  total: vatSummary.length,
+                  totalPages: 1,
+                  onPageChange: () => undefined,
+                }}
+              />
+            </div>
+          ) : null}
+
           {corrections.length > 0 ? (
             <div>
               <h2 className="text-base font-semibold mb-2">{t('billing.memo.corrections', 'Corrections')}</h2>
@@ -943,6 +1035,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           mode={dialogMode ?? 'add'}
           initial={dialogInitial}
           submitting={dialogSubmitting}
+          taxCategories={taxCategories}
           onCancel={() => {
             setDialogMode(null)
             setDialogTargetLine(null)

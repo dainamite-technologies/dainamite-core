@@ -35,9 +35,19 @@ const billingStatementListItemSchema = z.object({
   total_adjustments: z.string(),
   closing_balance: z.string(),
   debit_breakdown: z.record(z.string(), z.unknown()).nullable(),
-  /** Spec F: per-rate VAT of the period's prepaid debits (empty when VAT is charged at top-up). */
+  /** Spec F: VAT of the period's prepaid debits per rate (and VAT category, UC-B11); empty when VAT is charged at top-up. */
   vat_summary: z
-    .array(z.object({ rate: z.string(), net: z.string(), tax: z.string(), gross: z.string() }))
+    .array(
+      z.object({
+        rate: z.string(),
+        net: z.string(),
+        tax: z.string(),
+        gross: z.string(),
+        /** UC-B11: present only on rows of a VAT category (rows are per rate and category). */
+        category: z.string().optional(),
+        categoryLabel: z.string().optional(),
+      }),
+    )
     .nullable(),
   status: z.string(),
   organization_id: z.string().uuid(),

@@ -44,6 +44,7 @@ import {
 } from './prepaidTaxPoint'
 import { buildBalanceCrossingEvents, type DomainEvent } from './balanceEvents'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
+import { createTaxCategoryLabeler } from './taxCategoryLabels'
 
 /**
  * Prepaid period close (SPEC-002 P3, reworked by Spec F).
@@ -221,6 +222,8 @@ export async function processPrepaidAccount(
   const documentTranslate = recurringItems.some((it) => it.phasesEnabled)
     ? await loadDocumentLabelTranslator(account.invoiceLanguage)
     : undefined
+  // UC-B11: VAT category labels in the invoice language (settings read once, only when needed).
+  const taxCategoryLabeler = createTaxCategoryLabeler(em, scope, account.invoiceLanguage)
 
   // In-memory cycle state — persisted per cycle only in real mode.
   const watermarks = new Map<string, Date | null>(
@@ -294,6 +297,7 @@ export async function processPrepaidAccount(
     for (const descriptor of buildInvoiceLinesFromItems(oneTimesThisCycle)) {
       charges.push(toCharge(descriptor, 'charge', ctx.taxPoint))
     }
+    await taxCategoryLabeler.fill(charges.map((charge) => charge.descriptor))
 
     const closed = await closePrepaidPeriod(em, account, billRun, { billDate, period, charges, previousClosing }, ctx)
     previousClosing = closed.closingBalance
@@ -380,6 +384,9 @@ type DebitBreakdownEntry = {
   service_period_start: string | null
   service_period_end: string | null
   proration: unknown
+  /** UC-B11: only on lines with a VAT category. */
+  tax_category_code?: string
+  tax_category_label?: string
 }
 
 async function closePrepaidPeriod(
@@ -445,6 +452,10 @@ async function closePrepaidPeriod(
   for (const charge of charges) {
     const { descriptor, amounts } = charge
     const debit = money4(amounts.debit)
+    // UC-B11: additive keys, only when the item has a VAT category.
+    const category = descriptor.taxCategoryCode
+      ? { tax_category_code: descriptor.taxCategoryCode, tax_category_label: descriptor.taxCategoryLabel ?? descriptor.taxCategoryCode }
+      : {}
     totalRecurring = addMoney(totalRecurring, debit)
     totalNet = addMoney(totalNet, money4(amounts.net))
     const metadata = {
@@ -458,6 +469,7 @@ async function closePrepaidPeriod(
       tax: money4(amounts.tax),
       tax_rate: String(amounts.taxRate),
       tax_point: ctx.taxPoint,
+      ...category,
       ...(descriptor.metadataExtra ?? {}),
     }
     breakdown.push({
@@ -472,6 +484,7 @@ async function closePrepaidPeriod(
       service_period_start: metadata.service_period_start,
       service_period_end: metadata.service_period_end,
       proration: (descriptor.metadataExtra as { proration?: unknown } | undefined)?.proration ?? null,
+      ...category,
     })
     if (ctx.mode !== 'real') continue
     const movement = await applyBalanceMovement(em, {
@@ -501,7 +514,11 @@ async function closePrepaidPeriod(
     totalRecurring,
   )
   const vatSummary: VatSummaryRow[] = buildVatSummary(
-    charges.map((c) => c.amounts),
+    charges.map((c) => ({
+      ...c.amounts,
+      taxCategoryCode: c.descriptor.taxCategoryCode ?? null,
+      taxCategoryLabel: c.descriptor.taxCategoryLabel ?? null,
+    })),
     ctx.taxPoint,
   )
 

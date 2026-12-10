@@ -267,12 +267,29 @@ Each phase is one or more atomic commits with unit tests, plus an API integratio
 |---|---|
 | 2026-12-10 | Initial spec from the Walix Phase 1 register (UC-B1, B2, B3, B4, B5, B11) with the decisions of 2026-12-10 (BD1-BD10) |
 
+## Design addendum after impact analysis (2026-12-10)
+
+The impact analysis (`.ai/.verification/feat-prepaid-funding-and-dated-cpq/impact.md`) found gaps. These rules complete the spec and win over the sections above where they differ.
+
+| # | Gap | Rule |
+|---|---|---|
+| A1 | Posting an invoice inside a Bill Run chunk holds the organization's number counter until the chunk commits, emits events before the commit, and dates the invoice today | In `invoice` mode the close writes a **draft** in the chunk, as postpaid does. After the chunk commits, billing posts those drafts with the existing bulk post (`postDraftsInBulk`, sorted account locks) and settles them from the wallet. The invoice date is the **bill date**, also on catch-up closes. |
+| A2 | Usage and manual adjustments also debit the balance, so the reservation can exceed it | Every debit clamps the open reservation in the same statement: `reserved = LEAST(reserved, balance)`. Credits (wallet payment, top-up capture, convert-to-top-up) call one `refreshReservation` under the account lock: `reserved = min(requirement, balance)`. Usage stays "never rejected" in both modes. |
+| A3 | An account no-charge window cannot track what it already credited | The window excludes only days **not yet billed** (after the item's `billed_to_date`). Days already charged in advance are not credited back. Funded prepaid accounts bill in arrears (the Walix connector default), so nothing is charged ahead. Documented limitation for in-advance items. |
+| A4 | Unclear whether a close charges an unfunded or lapsed account for the next period | A close always invoices the days that were charged (lapsed days carry the consumer's `no_charge` suspension). A lapsed account gets no renewal reservation and stays lapsed. |
+| A5 | Re-anchor must move `lastBillDate` too | Reactivation sets `lastBillDate = payment date - 1 day`, `billCycleDay` = payment day, `nextBillDate` = payment date + 1 cycle, so the next close bills exactly one period and no alignment stub. |
+| A6 | Close and reactivation already update the account row | Kept as designed: `BillingAccountFunding` is a separate row, so the daily funding check never touches the account row. Close and reactivation still bump it, as today. |
+| A7 | Rule 17 vs the Bill Run's `asOfDate` (TC-CONN-001 runs a future-dated run) | Rule 17 applies to payments (`receivedAt`) and the funding check (`asOfDate`) only. The Bill Run keeps its current date rules. |
+| A8 | Invariant "a prepaid account never gets a payable invoice" (`.ai/skills/billing/prepaid/SKILL.md:13`) and C-D3 "a payment that resolves to a prepaid account is `unmatched`" (`2026-11-14-billing-payments.md:35`) | Both stay true in `statement` mode. In `invoice` mode a prepaid account can hold a `partially_paid` close invoice, and only the wallet payment route (`billing.wallet_payments.record`) settles it. The CSV matcher keeps C-D3. Phase 4 updates the prepaid skill and manual. |
+| A9 | The invoice page has no VAT summary today | Phase 2 adds it (new UI), next to the PDF and the JSON read. |
+| A10 | Lock held for a whole chunk | `withAccountLock` taken inside a chunk is held until the chunk commits (seconds). Payments for those accounts wait. Accepted, measured with the perf harness in Phase 3. |
+
 ## Implementation Status
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
 | 1. Wallet payment (UC-B5) | Done | branch `feat/prepaid-funding-and-dated-cpq` | 2026-12-10 | unit tests; API integration test pending (see As-built) |
-| 2. VAT category (UC-B11) | Not started | | | |
+| 2. VAT category (UC-B11) | Done | branch `feat/prepaid-funding-and-dated-cpq` | 2026-12-10 | unit tests (`__tests__/lib/vatCategory.test.ts`, `__tests__/commands/vatCategory.test.ts`); API integration test pending; migration `Migration20261210010000_billing_vat_category` not yet applied |
 | 3. Reservation (UC-B2) | Not started | | | |
 | 4. Invoice at close (UC-B1) | Not started | | | |
 | 5. Funding state (UC-B3) | Not started | | | |
@@ -287,4 +304,10 @@ Each phase is one or more atomic commits with unit tests, plus an API integratio
 | 2026-12-10 | 3.5 rule 22: allocation, then the wallet, then the funding rules | Allocation and wallet credit are done; the funding rules (14, 16, 18) hook in with Phases 5 and 6 | Phase order |
 | 2026-12-10 | Wallet payment response `200/201` | Always 200, with `replayed: true \| false` | One success shape for the first call and its replays |
 | 2026-12-10 | A payment that both settles invoices and funds the wallet | Ends with status `converted_to_topup`; the allocated part is kept in `metadata.allocated_amount` and the allocations stay on the invoices | Existing payment statuses have no mixed value |
+| 2026-12-10 | 5.1 `tax_categories`: `[{ code, labels }]` | Code `[a-z][a-z0-9_]{0,31}`, unique, at most 20 entries; labels only for the invoice languages (en, es, de, pl), empty ones dropped. A label falls back to English, then to the code. `PUT` replaces the whole list | Bounded, printable on every supported document language |
+| 2026-12-10 | 3.6 rule 25 (silent on removal) | Removing a code still set on a not deleted item is refused with 409 `billing.settings.error.tax_category_in_use` (`codes[]`) | No item keeps a code the organization no longer defines; posted lines keep their own snapshot anyway |
+| 2026-12-10 | 3.6 rule 26: lines snapshot code and label | Bill Run lines (recurring, one-time, usage, postpaid and the prepaid close breakdown / ledger metadata) snapshot from the item; memo lines copied from the corrected invoice keep its snapshot; operator lines (`add-line`, `edit-line`) accept an optional `taxCategory`; new memo lines and top-up receipt lines have none | Every line writer covered; manual memo lines stay plain to keep the memo form unchanged |
+| 2026-12-10 | 3.6 rule 26: VAT summary by (rate, category) | One helper (`lib/vatSummary.ts`) for the PDF, the invoice page and the JSON read; the prepaid statement uses the same order. Order: rate descending, the row without a category first, then categories by code. Category rows add `category` / `categoryLabel`; other rows keep today's shape. The PDF prints the label next to the rate and under the line description. The invoice JSON gains `vat_summary[]` (and `billing.get_invoice` returns it as `vatSummary`) | A document without categories reads exactly as before |
+| 2026-12-10 | Unknown item code: "coded 422" | Format errors are caught by the validator (400, message `billing.item.tax_category_unknown`); a well-formed code not in the list answers 422 `billing.item.tax_category_unknown` with `taxCategory` | Same i18n key on both paths |
+| 2026-12-10 | 6: items API + AI tools | No item create / update AI tool exists today; `billing.list_items` and `billing.get_invoice` describe and return the new fields, `billing.update_item_schedule` sends a partial body and leaves the category alone | No new write tool in this phase |
 

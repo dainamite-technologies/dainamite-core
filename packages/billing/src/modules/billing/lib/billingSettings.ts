@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingSettings } from '../data/entities'
 import { DEFAULT_NUMBER_MASKS, maskFor, type DocumentSeries } from './numbering'
+import { normalizeTaxCategories, type TaxCategory } from './taxCategories'
 
 /**
  * Per-organization billing settings (Spec 0, E-D2 / E-D5).
@@ -27,6 +28,7 @@ export const BILLING_SETTINGS_DEFAULTS = {
   scheduledRunEnabled: false,
   scheduledRunTime: '02:00',
   allowFutureProcessingDates: false,
+  taxCategories: [] as TaxCategory[],
 } as const
 
 /**
@@ -147,5 +149,6 @@ export function serializeBillingSettings(settings: BillingSettings) {
     scheduledRunEnabled: settings.scheduledRunEnabled === true,
     scheduledRunTime: settings.scheduledRunTime || BILLING_SETTINGS_DEFAULTS.scheduledRunTime,
     allowFutureProcessingDates: settings.allowFutureProcessingDates === true,
+    taxCategories: normalizeTaxCategories(settings.taxCategories),
   }
 }

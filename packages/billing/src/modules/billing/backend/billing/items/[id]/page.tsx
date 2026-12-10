@@ -74,6 +74,8 @@ type BillingItemRow = {
   prorate: boolean
   tax_rate: string | number | null
   price_basis?: 'net' | 'gross'
+  /** UC-B11: VAT category code; null = taxed at the rate. */
+  tax_category?: string | null
   is_active: boolean
   /** L §4.2: own billing period; null = follow the account cycle. */
   billing_period_unit?: BillCycle | null
@@ -118,6 +120,7 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
     prorate: row.prorate ?? true,
     taxRate: row.tax_rate != null ? String(Number(row.tax_rate)) : '',
     priceBasis: row.price_basis === 'gross' ? 'gross' : 'net',
+    taxCategory: row.tax_category ?? '',
     periodMode: row.billing_period_unit ? 'own' : 'account',
     periodUnit: row.billing_period_unit ?? 'monthly',
     periodInterval: String(row.billing_period_interval ?? 1),
@@ -196,6 +199,11 @@ function ItemView({ row }: { row: BillingItemRow }) {
       <DetailField label={t('billing.items.form.tax_rate', 'VAT rate (%)')}>
         {row.tax_rate != null ? `${Number(row.tax_rate)} %` : '—'}
       </DetailField>
+      {row.tax_category ? (
+        <DetailField label={t('billing.items.form.tax_category', 'VAT category')}>
+          <span className="font-mono text-xs">{row.tax_category}</span>
+        </DetailField>
+      ) : null}
       {row.type === 'recurring' ? (
         <>
           <DetailField label={t('billing.items.form.charge_timing', 'Charge timing')}>
@@ -310,6 +318,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
         if (assembled.prorate !== undefined) payload.prorate = assembled.prorate
         if (assembled.taxRate !== undefined) payload.taxRate = assembled.taxRate
         if (assembled.priceBasis !== undefined) payload.priceBasis = assembled.priceBasis
+        if (assembled.taxCategory !== undefined) payload.taxCategory = assembled.taxCategory
         if (assembled.creditReason) payload.creditReason = assembled.creditReason
         if (assembled.billingPeriodUnit !== undefined) {
           payload.billingPeriodUnit = assembled.billingPeriodUnit

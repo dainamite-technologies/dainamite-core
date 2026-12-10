@@ -75,6 +75,9 @@ const createMemoCommand: CommandHandler<BillingMemoCreateInput, MemoResult> = {
       billingType: string
       servicePeriodStart: Date | null
       servicePeriodEnd: Date | null
+      // UC-B11: copied lines keep the corrected line's VAT category snapshot.
+      taxCategoryCode: string | null
+      taxCategoryLabel: string | null
     }
     let drafts: Draft[]
     if (parsed.lines && parsed.lines.length > 0) {
@@ -93,6 +96,8 @@ const createMemoCommand: CommandHandler<BillingMemoCreateInput, MemoResult> = {
           billingType: source?.billingType ?? 'manual',
           servicePeriodStart: source?.servicePeriodStart ?? null,
           servicePeriodEnd: source?.servicePeriodEnd ?? null,
+          taxCategoryCode: source?.taxCategoryCode ?? null,
+          taxCategoryLabel: source?.taxCategoryLabel ?? null,
         }
       })
     } else if (parsed.type === 'credit_memo') {
@@ -106,6 +111,8 @@ const createMemoCommand: CommandHandler<BillingMemoCreateInput, MemoResult> = {
         billingType: line.billingType,
         servicePeriodStart: line.servicePeriodStart ?? null,
         servicePeriodEnd: line.servicePeriodEnd ?? null,
+        taxCategoryCode: line.taxCategoryCode ?? null,
+        taxCategoryLabel: line.taxCategoryLabel ?? null,
       }))
     } else {
       drafts = []
@@ -171,6 +178,8 @@ const createMemoCommand: CommandHandler<BillingMemoCreateInput, MemoResult> = {
           servicePeriodStart: draft.servicePeriodStart,
           servicePeriodEnd: draft.servicePeriodEnd,
           correctsLineId: draft.correctsLineId,
+          taxCategoryCode: draft.taxCategoryCode,
+          taxCategoryLabel: draft.taxCategoryLabel,
           metadata: null,
           createdAt: now,
           updatedAt: now,

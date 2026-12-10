@@ -33,7 +33,8 @@ type BreakdownEntry = {
   service_period_end?: string | null
 }
 
-type VatSummaryEntry = { rate: string; net: string; tax: string; gross: string }
+// UC-B11: rows are per rate and VAT category; `category` only on category rows.
+type VatSummaryEntry = { rate: string; net: string; tax: string; gross: string; category?: string; categoryLabel?: string }
 
 type StatementRow = {
   id: string
@@ -157,7 +158,14 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
   )
   const vatColumns = React.useMemo<ColumnDef<VatSummaryEntry>[]>(
     () => [
-      { accessorKey: 'rate', header: t('billing.statements.vat.rate', 'VAT rate'), cell: ({ row }) => `${row.original.rate} %` },
+      {
+        accessorKey: 'rate',
+        header: t('billing.statements.vat.rate', 'VAT rate'),
+        cell: ({ row }) =>
+          row.original.category
+            ? `${row.original.rate} % (${row.original.categoryLabel || row.original.category})`
+            : `${row.original.rate} %`,
+      },
       {
         accessorKey: 'net',
         header: t('billing.statements.breakdown.net', 'Net'),

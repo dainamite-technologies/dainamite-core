@@ -295,9 +295,10 @@ describe('billing get tools', () => {
     mockRun.mockResolvedValueOnce(
       ok({
         invoice: { id: INVOICE_ID, number: 'FV/1', metadata: { x: 1 }, buyer_snapshot: { name: 'B' }, seller_snapshot: { name: 'S' } },
-        lines: [{ id: 'l1', description: 'Plan', metadata: { y: 2 } }],
+        lines: [{ id: 'l1', description: 'Plan', tax_category_code: 'exempt', tax_category_label: 'Exempt', metadata: { y: 2 } }],
         allocations: [{ id: 'a1' }],
         corrections: [],
+        vat_summary: [{ rate: '0', net: '10.0000', tax: '0.0000', gross: '10.0000', category: 'exempt', categoryLabel: 'Exempt' }],
       }),
     )
     const result = await tool('billing.get_invoice').handler({ invoiceId: INVOICE_ID }, makeToolContext())
@@ -305,9 +306,10 @@ describe('billing get tools', () => {
     expect(result).toEqual({
       found: true,
       invoice: { id: INVOICE_ID, number: 'FV/1' },
-      lines: [{ id: 'l1', description: 'Plan' }],
+      lines: [{ id: 'l1', description: 'Plan', tax_category_code: 'exempt', tax_category_label: 'Exempt' }],
       allocations: [{ id: 'a1' }],
       corrections: [],
+      vatSummary: [{ rate: '0', net: '10.0000', tax: '0.0000', gross: '10.0000', category: 'exempt', categoryLabel: 'Exempt' }],
     })
   })
 

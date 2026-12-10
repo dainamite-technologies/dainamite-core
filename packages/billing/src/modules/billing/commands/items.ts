@@ -12,7 +12,8 @@ import {
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import type { DataEngine } from '@open-mercato/shared/lib/data/engine'
 import { randomUUID } from 'node:crypto'
-import { BillingAccount, BillingItem, BillingItemStatusPeriod } from '../data/entities'
+import { BillingAccount, BillingItem, BillingItemStatusPeriod, type BillingSettings } from '../data/entities'
+import { normalizeTaxCategories, TAX_CATEGORY_UNKNOWN } from '../lib/taxCategories'
 import { billingEntityIds } from '../data/entityIds'
 import { findBySourceRef } from '../lib/idempotency'
 import { getBillingSettings, taxRateColumn } from '../lib/billingSettings'
@@ -113,6 +114,25 @@ function invalid(message: string, code: string, extra: Record<string, unknown> =
   return new CrudHttpError(422, { error: message, code, ...extra })
 }
 
+/**
+ * UC-B11: every VAT category code sent must be in the organization's list
+ * (`billing_settings.tax_categories`); null / omitted needs no check.
+ */
+function assertTaxCategoriesKnown(
+  settings: Pick<BillingSettings, 'taxCategories'> | null,
+  codes: ReadonlyArray<string | null | undefined>,
+): void {
+  const wanted = codes.filter((code): code is string => typeof code === 'string' && code.length > 0)
+  if (wanted.length === 0) return
+  const known = new Set(normalizeTaxCategories(settings?.taxCategories).map((entry) => entry.code))
+  const unknown = wanted.find((code) => !known.has(code))
+  if (unknown) {
+    throw invalid(`Unknown VAT category "${unknown}": add it in the billing settings first`, TAX_CATEGORY_UNKNOWN, {
+      taxCategory: unknown,
+    })
+  }
+}
+
 const itemIndexer = { entityType: billingEntityIds.item } as const
 const itemEvents = { module: 'billing', entity: 'item', persistent: true } as const
 
@@ -190,10 +210,11 @@ const createItemCommand: CommandHandler<
     assertItemDates(parsed.billStartDate, parsed.billEndDate)
 
     // Spec B (B-D1): an omitted rate takes the org default, stored on the item.
-    const taxRate =
-      parsed.taxRate !== undefined
-        ? taxRateColumn(parsed.taxRate)
-        : (await getBillingSettings(em, parsed)).defaultTaxRate
+    // UC-B11: a VAT category must be one of the organization's codes.
+    const settings =
+      parsed.taxRate === undefined || parsed.taxCategory ? await getBillingSettings(em, parsed) : null
+    assertTaxCategoriesKnown(settings, [parsed.taxCategory])
+    const taxRate = parsed.taxRate !== undefined ? taxRateColumn(parsed.taxRate) : settings!.defaultTaxRate
 
     const now = new Date()
     const schedule = phasesFromInput(parsed)
@@ -216,6 +237,7 @@ const createItemCommand: CommandHandler<
       chargeTiming: parsed.chargeTiming ?? 'in_advance',
       prorate: parsed.prorate ?? true,
       taxRate,
+      taxCategory: parsed.taxCategory ?? null,
       priceBasis: parsed.priceBasis ?? 'net',
       ...periodColumns(parsed),
       phasesEnabled: schedule.enabled,
@@ -279,6 +301,7 @@ const updateItemCommand: CommandHandler<BillingItemUpdateInput, { id: string }> 
       ? ((await loadPhasesByItem(em, parsed, [record.id])).get(record.id) ?? [])
       : []
     const scheduleBefore = itemResolvedPhases(record, currentPhaseRows)
+    if (parsed.taxCategory) assertTaxCategoriesKnown(await getBillingSettings(em, parsed), [parsed.taxCategory])
 
     const previousEnd = record.billEndDate ? new Date(record.billEndDate).getTime() : null
     if (parsed.billStartDate !== undefined) record.billStartDate = parsed.billStartDate
@@ -305,6 +328,7 @@ const updateItemCommand: CommandHandler<BillingItemUpdateInput, { id: string }> 
     }
     if (parsed.isActive !== undefined) record.isActive = parsed.isActive
     if (parsed.taxRate !== undefined) record.taxRate = taxRateColumn(parsed.taxRate)
+    if (parsed.taxCategory !== undefined) record.taxCategory = parsed.taxCategory
     if (parsed.chargeTiming !== undefined || parsed.prorate !== undefined) {
       // Timing / proration only apply to recurring items (validators can't
       // check this on update — the item type isn't in the payload).
@@ -543,9 +567,13 @@ const bulkCreateItemsCommand: CommandHandler<
     const seenInBatch = new Set<string>()
 
     // Spec B (B-D1): org default rate, read once and only when an entry omits it.
-    const defaultTaxRate = parsed.items.some((entry) => entry.taxRate === undefined)
-      ? (await getBillingSettings(em, parsed)).defaultTaxRate
-      : '0'
+    // UC-B11: the VAT categories of the batch are checked in the same read,
+    // before anything is written (one unknown code refuses the whole batch).
+    const settings = parsed.items.some((entry) => entry.taxRate === undefined || entry.taxCategory)
+      ? await getBillingSettings(em, parsed)
+      : null
+    assertTaxCategoriesKnown(settings, parsed.items.map((entry) => entry.taxCategory))
+    const defaultTaxRate = settings?.defaultTaxRate ?? '0'
 
     for (const entry of parsed.items) {
       const sourceKey = entry.sourceRef
@@ -596,6 +624,7 @@ const bulkCreateItemsCommand: CommandHandler<
         chargeTiming: entry.chargeTiming ?? 'in_advance',
         prorate: entry.prorate ?? true,
         taxRate: entry.taxRate !== undefined ? taxRateColumn(entry.taxRate) : defaultTaxRate,
+        taxCategory: entry.taxCategory ?? null,
         priceBasis: entry.priceBasis ?? 'net',
         ...periodColumns(entry),
         phasesEnabled: schedule.enabled,
@@ -667,7 +696,7 @@ const bulkCreateItemsCommand: CommandHandler<
 // Ends the item the day before `effectiveDate` and creates a copy with the
 // new unit price from `effectiveDate` on — one transaction, so the account
 // never has both items or neither. The copy keeps everything else (account,
-// description, timing, proration, VAT rate, price basis, references, end
+// description, timing, proration, VAT rate and category, price basis, references, end
 // date). No `source_ref` on the copy: it is the idempotency key of the
 // integration that created the original. Not undoable (like the run
 // commands): reverse it by editing the two items.
@@ -721,6 +750,7 @@ const changeItemPriceCommand: CommandHandler<
         chargeTiming: record.chargeTiming,
         prorate: record.prorate,
         taxRate: record.taxRate,
+        taxCategory: record.taxCategory ?? null,
         priceBasis: record.priceBasis,
         billingPeriodUnit: record.billingPeriodUnit ?? null,
         billingPeriodInterval: record.billingPeriodInterval ?? null,

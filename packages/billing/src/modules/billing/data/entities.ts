@@ -198,6 +198,7 @@ export class BillingItem {
     | 'prorate'
     | 'taxRate'
     | 'priceBasis'
+    | 'taxCategory'
     | 'billingPeriodUnit'
     | 'billingPeriodInterval'
     | 'phasesEnabled'
@@ -295,6 +296,13 @@ export class BillingItem {
   // typed gross is reproduced exactly. Tiered usage rates are always 'net'.
   @Property({ name: 'price_basis', type: 'text', default: 'net' })
   priceBasis: 'net' | 'gross' = 'net'
+
+  // VAT category (spec 2026-12-10, UC-B11): a code from
+  // `billing_settings.tax_categories` (`exempt`, `excluded`, ...). Null =
+  // taxed at the rate, as before. Never changes an amount; invoice lines
+  // snapshot the code and its label.
+  @Property({ name: 'tax_category', type: 'text', nullable: true })
+  taxCategory?: string | null
 
   // Line-period spec (L §4.2): recurring items only. Own billing period
   // "every N <unit>", counted from `bill_start_date` (no stub, L-D3); the
@@ -1141,7 +1149,7 @@ export class BillingStatement {
   // Spec F (F5) — `[{ rate, net, tax, gross }]` per VAT rate of the period's
   // prepaid debits. Empty in `topup` tax-point mode (VAT was on the receipt).
   @Property({ name: 'vat_summary', type: 'jsonb', nullable: true })
-  vatSummary?: Array<{ rate: string; net: string; tax: string; gross: string }> | null
+  vatSummary?: Array<{ rate: string; net: string; tax: string; gross: string; category?: string; categoryLabel?: string }> | null
 
   // 'generated' | 'sent'.
   @Property({ type: 'text' })
@@ -1358,6 +1366,8 @@ export class BillingInvoiceLine {
     | 'servicePeriodStart'
     | 'servicePeriodEnd'
     | 'correctsLineId'
+    | 'taxCategoryCode'
+    | 'taxCategoryLabel'
     | 'metadata'
     | 'createdAt'
     | 'updatedAt'
@@ -1415,6 +1425,15 @@ export class BillingInvoiceLine {
   // Spec D groundwork: the original line a memo line corrects.
   @Property({ name: 'corrects_line_id', type: 'uuid', nullable: true })
   correctsLineId?: string | null
+
+  // VAT category snapshot (spec 2026-12-10, UC-B11): the item's code and its
+  // label in the account's invoice language at write time. Null on lines
+  // without a category. The VAT summary groups by (rate, category).
+  @Property({ name: 'tax_category_code', type: 'text', nullable: true })
+  taxCategoryCode?: string | null
+
+  @Property({ name: 'tax_category_label', type: 'text', nullable: true })
+  taxCategoryLabel?: string | null
 
   // Proration / credit / usage tier breakdown / charge timing.
   @Property({ type: 'jsonb', nullable: true })
@@ -1491,6 +1510,7 @@ export class BillingSettings {
     | 'scheduledRunEnabled'
     | 'scheduledRunTime'
     | 'allowFutureProcessingDates'
+    | 'taxCategories'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1577,6 +1597,11 @@ export class BillingSettings {
   // (`receivedAt`, `asOfDate`) be after today. Off by default.
   @Property({ name: 'allow_future_processing_dates', type: 'boolean', default: false })
   allowFutureProcessingDates: boolean = false
+
+  // VAT categories (spec 2026-12-10, UC-B11): `[{ code, labels: { <lang>: text } }]`,
+  // see `lib/taxCategories.ts`. Empty = the feature is unused.
+  @Property({ name: 'tax_categories', type: 'jsonb', default: '[]' })
+  taxCategories: Array<{ code: string; labels: Record<string, string> }> = []
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

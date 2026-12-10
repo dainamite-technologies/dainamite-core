@@ -31,6 +31,13 @@ import { computeDueDate, resolvePaymentTermsDays, todayUtc } from '../lib/dueDat
 import { lineAmountsFromNet, sumTotals } from '../lib/vat'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
 import {
+  NO_TAX_CATEGORY,
+  normalizeTaxCategories,
+  TAX_CATEGORY_UNKNOWN,
+  taxCategorySnapshot,
+  type TaxCategorySnapshot,
+} from '../lib/taxCategories'
+import {
   billingInvoiceAddLineSchema,
   billingInvoiceEditLineSchema,
   billingInvoicePostSchema,
@@ -342,6 +349,7 @@ type LineSnapshot = {
   quantity: string
   unitPriceNet: string
   taxRate: string
+  taxCategoryCode: string | null
   netAmount: string
   taxAmount: string
   grossAmount: string
@@ -355,6 +363,7 @@ function snapshotLine(line: BillingInvoiceLine): LineSnapshot {
     quantity: line.quantity,
     unitPriceNet: line.unitPriceNet,
     taxRate: line.taxRate,
+    taxCategoryCode: line.taxCategoryCode ?? null,
     netAmount: line.netAmount,
     taxAmount: line.taxAmount,
     grossAmount: line.grossAmount,
@@ -391,6 +400,30 @@ async function recomputeInvoiceTotals(em: EntityManager, invoice: BillingInvoice
   invoice.updatedAt = new Date()
 }
 
+/**
+ * UC-B11: the VAT category snapshot of an operator line: the code must be in
+ * the organization's list (422 `billing.item.tax_category_unknown`); the label
+ * is taken in the account's invoice language, like Bill Run lines.
+ */
+async function operatorLineTaxCategory(
+  em: EntityManager,
+  invoice: BillingInvoice,
+  code: string | null,
+): Promise<TaxCategorySnapshot> {
+  if (!code) return NO_TAX_CATEGORY
+  const scope = { tenantId: invoice.tenantId, organizationId: invoice.organizationId }
+  const categories = normalizeTaxCategories((await getBillingSettings(em, scope)).taxCategories)
+  if (!categories.some((entry) => entry.code === code)) {
+    throw new CrudHttpError(422, {
+      error: `Unknown VAT category "${code}": add it in the billing settings first`,
+      code: TAX_CATEGORY_UNKNOWN,
+      taxCategory: code,
+    })
+  }
+  const account = await em.findOne(BillingAccount, { id: invoice.billAccountId, ...scope } as never)
+  return taxCategorySnapshot(categories, code, account?.invoiceLanguage)
+}
+
 function getUserIdFromCtx(ctx: CommandRuntimeContext): string {
   const userId = (ctx.auth?.sub as string | undefined) ?? null
   // `BillingDraftInvoiceEdit.user_id` is NOT NULL. System-driven edits fall
@@ -425,10 +458,19 @@ const editDraftLineCommand: CommandHandler<
 
     const before = snapshotLine(line)
     let audit: BillingDraftInvoiceEdit | null = null
+    // Read before the first mutation (settings + account).
+    const category =
+      parsed.changes.taxCategory !== undefined
+        ? await operatorLineTaxCategory(em, invoice, parsed.changes.taxCategory)
+        : null
 
     await withAtomicFlush(em, [
       () => {
         if (parsed.changes.description !== undefined) line.description = parsed.changes.description
+        if (category) {
+          line.taxCategoryCode = category.taxCategoryCode
+          line.taxCategoryLabel = category.taxCategoryLabel
+        }
         if (parsed.changes.quantity !== undefined) line.quantity = format4dp(parsed.changes.quantity)
         if (parsed.changes.unitPriceNet !== undefined) line.unitPriceNet = format4dp(parsed.changes.unitPriceNet)
         if (parsed.changes.taxRate !== undefined) line.taxRate = taxRateColumn(parsed.changes.taxRate)
@@ -484,6 +526,7 @@ const addDraftLineCommand: CommandHandler<
       deletedAt: null,
     } as never)
     const nextLineNumber = existing.reduce((max, l) => Math.max(max, l.lineNumber), 0) + 1
+    const category = await operatorLineTaxCategory(em, invoice, parsed.taxCategory ?? null)
 
     const now = new Date()
     const line = em.create(BillingInvoiceLine, {
@@ -501,6 +544,8 @@ const addDraftLineCommand: CommandHandler<
         parsed.taxRate !== undefined
           ? taxRateColumn(parsed.taxRate)
           : (await getBillingSettings(em, parsed)).defaultTaxRate,
+      taxCategoryCode: category.taxCategoryCode,
+      taxCategoryLabel: category.taxCategoryLabel,
       netAmount: '0',
       taxAmount: '0',
       grossAmount: '0',

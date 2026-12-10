@@ -10,6 +10,16 @@ import {
   validatePhaseSchedule,
 } from '../lib/pricePhases'
 import { ITEM_STATUSES, STATUS_CHARGE_BEHAVIORS } from '../lib/itemStatusPeriods'
+import {
+  MAX_TAX_CATEGORIES,
+  TAX_CATEGORY_CODE_INVALID,
+  TAX_CATEGORY_CODE_PATTERN,
+  TAX_CATEGORY_DUPLICATE,
+  TAX_CATEGORY_LABEL_MAX,
+  TAX_CATEGORY_UNKNOWN,
+  type TaxCategory,
+  type TaxCategoryLabels,
+} from '../lib/taxCategories'
 
 // ─── Enums ───────────────────────────────────────────────────────
 
@@ -434,6 +444,16 @@ export type BillingAccountListQuery = z.infer<typeof billingAccountListQuerySche
 // the organization default; never re-filled on update.
 const taxRateSchema = z.coerce.number().finite().min(0).max(100)
 
+// Spec 2026-12-10 (UC-B11): VAT category code of an item, null = taxed at the
+// rate. The format is checked here; that the code exists in the
+// organization's list is checked by the item commands (422
+// `billing.item.tax_category_unknown`).
+const taxCategoryRefSchema = z
+  .string()
+  .trim()
+  .regex(TAX_CATEGORY_CODE_PATTERN, { message: TAX_CATEGORY_UNKNOWN })
+  .nullable()
+
 const chargeTimingFields = {
   chargeTiming: z.enum(CHARGE_TIMINGS).optional(),
   prorate: z.boolean().optional(),
@@ -577,6 +597,7 @@ export const billingItemCreateSchema = scopedSchema
     // `source_ref` is the idempotency key. NULL → no dedup, always create.
     sourceRef: z.string().trim().min(1).max(255).optional(),
     taxRate: taxRateSchema.optional(),
+    taxCategory: taxCategoryRefSchema.optional(),
     ...chargeTimingFields,
     ...linePeriodFields,
     // currency_mismatch and billed_to_date are system-managed, never set by
@@ -623,6 +644,7 @@ const billingItemBulkEntrySchema = z
     subscriptionItemId: z.string().trim().max(255).optional(),
     sourceRef: z.string().trim().min(1).max(255).optional(),
     taxRate: taxRateSchema.optional(),
+    taxCategory: taxCategoryRefSchema.optional(),
     ...chargeTimingFields,
     ...linePeriodFields,
   })
@@ -672,6 +694,8 @@ export const billingItemUpdateSchema = scopedSchema.extend({
   isActive: z.boolean().optional(),
   // Affects future invoices only — posted lines keep their snapshot.
   taxRate: taxRateSchema.optional(),
+  // Same: future lines only; null clears the category.
+  taxCategory: taxCategoryRefSchema.optional(),
   // Recurring only (enforced by the command, which knows the item type).
   // Safe to change after billing: the `billed_to_date` watermark prevents
   // any day from being billed twice.
@@ -939,6 +963,8 @@ const lineEditableFields = z.object({
   // the auto-compute path.
   totalNetAmount: z.coerce.number().finite().optional(),
   taxRate: taxRateSchema.optional(),
+  // UC-B11: VAT category code of the line (null clears); must be in the settings list.
+  taxCategory: taxCategoryRefSchema.optional(),
 })
 
 export const billingInvoiceEditLineSchema = scopedSchema.extend({
@@ -961,6 +987,8 @@ export const billingInvoiceAddLineSchema = scopedSchema.extend({
   billingType: z.enum(BILLING_ITEM_TYPES).optional(),
   // Omitted → the organization default VAT rate.
   taxRate: taxRateSchema.optional(),
+  // UC-B11: optional VAT category code; must be in the settings list.
+  taxCategory: taxCategoryRefSchema.optional(),
 })
 
 export type BillingInvoiceAddLineInput = z.infer<typeof billingInvoiceAddLineSchema>
@@ -1134,6 +1162,45 @@ function optionalText(max: number) {
 // Seller address: same shape (and country rule) as the buyer's invoice address.
 const sellerAddressSchema = invoiceAddressSchema
 
+// Spec 2026-12-10 (UC-B11): one VAT category of the settings list. Labels per
+// invoice language; empty labels are dropped (the label falls back to English,
+// then to the code).
+const taxCategoryLabelsSchema = z
+  .object(
+    Object.fromEntries(
+      INVOICE_LANGUAGE_CODES.map((language) => [language, z.string().trim().max(TAX_CATEGORY_LABEL_MAX).optional()]),
+    ) as Record<(typeof INVOICE_LANGUAGE_CODES)[number], z.ZodOptional<z.ZodString>>,
+  )
+  .strict()
+  .transform((labels) => {
+    const out: TaxCategoryLabels = {}
+    for (const [language, text] of Object.entries(labels)) {
+      if (text) out[language as keyof TaxCategoryLabels] = text
+    }
+    return out
+  })
+
+export const taxCategorySchema = z
+  .object({
+    code: z.string().trim().regex(TAX_CATEGORY_CODE_PATTERN, { message: TAX_CATEGORY_CODE_INVALID }),
+    labels: taxCategoryLabelsSchema.optional(),
+  })
+  .strict()
+  .transform((entry): TaxCategory => ({ code: entry.code, labels: entry.labels ?? {} }))
+
+export const taxCategoriesSchema = z
+  .array(taxCategorySchema)
+  .max(MAX_TAX_CATEGORIES)
+  .superRefine((categories, ctx) => {
+    const seen = new Set<string>()
+    categories.forEach((entry, index) => {
+      if (seen.has(entry.code)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'code'], message: TAX_CATEGORY_DUPLICATE })
+      }
+      seen.add(entry.code)
+    })
+  })
+
 /** Daily scheduled Bill Run time, `HH:MM` on a 24-hour clock, UTC (xd-249). */
 export const SCHEDULED_RUN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -1185,6 +1252,9 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
     .optional(),
   // Spec 2026-12-10 BD8: demo switch for processing dates after today.
   allowFutureProcessingDates: z.boolean().optional(),
+  // Spec 2026-12-10 UC-B11: REPLACES the whole list when sent. Removing a code
+  // that items still use is refused by the command (409).
+  taxCategories: taxCategoriesSchema.optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>

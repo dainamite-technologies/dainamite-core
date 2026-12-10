@@ -6,6 +6,8 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { CPQ_ASSET_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import {
   assetStatusMap,
   type AssetStatus,
@@ -239,6 +241,13 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <Tag variant="brand">{assetTypeLabel(t, asset.assetType)}</Tag>
             {transitioning && <Spinner />}
           </div>
+        }
+        actionsContent={
+          <DetailHeaderActions
+            spotId={CPQ_ASSET_HEADER_ACTIONS.spotId}
+            context={{ recordId: assetId, record: asset }}
+            actions={[]}
+          />
         }
       />
 

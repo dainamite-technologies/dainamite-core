@@ -7,6 +7,8 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_ITEM_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { IconButton } from '@open-mercato/ui/primitives/icon-button'
 import { SimpleTooltip } from '@open-mercato/ui/primitives/tooltip'
@@ -291,9 +293,11 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
   // render would reset the form.
   const formInitial = React.useMemo(() => (row ? toFormValues(row) : undefined), [row])
 
-  const load = React.useCallback(async () => {
+  // `silent` keeps the page mounted: an injected header button reloads with it.
+  const load = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!itemId) return
-    setLoading(true)
+    const silent = options?.silent === true
+    if (!silent) setLoading(true)
     setError(null)
     try {
       const result = await readApiResultOrThrow<ListResponse>(
@@ -309,7 +313,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.items.detail.error.load', 'Failed to load item'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [itemId, t])
 
@@ -446,40 +450,64 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
           </span>
         }
         actionsContent={
-          <>
-            <SimpleTooltip content={t('billing.items.detail.copy_id', 'Copy record ID')}>
-              <IconButton
-                type="button"
-                variant="outline"
-                aria-label={t('billing.items.detail.copy_id', 'Copy record ID')}
-                onClick={() => void copyId()}
-              >
-                <Copy />
-              </IconButton>
-            </SimpleTooltip>
-            {!editing && row.type === 'recurring' && row.is_active ? (
-              <Button type="button" variant="outline" onClick={() => setChangePriceOpen(true)}>
-                <Repeat size={16} />
-                {t('billing.items.change_price.action', 'Change price')}
-              </Button>
-            ) : null}
-            {!editing ? (
-              <Button type="button" onClick={() => setEditing(true)}>
-                <Pencil size={16} />
-                {t('billing.common.edit', 'Edit')}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleDelete}
-              disabled={deleting}
-            >
-              {deleting
-                ? t('billing.items.detail.delete.in_progress', 'Deleting…')
-                : t('billing.items.detail.delete.action', 'Soft delete')}
-            </Button>
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_ITEM_HEADER_ACTIONS.spotId}
+            context={{ recordId: itemId, record: row, reload: () => load({ silent: true }) }}
+            actions={[
+              {
+                id: 'copy-id',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.copyId,
+                node: (
+                  <SimpleTooltip content={t('billing.items.detail.copy_id', 'Copy record ID')}>
+                    <IconButton
+                      type="button"
+                      variant="outline"
+                      aria-label={t('billing.items.detail.copy_id', 'Copy record ID')}
+                      onClick={() => void copyId()}
+                    >
+                      <Copy />
+                    </IconButton>
+                  </SimpleTooltip>
+                ),
+              },
+              {
+                id: 'change-price',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.changePrice,
+                node: !editing && row.type === 'recurring' && row.is_active ? (
+                  <Button type="button" variant="outline" onClick={() => setChangePriceOpen(true)}>
+                    <Repeat size={16} />
+                    {t('billing.items.change_price.action', 'Change price')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'edit',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.edit,
+                node: !editing ? (
+                  <Button type="button" onClick={() => setEditing(true)}>
+                    <Pencil size={16} />
+                    {t('billing.common.edit', 'Edit')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'delete',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.delete,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleDelete}
+                    disabled={deleting}
+                  >
+                    {deleting
+                      ? t('billing.items.detail.delete.in_progress', 'Deleting…')
+                      : t('billing.items.detail.delete.action', 'Soft delete')}
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>

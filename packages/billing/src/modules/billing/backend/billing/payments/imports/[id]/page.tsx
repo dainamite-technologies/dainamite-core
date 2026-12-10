@@ -5,6 +5,8 @@ import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useAppEvent } from '@open-mercato/ui/backend/injection/useAppEvent'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { BILLING_PAYMENT_IMPORT_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { ErrorMessage, LoadingMessage, RecordNotFoundState } from '@open-mercato/ui/backend/detail'
 import { apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
@@ -110,6 +112,7 @@ export default function PaymentImportPage(props: { params?: { id?: string } }) {
     },
     [finished, progressJobId],
   )
+  const reloadImport = React.useCallback(() => setReloadKey((k) => k + 1), [])
 
   if (notFound) {
     return (
@@ -152,6 +155,13 @@ export default function PaymentImportPage(props: { params?: { id?: string } }) {
         backHref="/backend/billing/payments"
         entityTypeLabel={t('billing.payments.import.detail_title', 'Payment import')}
         title={record.file_name}
+        actionsContent={
+          <DetailHeaderActions
+            spotId={BILLING_PAYMENT_IMPORT_HEADER_ACTIONS.spotId}
+            context={{ recordId: id, record, reload: reloadImport }}
+            actions={[]}
+          />
+        }
       />
       <PageBody>
         <div className="space-y-6">

@@ -7,6 +7,8 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../../../lib/displayDate'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_PAYMENT_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { BillingDataTable as DataTable } from '../../../../components/BillingDataTable'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
@@ -267,50 +269,78 @@ export default function PaymentDetailPage(props: { params?: { id?: string } }) {
         title={formatMoney(payment.amount, payment.currency_code)}
         statusBadge={<Tag variant={PAYMENT_STATUS_VARIANT[payment.status] ?? 'default'}>{labels.status(payment.status)}</Tag>}
         actionsContent={
-          <>
-            {isUnmatched ? (
-              <Button type="button" onClick={() => setDialog('assign')}>
-                {t('billing.payments.actions.assign', 'Assign to account')}
-              </Button>
-            ) : null}
-            {canAllocate ? (
-              <Button type="button" onClick={() => setDialog('allocate')}>
-                {t('billing.payments.actions.allocate', 'Allocate')}
-              </Button>
-            ) : null}
-            {isUnmatched && unallocated === Number.parseFloat(payment.amount) ? (
-              <Button type="button" variant="outline" onClick={() => setDialog('convert')}>
-                {t('billing.payments.actions.convert', 'Convert to top-up')}
-              </Button>
-            ) : null}
-            {payment.status === 'matched' && !hasAllocations ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void action('unassign', { paymentId: id }, t('billing.payments.actions.unassigned', 'Payment unassigned'))}
-              >
-                {t('billing.payments.actions.unassign', 'Unassign')}
-              </Button>
-            ) : null}
-            {['unmatched', 'matched'].includes(payment.status) && !hasAllocations ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void action('ignore', { paymentId: id }, t('billing.payments.actions.ignored', 'Payment ignored'))}
-              >
-                {t('billing.payments.actions.ignore', 'Ignore')}
-              </Button>
-            ) : null}
-            {payment.status === 'ignored' ? (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void action('restore', { paymentId: id }, t('billing.payments.actions.restored', 'Payment restored'))}
-              >
-                {t('billing.payments.actions.restore', 'Restore')}
-              </Button>
-            ) : null}
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_PAYMENT_HEADER_ACTIONS.spotId}
+            context={{ recordId: id, record: payment, reload: load }}
+            actions={[
+              {
+                id: 'assign',
+                priority: BILLING_PAYMENT_HEADER_ACTIONS.priorities.assign,
+                node: isUnmatched ? (
+                  <Button type="button" onClick={() => setDialog('assign')}>
+                    {t('billing.payments.actions.assign', 'Assign to account')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'allocate',
+                priority: BILLING_PAYMENT_HEADER_ACTIONS.priorities.allocate,
+                node: canAllocate ? (
+                  <Button type="button" onClick={() => setDialog('allocate')}>
+                    {t('billing.payments.actions.allocate', 'Allocate')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'convert-to-topup',
+                priority: BILLING_PAYMENT_HEADER_ACTIONS.priorities.convertToTopup,
+                node: isUnmatched && unallocated === Number.parseFloat(payment.amount) ? (
+                  <Button type="button" variant="outline" onClick={() => setDialog('convert')}>
+                    {t('billing.payments.actions.convert', 'Convert to top-up')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'unassign',
+                priority: BILLING_PAYMENT_HEADER_ACTIONS.priorities.unassign,
+                node: payment.status === 'matched' && !hasAllocations ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void action('unassign', { paymentId: id }, t('billing.payments.actions.unassigned', 'Payment unassigned'))}
+                  >
+                    {t('billing.payments.actions.unassign', 'Unassign')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'ignore',
+                priority: BILLING_PAYMENT_HEADER_ACTIONS.priorities.ignore,
+                node: ['unmatched', 'matched'].includes(payment.status) && !hasAllocations ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void action('ignore', { paymentId: id }, t('billing.payments.actions.ignored', 'Payment ignored'))}
+                  >
+                    {t('billing.payments.actions.ignore', 'Ignore')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'restore',
+                priority: BILLING_PAYMENT_HEADER_ACTIONS.priorities.restore,
+                node: payment.status === 'ignored' ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void action('restore', { paymentId: id }, t('billing.payments.actions.restored', 'Payment restored'))}
+                  >
+                    {t('billing.payments.actions.restore', 'Restore')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
       <PageBody>

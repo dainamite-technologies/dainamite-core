@@ -290,12 +290,18 @@ export function buildRecurringLineDescriptors(
     const unitAmount = format4dp(line.unitAmount ?? line.amount)
     const phase = line.phase ?? null
     const reason = line.reason ?? null
+    // Spec 2026-12-10 UC-B4: days of a charged unfunded window, on their own labeled line.
+    const unfundedWindow = line.unfundedWindow ?? null
     // Dated when the line is not one plain full account period: prorated,
     // credit, phased ("Internet: Promo 50% · ..."), grouped or on its own period.
-    const dated = line.proration !== null || line.kind === 'credit' || phase !== null || quantity > 1 || ownPeriod || reason !== null
+    const dated =
+      line.proration !== null || line.kind === 'credit' || phase !== null || quantity > 1 || ownPeriod || reason !== null || unfundedWindow !== null
     // An unnamed phase prints the same fallback name as the item screens
     // ("Free period", "Phase 2"), in the invoice language.
-    const label = phase ? `${item.description}: ${phaseName(translate, phase.name, phase.index, phase.priceType, phase.value)}` : item.description
+    const named = phase ? `${item.description}: ${phaseName(translate, phase.name, phase.index, phase.priceType, phase.value)}` : item.description
+    const label = unfundedWindow
+      ? `${named}: ${translate('billing.funding.window.charged_line', 'Unfunded days, charged')}`
+      : named
     const lineReason = reason ? statusCreditReason(reason) : line.kind === 'credit' ? creditReason : null
     return {
       billingItemId: item.id,
@@ -336,6 +342,15 @@ export function buildRecurringLineDescriptors(
                 from_date: isoDate(reason.fromDate),
                 to_date: reason.toDate ? isoDate(reason.toDate) : null,
                 effect: reason.kind === 'status' ? 'credit' : 'recharge',
+              },
+            }
+          : {}),
+        ...(unfundedWindow
+          ? {
+              unfunded_window: {
+                from_date: isoDate(unfundedWindow.fromDate),
+                to_date: isoDate(unfundedWindow.toDate),
+                policy: 'charge',
               },
             }
           : {}),

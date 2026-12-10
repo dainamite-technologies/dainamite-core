@@ -53,7 +53,12 @@ export const getAccountFundingTool = defineAiTool<GetAccountFundingInput, GetAcc
     'next close debits), reserved, available (balance - reserved), shortfall, status (open | projected) }. ' +
     'state: not_started, funded, grace (unfunded, service on through graceUntil), lapsed (unfunded since the day after ' +
     'graceUntil; unfundedFrom = first unfunded day), or null while an unfunded account waits for its first decision. ' +
-    'amountNeeded = money still to pay in. Returns { found: false } when the account is missing.',
+    'amountNeeded = money still to pay in. For a lapsed account, reactivation = { reactivationDate, policy (charge | ' +
+    'waive), billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, requirement, funds, amountNeeded }: ' +
+    'a payment of amountNeeded reactivates it, the new period starts on the payment day and the cycle day moves there; ' +
+    'with charge the unfunded days are billed on their own line at the next close, with waive they are not charged. ' +
+    'unfundedWindows = [{ from, to, reason: unfunded_waived | unfunded_charged }]. Returns { found: false } when the ' +
+    'account is missing.',
   inputSchema: getAccountFundingInput,
   requiredFeatures: [...GET_FUNDING.requiredFeatures],
   tags: ['read', 'billing'],

@@ -39,6 +39,8 @@ export type MockEmOptions = {
   reservations?: Row[]
   /** Funding state (spec 2026-12-10, UC-B3): pre-seeded `BillingAccountFunding` rows. */
   fundings?: Row[]
+  /** Reactivation (spec 2026-12-10, UC-B4): pre-seeded `BillingAccountNoChargeWindow` rows. */
+  windows?: Row[]
 }
 
 export type MockEm = {
@@ -51,6 +53,8 @@ export type MockEm = {
   reservations: Row[]
   /** Funding state rows (`BillingAccountFunding`). */
   fundings: Row[]
+  /** Account unfunded windows (`BillingAccountNoChargeWindow`). */
+  windows: Row[]
   // jest mocks
   findOne: jest.Mock
   find: jest.Mock
@@ -76,6 +80,7 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
   const persisted: Row[] = []
   const reservations: Row[] = [...(options.reservations ?? [])]
   const fundings: Row[] = [...(options.fundings ?? [])]
+  const windows: Row[] = [...(options.windows ?? [])]
   const balances = new Map<string, Row>()
   if (options.balance) {
     balances.set(key(options.balance.tenantId, options.balance.billAccountId), {
@@ -94,6 +99,7 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
     persisted,
     reservations,
     fundings,
+    windows,
     sequenceClaims: [] as string[],
   } as MockEm
 
@@ -105,6 +111,7 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
     else if (ctor === 'BillingAccountUsage') usages.push(created)
     else if (ctor === 'BillingAccountReservation') reservations.push(created)
     else if (ctor === 'BillingAccountFunding') fundings.push(created)
+    else if (ctor === 'BillingAccountNoChargeWindow') windows.push(created)
     else if (ctor === 'BillingAccountBalance') {
       balances.set(key(created.tenantId, created.billAccountId), created)
     }
@@ -166,6 +173,15 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
     if (ctor === 'BillingAccountFunding') {
       return fundings.find((f) => where.billAccountId === undefined || f.billAccountId === where.billAccountId) ?? null
     }
+    if (ctor === 'BillingAccountNoChargeWindow') {
+      return (
+        windows.find(
+          (w) =>
+            (where.billAccountId === undefined || w.billAccountId === where.billAccountId) &&
+            (where.sourceRef === undefined || w.sourceRef === where.sourceRef),
+        ) ?? null
+      )
+    }
     if (ctor === 'BillingStatement') {
       // A `periodEnd: { $lt }` range query is the prior-statement (opening
       // chaining) lookup; an exact period match is the anti-duplicate check.
@@ -193,6 +209,7 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
         prepaidFundingMode: pick('prepaid.funding_mode', 'off'),
         defaultRenewalGraceDays: pick('prepaid.renewal_grace_days', 0),
         defaultInstallationGraceDays: pick('prepaid.installation_grace_days', 0),
+        unfundedDaysPolicy: pick('prepaid.unfunded_days_policy', 'charge'),
         allowFutureProcessingDates: pick('allow_future_processing_dates', false),
         defaultTaxRate: String(pick('default_tax_rate', '23')),
         numberMasks: null,
@@ -201,9 +218,12 @@ export function createPrepaidMockEm(options: MockEmOptions = {}): MockEm {
     return null
   }) as never
 
-  em.find = jest.fn(async (entity: unknown) => {
+  em.find = jest.fn(async (entity: unknown, where: Row = {}) => {
     const ctor = (entity as { name?: string }).name ?? ''
     if (ctor === 'BillingItem') return options.items ?? []
+    if (ctor === 'BillingAccountNoChargeWindow') {
+      return windows.filter((w) => where.billAccountId === undefined || w.billAccountId === where.billAccountId)
+    }
     return []
   }) as never
 

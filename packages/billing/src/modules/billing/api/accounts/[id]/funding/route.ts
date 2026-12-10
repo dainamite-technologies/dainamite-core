@@ -66,7 +66,11 @@ export const openApi = {
         '`state` is `not_started` (no billable item), `funded`, `grace` (unfunded, service on through `graceUntil`), ' +
         '`lapsed` (unfunded since the day after `graceUntil`), or null while an unfunded account waits for its first ' +
         'funding decision. `unfundedFrom` is the first unfunded day (grace and lapsed). `lastDecisionDate` is the day ' +
-        'of the latest decision: payments and funding checks dated before it are refused (rule 17).',
+        'of the latest decision: payments and funding checks dated before it are refused (rule 17). For a `lapsed` ' +
+        'account `reactivation` quotes what a payment must bring to reactivate it (rule 18): `{ reactivationDate, policy, ' +
+        'billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, requirement, funds, amountNeeded }`, ' +
+        'dated today or the latest decision day when that is later; `amountNeeded` then equals it. `unfundedWindows` lists ' +
+        'the unfunded windows of past reactivations (`unfunded_waived`: not charged; `unfunded_charged`: billed on their own line).',
       responses: [{ status: 200, description: 'Funding view' }],
       errors: [
         { status: 404, description: '`billing.reservation.account_missing`' },

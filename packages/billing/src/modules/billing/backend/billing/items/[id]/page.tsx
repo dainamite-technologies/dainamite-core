@@ -492,6 +492,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
               subscriptionId={row.subscription_id}
               canSetStatus={row.is_active}
               onChanged={() => void load()}
+              accountId={row.bill_account_id}
             />
           </div>
         ) : null}

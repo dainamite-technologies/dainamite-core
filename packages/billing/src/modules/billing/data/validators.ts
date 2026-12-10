@@ -63,6 +63,12 @@ export type PrepaidFundingMode = (typeof PREPAID_FUNDING_MODES)[number]
 export const PREPAID_CLOSE_DOCUMENTS = ['statement', 'invoice'] as const
 export type PrepaidCloseDocument = (typeof PREPAID_CLOSE_DOCUMENTS)[number]
 
+// Spec 2026-12-10 (BD6, UC-B4): the unfunded window of a reactivated account.
+// 'charge' (default) = the window days are billed at the next close, on their
+// own labeled line; 'waive' = an account no-charge window excludes them.
+export const UNFUNDED_DAYS_POLICIES = ['charge', 'waive'] as const
+export type UnfundedDaysPolicy = (typeof UNFUNDED_DAYS_POLICIES)[number]
+
 export const BILL_RUN_TRIGGERS = ['schedule', 'manual'] as const
 export type BillRunTrigger = (typeof BILL_RUN_TRIGGERS)[number]
 
@@ -1285,6 +1291,8 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
   // Spec 2026-12-10 BD3 / UC-B3: organization defaults of the account grace days.
   defaultRenewalGraceDays: graceDaysSchema.optional(),
   defaultInstallationGraceDays: graceDaysSchema.optional(),
+  // Spec 2026-12-10 BD6 / UC-B4: the unfunded window on reactivation.
+  unfundedDaysPolicy: z.enum(UNFUNDED_DAYS_POLICIES).optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>

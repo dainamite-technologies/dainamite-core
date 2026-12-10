@@ -35,13 +35,17 @@ export const openApi = {
         "account's open invoices oldest first and the rest is credited to the wallet as a captured top-up. " +
         'Idempotent on (method, externalReference): the same reference with the same amount, currency, date and ' +
         'account returns the original payment with `replayed: true` and changes nothing. `receivedAt` after today ' +
-        'needs the `allowFutureProcessingDates` setting.',
+        'needs the `allowFutureProcessingDates` setting. Funded prepaid (`reserve` mode): a payment in grace that ' +
+        'covers the shortfall restores the account; a payment on a lapsed account reactivates it when the available ' +
+        'funds (balance minus open invoices) cover one full period, plus the unfunded days with the `charge` policy.',
       requestBody: { schema: bodySchema },
       responses: [
         {
           status: 200,
           description: '`{ paymentId, status, topupId, allocatedAmount, creditedAmount, replayed, funding }`; `funding` is ' +
-            '`{ state, graceUntil, unfundedFrom }` in `reserve` mode (absent in `off` mode, before the first funding decision and on a replay)',
+            '`{ state, graceUntil, unfundedFrom }` in `reserve` mode (absent in `off` mode, before the first funding decision and on a replay). ' +
+            'A payment that reactivated a lapsed account adds `reactivated: { restoredOn, billCycleDay, nextBillDate }` (the cycle ' +
+            'day moves to the payment day); one too small to reactivate it adds `amountNeeded`',
         },
       ],
       errors: [

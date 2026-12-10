@@ -33,6 +33,7 @@ export const BILLING_SETTINGS_DEFAULTS = {
   prepaidCloseDocument: 'statement',
   defaultRenewalGraceDays: 0,
   defaultInstallationGraceDays: 0,
+  unfundedDaysPolicy: 'charge',
 } as const
 
 /**
@@ -159,5 +160,6 @@ export function serializeBillingSettings(settings: BillingSettings) {
     defaultRenewalGraceDays: settings.defaultRenewalGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultRenewalGraceDays,
     defaultInstallationGraceDays:
       settings.defaultInstallationGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultInstallationGraceDays,
+    unfundedDaysPolicy: settings.unfundedDaysPolicy === 'waive' ? ('waive' as const) : ('charge' as const),
   }
 }

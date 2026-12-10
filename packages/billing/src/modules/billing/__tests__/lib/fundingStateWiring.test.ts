@@ -117,16 +117,16 @@ describe('grace days settings and account fields (BD3)', () => {
 })
 
 describe('funding events', () => {
-  it('declares grace started, restored and lapsed (reactivated belongs to Phase 6)', () => {
+  it('declares grace started, restored, lapsed and reactivated (Phase 6)', () => {
     const ids = eventsConfig.events.map((event) => event.id)
     expect(ids).toEqual(
       expect.arrayContaining([
         'billing.account.funding_grace_started',
         'billing.account.funding_restored',
         'billing.account.funding_lapsed',
+        'billing.account.funding_reactivated',
       ]),
     )
-    expect(ids).not.toContain('billing.account.funding_reactivated')
   })
 
   it('ships the funding-check CLI command', () => {

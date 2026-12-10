@@ -83,6 +83,7 @@ const updateSettingsCommand: CommandHandler<
     if (parsed.defaultInstallationGraceDays !== undefined) {
       settings.defaultInstallationGraceDays = parsed.defaultInstallationGraceDays
     }
+    if (parsed.unfundedDaysPolicy !== undefined) settings.unfundedDaysPolicy = parsed.unfundedDaysPolicy
     if (parsed.taxCategories !== undefined) {
       await assertRemovedCategoriesUnused(em, settings, parsed.taxCategories)
       settings.taxCategories = parsed.taxCategories.map((entry) => ({ code: entry.code, labels: { ...entry.labels } }))

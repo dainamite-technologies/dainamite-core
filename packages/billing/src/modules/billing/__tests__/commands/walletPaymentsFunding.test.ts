@@ -30,6 +30,7 @@ jest.mock('../../lib/fundingState', () => {
 
 import { BillingAccount, BillingPayment, BillingSettings } from '../../data/entities'
 import { recordWalletPaymentCommand } from '../../commands/walletPayments'
+import { captureTopup } from '../../lib/topupCapture'
 import { emitBillingEvent } from '../../events'
 import { FUNDING_ERROR, FUNDING_EVENTS, fundingAfterPayment, fundingBeforePayment } from '../../lib/fundingState'
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
@@ -41,12 +42,13 @@ const base = { tenantId: TENANT, organizationId: ORG }
 
 type Row = Record<string, unknown>
 
-function env(mode: 'off' | 'reserve') {
+function env(mode: 'off' | 'reserve', opts: { recorded?: Row | null } = {}) {
   const created: Array<{ entity: unknown; row: Row }> = []
+  const accountRow = { id: ACC, ...base, currencyCode: 'COP', billingMode: 'prepaid', billCycleDay: '5', nextBillDate: new Date('2027-02-05') }
   const em = {
     findOne: jest.fn(async (entity: unknown) => {
-      if (entity === BillingAccount) return { id: ACC, ...base, currencyCode: 'COP', billingMode: 'prepaid' }
-      if (entity === BillingPayment) return null
+      if (entity === BillingAccount) return accountRow
+      if (entity === BillingPayment) return opts.recorded ?? null
       if (entity === BillingSettings) {
         return { topupTaxRate: '0', prepaidTaxPoint: 'topup', allowFutureProcessingDates: true, prepaidFundingMode: mode }
       }
@@ -103,7 +105,13 @@ describe('billing.wallet_payments.record in reserve mode', () => {
     const result = await recordWalletPaymentCommand.execute(input(), e.ctx as never)
 
     expect(fundingBeforePayment).toHaveBeenCalledWith(e.em, expect.objectContaining({ id: ACC }), '2027-01-07')
-    expect(fundingAfterPayment).toHaveBeenCalledWith(e.em, expect.objectContaining({ id: ACC }), row, '2027-01-07')
+    expect(fundingAfterPayment).toHaveBeenCalledWith(
+      e.em,
+      expect.objectContaining({ id: ACC }),
+      row,
+      '2027-01-07',
+      expect.objectContaining({ prepaidFundingMode: 'reserve' }),
+    )
     expect(result.funding).toEqual({ state: 'funded', graceUntil: null, unfundedFrom: null })
     expect(emitBillingEvent).toHaveBeenCalledWith(FUNDING_EVENTS.restored, restoredEvent.payload, { persistent: true })
     expect(mockOrder.indexOf('commit')).toBeLessThan(mockOrder.indexOf(`emit:${FUNDING_EVENTS.restored}`))
@@ -134,6 +142,76 @@ describe('billing.wallet_payments.record in reserve mode', () => {
       body: expect.objectContaining({ code: FUNDING_ERROR.beforeLastDecision }),
     })
     expect(e.created).toHaveLength(0)
+    expect(emitBillingEvent).not.toHaveBeenCalled()
+  })
+})
+
+describe('billing.wallet_payments.record reactivates a lapsed account (UC-B4)', () => {
+  const reactivatedEvent = {
+    id: FUNDING_EVENTS.reactivated,
+    payload: {
+      ...base,
+      accountId: ACC,
+      restoredOn: '2027-01-07',
+      billCycleDay: '7',
+      nextBillDate: '2027-02-07',
+      unfundedFrom: '2027-01-05',
+      waivedFrom: '2027-01-05',
+      waivedTo: '2027-01-06',
+    },
+  }
+
+  it('emits funding_reactivated once, after the commit, and the capture does not decide a second time', async () => {
+    const row = { state: 'lapsed', graceUntil: '2027-01-05', unfundedFrom: '2027-01-05', lastDecisionDate: '2027-01-06' }
+    ;(fundingBeforePayment as jest.Mock).mockResolvedValue({ row, events: [], outcome: 'unchanged' })
+    const e = env('reserve')
+    ;(fundingAfterPayment as jest.Mock).mockImplementation(async (_em: unknown, acc: Row) => {
+      Object.assign(row, { state: 'funded', graceUntil: null, unfundedFrom: null, lastDecisionDate: '2027-01-07' })
+      Object.assign(acc, { billCycleDay: '7', nextBillDate: new Date('2027-02-07') })
+      return { row, events: [reactivatedEvent], outcome: 'reactivated' }
+    })
+    const result = await recordWalletPaymentCommand.execute(input(), e.ctx as never)
+
+    expect(captureTopup).toHaveBeenCalledWith(e.em, expect.objectContaining({ funding: false }), e.ctx.container)
+    expect(fundingAfterPayment).toHaveBeenCalledTimes(1)
+    expect(result.funding).toEqual({
+      state: 'funded',
+      graceUntil: null,
+      unfundedFrom: null,
+      reactivated: { restoredOn: '2027-01-07', billCycleDay: '7', nextBillDate: '2027-02-07' },
+    })
+    const emitted = (emitBillingEvent as jest.Mock).mock.calls.filter(([id]) => id === FUNDING_EVENTS.reactivated)
+    expect(emitted).toEqual([[FUNDING_EVENTS.reactivated, reactivatedEvent.payload, { persistent: true }]])
+    expect(mockOrder.indexOf('commit')).toBeLessThan(mockOrder.indexOf(`emit:${FUNDING_EVENTS.reactivated}`))
+  })
+
+  it('a payment too small keeps the account lapsed and answers the amount still needed', async () => {
+    const row = { state: 'lapsed', graceUntil: '2027-01-05', unfundedFrom: '2027-01-05', lastDecisionDate: '2027-01-06' }
+    ;(fundingBeforePayment as jest.Mock).mockResolvedValue({ row, events: [], outcome: 'unchanged' })
+    ;(fundingAfterPayment as jest.Mock).mockResolvedValue({ row, events: [], outcome: 'unchanged', reactivation: { amountNeeded: '1932.2600' } })
+    const e = env('reserve')
+    const result = await recordWalletPaymentCommand.execute(input(), e.ctx as never)
+    expect(result.funding).toEqual({ state: 'lapsed', graceUntil: '2027-01-05', unfundedFrom: '2027-01-05', amountNeeded: '1932.2600' })
+    expect((emitBillingEvent as jest.Mock).mock.calls.map(([id]) => id)).not.toContain(FUNDING_EVENTS.reactivated)
+  })
+
+  it('a replay of the same payment decides nothing and emits nothing', async () => {
+    const recorded = {
+      id: 'pay-1',
+      amount: '59900.0000',
+      currencyCode: 'COP',
+      receivedAt: new Date('2027-01-07T00:00:00Z'),
+      billAccountId: ACC,
+      status: 'converted_to_topup',
+      topupId: 'topup-1',
+      unallocatedAmount: '0',
+      metadata: { allocated_amount: '0.00' },
+    }
+    const e = env('reserve', { recorded })
+    const result = await recordWalletPaymentCommand.execute(input(), e.ctx as never)
+    expect(result).toMatchObject({ paymentId: 'pay-1', replayed: true })
+    expect(fundingBeforePayment).not.toHaveBeenCalled()
+    expect(fundingAfterPayment).not.toHaveBeenCalled()
     expect(emitBillingEvent).not.toHaveBeenCalled()
   })
 })

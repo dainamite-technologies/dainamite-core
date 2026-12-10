@@ -29,7 +29,13 @@ import {
   type InvoiceLineDescriptor,
 } from './invoiceWriter'
 import { shouldIncludeItem, type SelectableItem } from './itemSelector'
-import { computeRecurringLines, type RecurringSkip, type StatusAppliedUpdate } from './servicePeriods'
+import {
+  computeRecurringLines,
+  type AccountWindowState,
+  type RecurringItemState,
+  type RecurringSkip,
+  type StatusAppliedUpdate,
+} from './servicePeriods'
 import { loadRecurringSchedules, type RecurringSchedules } from './itemSchedules'
 import { loadDocumentLabelTranslator } from './documentTranslator'
 import { absMoney, addMoney, fromUnits, subMoney, toUnits } from './money'
@@ -55,6 +61,7 @@ import { lockAccountInTransaction } from './accountLock'
 import { findOpenReservation, lockBalanceRow, settleReservation } from './reservationStore'
 import { decideActivation, decideRenewalAtClose, findFunding } from './fundingState'
 import { getBillingSettings } from './billingSettings'
+import { loadAccountWindows } from './accountWindows'
 
 /**
  * Prepaid period close (SPEC-002 P3, reworked by Spec F).
@@ -231,7 +238,8 @@ export async function processPrepaidAccount(
   // takes the account lock (held until the Bill Run chunk commits, A10) and
   // the balance row, notes what the open reservation held, clamps it on every
   // debit and settles it after the first closed cycle. `off`: none of this.
-  const reserveMode = params.mode === 'real' && (await getPrepaidFundingMode(em, scope)) === 'reserve'
+  const fundingMode = await getPrepaidFundingMode(em, scope)
+  const reserveMode = params.mode === 'real' && fundingMode === 'reserve'
   // UC-B1: the invoice caps its debit at the balance, so a real close in
   // `invoice` mode holds the account lock and the balance row too.
   const invoiceMode = (await getPrepaidCloseDocument(em, scope)) === 'invoice'
@@ -282,12 +290,18 @@ export async function processPrepaidAccount(
   const recurringItems = items.filter((it) => it.type === 'recurring')
   const oneTimeItems = items.filter((it) => it.type === 'one_time')
   const billingStart = earliestBillStart(items)
+  // Spec 2026-12-10 UC-B4: the unfunded windows of a reactivated account
+  // (`reserve` mode only, every close mode): waived days are not charged,
+  // charged ones get their own labeled line.
+  const accountWindows = fundingMode === 'reserve' ? await loadAccountWindows(em, account) : []
   // Own period, phases and status periods of the recurring items (same engine as postpaid).
-  const schedules = await loadRecurringSchedules(em, account, recurringItems)
-  // Unnamed phases print "Free period" / "Phase N" in the invoice language.
-  const documentTranslate = recurringItems.some((it) => it.phasesEnabled)
-    ? await loadDocumentLabelTranslator(account.invoiceLanguage)
-    : undefined
+  const schedules = await loadRecurringSchedules(em, account, recurringItems, undefined, accountWindows)
+  // Unnamed phases print "Free period" / "Phase N", and a charged unfunded
+  // window "Unfunded days, charged", in the invoice language.
+  const documentTranslate =
+    recurringItems.some((it) => it.phasesEnabled) || accountWindows.some((w) => w.charge)
+      ? await loadDocumentLabelTranslator(account.invoiceLanguage)
+      : undefined
   // UC-B11: VAT category labels in the invoice language (settings read once, only when needed).
   const taxCategoryLabeler = createTaxCategoryLabeler(em, scope, account.invoiceLanguage)
 
@@ -509,6 +523,37 @@ export type ForecastOptions = {
   /** Ids of `items` that are not stored yet: their schedules are not loaded. */
   transientItemIds?: ReadonlySet<string>
   taxPoint?: PrepaidTaxPoint
+  /**
+   * Spec 2026-12-10 UC-B4: the account windows to forecast with (a
+   * reactivation passes the stored ones plus the window it would write).
+   * Default: the stored ones in `reserve` mode, none in `off` mode.
+   */
+  accountWindows?: readonly AccountWindowState[]
+  /**
+   * Spec 2026-12-10 UC-B4 (YYYY-MM-DD): forecast as if every no-charge
+   * status period still open on this day ended the day before (the consumer
+   * resumes the lines on `funding_reactivated`), so a reactivation quotes a
+   * full period, not the suspended one.
+   */
+  resumeStatusesOn?: string
+}
+
+/**
+ * `resumeStatusesOn`: status periods still open on `onIso` end the day
+ * before (one that starts that very day is dropped); earlier and later
+ * ones are kept as they are.
+ */
+function resumeStatuses(state: RecurringItemState, onIso: string): RecurringItemState {
+  if (!state.statusPeriods || state.statusPeriods.length === 0) return state
+  const dayBefore = addDays(toUtcMidnight(onIso), -1)
+  const statusPeriods: NonNullable<RecurringItemState['statusPeriods']>[number][] = []
+  for (const period of state.statusPeriods) {
+    const from = toIsoDate(period.fromDate)
+    const to = period.toDate ? toIsoDate(period.toDate) : null
+    if (period.deletedAt || from > onIso || (to !== null && to < onIso)) statusPeriods.push(period)
+    else if (from < onIso) statusPeriods.push({ ...period, toDate: dayBefore })
+  }
+  return { ...state, statusPeriods }
 }
 
 /**
@@ -536,11 +581,20 @@ export async function forecastPrepaidRequirement(
   const recurringItems = items.filter((it) => it.type === 'recurring')
   const oneTimeItems = items.filter((it) => it.type === 'one_time')
   const transient = options.transientItemIds ?? new Set<string>()
-  const schedules = await loadRecurringSchedules(
+  const accountWindows =
+    options.accountWindows ??
+    ((await getPrepaidFundingMode(em, scope)) === 'reserve' ? await loadAccountWindows(em, account) : [])
+  const loaded = await loadRecurringSchedules(
     em,
     account,
     recurringItems.filter((it) => !transient.has(it.id)),
+    undefined,
+    accountWindows,
   )
+  const resumeOn = options.resumeStatusesOn
+  const schedules: RecurringSchedules = resumeOn
+    ? { ...loaded, toState: (item, billedToDate, unitPrice) => resumeStatuses(loaded.toState(item, billedToDate, unitPrice), resumeOn) }
+    : loaded
   const taxPoint = options.taxPoint ?? (await getPrepaidTaxPoint(em, scope))
 
   const billDate = toUtcMidnight(account.nextBillDate)

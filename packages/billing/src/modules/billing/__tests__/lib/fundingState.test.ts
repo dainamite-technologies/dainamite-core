@@ -306,10 +306,10 @@ describe('payments during grace (rules 14, 16, 17)', () => {
       },
     ])
     credit(em, 500)
-    // Phase 6 reactivates; Phase 5 keeps the account lapsed.
+    // Then rule 18 (Phase 6): the payment covers a full period, so it reactivates.
     const after = await fundingAfterPayment(em as never, acc as never, before.row, '2027-01-07')
-    expect(after).toMatchObject({ outcome: 'unchanged', events: [] })
-    expect(em.fundings[0]).toMatchObject({ state: 'lapsed', lastDecisionDate: '2027-01-06' })
+    expect(after).toMatchObject({ outcome: 'reactivated', events: [expect.objectContaining({ id: FUNDING_EVENTS.reactivated })] })
+    expect(em.fundings[0]).toMatchObject({ state: 'funded', lastDecisionDate: '2027-01-07' })
   })
 
   it('rule 17: a payment dated before the latest decision is refused before anything is written', async () => {

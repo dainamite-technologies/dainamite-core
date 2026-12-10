@@ -215,6 +215,16 @@ const events = [
     category: 'lifecycle',
     clientBroadcast: true,
   },
+  // UC-B4 (rule 21): a payment reactivated a lapsed account with a new cycle
+  // day. Payload: `restoredOn`, `billCycleDay`, `nextBillDate`,
+  // `unfundedFrom`, and `waivedFrom` / `waivedTo` with the `waive` policy.
+  {
+    id: 'billing.account.funding_reactivated',
+    label: 'Account Funding Reactivated',
+    entity: 'account',
+    category: 'lifecycle',
+    clientBroadcast: true,
+  },
 ] as const
 
 export const eventsConfig = createModuleEvents({

@@ -313,7 +313,9 @@ export const recordWalletPaymentTool = defineAiTool<RecordWalletPaymentInput, Re
     'Record a cash, bank transfer or digital payment on a prepaid account in one step: it settles open invoices ' +
     'oldest first and credits the rest to the wallet. Idempotent on (method, externalReference). Requires the ' +
     'operator to approve the preview card before it is saved. Returns { paymentId, status, topupId, allocatedAmount, ' +
-    'creditedAmount, replayed }.',
+    'creditedAmount, replayed, funding? }. Funded prepaid: a payment that covers one full period (plus the unfunded ' +
+    'days with the charge policy) reactivates a lapsed account and moves its cycle day to the payment day ' +
+    '(funding.reactivated); otherwise funding.amountNeeded says what is still missing.',
   inputSchema: recordWalletPaymentInput,
   requiredFeatures: [...RECORD_WALLET_PAYMENT.requiredFeatures],
   tags: ['write', 'billing'],

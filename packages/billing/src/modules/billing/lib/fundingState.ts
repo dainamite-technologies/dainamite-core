@@ -1,16 +1,27 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
-import { BillingAccount, BillingAccountFunding, BillingItem, type BillingSettings } from '../data/entities'
+import {
+  BillingAccount,
+  BillingAccountFunding,
+  BillingAccountNoChargeWindow,
+  BillingItem,
+  type BillingSettings,
+} from '../data/entities'
 import { emitBillingEvent, type BillingEventId } from '../events'
 import { lockAccountInTransaction } from './accountLock'
+import { accountCycleSpec } from './accountCycle'
+import { getPostpaidOutstanding } from './accountStatus'
+import { accountWindowRef, loadAccountWindowRows, toWindowState, windowView, type AccountWindowView } from './accountWindows'
 import type { DomainEvent } from './balanceEvents'
-import { addDays, isCycleDue } from './billPeriod'
+import { cycleDayOf } from './billCycle'
+import { addDays, isCycleDue, shiftCycles } from './billPeriod'
 import { getBillingSettings } from './billingSettings'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
 import { fromUnits, toUnits } from './money'
+import { forecastPrepaidRequirement } from './prepaidPeriodClose'
 import { assertProcessingDateAllowed, todayIsoUtc } from './processingDate'
 import { fundingModeOf, readFunding, refreshReservation, type FundingView } from './reservation'
-import { findOpenReservation, lockBalanceRow, reservationFigures } from './reservationStore'
+import { findOpenReservation, lockBalanceRow, readBalance, reservationFigures } from './reservationStore'
 
 /**
  * Funding state of a funded prepaid account (spec 2026-12-10, UC-B3, section
@@ -38,9 +49,16 @@ import { findOpenReservation, lockBalanceRow, reservationFigures } from './reser
  *     and still unfunded, restores the ones money reached by another credit
  *     path, and decides pending activations.
  *
+ *   - `fundingAfterPayment` on a `lapsed` account (rules 18 to 21, UC-B4):
+ *     a payment that leaves enough available funds for one full period
+ *     (plus the unfunded window with `charge`) reactivates it with a
+ *     re-anchored cycle (`reactivateOnPayment`).
+ *
+ * Every credit the spec counts as a payment runs the same hooks under the
+ * account lock: the wallet payment, the gateway top-up capture and
+ * convert-to-top-up (`lib/topupCapture.ts`).
+ *
  * Billing only reports: it never suspends or resumes a line (D6).
- * Reactivation of a lapsed account (rules 18 to 21) is Phase 6: see the
- * `reactivation seam` notes below.
  */
 
 export type FundingStateName = BillingAccountFunding['state']
@@ -50,6 +68,7 @@ export const FUNDING_EVENTS = {
   graceStarted: 'billing.account.funding_grace_started',
   restored: 'billing.account.funding_restored',
   lapsed: 'billing.account.funding_lapsed',
+  reactivated: 'billing.account.funding_reactivated',
 } as const
 
 export const FUNDING_ERROR = {
@@ -64,13 +83,24 @@ type GraceSettings = Pick<BillingSettings, 'defaultRenewalGraceDays' | 'defaultI
 
 type AccountRef = Pick<BillingAccount, 'id' | 'tenantId' | 'organizationId'>
 
-export type FundingOutcome = 'unchanged' | 'not_started' | 'funded' | 'grace_started' | 'restored' | 'lapsed'
+export type FundingOutcome =
+  | 'unchanged'
+  | 'not_started'
+  | 'funded'
+  | 'grace_started'
+  | 'restored'
+  | 'lapsed'
+  | 'reactivated'
 
 export type FundingDecision = {
   row: BillingAccountFunding | null
   events: DomainEvent[]
   outcome: FundingOutcome
+  /** Rule 18: a lapsed account the payment did not reactivate; what is still needed. */
+  reactivation?: ReactivationQuote
 }
+
+type PolicySettings = Pick<BillingSettings, 'unfundedDaysPolicy'>
 
 /** Grace days in force: the account's own value, else the organization default, bounded to 0-27. */
 export function resolveGraceDays(accountValue: number | null | undefined, orgDefault: number | null | undefined): number {
@@ -346,9 +376,16 @@ export async function fundingBeforePayment(
   em: EntityManager,
   account: BillingAccount,
   receivedAtIso: string,
+  /**
+   * `strict` (default, the wallet payment): a date before the latest
+   * decision is refused (422). Not strict (gateway capture, convert-to-top-up,
+   * whose money already arrived): the caller dates the credit with
+   * `creditDecisionDate`, which never precedes it.
+   */
+  options: { strict?: boolean } = {},
 ): Promise<FundingDecision> {
   const row = await findFunding(em, { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id })
-  assertAfterLastDecision(row, receivedAtIso)
+  if (options.strict !== false) assertAfterLastDecision(row, receivedAtIso)
   const graceUntil = isoOrNull(row?.graceUntil)
   if (!row || row.state !== 'grace' || !graceUntil || receivedAtIso <= graceUntil) {
     return { row, events: [], outcome: 'unchanged' }
@@ -360,22 +397,25 @@ export async function fundingBeforePayment(
 }
 
 /**
- * Wallet payment, after the credit (same transaction, under the lock):
- * rule 14, an account in grace whose shortfall the payment cleared is
- * `funded` again; the bill date stays. A `lapsed` account stays lapsed here.
+ * After the credit of a payment (same transaction, under the lock):
+ *   - rule 14: an account in grace whose shortfall the payment cleared is
+ *     `funded` again; the bill date stays;
+ *   - rules 18 to 21: a `lapsed` account is reactivated when the available
+ *     funds cover a full period (plus the unfunded window with `charge`),
+ *     otherwise it stays lapsed and the decision carries the amount needed.
  */
 export async function fundingAfterPayment(
   em: EntityManager,
   account: BillingAccount,
   row: BillingAccountFunding | null,
   receivedAtIso: string,
+  /** The organization's `unfundedDaysPolicy` when the caller already read the settings; read here otherwise. */
+  settings?: PolicySettings,
 ): Promise<FundingDecision> {
   if (!row) return { row, events: [], outcome: 'unchanged' }
   if (row.state === 'lapsed') {
-    // Reactivation seam (Phase 6, rules 18 to 21): a payment on a lapsed
-    // account that covers one full period (plus the unfunded window with
-    // `charge`) re-anchors the cycle and emits `funding_reactivated`.
-    return { row, events: [], outcome: 'unchanged' }
+    const policySettings = settings ?? (await getBillingSettings(em, { tenantId: account.tenantId, organizationId: account.organizationId }))
+    return reactivateOnPayment(em, account, row, receivedAtIso, policyOf(policySettings))
   }
   if (row.state !== 'grace') return { row, events: [], outcome: 'unchanged' }
   const view = await refreshReservation(em, account)
@@ -384,6 +424,198 @@ export async function fundingAfterPayment(
   restore(account, row, receivedAtIso, 'payment', events)
   await em.flush()
   return { row, events, outcome: 'restored' }
+}
+
+// ─── Reactivation (rules 18 to 21, UC-B4) ───────────────────────
+
+export type UnfundedDaysPolicy = 'charge' | 'waive'
+
+export function policyOf(settings: PolicySettings | null | undefined): UnfundedDaysPolicy {
+  return settings?.unfundedDaysPolicy === 'waive' ? 'waive' : 'charge'
+}
+
+export type ReactivationQuote = {
+  /** The day the new period starts: the payment day (never inside a period already closed). */
+  reactivationDate: string
+  policy: UnfundedDaysPolicy
+  /** Rule 19: the payment day, in the shape `bill_cycle_day` stores (null on a daily cycle). */
+  billCycleDay: string | null
+  /** Rule 19: payment date + 1 cycle (days 29 to 31 clamp to short months). */
+  nextBillDate: string
+  /** The new period `[reactivationDate, nextBillDate - 1]`. */
+  periodStart: string
+  periodEnd: string
+  unfundedFrom: string | null
+  /** Rule 20: `[unfundedFrom, reactivationDate - 1]`; null when empty. */
+  window: { from: string; to: string } | null
+  /** What the next close would debit after the re-anchor: one full period, plus the unfunded days with `charge`. */
+  requirement: string
+  /** BD5: balance after the payment minus the open invoice amounts. */
+  funds: string
+  /** max(0, requirement - funds): what must still be paid in to reactivate. */
+  amountNeeded: string
+}
+
+/**
+ * Rule 19 (A5): the re-anchored cycle for a reactivation on `dateIso`. The
+ * new period starts on the payment day, unless that day is inside a period
+ * a close already billed (a payment dated before a later close of the
+ * lapsed account): then it starts the day after that period.
+ */
+function reanchorOn(account: BillingAccount, dateIso: string) {
+  const lastBilled = isoOrNull(account.lastBillDate)
+  const start = lastBilled && dateIso <= lastBilled ? isoPlusDays(lastBilled, 1) : dateIso
+  const cycle = accountCycleSpec(account)
+  const billCycleDay = cycleDayOf(toUtcMidnight(start), cycle.cycle)
+  const nextBillDate = toIsoDate(shiftCycles(toUtcMidnight(start), { ...cycle, day: billCycleDay }, 1))
+  return { start, billCycleDay, nextBillDate, lastBillDate: isoPlusDays(start, -1) }
+}
+
+/**
+ * Rule 18 / BD5: what a reactivation on `dateIso` needs and what the account
+ * has, without writing anything. `locked`: the caller holds the account lock
+ * (the balance row is read `FOR UPDATE`); a read path passes false.
+ */
+export async function quoteReactivation(
+  em: EntityManager,
+  account: BillingAccount,
+  row: Pick<BillingAccountFunding, 'unfundedFrom'>,
+  dateIso: string,
+  policy: UnfundedDaysPolicy,
+  options: { locked: boolean },
+): Promise<ReactivationQuote> {
+  const anchor = reanchorOn(account, dateIso)
+  const unfundedFrom = isoOrNull(row.unfundedFrom)
+  const window = unfundedFrom && unfundedFrom <= anchor.lastBillDate ? { from: unfundedFrom, to: anchor.lastBillDate } : null
+  const stored = await loadAccountWindowRows(em, account)
+  const windows = stored.map(toWindowState)
+  if (window && unfundedFrom && !stored.some((w) => w.sourceRef === accountWindowRef(unfundedFrom))) {
+    windows.push({ fromDate: window.from, toDate: window.to, charge: policy === 'charge' })
+  }
+  const reanchored = {
+    ...account,
+    billCycleDay: anchor.billCycleDay,
+    nextBillDate: toUtcMidnight(anchor.nextBillDate),
+    lastBillDate: toUtcMidnight(anchor.lastBillDate),
+  } as BillingAccount
+  const forecast = await forecastPrepaidRequirement(em, reanchored, {
+    accountWindows: windows,
+    resumeStatusesOn: anchor.start,
+  })
+  const scope = { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id }
+  const balance = options.locked ? await lockBalanceRow(em, scope) : await readBalance(em, scope)
+  const funds = toUnits(balance) - toUnits(await getPostpaidOutstanding(em, account))
+  const requirement = toUnits(forecast.requirement)
+  return {
+    reactivationDate: anchor.start,
+    policy,
+    billCycleDay: anchor.billCycleDay,
+    nextBillDate: anchor.nextBillDate,
+    periodStart: anchor.start,
+    periodEnd: isoPlusDays(anchor.nextBillDate, -1),
+    unfundedFrom,
+    window,
+    requirement: fromUnits(requirement),
+    funds: fromUnits(funds),
+    amountNeeded: fromUnits(Math.max(0, requirement - funds)),
+  }
+}
+
+/**
+ * Rules 18 to 21 (UC-B4), after the credit of a payment on a `lapsed`
+ * account, under the account lock:
+ *   - not covered (rule 18): the account stays lapsed; the decision carries
+ *     the quote (`amountNeeded`);
+ *   - covered: the unfunded window is written (`unfunded_waived` with
+ *     `waive`, `unfunded_charged` with `charge`, rule 20), the cycle is
+ *     re-anchored on the payment day (rule 19, A5: `lastBillDate = payment
+ *     date - 1`, so the next close bills exactly one period and no
+ *     alignment stub), the new period is reserved, the account is `funded`
+ *     and `funding_reactivated` is returned (rule 21), once per payment day.
+ */
+export async function reactivateOnPayment(
+  em: EntityManager,
+  account: BillingAccount,
+  row: BillingAccountFunding,
+  dateIso: string,
+  policy: UnfundedDaysPolicy,
+): Promise<FundingDecision> {
+  const quote = await quoteReactivation(em, account, row, dateIso, policy, { locked: true })
+  if (toUnits(quote.amountNeeded) > 0) return { row, events: [], outcome: 'unchanged', reactivation: quote }
+
+  const now = new Date()
+  if (quote.window && quote.unfundedFrom) {
+    const sourceRef = accountWindowRef(quote.unfundedFrom)
+    const existing = await em.findOne(BillingAccountNoChargeWindow, {
+      tenantId: account.tenantId,
+      billAccountId: account.id,
+      sourceRef,
+    } as never)
+    if (!existing) {
+      em.persist(
+        em.create(BillingAccountNoChargeWindow, {
+          tenantId: account.tenantId,
+          organizationId: account.organizationId,
+          billAccountId: account.id,
+          fromDate: quote.window.from,
+          toDate: quote.window.to,
+          reason: policy === 'waive' ? 'unfunded_waived' : 'unfunded_charged',
+          sourceRef,
+          createdAt: now,
+          updatedAt: now,
+        } as never),
+      )
+    }
+  }
+  // The row this transaction manages (the caller may hold a copy from another context).
+  const managed =
+    ((await em.findOne(BillingAccount, {
+      id: account.id,
+      tenantId: account.tenantId,
+      organizationId: account.organizationId,
+    } as never)) as BillingAccount | null) ?? account
+  for (const target of managed === account ? [account] : [managed, account]) {
+    target.billCycleDay = quote.billCycleDay
+    target.nextBillDate = toUtcMidnight(quote.nextBillDate)
+    target.lastBillDate = toUtcMidnight(isoPlusDays(quote.reactivationDate, -1))
+    target.updatedAt = now
+  }
+  await em.flush()
+  // The new period is reserved (rule 19); the open row of the lapsed period is released.
+  await refreshReservation(em, managed, { minRequirement: quote.requirement })
+
+  const events: DomainEvent[] = []
+  const unfundedFrom = quote.unfundedFrom
+  applyTransition(row, { state: 'funded', graceUntil: null, unfundedFrom: null, decisionDate: quote.reactivationDate, trigger: 'payment' })
+  pushOnce(
+    row,
+    `reactivated:payment:${quote.reactivationDate}`,
+    {
+      id: FUNDING_EVENTS.reactivated,
+      payload: {
+        ...eventBase(account),
+        restoredOn: quote.reactivationDate,
+        billCycleDay: quote.billCycleDay,
+        nextBillDate: quote.nextBillDate,
+        unfundedFrom,
+        ...(policy === 'waive' && quote.window ? { waivedFrom: quote.window.from, waivedTo: quote.window.to } : {}),
+      },
+    },
+    events,
+  )
+  await em.flush()
+  return { row, events, outcome: 'reactivated' }
+}
+
+/**
+ * The funding decision date of a credit that carries no operator date
+ * (gateway capture: today) or one dated before the latest decision
+ * (convert-to-top-up of an older bank line): never before the latest
+ * decision, so the rule 17 order holds without refusing money that arrived.
+ */
+export function creditDecisionDate(row: Pick<BillingAccountFunding, 'lastDecisionDate'> | null, dateIso: string): string {
+  const last = isoOrNull(row?.lastDecisionDate)
+  return last && dateIso < last ? last : dateIso
 }
 
 // ─── Funding check (rule 15, BD9) ───────────────────────────────
@@ -601,6 +833,14 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
   state: FundingStateName | null
   /** Rule 17: payments and funding checks must not be dated before this day. */
   lastDecisionDate: string | null
+  /**
+   * Rule 18 (UC-B4), `lapsed` only: what a payment must bring to reactivate
+   * the account, quoted for `reactivationDate` = today, or the latest
+   * decision day when that is later (demo processing dates). Null otherwise.
+   */
+  reactivation?: ReactivationQuote | null
+  /** BD6 (UC-B4): the account's unfunded windows, waived or charged, oldest first. */
+  unfundedWindows?: AccountWindowView[]
 }
 
 /**
@@ -612,18 +852,31 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
 export async function readFundingState(
   em: EntityManager,
   account: BillingAccount,
-  settings: Pick<BillingSettings, 'prepaidFundingMode'>,
+  settings: Pick<BillingSettings, 'prepaidFundingMode'> & Partial<PolicySettings>,
+  options: { now?: Date } = {},
 ): Promise<FundingStateView> {
   const base = await readFunding(em, account, settings)
   if (base.mode === 'off') return { ...base, lastDecisionDate: null }
   const row = await findFunding(em, { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id })
-  if (!row || row.state === 'not_started') return { ...base, lastDecisionDate: isoOrNull(row?.lastDecisionDate) }
+  const unfundedWindows = (await loadAccountWindowRows(em, account)).map(windowView)
+  if (!row || row.state === 'not_started') {
+    return { ...base, lastDecisionDate: isoOrNull(row?.lastDecisionDate), reactivation: null, unfundedWindows }
+  }
+  const lastDecisionDate = isoOrNull(row.lastDecisionDate)
+  let reactivation: ReactivationQuote | null = null
+  if (row.state === 'lapsed') {
+    const today = todayIsoUtc(options.now)
+    const asOf = lastDecisionDate && lastDecisionDate > today ? lastDecisionDate : today
+    reactivation = await quoteReactivation(em, account, row, asOf, policyOf(settings as PolicySettings), { locked: false })
+  }
   return {
     ...base,
     state: row.state,
     graceUntil: isoOrNull(row.graceUntil),
     unfundedFrom: isoOrNull(row.unfundedFrom),
-    lastDecisionDate: isoOrNull(row.lastDecisionDate),
-    amountNeeded: base.reservation ? base.reservation.shortfall : fromUnits(0),
+    lastDecisionDate,
+    amountNeeded: reactivation ? reactivation.amountNeeded : base.reservation ? base.reservation.shortfall : fromUnits(0),
+    reactivation,
+    unfundedWindows,
   }
 }

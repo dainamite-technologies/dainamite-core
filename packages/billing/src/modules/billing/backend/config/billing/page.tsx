@@ -67,6 +67,7 @@ type Settings = {
   prepaidCloseDocument: 'statement' | 'invoice'
   defaultRenewalGraceDays: number
   defaultInstallationGraceDays: number
+  unfundedDaysPolicy: 'charge' | 'waive'
 }
 
 type SellerAddress = { line1: string; line2?: string; city: string; postal_code: string; country: string }
@@ -384,6 +385,7 @@ export default function BillingSettingsPage() {
         prepaidCloseDocument: t('billing.settings.prepaid.close_document', 'Document at period close'),
         defaultRenewalGraceDays: t('billing.settings.prepaid.renewal_grace_days', 'Renewal grace (days)'),
         defaultInstallationGraceDays: t('billing.settings.prepaid.installation_grace_days', 'Installation grace (days)'),
+        unfundedDaysPolicy: t('billing.settings.prepaid.unfunded_days_policy', 'Unfunded days on reactivation'),
       }
       const root = field.split('.')[0]
       const rest = field.slice(root.length + 1)
@@ -794,6 +796,40 @@ export default function BillingSettingsPage() {
                       'Days of service an unfunded account keeps after a close (renewal) or after its first item starts (installation). With 0 it lapses the next day. An account can override both.',
                     )}
                   </span>
+                  <div className="flex flex-col gap-2 text-sm sm:col-span-2">
+                    <span className="text-muted-foreground" id="billing-settings-unfunded-days">
+                      {t('billing.settings.prepaid.unfunded_days_policy', 'Unfunded days on reactivation')}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {t(
+                        'billing.settings.prepaid.unfunded_days_policy_help',
+                        'A lapsed account is reactivated by a payment that covers a full period. Its cycle day moves to the payment day.',
+                      )}
+                    </span>
+                    <RadioGroup
+                      aria-labelledby="billing-settings-unfunded-days"
+                      value={values.unfundedDaysPolicy ?? 'charge'}
+                      onValueChange={(next) => set('unfundedDaysPolicy', next === 'waive' ? 'waive' : 'charge')}
+                      className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                    >
+                      <RadioField
+                        value="charge"
+                        label={t('billing.settings.prepaid.unfunded_days_policy.charge', 'Charge them')}
+                        description={t(
+                          'billing.settings.prepaid.unfunded_days_policy.charge_help',
+                          'A payment must also cover the days from the first unfunded day to the payment day. The next invoice bills them on their own line.',
+                        )}
+                      />
+                      <RadioField
+                        value="waive"
+                        label={t('billing.settings.prepaid.unfunded_days_policy.waive', 'Waive them')}
+                        description={t(
+                          'billing.settings.prepaid.unfunded_days_policy.waive_help',
+                          'A payment that covers one full period reactivates the account. The days without funds are not charged.',
+                        )}
+                      />
+                    </RadioGroup>
+                  </div>
                 </>
               ) : null}
               <div className="flex flex-col gap-2 text-sm sm:col-span-2">

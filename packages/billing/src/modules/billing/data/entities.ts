@@ -1030,6 +1030,56 @@ export class BillingAccountFunding {
   updatedAt: Date = new Date()
 }
 
+// ─── BillingAccountNoChargeWindow (spec 2026-12-10, UC-B4) ───────
+//
+// The unfunded window `[unfundedFrom, reactivation date - 1]` of a lapsed
+// funded prepaid account that a payment reactivated (rule 20, BD6). One row
+// per unfunded episode (`source_ref` unique per account). The engine adds
+// the days of an `unfunded_waived` row to the no-charge set of every
+// recurring item of the account, for days not billed yet only (A3); the
+// days of an `unfunded_charged` row are billed at the next close on their
+// own labeled line. Written only by the reactivation, under the account lock
+// (`lib/fundingReactivation.ts`). Rows are never edited or deleted.
+
+@Entity({ tableName: 'billing_account_no_charge_windows' })
+export class BillingAccountNoChargeWindow {
+  [OptionalProps]?: 'createdAt' | 'updatedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'bill_account_id', type: 'uuid' })
+  billAccountId!: string
+
+  // First day of the window (inclusive, date-only).
+  @Property({ name: 'from_date', type: 'date', columnType: 'date' })
+  fromDate!: string
+
+  // Last day of the window (inclusive, date-only): the day before the reactivation.
+  @Property({ name: 'to_date', type: 'date', columnType: 'date' })
+  toDate!: string
+
+  // unfunded_waived (not charged) | unfunded_charged (charged on its own line)
+  @Property({ name: 'reason', type: 'text' })
+  reason!: 'unfunded_waived' | 'unfunded_charged'
+
+  // `unfunded:<unfundedFrom>`: one window per unfunded episode of the account.
+  @Property({ name: 'source_ref', type: 'text' })
+  sourceRef!: string
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+}
+
 export type ReservationIncrease = {
   key: string
   amount: string
@@ -1699,6 +1749,7 @@ export class BillingSettings {
     | 'prepaidCloseDocument'
     | 'defaultRenewalGraceDays'
     | 'defaultInstallationGraceDays'
+    | 'unfundedDaysPolicy'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1812,6 +1863,12 @@ export class BillingSettings {
 
   @Property({ name: 'default_installation_grace_days', type: 'integer', default: 0 })
   defaultInstallationGraceDays: number = 0
+
+  // Spec 2026-12-10 (BD6, UC-B4): the unfunded window of a reactivated
+  // account. 'charge' (default) bills those days at the next close on their
+  // own line; 'waive' writes an account no-charge window.
+  @Property({ name: 'unfunded_days_policy', type: 'text', default: 'charge' })
+  unfundedDaysPolicy: 'charge' | 'waive' = 'charge'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

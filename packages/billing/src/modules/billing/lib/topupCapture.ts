@@ -1,11 +1,14 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
-import { BillingTopup } from '../data/entities'
+import { BillingAccount, BillingTopup } from '../data/entities'
 import { applyBalanceMovement } from './balanceLedger'
 import { createTopupReceipt } from './topupReceipt'
 import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer } from './crudListCache'
 import { withAccountLock } from './accountLock'
 import { getPrepaidCloseDocument, getPrepaidFundingMode } from './prepaidConfig'
-import { refreshReservationById } from './reservation'
+import { refreshReservation, refreshReservationById } from './reservation'
+import type { DomainEvent } from './balanceEvents'
+import { creditDecisionDate, findFunding, fundingAfterPayment, fundingBeforePayment } from './fundingState'
+import { todayIsoUtc } from './processingDate'
 
 /**
  * Idempotent top-up capture (SPEC-002 P2).
@@ -26,6 +29,14 @@ import { refreshReservationById } from './reservation'
  * reservation after the credit (`reserved = min(requirement, balance)`).
  * This covers every credit path: gateway capture, convert-to-top-up and the
  * wallet payment. In `off` mode the capture is exactly as before.
+ *
+ * Funding state (spec 2026-12-10, UC-B3 / UC-B4): in `reserve` mode a capture
+ * is a payment for the funding rules too. Under the same lock it applies the
+ * due lapse first (rule 16), then, after the credit, restores an account in
+ * grace (rule 14) or reactivates a lapsed one (rules 18 to 21), dated with
+ * `params.funding.date` (never before the latest decision). The decisions'
+ * events come back in `fundingEvents`: the caller emits them after the
+ * commit. The wallet payment runs these hooks itself (`funding: false`).
  *
  * Invoice at close (spec 2026-12-10, BD7 / UC-B1): with
  * `prepaidCloseDocument = 'invoice'` the close invoice is the only fiscal
@@ -55,6 +66,12 @@ export type CaptureTopupParams = {
    * caller already read the settings; read here otherwise. `invoice` = no receipt.
    */
   closeDocument?: 'statement' | 'invoice'
+  /**
+   * Spec 2026-12-10 UC-B3 / UC-B4 (`reserve` mode): the funding hooks of a
+   * payment. `date` (YYYY-MM-DD) dates the decision (default today, UTC);
+   * `false` skips them (the wallet payment decides itself, under its lock).
+   */
+  funding?: { date?: string } | false
 }
 
 export type CaptureTopupResult = {
@@ -64,6 +81,8 @@ export type CaptureTopupResult = {
   receiptInvoiceId?: string
   invoiceNumber?: string
   grossAmount?: string
+  /** Funding events of this capture (`reserve` mode): emit them after the commit. */
+  fundingEvents?: DomainEvent[]
 }
 
 export async function captureTopup(
@@ -85,15 +104,18 @@ export async function captureTopup(
   const result =
     fundingMode === 'reserve'
       ? await withAccountLock(em, { tenantId: account.tenantId, billAccountId: account.id }, async (tem) => {
-          const captured = await captureInTransaction(tem, params, withReceipt)
-          if (captured.status === 'captured') {
-            await refreshReservationById(tem, {
-              tenantId: account.tenantId,
-              organizationId: account.organizationId,
-              billAccountId: account.id,
-            })
+          if (params.funding === false) {
+            const captured = await captureInTransaction(tem, params, withReceipt)
+            if (captured.status === 'captured') {
+              await refreshReservationById(tem, {
+                tenantId: account.tenantId,
+                organizationId: account.organizationId,
+                billAccountId: account.id,
+              })
+            }
+            return captured
           }
-          return captured
+          return captureAsPayment(tem, params, withReceipt)
         })
       : await captureInTransaction(em, params, withReceipt)
   if (result.status === 'captured') {
@@ -105,6 +127,31 @@ export async function captureTopup(
     )
   }
   return result
+}
+
+/**
+ * `reserve` mode, under the account lock: the capture with the funding hooks
+ * of a payment (rules 16, 14 and 18 to 21), like the wallet payment.
+ */
+async function captureAsPayment(tem: EntityManager, params: CaptureTopupParams, withReceipt: boolean): Promise<CaptureTopupResult> {
+  const { account } = params
+  const managed = await tem.findOne(BillingAccount, {
+    id: account.id,
+    tenantId: account.tenantId,
+    organizationId: account.organizationId,
+  } as never)
+  if (!managed || managed.billingMode !== 'prepaid') {
+    return captureInTransaction(tem, params, withReceipt)
+  }
+  const scope = { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id }
+  const requested = params.funding ? params.funding.date : undefined
+  const date = creditDecisionDate(await findFunding(tem, scope), requested ?? todayIsoUtc())
+  const before = await fundingBeforePayment(tem, managed, date, { strict: false })
+  const captured = await captureInTransaction(tem, params, withReceipt)
+  if (captured.status !== 'captured') return { ...captured, fundingEvents: before.events }
+  await refreshReservation(tem, managed)
+  const after = await fundingAfterPayment(tem, managed, before.row, date)
+  return { ...captured, fundingEvents: [...before.events, ...after.events] }
 }
 
 function captureInTransaction(em: EntityManager, params: CaptureTopupParams, withReceipt: boolean): Promise<CaptureTopupResult> {

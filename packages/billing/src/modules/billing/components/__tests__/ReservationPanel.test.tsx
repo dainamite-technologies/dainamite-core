@@ -124,6 +124,48 @@ describe('ReservationPanelView', () => {
     expect(html).not.toContain('Grace until')
   })
 
+  it('shows what a lapsed account needs to reactivate and the period it would start (UC-B4)', () => {
+    const html = render({
+      kind: 'ready',
+      funding: {
+        mode: 'reserve',
+        state: 'lapsed',
+        graceUntil: '2027-01-05',
+        unfundedFrom: '2027-01-05',
+        amountNeeded: '1932.2600',
+        reactivation: {
+          reactivationDate: '2027-01-06',
+          periodStart: '2027-01-06',
+          periodEnd: '2027-02-05',
+          nextBillDate: '2027-02-06',
+          amountNeeded: '1932.2600',
+        },
+        reservation: { ...reservation, reserved: '0.0000', available: '0.0000', shortfall: '100.0000' },
+      },
+    })
+    expect(html).toContain('To reactivate')
+    expect(html).toMatch(/pay .*1,932\.26: new period/)
+  })
+
+  it('lists the unfunded windows with their label (BD6)', () => {
+    const html = render({
+      kind: 'ready',
+      funding: {
+        mode: 'reserve',
+        state: 'funded',
+        reservation,
+        unfundedWindows: [
+          { from: '2027-01-05', to: '2027-01-05', reason: 'unfunded_waived' },
+          { from: '2027-03-05', to: '2027-03-09', reason: 'unfunded_charged' },
+        ],
+      },
+    })
+    expect(html).toContain('Unfunded windows')
+    expect(html).toContain('Not charged: unfunded, waived')
+    expect(html).toContain('Charged: unfunded days')
+    expect(html).not.toContain('To reactivate')
+  })
+
   it('explains an account with nothing to reserve yet', () => {
     const html = render({
       kind: 'ready',

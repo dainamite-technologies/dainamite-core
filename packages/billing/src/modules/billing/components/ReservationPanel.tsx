@@ -13,7 +13,10 @@ import { formatBillingDay } from '../lib/displayDate'
  * only: Total, Reserved, Available and Shortfall from
  * `GET /api/billing/accounts/{id}/funding`, plus the funding state (UC-B3):
  * grace with its last day of service, lapsed with the first unfunded day,
- * and the amount still to pay in. Shown only when the
+ * and the amount still to pay in. A lapsed account shows what a payment
+ * must bring to reactivate it and the period it would start (UC-B4, rule
+ * 18); a reactivated one lists its unfunded windows with their label (BD6).
+ * Shown only when the
  * organization runs `prepaidFundingMode = 'reserve'` and the operator may
  * read funding (`billing.funding.view`); otherwise it renders nothing.
  */
@@ -29,6 +32,16 @@ type ReservationView = {
   status: 'open' | 'projected'
 }
 
+type ReactivationView = {
+  reactivationDate: string
+  nextBillDate: string
+  periodStart: string
+  periodEnd: string
+  amountNeeded: string
+}
+
+type UnfundedWindowView = { from: string; to: string; reason: 'unfunded_waived' | 'unfunded_charged' }
+
 type FundingView = {
   mode: 'off' | 'reserve'
   state: 'not_started' | 'funded' | 'grace' | 'lapsed' | null
@@ -36,6 +49,8 @@ type FundingView = {
   unfundedFrom?: string | null
   amountNeeded?: string | null
   reservation: ReservationView | null
+  reactivation?: ReactivationView | null
+  unfundedWindows?: UnfundedWindowView[]
 }
 
 export type PanelState =
@@ -179,6 +194,42 @@ export function ReservationPanelView({
         <Stat
           label={t('billing.funding.panel.unfunded_from', 'Unfunded since')}
           value={<span className="text-sm font-normal">{formatBillingDay(funding.unfundedFrom, locale)}</span>}
+        />
+      ) : null}
+      {funding.state === 'lapsed' && funding.reactivation ? (
+        <Stat
+          label={t('billing.funding.panel.reactivate', 'To reactivate')}
+          value={
+            <span className="text-sm font-normal">
+              {t('billing.funding.panel.reactivate_hint', 'pay {amount}: new period {start} - {end}, next bill date {next}', {
+                amount: money(funding.reactivation.amountNeeded),
+                start: formatBillingDay(funding.reactivation.periodStart, locale),
+                end: formatBillingDay(funding.reactivation.periodEnd, locale),
+                next: formatBillingDay(funding.reactivation.nextBillDate, locale),
+              })}
+            </span>
+          }
+        />
+      ) : null}
+      {funding.unfundedWindows && funding.unfundedWindows.length > 0 ? (
+        <Stat
+          label={t('billing.funding.panel.windows', 'Unfunded windows')}
+          value={
+            <ul className="flex flex-col gap-1 text-sm font-normal">
+              {funding.unfundedWindows.map((window) => (
+                <li key={`${window.from}-${window.reason}`} className="flex items-center gap-2">
+                  <span>
+                    {formatBillingDay(window.from, locale)} - {formatBillingDay(window.to, locale)}
+                  </span>
+                  {window.reason === 'unfunded_waived' ? (
+                    <Tag variant="neutral">{t('billing.funding.window.waived', 'Not charged: unfunded, waived')}</Tag>
+                  ) : (
+                    <Tag variant="warning">{t('billing.funding.window.charged', 'Charged: unfunded days')}</Tag>
+                  )}
+                </li>
+              ))}
+            </ul>
+          }
         />
       ) : null}
       <Stat

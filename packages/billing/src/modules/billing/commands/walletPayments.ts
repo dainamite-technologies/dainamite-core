@@ -40,8 +40,10 @@ import { emitFundingEvents, fundingAfterPayment, fundingBeforePayment } from '..
  * Funded prepaid (`reserve` mode, spec 2026-12-10 UC-B3): `receivedAt` must
  * not be before the account's latest funding decision (rule 17); a payment
  * after `graceUntil` applies the due lapse first (rule 16); a payment in
- * grace that clears the shortfall restores the account (rule 14). The
- * funding events go out after the commit with the payment's.
+ * grace that clears the shortfall restores the account (rule 14); a payment
+ * on a lapsed account that leaves enough available funds for a full period
+ * reactivates it with a new cycle day (rules 18 to 21, UC-B4). The funding
+ * events go out after the commit with the payment's.
  */
 
 export type WalletPaymentResult = {
@@ -52,7 +54,15 @@ export type WalletPaymentResult = {
   creditedAmount: string
   replayed: boolean
   /** Funded prepaid (`reserve` mode): the funding state after this payment; absent in `off` mode, before the first decision, and on a replay. */
-  funding?: { state: string; graceUntil: string | null; unfundedFrom: string | null }
+  funding?: {
+    state: string
+    graceUntil: string | null
+    unfundedFrom: string | null
+    /** UC-B4: set when this payment reactivated the account (rule 19). */
+    reactivated?: { restoredOn: string; billCycleDay: string | null; nextBillDate: string }
+    /** UC-B4 (rule 18): the account stays lapsed; what a payment must still bring to reactivate it. */
+    amountNeeded?: string
+  }
 }
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
@@ -188,6 +198,8 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
               fundingMode: fundingModeOf(settings),
               // UC-B1 (BD7): no receipt when the close invoice is the fiscal document.
               closeDocument: closeDocumentOf(settings),
+              // UC-B3 / UC-B4: this command runs the funding hooks itself, once.
+              funding: false,
             },
             ctx.container,
           )
@@ -201,8 +213,9 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
             [topup.id, JSON.stringify({ allocated_amount: fromCents(allocatedCents) }), payment.id, scope.tenantId, scope.organizationId],
           )
         }
-        // Rule 14: a payment in grace that clears the shortfall restores the account.
-        const after = before ? await fundingAfterPayment(tem, account, before.row, parsed.receivedAt) : null
+        // Rule 14: a payment in grace that clears the shortfall restores the
+        // account; rules 18 to 21: one that covers a lapsed account reactivates it.
+        const after = before ? await fundingAfterPayment(tem, account, before.row, parsed.receivedAt, settings) : null
         const fundingRow = after?.row ?? before?.row ?? null
         return {
           effects,
@@ -220,6 +233,16 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
                     state: fundingRow.state,
                     graceUntil: fundingRow.graceUntil ? toIsoDate(fundingRow.graceUntil) : null,
                     unfundedFrom: fundingRow.unfundedFrom ? toIsoDate(fundingRow.unfundedFrom) : null,
+                    ...(after?.outcome === 'reactivated'
+                      ? {
+                          reactivated: {
+                            restoredOn: toIsoDate(fundingRow.lastDecisionDate ?? parsed.receivedAt),
+                            billCycleDay: account.billCycleDay ?? null,
+                            nextBillDate: toIsoDate(account.nextBillDate),
+                          },
+                        }
+                      : {}),
+                    ...(after?.reactivation ? { amountNeeded: after.reactivation.amountNeeded } : {}),
                   },
                 }
               : {}),

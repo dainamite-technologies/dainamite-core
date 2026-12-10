@@ -220,6 +220,15 @@ describe('payment commands', () => {
     expect(applyAccountCredit).toHaveBeenCalled()
   })
 
+  it('convert-to-top-up is a payment for the funding rules: dated when received, its funding events emitted after the capture', async () => {
+    const fundingEvent = { id: 'billing.account.funding_reactivated', payload: { ...base, accountId: ACC, restoredOn: '2027-01-06' } }
+    ;(captureTopup as jest.Mock).mockResolvedValueOnce({ status: 'captured', fundingEvents: [fundingEvent] })
+    const e = env({ payment: payment({ receivedAt: new Date('2027-01-06T00:00:00Z') }), account: account({ billingMode: 'prepaid' }) })
+    await convertToTopupCommand.execute({ ...base, paymentId: PAY, billAccountId: ACC }, e.ctx as never)
+    expect(captureTopup).toHaveBeenCalledWith(e.em, expect.objectContaining({ funding: { date: '2027-01-06' } }), e.ctx.container)
+    expect(emitBillingEvent).toHaveBeenCalledWith('billing.account.funding_reactivated', fundingEvent.payload, { persistent: true })
+  })
+
   it('converts an unmatched payment of a prepaid account into a captured top-up', async () => {
     const e = env({ payment: payment(), account: account({ billingMode: 'prepaid' }) })
     const result = await convertToTopupCommand.execute({ ...base, paymentId: PAY, billAccountId: ACC }, e.ctx as never)

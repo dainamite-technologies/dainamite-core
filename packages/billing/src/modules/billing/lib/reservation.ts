@@ -159,11 +159,23 @@ function releaseRow(row: BillingAccountReservation): void {
  * The caller holds the account lock and already credited the balance in
  * the same transaction.
  */
-export async function refreshReservation(em: EntityManager, account: BillingAccount): Promise<ReservationView> {
+export async function refreshReservation(
+  em: EntityManager,
+  account: BillingAccount,
+  /**
+   * Spec 2026-12-10 UC-B4: a reactivation passes the requirement it quoted
+   * (a full period even while the consumer's suspension is still open).
+   */
+  options: { minRequirement?: string } = {},
+): Promise<ReservationView> {
   const balance = await lockBalanceRow(em, scopeOf(account))
   const { row, forecast: used } = await openReservationFor(em, account, balance)
   const forecast = used ?? (await forecastPrepaidRequirement(em, account))
-  const requirement = Math.max(toUnits(row.requirement), toUnits(forecast.requirement))
+  const requirement = Math.max(
+    toUnits(row.requirement),
+    toUnits(forecast.requirement),
+    options.minRequirement ? toUnits(options.minRequirement) : 0,
+  )
   const reserved = Math.min(requirement, holdableUnits(balance))
   if (requirement !== toUnits(row.requirement) || reserved !== toUnits(row.reserved)) {
     row.requirement = fromUnits(requirement)

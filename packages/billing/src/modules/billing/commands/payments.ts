@@ -39,6 +39,8 @@ import {
 import { emitAllocationEffects } from '../lib/allocationEvents'
 import { getBillingSettings, receiptTaxRate } from '../lib/billingSettings'
 import { fundingModeOf } from '../lib/reservation'
+import { emitFundingEvents } from '../lib/fundingState'
+import { toIsoDate } from '../lib/dateOnly'
 import {
   createPaymentImport,
   enqueuePaymentImport,
@@ -567,13 +569,16 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
       await em.flush()
     }
     const settings = await getBillingSettings(em, scope)
-    await captureTopup(em, {
+    const captured = await captureTopup(em, {
       topup,
       account: { id: account.id, organizationId: account.organizationId, tenantId: account.tenantId, currencyCode: account.currencyCode },
       taxRate: receiptTaxRate(settings),
       gatewayTransactionId: payment.reference ?? null,
       // Spec 2026-12-10 A2: 'reserve' mode refreshes the reservation under the account lock.
       fundingMode: fundingModeOf(settings),
+      // UC-B3 / UC-B4: the converted payment is a payment for the funding
+      // rules (restore in grace, reactivation when lapsed), dated when received.
+      funding: payment.receivedAt ? { date: toIsoDate(payment.receivedAt) } : {},
     }, ctx.container)
     await em.execute(
       `UPDATE billing_payments
@@ -582,6 +587,8 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
       [account.id, topup.id, payment.id, scope.tenantId, scope.organizationId],
     )
     await emitBillingEvent('billing.payment.converted_to_topup', { ...scope, paymentId: payment.id, topupId: topup.id, billAccountId: account.id })
+    // After the capture commit (UC-B3 / UC-B4), once per transition.
+    await emitFundingEvents(captured.fundingEvents ?? [])
     return { ...(await paymentResult(em, scope, payment.id)), topupId: topup.id }
   },
 }

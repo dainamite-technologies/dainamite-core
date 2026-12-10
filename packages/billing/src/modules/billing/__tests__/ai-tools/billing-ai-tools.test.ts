@@ -523,6 +523,12 @@ describe('funded prepaid tools (spec 2026-12-10, UC-B2)', () => {
     })
   })
 
+  it('describes reactivation of a lapsed account (UC-B4) to the assistant', () => {
+    expect(tool('billing.get_account_funding').description).toContain('reactivation')
+    expect(tool('billing.get_account_funding').description).toContain('unfundedWindows')
+    expect(tool('billing.record_wallet_payment').description).toContain('reactivates a lapsed account')
+  })
+
   it('billing.preview_reservation posts the proposal and is not a mutation', async () => {
     const previewTool = tool('billing.preview_reservation')
     expect(previewTool.isMutation).not.toBe(true)

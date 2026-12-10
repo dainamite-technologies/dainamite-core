@@ -39,6 +39,7 @@ import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
 import { loadOrderPriceAdjustments, type OrderPriceAdjustment } from './priceAdjustments/adjustmentReadModel'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
+import { resolveActivationDate } from '../lib/activationDate'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -378,7 +379,87 @@ export class DefaultCpqOrderService {
 
   // ─── Activate Order ─────────────────────────────────────────
 
-  async activateOrder(orderId: string, scope: TenantScope): Promise<OrderResult> {
+  /**
+   * Activates a `draft` / `pending_activation` order: a new sale creates its
+   * subscription and assets, an ARC order applies its changes to the target
+   * subscriptions.
+   *
+   * Spec 2026-12-10 dated fulfillment operations (UC-C1):
+   *   - `options.activationDate` (`YYYY-MM-DD`) replaces "today" everywhere
+   *     the activation stamps a date (CD6): the order's `activatedAt`, the
+   *     `cpq.subscription.activated` event's `activationDate`, the assets'
+   *     `purchaseDate` and, with `activateSubscription`, the subscription's
+   *     `activatedAt`. Bounds: not before the order date, not after today
+   *     unless the CPQ settings allow future processing dates (coded 422
+   *     `cpq.order.activation_date_out_of_range`, `lib/activationDate.ts`).
+   *   - `options.activateSubscription` (new sales only) moves the new
+   *     subscription and its items `pending -> active` in the same step.
+   *   - CA1: every write of the activation (inventory, assets, status moves)
+   *     runs in one transaction, so a refusal half-way leaves nothing
+   *     activated. Lifecycle events are emitted after the commit.
+   */
+  async activateOrder(orderId: string, scope: TenantScope, options: ActivateOrderOptions = {}): Promise<OrderResult> {
+    const now = new Date()
+    const activation = await this.em.transactional(
+      (transaction) => this.boundTo(transaction as EntityManager).activateInTransaction(orderId, scope, options, now),
+      { clear: true },
+    )
+    const { orderConfig, salesOrder, orderLines } = activation
+
+    await invalidateSalesListCache(
+      SALES_CACHE_RESOURCES.order,
+      [{ id: salesOrder.id, tenantId: scope.tenantId, organizationId: scope.organizationId }],
+      'order_activate',
+    )
+
+    // Emit lifecycle events AFTER the activation transaction commits.
+    const postCommitEvents: Array<() => Promise<void>> = [...activation.arcEvents]
+    if (activation.inventory) {
+      const inventory = activation.inventory
+      postCommitEvents.push(async () =>
+        emitActivatedEvent(
+          orderConfig,
+          // Customer fields are best-effort defaults: a failed snapshot
+          // read must not suppress the event itself.
+          await this.getOrderCustomerFields(orderConfig.id, scope).catch((err) => {
+            console.warn('[cpq.orders] customer fields for activated event unavailable', err)
+            return {}
+          }),
+          inventory,
+          scope,
+          activation.activationDate,
+        ),
+      )
+    }
+    for (const fire of postCommitEvents) {
+      try {
+        await fire()
+      } catch (err) {
+        // Don't roll back the activation just because a subscriber blew up:
+        // events are best-effort once the DB state is committed.
+        console.error('[cpq.arc] event emission failed', err)
+      }
+    }
+
+    return this.buildOrderResult(this.em, orderConfig, salesOrder, orderLines, scope)
+  }
+
+  /** This service on another EntityManager (the activation transaction), with an inventory service on the same one. */
+  private boundTo(em: EntityManager): DefaultCpqOrderService {
+    return new DefaultCpqOrderService({
+      em,
+      cpqInventoryService: this.inventoryService.withEntityManager(em),
+      salesDocumentNumberGenerator: this.numberGenerator,
+    })
+  }
+
+  /** The writes of `activateOrder`, run on the transaction's EntityManager (`boundTo`). Emits nothing. */
+  private async activateInTransaction(
+    orderId: string,
+    scope: TenantScope,
+    options: ActivateOrderOptions,
+    now: Date,
+  ): Promise<ActivationOutcome> {
     const em = this.em
 
     const orderConfig = await this.loadOrderConfig(em, orderId, scope)
@@ -387,6 +468,13 @@ export class DefaultCpqOrderService {
     if (currentStatus !== 'draft' && currentStatus !== 'pending_activation') {
       throw new OrderError(409, `Cannot activate order in '${currentStatus}' status`)
     }
+
+    const activation = await resolveActivationDate(
+      em,
+      scope,
+      { requested: options.activationDate, orderCreatedAt: orderConfig.createdAt },
+      now,
+    )
 
     const salesOrder = await this.loadSalesOrder(em, orderConfig.orderId, scope)
     const orderLines = await em.find(CpqOrderLineConfiguration, {
@@ -408,7 +496,6 @@ export class DefaultCpqOrderService {
       : null
 
     const quoteType = sourceQuote?.quoteType ?? 'new'
-    const postCommitEvents: Array<() => Promise<void>> = []
 
     // Defence in depth (conversion already refuses): never activate a charge
     // the engine could not price; it would be billed as 0 or end billing.
@@ -417,53 +504,29 @@ export class DefaultCpqOrderService {
       throw new OrderError(422, PRICING_UNAVAILABLE_ERROR, pricingUnavailableDetails('activate', unpriced))
     }
 
+    let inventory: ActivatedInventory | null = null
+    let arcEvents: Array<() => Promise<void>> = []
     if (quoteType === 'new') {
-      const inventory = await this.createInventoryFromOrder(orderConfig, orderLines, scope)
-      if (inventory) {
-        postCommitEvents.push(async () =>
-          emitActivatedEvent(
-            orderConfig,
-            // Customer fields are best-effort defaults: a failed snapshot
-            // read must not suppress the event itself.
-            await this.getOrderCustomerFields(orderConfig.id, scope).catch((err) => {
-              console.warn('[cpq.orders] customer fields for activated event unavailable', err)
-              return {}
-            }),
-            inventory,
-            scope,
-          ),
-        )
+      inventory = await this.createInventoryFromOrder(orderConfig, orderLines, scope, activation.date)
+      // Rule 4: new sales only; an ARC order already acts on an active subscription.
+      if (inventory && options.activateSubscription === true) {
+        await this.inventoryService.transitionSubscriptionStatus(inventory.subscriptionId, 'active', scope, {
+          activatedAt: activation.activatedAt,
+        })
       }
     } else {
-      postCommitEvents.push(
-        ...(await this.applyArcOrder(orderConfig, sourceQuote!, orderLines, scope)),
-      )
+      arcEvents = await this.applyArcOrder(orderConfig, sourceQuote!, orderLines, scope)
     }
 
     orderConfig.cpqStatus = 'active'
-    orderConfig.activatedAt = new Date()
+    orderConfig.activatedAt = activation.activatedAt
     salesOrder.status = 'active'
-    salesOrder.placedAt = new Date()
+    // When the order was placed in the system, not the installation date.
+    salesOrder.placedAt = now
 
     await em.flush()
-    await invalidateSalesListCache(
-      SALES_CACHE_RESOURCES.order,
-      [{ id: salesOrder.id, tenantId: scope.tenantId, organizationId: scope.organizationId }],
-      'order_activate',
-    )
 
-    // Emit lifecycle events AFTER the activation transaction commits.
-    for (const fire of postCommitEvents) {
-      try {
-        await fire()
-      } catch (err) {
-        // Don't roll back the activation just because a subscriber blew up —
-        // events are best-effort once the DB state is committed.
-        console.error('[cpq.arc] event emission failed', err)
-      }
-    }
-
-    return this.buildOrderResult(em, orderConfig, salesOrder, orderLines, scope)
+    return { orderConfig, salesOrder, orderLines, inventory, arcEvents, activationDate: activation.date }
   }
 
   // ─── ARC activation branch (XD-250) ─────────────────────────
@@ -670,6 +733,7 @@ export class DefaultCpqOrderService {
     orderConfig: CpqOrderConfiguration,
     orderLines: CpqOrderLineConfiguration[],
     scope: TenantScope,
+    activationDate: string,
   ): Promise<ActivatedInventory | null> {
     if (orderLines.length === 0) return null
 
@@ -779,7 +843,8 @@ export class DefaultCpqOrderService {
           currencyCode: orderConfig.currencyCode,
           purchasePrice: Number(line.nrcTotal),
           quantity: line.quantity,
-          purchaseDate: new Date().toISOString().split('T')[0],
+          // The installation date (spec 2026-12-10 UC-C1, risk table): the day the device was installed.
+          purchaseDate: activationDate,
           configuration: stripQuoteOnlyArcMarkers(line.configuration) ?? {},
           charges: (line.charges ?? []) as Array<Record<string, unknown>>,
           sourceOrderId: orderConfig.id,
@@ -1302,6 +1367,27 @@ export function buildArcLineRefs(
 
 // ─── Subscription-activated event (new-sale billing onboarding) ──
 
+/** Optional input of `activateOrder` (spec 2026-12-10 dated fulfillment operations, UC-C1). */
+export type ActivateOrderOptions = {
+  /** Installation date, `YYYY-MM-DD`. Default today (UTC). */
+  activationDate?: string | null
+  /** New sales only: also move the new subscription and its items `pending -> active`. */
+  activateSubscription?: boolean
+}
+
+/** What the activation transaction committed, for the post-commit events and the result. */
+type ActivationOutcome = {
+  orderConfig: CpqOrderConfiguration
+  salesOrder: SalesOrder
+  orderLines: CpqOrderLineConfiguration[]
+  /** New sale: the created subscription and the items for the activated event; null for ARC or nothing to create. */
+  inventory: ActivatedInventory | null
+  /** ARC: the lifecycle event emissions. */
+  arcEvents: Array<() => Promise<void>>
+  /** `YYYY-MM-DD`: the event's `activationDate`. */
+  activationDate: string
+}
+
 type ActivatedInventory = {
   subscriptionId: string
   items: Array<{
@@ -1335,6 +1421,7 @@ async function emitActivatedEvent(
   customerFields: ActivatedEventCustomerFields,
   inventory: ActivatedInventory,
   scope: TenantScope,
+  activationDate: string,
 ): Promise<void> {
   const items = inventory.items.map((it) => ({
     subscriptionItemId: it.subscriptionItemId,
@@ -1362,7 +1449,8 @@ async function emitActivatedEvent(
     tenantId: scope.tenantId,
     currencyCode: orderConfig.currencyCode,
     timestamp: new Date().toISOString(),
-    activationDate: new Date().toISOString().slice(0, 10),
+    // The activation (installation) date: today unless the operator chose one (CD6).
+    activationDate,
     sourceQuoteId: orderConfig.sourceQuoteId ?? null,
     sourceOrderId: orderConfig.id,
     // Customer defaults from the sales order snapshot (name, kind, email,

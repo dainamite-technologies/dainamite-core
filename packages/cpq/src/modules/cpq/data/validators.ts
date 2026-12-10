@@ -828,6 +828,24 @@ export const cpqOrderStatusTransitionSchema = z.object({
   targetStatus: z.string().min(1),
 })
 
+/** A real calendar day as `YYYY-MM-DD` (no 2026-02-30). */
+const calendarDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
+  .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Expected a real calendar date')
+
+/**
+ * `POST /api/cpq/orders/{orderId}/activate` (spec 2026-12-10 dated fulfillment
+ * operations, UC-C1, rules 2-4). Every field is optional and an empty body
+ * activates as before (today, subscription left pending). Unknown keys are
+ * ignored, as the route ignored the whole body before.
+ */
+export const cpqOrderActivateSchema = z.object({
+  activationDate: calendarDateSchema.optional()
+    .describe('Installation (activation) date, YYYY-MM-DD. Default today (UTC). Not before the order date; a day after today needs allowFutureProcessingDates in the CPQ settings. Stamps the order\'s activatedAt, the subscription-activated event\'s activationDate (billing start) and the new assets\' purchaseDate.'),
+  activateSubscription: z.boolean().optional()
+    .describe('New-sale orders only: also move the new subscription and its items from pending to active in the same step, with activatedAt on the activation date. Ignored for amend / renew / cancel orders. Default false.'),
+})
+export type CpqOrderActivateInput = z.infer<typeof cpqOrderActivateSchema>
+
 export { cpqPriceAdjustmentInputSchema, cpqPriceAdjustmentPatchSchema } from './price-adjustments'
 
 // ─── CPQ settings (spec 2026-12-10 dated fulfillment operations, Phase 1) ──
@@ -846,8 +864,7 @@ export type CpqSettingsPatch = z.infer<typeof cpqSettingsPatchSchema>
 
 /** `POST /api/cpq/inventory/status-schedule/run`. */
 export const cpqStatusScheduleRunSchema = z.object({
-  asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected YYYY-MM-DD')
-    .refine((value) => !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().startsWith(value), 'Expected a real calendar date')
+  asOfDate: calendarDateSchema
     .optional()
     .describe('Apply the status changes due on or before this day (YYYY-MM-DD). Default today (UTC). A day after today needs allowFutureProcessingDates in the CPQ settings.'),
 }).strict()

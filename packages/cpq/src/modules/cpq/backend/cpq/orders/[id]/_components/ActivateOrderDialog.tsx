@@ -1,0 +1,151 @@
+'use client'
+
+import * as React from 'react'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
+import { Button } from '@open-mercato/ui/primitives/button'
+import { Input } from '@open-mercato/ui/primitives/input'
+import { Checkbox } from '@open-mercato/ui/primitives/checkbox'
+import { Alert, AlertDescription } from '@open-mercato/ui/primitives/alert'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@open-mercato/ui/primitives/dialog'
+import { localToday } from '../../../../../lib/statusActionText'
+import { activationDateErrorText } from '../../../../../lib/activationDateText'
+import { apiErrorText } from '../../../../../lib/quoteErrorText'
+
+/**
+ * Activate an order with an installation date (spec 2026-12-10 CPQ dated
+ * fulfillment operations, UC-C1) through `POST /api/cpq/orders/{id}/activate`.
+ * The date defaults to the operator's today and is sent only when changed, so
+ * the default stays the server's today. New sales can also activate the
+ * subscription in the same step. Cmd/Ctrl+Enter submits, Escape cancels.
+ * The page mounts it only while open, so every opening starts from the defaults.
+ */
+export type ActivateOrderTarget = {
+  orderId: string
+  /** `new` for a new sale; amend / renew / cancel orders cannot activate a subscription here. */
+  quoteType: string
+  /** The order's creation timestamp (ISO); its day is the earliest activation date. */
+  createdAt: string
+}
+
+export function ActivateOrderDialog<TResult>({
+  target,
+  onClose,
+  onActivated,
+}: {
+  target: ActivateOrderTarget | null
+  onClose: () => void
+  onActivated: (result: TResult) => void
+}) {
+  const t = useT()
+  const locale = useLocale()
+  const fmtDay = React.useCallback((day: string) => formatDisplayDate(day, locale) ?? day, [locale])
+  const open = target !== null
+  const isNewSale = (target?.quoteType ?? 'new') === 'new'
+  const minDate = target?.createdAt ? target.createdAt.slice(0, 10) : undefined
+  const [activationDate, setActivationDate] = React.useState(localToday())
+  const [activateSubscription, setActivateSubscription] = React.useState(false)
+  const [saving, setSaving] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+
+  const beforeOrder = !!minDate && !!activationDate && activationDate < minDate
+  const canSave = open && !saving && !!activationDate && !beforeOrder
+
+  const save = async () => {
+    if (!target || !canSave) return
+    setSaving(true)
+    setError(null)
+    const body = {
+      ...(activationDate !== localToday() ? { activationDate } : {}),
+      ...(isNewSale && activateSubscription ? { activateSubscription: true } : {}),
+    }
+    try {
+      const call = await apiCall<TResult>(`/api/cpq/orders/${target.orderId}/activate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!call.ok || call.result === null) {
+        setError(activationDateErrorText(t, call.result, fmtDay) ?? apiErrorText(t, call.result, call.status))
+        return
+      }
+      onActivated(call.result)
+      onClose()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); void save() }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !saving) onClose() }}>
+      <DialogContent onKeyDown={onKeyDown} data-testid="cpq-activate-order-dialog">
+        <DialogHeader>
+          <DialogTitle>{t('cpq.orders.activate.title', 'Activate order')}</DialogTitle>
+          <DialogDescription>
+            {t('cpq.orders.activate.description', 'Creates the customer inventory. Billing starts on the activation date: enter the day the installation was done.')}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3">
+          <label className="block space-y-1">
+            <span className="text-xs font-medium">{t('cpq.orders.activate.fields.activationDate', 'Activation date')}</span>
+            <Input
+              type="date"
+              autoFocus
+              value={activationDate}
+              min={minDate}
+              onChange={(event) => setActivationDate(event.target.value)}
+              data-testid="cpq-activate-order-date"
+            />
+          </label>
+          {beforeOrder && minDate && (
+            <p className="text-xs text-destructive">
+              {t('cpq.orders.activate.errors.beforeOrderDate', 'The activation date cannot be before the order date ({orderDate}).', { orderDate: fmtDay(minDate) })}
+            </p>
+          )}
+          {isNewSale && (
+            <label className="flex items-start gap-2 rounded-md border bg-background px-3 py-2 text-sm cursor-pointer">
+              <Checkbox
+                checked={activateSubscription}
+                onCheckedChange={(checked) => setActivateSubscription(checked === true)}
+                data-testid="cpq-activate-order-subscription"
+              />
+              <span className="space-y-0.5">
+                <span className="block">{t('cpq.orders.activate.fields.activateSubscription', 'Activate the subscription now')}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {t('cpq.orders.activate.fields.activateSubscriptionHint', 'The new subscription and its items become active from the activation date. Otherwise they stay pending.')}
+                </span>
+              </span>
+            </label>
+          )}
+          {error && (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>{t('cpq.common.cancel', 'Cancel')}</Button>
+          <Button
+            onClick={() => void save()}
+            disabled={!canSave}
+            title={t('cpq.inventory.statusActions.saveShortcut', 'Ctrl/Cmd+Enter')}
+            data-testid="cpq-activate-order-submit"
+          >
+            {saving ? t('cpq.orders.activate.saving', 'Activating…') : t('cpq.orders.detail.activate', 'Activate')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export default ActivateOrderDialog

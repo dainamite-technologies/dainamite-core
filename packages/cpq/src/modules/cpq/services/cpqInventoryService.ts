@@ -362,6 +362,15 @@ export class DefaultCpqInventoryService {
     this.em = em
   }
 
+  /**
+   * The same service on another EntityManager, typically a transaction fork:
+   * the order activation (spec 2026-12-10 dated fulfillment, CA1) runs every
+   * inventory write of one activation in one transaction.
+   */
+  withEntityManager(em: EntityManager): DefaultCpqInventoryService {
+    return new DefaultCpqInventoryService(em)
+  }
+
   // ═══════════════════════════════════════════════════════════════
   //  Subscriptions
   // ═══════════════════════════════════════════════════════════════
@@ -628,7 +637,17 @@ export class DefaultCpqInventoryService {
     return { success: true }
   }
 
-  async transitionSubscriptionStatus(id: string, targetStatus: string, scope: TenantScope) {
+  /**
+   * Plain state-machine move of a subscription with its items and assets.
+   * `options.activatedAt` (order activation with an installation date, spec
+   * 2026-12-10 UC-C1, CD6) replaces "now" as the first `activatedAt`.
+   */
+  async transitionSubscriptionStatus(
+    id: string,
+    targetStatus: string,
+    scope: TenantScope,
+    options: { activatedAt?: Date } = {},
+  ) {
     const sub = await this.em.findOne(CpqInventorySubscription, {
       id,
       organizationId: scope.organizationId,
@@ -646,7 +665,7 @@ export class DefaultCpqInventoryService {
     const now = new Date()
 
     if (targetStatus === 'active' && !sub.activatedAt) {
-      sub.activatedAt = now
+      sub.activatedAt = options.activatedAt ?? now
     }
     if (targetStatus === 'suspended') {
       sub.suspendedAt = now

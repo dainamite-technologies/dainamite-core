@@ -13,6 +13,7 @@ import {
 import { StatusPath } from '../../../../components/StatusPath'
 import { ChargeBreakdownTable, type ChargeRowView } from '../../../../components/ChargeBreakdownTable'
 import { OrderPriceAdjustmentsPanel, type OrderPriceAdjustment } from './_components/OrderPriceAdjustmentsPanel'
+import { ActivateOrderDialog } from './_components/ActivateOrderDialog'
 import { PricingSummaryCard, type PricingSummaryView } from '../../../../components/PricingSummaryCard'
 import { ArcLineDiff, LineActionBadge } from '../../../../components/ArcLineDiff'
 import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
@@ -140,7 +141,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
   const [specAttributes, setSpecAttributes] = React.useState<Record<string, ConfigurationAttribute[]>>({})
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [activating, setActivating] = React.useState(false)
+  const [activateOpen, setActivateOpen] = React.useState(false)
   const [expandedLines, setExpandedLines] = React.useState<Set<string>>(new Set())
   const [pricingDetail, setPricingDetail] = React.useState<{ lineIdx: number; chargeIdx: number } | null>(null)
   const [customerName, setCustomerName] = React.useState<string | null>(null)
@@ -238,24 +239,13 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
     return () => { cancelled = true }
   }, [cpqOrderId, fetchLinkedSubscriptions, t])
 
-  const activateOrder = async () => {
-    if (!order) return
-    try {
-      setActivating(true)
-      setError(null)
-      const result = await apiJson<OrderResult>(t, `/api/cpq/orders/${order.id}/activate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      })
-      setOrder(result)
-      void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setActivating(false)
-    }
-  }
+  // Activation goes through a dialog: installation date and, for a new sale,
+  // activating the subscription in the same step (spec 2026-12-10 UC-C1).
+  const onActivated = React.useCallback((result: OrderResult) => {
+    setError(null)
+    setOrder(result)
+    void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
+  }, [fetchLinkedSubscriptions])
 
   const cancelOrder = async () => {
     if (!order) return
@@ -353,8 +343,8 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
               </Button>
             )}
             {canActivate && (
-              <Button type="button" onClick={activateOrder} disabled={activating}>
-                {activating ? <Spinner /> : <Play className="h-4 w-4" />}
+              <Button type="button" onClick={() => setActivateOpen(true)} disabled={activateOpen}>
+                <Play className="h-4 w-4" />
                 {t('cpq.orders.detail.activate', 'Activate')}
               </Button>
             )}
@@ -386,6 +376,14 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
       </div>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+      {activateOpen && (
+        <ActivateOrderDialog<OrderResult>
+          target={{ orderId: order.id, quoteType: order.quoteType ?? 'new', createdAt: order.createdAt }}
+          onClose={() => setActivateOpen(false)}
+          onActivated={onActivated}
+        />
+      )}
 
       {/* Linked subscriptions — one card per subscription this order
           touches. NEW orders write one fresh subscription; ARC orders

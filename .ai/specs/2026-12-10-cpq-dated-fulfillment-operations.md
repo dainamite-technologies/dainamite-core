@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-10
 **Status**: In progress (approved 2026-12-10, Kamil)
-**Last synced with code**: 2026-12-10, feat/prepaid-funding-and-dated-cpq (Phase 1, uncommitted; base: main ca0df5fa, cpq 1.5.0, connector 6.0.0)
+**Last synced with code**: 2026-12-10, feat/prepaid-funding-and-dated-cpq (Phase 1 in 8926d907, Phase 2 uncommitted; base: main ca0df5fa, cpq 1.5.0, connector 6.0.0)
 **Package**: `@dainamite/cpq` (+ `@dainamite/cpq-billing-connector`: one guard and one subscriber read)
 **Jira**: none
 **Related**:
@@ -169,7 +169,7 @@ These rules complete the spec and win over the sections above where they differ.
 | Phase | Status | Notes |
 |---|---|---|
 | Phase 1: Settings + status schedule as of a date (UC-C10) | Done (2026-12-10, feat/prepaid-funding-and-dated-cpq) | `CpqSettings`, `GET/PUT /api/cpq/settings`, `/backend/config/cpq`, `POST /api/cpq/inventory/status-schedule/run`, CLI `--as-of`, schedule at `statusScheduleTime`, AI tools `cpq.get_settings`, `cpq.update_settings`, `cpq.run_status_schedule` |
-| Phase 2: Activate with an installation date (UC-C1) | Not started | |
+| Phase 2: Activate with an installation date (UC-C1) | Done (2026-12-10, feat/prepaid-funding-and-dated-cpq; step 2, the connector guard, moved to Phase 4 by CA2) | Activate body `{ activationDate?, activateSubscription? }`, 422 `cpq.order.activation_date_out_of_range`, one transaction for the whole activation (CA1), `activationDate` in the guard payload, activation dialog on `/backend/cpq/orders/{id}` |
 | Phase 3: Device details at installation (UC-C2) | Not started | |
 | Phase 4: Amend with an effective date (UC-C5) | Not started | |
 
@@ -181,6 +181,13 @@ These rules complete the spec and win over the sections above where they differ.
 - **Phase 1, CLI.** `mercato cpq status-schedule --run --as-of YYYY-MM-DD`; `--as-of` without `--run` is refused. Each organization is registered at its own `statusScheduleTime`, and a refusal for one organization does not stop the others (exit code 1).
 - **Phase 1, AI tools.** `cpq.get_settings` (read), `cpq.update_settings` and `cpq.run_status_schedule` (approval card) are on `cpq.quoting_assistant`, which allowlists every CPQ tool except the catalog writes; each tool keeps its own feature check (`cpq.settings.*`, `cpq.inventory.manage`).
 - **Phase 1, not built.** No backoffice button to run the status schedule as of a day (API, CLI and AI tool only), so `cpq.status_schedule.future_not_allowed` has no i18n key yet: the English `error` names it for API and AI callers. Add the key with the first UI that calls the route.
+- **Phase 2, bounds (rule 3, CD2).** `lib/activationDate.ts` (`resolveActivationDate`). The lower bound "order's creation date" is the UTC day of `CpqOrderConfiguration.createdAt` (set at conversion, the same moment as the sales order); the order date itself is allowed. Both bounds answer one code, `cpq.order.activation_date_out_of_range` (422, `CpqCatalogRuleError`), with params `{ activationDate, orderDate, today, reason }` and `reason` `before_order_date` or `after_today`; the future check does not reuse `cpq.status_schedule.future_not_allowed`, because section 5 names one code for this route. The settings are read only for a day after today. The date is checked before anything is written, right after the order status check.
+- **Phase 2, what the date stamps (CD6).** Default (no date): `activatedAt` is now and every day is today (UTC), as before. A chosen date stamps `activatedAt` at midnight UTC of that day (now when it is today), the event's `activationDate`, the new assets' `purchaseDate` (risk table) and, with `activateSubscription`, the subscription's `activatedAt`. Not moved: the sales order's `placedAt` (when the order was placed in the system, still the real time), the event's `timestamp` (emission time), and the subscription and item `startDate` (from the order lines, as before). Subscription items have no `activatedAt` column, so rule 3's "items' `activatedAt`" means their status only: no schema change in this phase.
+- **Phase 2, activate subscription (rule 4).** `activateSubscription: true` calls `transitionSubscriptionStatus(id, 'active', scope, { activatedAt })` inside the activation transaction: the subscription, its items and its non-retired assets become active, exactly like the separate pending to active move (no event, as before). It is silently ignored for ARC orders and for a new sale that creates no subscription (nothing billable and no device). On ARC orders `activationDate` only stamps the order's `activatedAt`; the ARC change logs keep today until Phase 4 adds the amend `effectiveDate`.
+- **Phase 2, transaction (CA1).** `activateOrder` runs its writes in `em.transactional(..., { clear: true })` on a service bound to the transaction (`boundTo`, with `DefaultCpqInventoryService.withEntityManager`), so subscription, items, assets, ARC primitives, status moves and the order update commit or roll back together. Cache invalidation and every lifecycle event run after the commit, from the outer service. The proof is a unit test with a mocked transaction (no database in the unit suite): a refusal from `createAsset` after the subscription was created rejects the transaction callback, the outer EntityManager sees no write, and nothing is emitted.
+- **Phase 2, API.** The body is parsed with `cpqOrderActivateSchema` (not strict: unknown keys are ignored, as the route ignored the whole body before); a malformed date or invalid JSON answers 400 before guards run. The guard payload carries `activationDate` only when one is sent (rule 5; the connector guard reads it in Phase 4, CA2).
+- **Phase 2, AI tool.** None: order activation is deliberately not an AI tool (`ai-tools/orders-pack.ts`: activation materializes inventory and is an operator decision), so no tool was added or changed.
+- **Phase 2, UI.** The Activate button on the order page opens `ActivateOrderDialog`: the activation date (default the operator's today, `min` the order date) and, for new sales, "Activate the subscription now" (off by default). The date is sent only when changed from the default, so an unchanged dialog activates on the server's today (no local versus UTC mismatch). Refusals of the date are shown translated (`lib/activationDateText.ts`).
 
 ## Changelog
 
@@ -188,3 +195,4 @@ These rules complete the spec and win over the sections above where they differ.
 |---|---|
 | 2026-12-10 | Initial spec from the Walix Phase 1 register (UC-C1, C2, C5, C10) with the decisions of 2026-12-10 (CD1-CD6) |
 | 2026-12-10 | Phase 1 implemented (settings, status schedule as of a date): status In progress, Implementation Status and As-built notes added |
+| 2026-12-10 | Phase 2 implemented (activate with an installation date, one activation transaction): Implementation Status and As-built notes |

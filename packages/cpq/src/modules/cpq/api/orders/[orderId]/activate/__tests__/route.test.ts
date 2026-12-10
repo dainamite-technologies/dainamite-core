@@ -23,8 +23,11 @@ import { POST, openApi } from '../route'
 const ORDER_ID = '22222222-2222-4222-8222-222222222222'
 const params = { params: Promise.resolve({ orderId: ORDER_ID }) }
 
-function postActivate(): Request {
-  return new Request(`http://localhost/api/cpq/orders/${ORDER_ID}/activate`, { method: 'POST' })
+function postActivate(body?: unknown): Request {
+  return new Request(`http://localhost/api/cpq/orders/${ORDER_ID}/activate`, {
+    method: 'POST',
+    ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+  })
 }
 
 describe('POST /api/cpq/orders/{orderId}/activate — mutation guards', () => {
@@ -47,7 +50,11 @@ describe('POST /api/cpq/orders/{orderId}/activate — mutation guards', () => {
       operation: 'update',
       mutationPayload: { action: 'activate', orderId: ORDER_ID },
     })
-    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, { organizationId: 'org-1', tenantId: 't-1' })
+    expect(activateOrder).toHaveBeenCalledWith(
+      ORDER_ID,
+      { organizationId: 'org-1', tenantId: 't-1' },
+      { activationDate: undefined, activateSubscription: undefined },
+    )
     expect(runAfterSuccess).toHaveBeenCalledTimes(1)
     expect(runCpqMutationGuards.mock.invocationCallOrder[0]).toBeLessThan(activateOrder.mock.invocationCallOrder[0])
   })
@@ -81,5 +88,67 @@ describe('POST /api/cpq/orders/{orderId}/activate — mutation guards', () => {
   it('documents the guard 422 in openApi', () => {
     const errors = openApi.methods?.POST?.errors ?? []
     expect(errors.map((e) => e.status)).toEqual(expect.arrayContaining([404, 409, 422]))
+  })
+})
+
+describe('POST /api/cpq/orders/{orderId}/activate: installation date body (spec 2026-12-10 UC-C1)', () => {
+  beforeEach(() => {
+    activateOrder.mockReset()
+    activateOrder.mockResolvedValue({ id: ORDER_ID, cpqStatus: 'active' })
+    runAfterSuccess.mockReset()
+    runCpqMutationGuards.mockReset()
+    runCpqMutationGuards.mockResolvedValue({ ok: true, runAfterSuccess })
+  })
+
+  it('passes the date and activateSubscription to the service, and the date to the guards', async () => {
+    const res = await POST(postActivate({ activationDate: '2026-12-05', activateSubscription: true }), params)
+
+    expect(res.status).toBe(200)
+    expect(runCpqMutationGuards).toHaveBeenCalledWith(expect.anything(), expect.any(Request), expect.objectContaining({
+      mutationPayload: { action: 'activate', orderId: ORDER_ID, activationDate: '2026-12-05' },
+    }))
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, { organizationId: 'org-1', tenantId: 't-1' }, {
+      activationDate: '2026-12-05',
+      activateSubscription: true,
+    })
+  })
+
+  it('an empty JSON body activates as before', async () => {
+    const res = await POST(postActivate({}), params)
+    expect(res.status).toBe(200)
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, expect.anything(), { activationDate: undefined, activateSubscription: undefined })
+  })
+
+  it.each([['2026-12-5'], ['2026-02-30'], ['yesterday']])('refuses activationDate %s with 400 before any guard or write', async (activationDate) => {
+    const res = await POST(postActivate({ activationDate }), params)
+    expect(res.status).toBe(400)
+    expect(runCpqMutationGuards).not.toHaveBeenCalled()
+    expect(activateOrder).not.toHaveBeenCalled()
+  })
+
+  it('refuses invalid JSON with 400', async () => {
+    const res = await POST(postActivate('{not json'), params)
+    expect(res.status).toBe(400)
+    expect(activateOrder).not.toHaveBeenCalled()
+  })
+
+  it('answers the coded out-of-range refusal with 422, code and params, and runs no after-success hook', async () => {
+    const { CpqCatalogRuleError } = jest.requireActual('../../../../../services/catalogRuleError')
+    const params422 = { activationDate: '2026-12-20', orderDate: '2026-12-01', today: '2026-12-09', reason: 'after_today' }
+    activateOrder.mockRejectedValue(new CpqCatalogRuleError('cpq.order.activation_date_out_of_range', 'Activation date 2026-12-20 is after today (2026-12-09).', 422, undefined, params422))
+
+    const res = await POST(postActivate({ activationDate: '2026-12-20' }), params)
+
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({
+      error: 'cpq.order.activation_date_out_of_range: Activation date 2026-12-20 is after today (2026-12-09).',
+      code: 'cpq.order.activation_date_out_of_range',
+      params: params422,
+    })
+    expect(runAfterSuccess).not.toHaveBeenCalled()
+  })
+
+  it('documents the optional body in openApi', () => {
+    expect(openApi.methods?.POST?.requestBody).toBeDefined()
   })
 })

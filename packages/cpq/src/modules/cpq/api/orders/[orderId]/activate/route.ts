@@ -5,6 +5,8 @@ import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqContextError, resolveCpqRouteContext } from '../../../context'
 import { CPQ_ORDER_RESOURCE_KIND, runCpqMutationGuards } from '../../../_helpers/quoteMutationGuard'
 import { cpqErrorDoc } from '../../../_helpers/quoteRouteOpenApi'
+import { catalogRuleErrorResponse } from '../../../_helpers/catalogRuleErrors'
+import { cpqOrderActivateSchema } from '../../../../data/validators'
 import { isOrderError } from '../../../../services/cpqOrderService'
 import type { DefaultCpqOrderService } from '../../../../services/cpqOrderService'
 
@@ -20,6 +22,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
 
     const { orderId } = await params
     const scope = { organizationId: ctx.organizationId, tenantId: ctx.tenantId }
+    // Optional body (spec 2026-12-10 dated fulfillment operations, UC-C1):
+    // no body or `{}` activates as before.
+    const text = await req.text()
+    const parsed = cpqOrderActivateSchema.safeParse(text.trim() ? JSON.parse(text) : {})
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Validation error', details: parsed.error.flatten() }, { status: 400 })
+    }
+    const body = parsed.data
 
     // Registered mutation guards run first (resource kind `cpq.order`,
     // action `activate`). CPQ owns no rule here: add-on packages use the hook
@@ -30,17 +40,30 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
       resourceKind: CPQ_ORDER_RESOURCE_KIND,
       resourceId: orderId,
       operation: 'update',
-      mutationPayload: { action: 'activate', orderId },
+      mutationPayload: {
+        action: 'activate',
+        orderId,
+        // Rule 5: guards see the chosen installation date (absent = today).
+        ...(body.activationDate ? { activationDate: body.activationDate } : {}),
+      },
     })
     if (!guard.ok) return guard.response
 
     const service = ctx.container.resolve('cpqOrderService') as DefaultCpqOrderService
-    const result = await service.activateOrder(orderId, scope)
+    const result = await service.activateOrder(orderId, scope, {
+      activationDate: body.activationDate,
+      activateSubscription: body.activateSubscription,
+    })
     // Callback failures are caught and logged by the wrapper, so a committed
     // activation still answers 200.
     await guard.runAfterSuccess()
     return NextResponse.json(result)
   } catch (err) {
+    if (err instanceof SyntaxError) {
+      return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+    }
+    const ruleResponse = catalogRuleErrorResponse(err)
+    if (ruleResponse) return ruleResponse
     if (isOrderError(err)) {
       return NextResponse.json({ error: err.message, ...err.details }, { status: err.status })
     }
@@ -78,18 +101,25 @@ export const openApi: OpenApiRouteDoc = {
       description:
         'Moves a `draft` / `pending_activation` order to `active` and creates or updates the customer subscriptions and ' +
         'assets: a new-sale order creates its subscription, an ARC order (amend / renew / cancel) applies its changes to ' +
-        'the target subscriptions; lifecycle events fire after commit. Registered mutation guards run first (resource ' +
-        'kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId }`). A guard that blocks returns ' +
+        'the target subscriptions, all in one transaction (a refusal half-way activates nothing); lifecycle events fire ' +
+        'after commit. Optional body: `activationDate` (YYYY-MM-DD, the installation date, default today UTC) stamps ' +
+        'the order\'s `activatedAt`, the `cpq.subscription.activated` event\'s `activationDate` (billing start) and the ' +
+        'new assets\' `purchaseDate`; it may not be before the order date, and a day after today needs ' +
+        '`allowFutureProcessingDates` in the CPQ settings. `activateSubscription: true` (new sales only, ignored for ' +
+        'ARC orders) also moves the new subscription and its items from pending to active, with `activatedAt` on the ' +
+        'activation date. An empty body activates as before. Registered mutation guards run first (resource ' +
+        'kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId, activationDate? }`). A guard that blocks returns ' +
         'its own status and body, typically 422 `{ error, code, ...details }` — add-on packages use this to enforce ' +
         'rules CPQ does not own (e.g. no activation before a date). A concurrent activation touching the same ' +
         'subscription returns 409 and the order stays retryable.',
+      requestBody: { schema: cpqOrderActivateSchema },
       responses: [{ status: 200, description: 'Activated order' }],
       errors: [
-        cpqErrorDoc(400, 'No organization selected'),
+        cpqErrorDoc(400, 'Validation error, invalid JSON, or no organization selected'),
         cpqErrorDoc(401, 'Unauthorized'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Order cannot be activated in its status, or concurrent modification detected'),
-        cpqErrorDoc(422, 'A line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
+        cpqErrorDoc(422, 'The activation date is out of range (`{ error, code: cpq.order.activation_date_out_of_range, params: { activationDate, orderDate, today, reason } }`, `reason` `before_order_date` or `after_today`: before the order date, or after today while future processing dates are off; nothing is activated), or a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

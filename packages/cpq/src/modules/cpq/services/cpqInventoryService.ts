@@ -52,6 +52,13 @@ import {
   planFulfillmentCapture,
 } from './assetFulfillment'
 
+const INVENTORY_CODE_LOCK_SQL = 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))'
+
+/** Advisory lock key of the subscription / asset code allocation of one organization (`lockInventoryCodes`). */
+export function inventoryCodeLockKey(scope: TenantScope): string {
+  return `cpq-inventory-code:${scope.tenantId}:${scope.organizationId}`
+}
+
 // ─── Filter / Input / Result types ───────────────────────────────
 
 interface SubscriptionListFilters {
@@ -2635,7 +2642,26 @@ export class DefaultCpqInventoryService {
     return roots
   }
 
+  /**
+   * Serializes the `SUB-` / `AST-` code allocation of one organization: the
+   * next number is "count + 1", so two transactions that count at the same
+   * time (parallel order activations) used to pick the same code, and the
+   * second insert failed on `cpq_inventory_subscriptions_code_unique` /
+   * `cpq_inventory_assets_code_unique` with a 500. The transaction-scoped
+   * advisory lock is held until commit, so the next transaction counts after
+   * the previous one committed its row (READ COMMITTED reads the latest
+   * committed rows in each statement). One key for both kinds, so the two
+   * can never be taken in opposite orders; re-taking it in the same
+   * transaction (several assets of one activation) does not wait. Protects
+   * callers with an open transaction (the order activation, CA1); outside
+   * one it is released at once and changes nothing.
+   */
+  private async lockInventoryCodes(scope: TenantScope): Promise<void> {
+    await this.em.execute(INVENTORY_CODE_LOCK_SQL, [inventoryCodeLockKey(scope)])
+  }
+
   private async generateSubscriptionCode(scope: TenantScope): Promise<string> {
+    await this.lockInventoryCodes(scope)
     const year = new Date().getFullYear()
     const count = await this.em.count(CpqInventorySubscription, {
       organizationId: scope.organizationId,
@@ -2646,6 +2672,7 @@ export class DefaultCpqInventoryService {
   }
 
   private async generateAssetCode(scope: TenantScope): Promise<string> {
+    await this.lockInventoryCodes(scope)
     const year = new Date().getFullYear()
     const count = await this.em.count(CpqInventoryAsset, {
       organizationId: scope.organizationId,

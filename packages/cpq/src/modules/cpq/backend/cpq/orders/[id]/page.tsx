@@ -14,6 +14,7 @@ import { StatusPath } from '../../../../components/StatusPath'
 import { ChargeBreakdownTable, type ChargeRowView } from '../../../../components/ChargeBreakdownTable'
 import { OrderPriceAdjustmentsPanel, type OrderPriceAdjustment } from './_components/OrderPriceAdjustmentsPanel'
 import { ActivateOrderDialog } from './_components/ActivateOrderDialog'
+import { activeFulfillmentAttributes, type FulfillmentAttributeView } from '../../../../lib/fulfillmentAttributes'
 import { PricingSummaryCard, type PricingSummaryView } from '../../../../components/PricingSummaryCard'
 import { ArcLineDiff, LineActionBadge } from '../../../../components/ArcLineDiff'
 import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
@@ -57,7 +58,10 @@ type ResolvedCharge = {
 
 /** Order lines carry the quote's stored waterfall verbatim (no recalculation at conversion). */
 /** Specification attributes per spec id, so line configurations show attribute names and option labels. */
-const SpecAttributesContext = React.createContext<Record<string, ConfigurationAttribute[]>>({})
+/** A specification attribute as the spec route returns it (fulfillment fields included, UC-C2). */
+type SpecAttribute = ConfigurationAttribute & FulfillmentAttributeView
+
+const SpecAttributesContext = React.createContext<Record<string, SpecAttribute[]>>({})
 
 function toChargeRow(c: ResolvedCharge): ChargeRowView {
   return { ...c, chargeName: c.chargeName ?? '—', chargeType: (c.chargeType ?? 'mrc') as 'nrc' | 'mrc' | 'usage', unitPrice: c.unitPrice ?? 0, totalPrice: c.totalPrice ?? null }
@@ -138,7 +142,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
   const cpqOrderId = (props.params?.id ?? urlParams?.id) as string
 
   const [order, setOrder] = React.useState<OrderResult | null>(null)
-  const [specAttributes, setSpecAttributes] = React.useState<Record<string, ConfigurationAttribute[]>>({})
+  const [specAttributes, setSpecAttributes] = React.useState<Record<string, SpecAttribute[]>>({})
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [activateOpen, setActivateOpen] = React.useState(false)
@@ -379,7 +383,19 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
 
       {activateOpen && (
         <ActivateOrderDialog<OrderResult>
-          target={{ orderId: order.id, quoteType: order.quoteType ?? 'new', createdAt: order.createdAt }}
+          target={{
+            orderId: order.id,
+            quoteType: order.quoteType ?? 'new',
+            createdAt: order.createdAt,
+            // UC-C2: lines whose specification has fulfillment-time attributes (assetizable only).
+            deviceLines: order.lines
+              .map((line) => ({
+                lineId: line.lineId,
+                name: line.offeringName,
+                attributes: activeFulfillmentAttributes(line.specId ? specAttributes[line.specId] ?? [] : []),
+              }))
+              .filter((line) => line.attributes.length > 0),
+          }}
           onClose={() => setActivateOpen(false)}
           onActivated={onActivated}
         />

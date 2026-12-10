@@ -419,6 +419,8 @@ export const CHANGE_LOG_TYPES = [
   'merge-source',
   // D6: pause / suspend / grace / resume / terminate from the inventory.
   'status',
+  // Spec 2026-12-10 UC-C2: device details captured on an asset (at activation or later).
+  'fulfillment',
 ] as const
 export type ChangeLogType = (typeof CHANGE_LOG_TYPES)[number]
 

@@ -149,7 +149,9 @@ export const cpqProductAttributeCreateSchema = z.object({
   code: z.string().min(1),
   name: z.string().min(1),
   attributeType: z.enum(['enum', 'number', 'text', 'boolean', 'select', 'multi-select', 'reference']),
-  resolutionTime: z.enum(['design_time', 'run_time']).optional().default('run_time'),
+  // `fulfillment_time` (spec 2026-12-10 UC-C2, rule 6): captured on the asset
+  // at installation, never asked at sale; assetizable specifications only.
+  resolutionTime: z.enum(['design_time', 'run_time', 'fulfillment_time']).optional().default('run_time'),
   options: z.array(z.object({ value: z.string(), label: z.string() })).nullish(),
   constraints: z.record(z.string(), z.unknown()).nullish(),
   referenceEntity: z.string().nullish(),
@@ -159,6 +161,12 @@ export const cpqProductAttributeCreateSchema = z.object({
   helpText: z.string().nullish(),
   sortOrder: z.number().int().optional().default(0),
   isRequired: z.boolean().optional().default(true),
+  // UC-C2, rule 9: fulfillment-time attributes of type text, number, select,
+  // enum or reference only. No default: the column defaults to false.
+  isUnique: z.boolean().optional()
+    .describe('Fulfillment-time attributes only: a value may be held by one live asset of the organization at a time (for example a device serial).'),
+  isSearchable: z.boolean().optional()
+    .describe('Fulfillment-time attributes only: assets can be found by this value (asset list `search`, or `attributeKey` + `attributeValue`).'),
   isActive: z.boolean().optional().default(true),
 })
 
@@ -816,6 +824,9 @@ export const cpqInventoryAssetUpdateSchema = z.object({
   assetType: z.enum(['one_time', 'license', 'physical', 'logical']).optional(),
   deliveryDate: z.string().nullish(),
   metadata: z.record(z.string(), z.unknown()).nullish(),
+  // Spec 2026-12-10 UC-C2, rule 7b: device details captured after installation.
+  configuration: z.record(z.string(), z.unknown()).optional()
+    .describe('Patch of fulfillment-time values (attribute code to value) of the asset\'s specification; null or an empty string clears a value. Other keys are refused: design-time and run-time values stay as copied at sale. Unique values are checked against the organization\'s live assets.'),
 })
 
 // ─── CPQ Orders ──────────────────────────────────────────────────
@@ -843,6 +854,8 @@ export const cpqOrderActivateSchema = z.object({
     .describe('Installation (activation) date, YYYY-MM-DD. Default today (UTC). Not before the order date; a day after today needs allowFutureProcessingDates in the CPQ settings. Stamps the order\'s activatedAt, the subscription-activated event\'s activationDate (billing start) and the new assets\' purchaseDate.'),
   activateSubscription: z.boolean().optional()
     .describe('New-sale orders only: also move the new subscription and its items from pending to active in the same step, with activatedAt on the activation date. Ignored for amend / renew / cancel orders. Default false.'),
+  fulfillmentValues: z.record(z.string(), z.record(z.string(), z.unknown())).optional()
+    .describe('New-sale orders only (UC-C2): device details captured at installation, keyed by order line id (`lines[].lineId` of the order) and then by fulfillment-time attribute code, for example `{ "<lineId>": { "serial": "ZTEG1234" } }`. Only lines that become assets. A required fulfillment-time attribute without a value, an invalid value or a unique value already held by another live asset refuses the whole activation.'),
 })
 export type CpqOrderActivateInput = z.infer<typeof cpqOrderActivateSchema>
 

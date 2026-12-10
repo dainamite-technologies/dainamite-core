@@ -152,3 +152,43 @@ describe('POST /api/cpq/orders/{orderId}/activate: installation date body (spec 
     expect(openApi.methods?.POST?.requestBody).toBeDefined()
   })
 })
+
+describe('POST /api/cpq/orders/{orderId}/activate: device details (spec 2026-12-10 UC-C2)', () => {
+  beforeEach(() => {
+    activateOrder.mockReset()
+    activateOrder.mockResolvedValue({ id: ORDER_ID, cpqStatus: 'active' })
+    runAfterSuccess.mockReset()
+    runCpqMutationGuards.mockReset()
+    runCpqMutationGuards.mockResolvedValue({ ok: true, runAfterSuccess })
+  })
+
+  it('passes fulfillmentValues per order line to the service', async () => {
+    const fulfillmentValues = { 'line-ont': { serial: 'ZTEG1234' } }
+    const res = await POST(postActivate({ fulfillmentValues }), params)
+
+    expect(res.status).toBe(200)
+    expect(activateOrder).toHaveBeenCalledWith(ORDER_ID, { organizationId: 'org-1', tenantId: 't-1' }, {
+      activationDate: undefined,
+      activateSubscription: undefined,
+      fulfillmentValues,
+    })
+  })
+
+  it('refuses fulfillmentValues that are not a map of maps with 400 before any write', async () => {
+    const res = await POST(postActivate({ fulfillmentValues: { 'line-ont': 'ZTEG1234' } }), params)
+    expect(res.status).toBe(400)
+    expect(activateOrder).not.toHaveBeenCalled()
+  })
+
+  it('answers a serial already installed elsewhere with 422, code and params naming the holder', async () => {
+    const { CpqCatalogRuleError } = jest.requireActual('../../../../../services/catalogRuleError')
+    const taken = { attributeKey: 'serial', attributeName: 'Serial', value: 'ZTEG1234', assetCode: 'AST-1', subscriptionCode: 'SUB-1', subscriptionName: 'Fiber 300' }
+    activateOrder.mockRejectedValue(new CpqCatalogRuleError('cpq.asset.attribute_value_taken', 'Serial ZTEG1234 is already held by the device AST-1.', 422, undefined, taken))
+
+    const res = await POST(postActivate({ fulfillmentValues: { 'line-ont': { serial: 'ZTEG1234' } } }), params)
+
+    expect(res.status).toBe(422)
+    expect(await res.json()).toMatchObject({ code: 'cpq.asset.attribute_value_taken', params: taken })
+    expect(runAfterSuccess).not.toHaveBeenCalled()
+  })
+})

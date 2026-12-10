@@ -40,6 +40,8 @@ import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricin
 import { loadOrderPriceAdjustments, type OrderPriceAdjustment } from './priceAdjustments/adjustmentReadModel'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
 import { resolveActivationDate } from '../lib/activationDate'
+import { CpqCatalogRuleError } from './catalogRuleError'
+import { FULFILLMENT_VALUE_INVALID } from '../lib/fulfillmentAttributes'
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -394,6 +396,12 @@ export class DefaultCpqOrderService {
    *     `cpq.order.activation_date_out_of_range`, `lib/activationDate.ts`).
    *   - `options.activateSubscription` (new sales only) moves the new
    *     subscription and its items `pending -> active` in the same step.
+   *   - `options.fulfillmentValues` (new sales only, UC-C2) captures device
+   *     details on the assets the activation creates, keyed by order line id;
+   *     a required value missing, an invalid value or a unique value held by
+   *     another live asset refuses the activation (coded 422).
+   *     `captureFulfillmentValues` runs for every new asset, so required
+   *     fulfillment-time attributes are enforced even without a body.
    *   - CA1: every write of the activation (inventory, assets, status moves)
    *     runs in one transaction, so a refusal half-way leaves nothing
    *     activated. Lifecycle events are emitted after the commit.
@@ -506,8 +514,9 @@ export class DefaultCpqOrderService {
 
     let inventory: ActivatedInventory | null = null
     let arcEvents: Array<() => Promise<void>> = []
+    const fulfillmentValues = options.fulfillmentValues ?? {}
     if (quoteType === 'new') {
-      inventory = await this.createInventoryFromOrder(orderConfig, orderLines, scope, activation.date)
+      inventory = await this.createInventoryFromOrder(orderConfig, orderLines, scope, activation.date, fulfillmentValues)
       // Rule 4: new sales only; an ARC order already acts on an active subscription.
       if (inventory && options.activateSubscription === true) {
         await this.inventoryService.transitionSubscriptionStatus(inventory.subscriptionId, 'active', scope, {
@@ -515,6 +524,9 @@ export class DefaultCpqOrderService {
         })
       }
     } else {
+      // UC-C2: device details are captured on new-sale assets only; an ARC
+      // order's devices get theirs through the asset update.
+      assertFulfillmentLines(fulfillmentValues, new Set())
       arcEvents = await this.applyArcOrder(orderConfig, sourceQuote!, orderLines, scope)
     }
 
@@ -734,8 +746,12 @@ export class DefaultCpqOrderService {
     orderLines: CpqOrderLineConfiguration[],
     scope: TenantScope,
     activationDate: string,
+    fulfillmentValues: FulfillmentValuesByLine = {},
   ): Promise<ActivatedInventory | null> {
-    if (orderLines.length === 0) return null
+    if (orderLines.length === 0) {
+      assertFulfillmentLines(fulfillmentValues, new Set())
+      return null
+    }
 
     const specIds = [...new Set(orderLines.map((l) => l.specId).filter(Boolean))] as string[]
     const specs = specIds.length > 0
@@ -756,6 +772,8 @@ export class DefaultCpqOrderService {
       const spec = l.specId ? specMap.get(l.specId) : null
       return spec?.isAssetizable === true
     })
+    // UC-C2: refuse values for a line that does not become an asset before anything is written.
+    assertFulfillmentLines(fulfillmentValues, new Set(assetLines.map((l) => l.orderLineId)))
 
     const hasSubscriptionContent = subscriptionLines.some(
       (l) => Number(l.mrcTotal) > 0 || Number(l.nrcTotal) > 0,
@@ -852,6 +870,14 @@ export class DefaultCpqOrderService {
         },
         scope,
       )
+      // UC-C2 (rules 7a, 8, 9): device details captured at installation, in
+      // the activation transaction. Runs for every new asset so a required
+      // fulfillment-time attribute without a value refuses the activation.
+      await this.inventoryService.captureFulfillmentValues(asset, fulfillmentValues[line.orderLineId] ?? {}, scope, {
+        requireAll: true,
+        orderLineId: line.orderLineId,
+        sourceOrderId: orderConfig.id,
+      })
       // #126: the device's own charges (e.g. an ONT's one-time price) are billed
       // too. Billing has no asset concept, so the asset id stands in for the
       // subscription item id (it keys the Billing Item's source ref).
@@ -1367,12 +1393,35 @@ export function buildArcLineRefs(
 
 // ─── Subscription-activated event (new-sale billing onboarding) ──
 
-/** Optional input of `activateOrder` (spec 2026-12-10 dated fulfillment operations, UC-C1). */
+/** Fulfillment-time values of an activation: order line id, then attribute code, to value (UC-C2). */
+export type FulfillmentValuesByLine = Record<string, Record<string, unknown>>
+
+/** Optional input of `activateOrder` (spec 2026-12-10 dated fulfillment operations, UC-C1, UC-C2). */
 export type ActivateOrderOptions = {
   /** Installation date, `YYYY-MM-DD`. Default today (UTC). */
   activationDate?: string | null
   /** New sales only: also move the new subscription and its items `pending -> active`. */
   activateSubscription?: boolean
+  /** New sales only: device details per order line that becomes an asset. */
+  fulfillmentValues?: FulfillmentValuesByLine
+}
+
+/**
+ * UC-C2: every order line named in `fulfillmentValues` must become an asset
+ * in this activation; otherwise the values would be dropped silently.
+ * Refused with 422 `cpq.asset.fulfillment_value_invalid`, `reason: not_asset_line`.
+ */
+function assertFulfillmentLines(values: FulfillmentValuesByLine, assetLineIds: Set<string>): void {
+  for (const [orderLineId, lineValues] of Object.entries(values)) {
+    if (assetLineIds.has(orderLineId) || Object.keys(lineValues ?? {}).length === 0) continue
+    throw new CpqCatalogRuleError(
+      FULFILLMENT_VALUE_INVALID,
+      `Order line ${orderLineId} does not create a device in this activation, so device details cannot be captured for it.`,
+      422,
+      undefined,
+      { reason: 'not_asset_line', orderLineId },
+    )
+  }
 }
 
 /** What the activation transaction committed, for the post-commit events and the result. */

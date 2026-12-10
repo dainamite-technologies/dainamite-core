@@ -12,21 +12,40 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { localToday } from '../../../../../lib/statusActionText'
 import { activationDateErrorText } from '../../../../../lib/activationDateText'
 import { apiErrorText } from '../../../../../lib/quoteErrorText'
+import { knownCatalogErrorText } from '../../../../../lib/catalogErrorText'
+import {
+  filledFulfillmentValues,
+  missingRequiredFulfillment,
+  type FulfillmentAttributeView,
+} from '../../../../../lib/fulfillmentAttributes'
+import { FulfillmentValuesEditor } from '../../../../../components/FulfillmentValuesEditor'
 
 /**
  * Activate an order with an installation date (spec 2026-12-10 CPQ dated
  * fulfillment operations, UC-C1) through `POST /api/cpq/orders/{id}/activate`.
  * The date defaults to the operator's today and is sent only when changed, so
  * the default stays the server's today. New sales can also activate the
- * subscription in the same step. Cmd/Ctrl+Enter submits, Escape cancels.
+ * subscription in the same step, and capture the device details of the lines
+ * that become assets (UC-C2: fulfillment-time attributes such as the ONT
+ * serial). Cmd/Ctrl+Enter submits, Escape cancels.
  * The page mounts it only while open, so every opening starts from the defaults.
  */
+
+/** A new-sale order line that becomes an asset, with its active fulfillment-time attributes. */
+export type ActivationDeviceLine = {
+  lineId: string
+  name: string
+  attributes: FulfillmentAttributeView[]
+}
+
 export type ActivateOrderTarget = {
   orderId: string
   /** `new` for a new sale; amend / renew / cancel orders cannot activate a subscription here. */
   quoteType: string
   /** The order's creation timestamp (ISO); its day is the earliest activation date. */
   createdAt: string
+  /** New sales: the lines whose device details are captured here (none for ARC orders). */
+  deviceLines?: ActivationDeviceLine[]
 }
 
 export function ActivateOrderDialog<TResult>({
@@ -46,19 +65,28 @@ export function ActivateOrderDialog<TResult>({
   const minDate = target?.createdAt ? target.createdAt.slice(0, 10) : undefined
   const [activationDate, setActivationDate] = React.useState(localToday())
   const [activateSubscription, setActivateSubscription] = React.useState(false)
+  const [deviceValues, setDeviceValues] = React.useState<Record<string, Record<string, unknown>>>({})
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
+  const deviceLines = isNewSale ? target?.deviceLines ?? [] : []
+  const missingDetails = deviceLines.some((line) => missingRequiredFulfillment(line.attributes, deviceValues[line.lineId] ?? {}).length > 0)
   const beforeOrder = !!minDate && !!activationDate && activationDate < minDate
-  const canSave = open && !saving && !!activationDate && !beforeOrder
+  const canSave = open && !saving && !!activationDate && !beforeOrder && !missingDetails
 
   const save = async () => {
     if (!target || !canSave) return
     setSaving(true)
     setError(null)
+    const fulfillmentValues = Object.fromEntries(
+      deviceLines
+        .map((line) => [line.lineId, filledFulfillmentValues(deviceValues[line.lineId] ?? {})] as const)
+        .filter(([, values]) => Object.keys(values).length > 0),
+    )
     const body = {
       ...(activationDate !== localToday() ? { activationDate } : {}),
       ...(isNewSale && activateSubscription ? { activateSubscription: true } : {}),
+      ...(Object.keys(fulfillmentValues).length > 0 ? { fulfillmentValues } : {}),
     }
     try {
       const call = await apiCall<TResult>(`/api/cpq/orders/${target.orderId}/activate`, {
@@ -67,7 +95,11 @@ export function ActivateOrderDialog<TResult>({
         body: JSON.stringify(body),
       })
       if (!call.ok || call.result === null) {
-        setError(activationDateErrorText(t, call.result, fmtDay) ?? apiErrorText(t, call.result, call.status))
+        setError(
+          activationDateErrorText(t, call.result, fmtDay)
+            ?? knownCatalogErrorText(t, call.result)
+            ?? apiErrorText(t, call.result, call.status),
+        )
         return
       }
       onActivated(call.result)
@@ -124,6 +156,28 @@ export function ActivateOrderDialog<TResult>({
                 </span>
               </span>
             </label>
+          )}
+          {deviceLines.length > 0 && (
+            <div className="space-y-3" data-testid="cpq-activate-order-devices">
+              <div>
+                <p className="text-xs font-medium">{t('cpq.orders.activate.devices.title', 'Device details')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t('cpq.orders.activate.devices.hint', 'Captured at installation, for example the serial number. Fields marked * are required to activate.')}
+                </p>
+              </div>
+              {deviceLines.map((line) => (
+                <fieldset key={line.lineId} className="rounded-md border bg-background px-3 py-2 space-y-2">
+                  <legend className="px-1 text-xs font-medium">{line.name}</legend>
+                  <FulfillmentValuesEditor
+                    attributes={line.attributes}
+                    values={deviceValues[line.lineId] ?? {}}
+                    onChange={(next) => setDeviceValues((prev) => ({ ...prev, [line.lineId]: next }))}
+                    disabled={saving}
+                    testIdPrefix={`cpq-activate-order-device-${line.lineId}`}
+                  />
+                </fieldset>
+              ))}
+            </div>
           )}
           {error && (
             <Alert variant="destructive">

@@ -19,6 +19,7 @@ import {
   type StatusRowState,
 } from '../lib/statusSchedule'
 import {
+  CpqAssetAttributeValue,
   CpqInventorySubscription,
   CpqInventorySubscriptionItem,
   CpqInventoryAsset,
@@ -42,6 +43,14 @@ import {
   type InventoryAssetStatus,
   type TenantScope,
 } from './types'
+import {
+  claimAttributeValues,
+  concurrentClaimError,
+  findAssetIdsByAttributeValue,
+  isUniqueViolationError,
+  loadFulfillmentAttributes,
+  planFulfillmentCapture,
+} from './assetFulfillment'
 
 // ─── Filter / Input / Result types ───────────────────────────────
 
@@ -73,7 +82,12 @@ interface AssetListFilters {
   productId?: string
   subscriptionId?: string
   subscriptionItemId?: string
+  /** Code, name, or a current searchable fulfillment value (exact, case-insensitive; UC-C2). */
   search?: string
+  /** UC-C2: with `attributeValue`, only that attribute code; alone, assets that have a current value for it. */
+  attributeKey?: string
+  /** UC-C2: assets whose current searchable fulfillment value is this (exact, case-insensitive). */
+  attributeValue?: string
   sortField?: 'createdAt' | 'updatedAt' | 'code' | 'name' | 'status' | 'assetType' | 'purchasePrice'
   sortDir?: 'asc' | 'desc'
   page?: number
@@ -313,6 +327,19 @@ interface UpdateAssetInput {
   assetType?: string
   deliveryDate?: string
   metadata?: Record<string, unknown>
+  /** UC-C2, rule 7b: a patch of fulfillment-time values (other keys are refused). */
+  configuration?: Record<string, unknown>
+}
+
+/** Options of `captureFulfillmentValues` (spec 2026-12-10 UC-C2). */
+export interface CaptureFulfillmentOptions {
+  /** Activation: every required fulfillment-time attribute must end up with a value. */
+  requireAll?: boolean
+  /** Activation: the order line the asset comes from, echoed in refusals and the change log. */
+  orderLineId?: string
+  /** Activation: the CPQ order, recorded on the change-log entry. */
+  sourceOrderId?: string | null
+  performedByUserId?: string | null
 }
 
 interface PaginatedResult<T> {
@@ -1233,10 +1260,27 @@ export class DefaultCpqInventoryService {
 
     const search = filters.search?.trim()
     if (search) {
+      // UC-C2: a searchable device detail (serial, MAC) matches exactly.
+      const byValue = await findAssetIdsByAttributeValue(this.em, scope, { value: search })
       where.$or = [
         { code: { $ilike: `%${search}%` } },
         { name: { $ilike: `%${search}%` } },
+        ...(byValue.length > 0 ? [{ id: { $in: byValue } }] : []),
       ]
+    }
+
+    const attributeValue = filters.attributeValue?.trim()
+    const attributeKey = filters.attributeKey?.trim()
+    if (attributeValue) {
+      where.id = { $in: await findAssetIdsByAttributeValue(this.em, scope, { value: attributeValue, attributeKey }) }
+    } else if (attributeKey) {
+      const rows = await this.em.find(CpqAssetAttributeValue, {
+        attributeKey,
+        releasedAt: null,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+      }, { limit: 500 })
+      where.id = { $in: [...new Set(rows.map((row) => row.assetId))] }
     }
 
     const sortField = filters.sortField ?? 'createdAt'
@@ -1323,7 +1367,28 @@ export class DefaultCpqInventoryService {
     return asset
   }
 
-  async updateAsset(id: string, updates: UpdateAssetInput, scope: TenantScope) {
+  /**
+   * Updates an asset's own fields. A `configuration` patch (spec 2026-12-10
+   * UC-C2, rule 7b) captures device details after installation: it runs in
+   * one transaction with the other fields, through `captureFulfillmentValues`.
+   */
+  async updateAsset(
+    id: string,
+    updates: UpdateAssetInput,
+    scope: TenantScope,
+    options: { performedByUserId?: string | null } = {},
+  ): Promise<CpqInventoryAsset> {
+    if (updates.configuration !== undefined) {
+      const { configuration: patch, ...fields } = updates
+      return this.em.transactional(async (transaction): Promise<CpqInventoryAsset> => {
+        const bound = this.withEntityManager(transaction as EntityManager)
+        const asset: CpqInventoryAsset = await bound.updateAsset(id, fields, scope)
+        return bound.captureFulfillmentValues(asset, patch, scope, {
+          performedByUserId: options.performedByUserId ?? null,
+        })
+      })
+    }
+
     const asset = await this.em.findOne(CpqInventoryAsset, {
       id,
       organizationId: scope.organizationId,
@@ -1339,6 +1404,89 @@ export class DefaultCpqInventoryService {
     if (updates.metadata !== undefined) asset.metadata = updates.metadata
 
     await this.em.flush()
+    return asset
+  }
+
+  /**
+   * Captures fulfillment-time values (device details) on an asset (spec
+   * 2026-12-10 CPQ dated fulfillment operations, UC-C2, rules 7-9): validates
+   * the patch against the attributes of the asset's specification, claims
+   * unique / searchable values in `CpqAssetAttributeValue` (advisory lock per
+   * value, holder must not be a live asset), merges the values into the
+   * asset's `configuration` and writes a `fulfillment` change-log entry on the
+   * asset's subscription. Design-time and run-time values stay as copied at
+   * sale (CD5).
+   *
+   * Needs an open transaction on this service's EntityManager: the order
+   * activation (bound service, CA1) and `updateAsset` provide it, so a
+   * refusal leaves nothing written. Refusals are coded 422
+   * `CpqCatalogRuleError`s: `cpq.asset.fulfillment_value_invalid`,
+   * `cpq.asset.fulfillment_value_required`, `cpq.asset.attribute_value_taken`.
+   */
+  async captureFulfillmentValues(
+    assetOrId: CpqInventoryAsset | string,
+    patch: Record<string, unknown>,
+    scope: TenantScope,
+    options: CaptureFulfillmentOptions = {},
+  ): Promise<CpqInventoryAsset> {
+    const asset = typeof assetOrId === 'string'
+      ? await this.em.findOne(CpqInventoryAsset, {
+          id: assetOrId,
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+      : assetOrId
+    if (!asset) throw { status: 404, error: 'Asset not found' }
+
+    const attributes = await loadFulfillmentAttributes(this.em, asset.specId, scope)
+    const plan = planFulfillmentCapture(attributes, asset, patch, {
+      requireAll: options.requireAll,
+      orderLineId: options.orderLineId,
+    })
+    if (plan.changes.length === 0) return asset
+
+    const now = new Date()
+    try {
+      await claimAttributeValues(this.em, asset, plan.changes, scope, now)
+      asset.configuration = plan.configuration
+
+      const subscription = asset.subscriptionId
+        ? await this.em.findOne(CpqInventorySubscription, {
+            id: asset.subscriptionId,
+            organizationId: scope.organizationId,
+            tenantId: scope.tenantId,
+          })
+        : null
+      if (subscription) {
+        // The order id goes on the entries, not on the row: the activation's
+        // `created` entry already holds (sourceOrderId, subscriptionId).
+        this.createChangeLog({
+          subscription,
+          changeType: 'fulfillment',
+          performedByUserId: options.performedByUserId ?? null,
+          beforeSnapshot: null,
+          afterSnapshot: null,
+          lineChanges: plan.changes.map((change) => ({
+            action: 'fulfillment',
+            assetId: asset.id,
+            assetCode: asset.code,
+            assetName: asset.name,
+            attributeKey: change.attribute.code,
+            attributeName: change.attribute.name,
+            previousValue: change.previous ?? null,
+            value: change.value ?? null,
+            ...(options.orderLineId ? { orderLineId: options.orderLineId } : {}),
+            ...(options.sourceOrderId ? { sourceOrderId: options.sourceOrderId } : {}),
+          })),
+        })
+      }
+      await this.em.flush()
+    } catch (err) {
+      // A concurrent claim of the same value passed the check and committed first.
+      if (isUniqueViolationError(err)) throw concurrentClaimError(plan.changes)
+      throw err
+    }
     return asset
   }
 

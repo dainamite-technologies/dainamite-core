@@ -23,6 +23,7 @@ import {
 } from '../../data/entities'
 import { SalesOrder } from '@open-mercato/core/modules/sales/data/entities'
 import { DefaultCpqOrderService, OrderError } from '../cpqOrderService'
+import { CpqCatalogRuleError } from '../catalogRuleError'
 import type { TenantScope } from '../types'
 
 interface MockEm {
@@ -45,6 +46,7 @@ interface MockInventoryService {
   createSubscription: jest.MockedFunction<(input: unknown, scope: unknown) => Promise<unknown>>
   createAsset: jest.MockedFunction<(input: unknown, scope: unknown) => Promise<unknown>>
   transitionSubscriptionStatus: jest.MockedFunction<(id: string, status: string, scope: unknown, options?: unknown) => Promise<unknown>>
+  captureFulfillmentValues: jest.MockedFunction<(asset: unknown, patch: unknown, scope: unknown, options?: unknown) => Promise<unknown>>
 }
 
 function createMockInventoryService(): MockInventoryService {
@@ -53,6 +55,7 @@ function createMockInventoryService(): MockInventoryService {
     createSubscription: jest.fn(),
     createAsset: jest.fn(),
     transitionSubscriptionStatus: jest.fn().mockResolvedValue({}),
+    captureFulfillmentValues: jest.fn<Promise<unknown>, [unknown, unknown, unknown, unknown?]>(async (asset) => asset),
   }
   // The activation binds the service to its transaction; the mock stays itself.
   inventoryService.withEntityManager.mockReturnValue(inventoryService)
@@ -1021,6 +1024,146 @@ describe('activateOrder with an installation date (spec 2026-12-10 UC-C1, CD6, C
     expect(bound.transitionSubscriptionStatus).not.toHaveBeenCalled()
     expect(em.flush).not.toHaveBeenCalled()
     expect(em.persist).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(order.activatedAt).toBeNull()
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+    expect(invalidateSalesListCache).not.toHaveBeenCalled()
+  })
+})
+
+describe('activateOrder with device details (spec 2026-12-10 UC-C2, rules 7a, 8, 9)', () => {
+  const NOW = new Date('2026-12-09T10:30:00.000Z')
+
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask'] })
+    ;(invalidateSalesListCache as jest.Mock).mockClear()
+    ;(emitCpqEvent as jest.Mock).mockClear()
+  })
+  afterEach(() => jest.useRealTimers())
+
+  /** A new-sale order: a Fiber 300 service line (L1) and an ONT device line (L2) under it. */
+  function arrangeNewSale(opts: { quoteType?: string } = {}) {
+    const ctx = createService()
+    const order = {
+      id: 'oc1', orderId: 'o1', cpqStatus: 'pending_activation', customerId: 'cust', currencyCode: 'EUR',
+      pricingSummary: { nrcTotal: 100, mrcTotal: 50, currencyCode: 'EUR' }, sourceQuoteId: opts.quoteType ? 'qc1' : null,
+      activatedAt: null as Date | null, createdAt: new Date('2026-12-01T08:00:00.000Z'),
+    }
+    const salesOrder = { id: 'o1', status: 'draft', orderNumber: 'ORD-1', placedAt: null as Date | null }
+    const lines = [
+      { orderLineId: 'L1', specId: 'spec-svc', offeringId: null, parentLineId: null, quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '50', charges: [], configuration: { offeringName: 'Fiber 300' }, startDate: null },
+      { orderLineId: 'L2', specId: 'spec-ont', offeringId: null, parentLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '100', mrcTotal: '0', charges: [], configuration: { offeringName: 'ONT' }, startDate: null },
+    ]
+    ctx.em.findOne.mockImplementation(async (entity) => {
+      if (entity === CpqOrderConfiguration) return order
+      if (entity === SalesOrder) return salesOrder
+      if (entity === CpqQuoteConfiguration && opts.quoteType) return { id: 'qc1', quoteType: opts.quoteType }
+      return null
+    })
+    ctx.em.find.mockImplementation(async (entity) => {
+      if (entity === CpqOrderLineConfiguration) return lines
+      if (entity === CpqProductSpecification) return [{ id: 'spec-svc', isAssetizable: false }, { id: 'spec-ont', isAssetizable: true }]
+      if (entity === CpqInventorySubscriptionItem) return [{ id: 'item-1', parentItemId: null }]
+      return []
+    })
+    const ont = { id: 'asset-1', name: 'ONT', configuration: {} }
+    ctx.inventoryService.createSubscription.mockResolvedValue({ id: 'sub-1' })
+    ctx.inventoryService.createAsset.mockResolvedValue(ont)
+    return { ...ctx, order, ont }
+  }
+
+  it('captures the ONT serial on the asset the activation creates, inside the transaction', async () => {
+    const { em, inventoryService, service, order, ont } = arrangeNewSale()
+
+    await service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L2: { serial: 'ZTEG1234' } } })
+
+    expect(inventoryService.captureFulfillmentValues).toHaveBeenCalledTimes(1)
+    expect(inventoryService.captureFulfillmentValues).toHaveBeenCalledWith(ont, { serial: 'ZTEG1234' }, SCOPE, {
+      requireAll: true,
+      orderLineId: 'L2',
+      sourceOrderId: 'oc1',
+    })
+    // Captured on the bound (transaction) service, before the order is flushed active.
+    expect(inventoryService.withEntityManager).toHaveBeenCalledWith(em)
+    expect(order.cpqStatus).toBe('active')
+    const captured = inventoryService.captureFulfillmentValues.mock.invocationCallOrder[0]
+    expect(captured).toBeLessThan((emitCpqEvent as jest.Mock).mock.invocationCallOrder[0])
+  })
+
+  it('checks every new asset even without a body, so a required device detail is enforced (rule 8)', async () => {
+    const { inventoryService, service, ont } = arrangeNewSale()
+
+    await service.activateOrder('oc1', SCOPE)
+
+    expect(inventoryService.captureFulfillmentValues).toHaveBeenCalledWith(ont, {}, SCOPE, expect.objectContaining({ requireAll: true, orderLineId: 'L2' }))
+  })
+
+  it('refuses values for a line that does not become an asset before anything is written', async () => {
+    const { em, inventoryService, service, order } = arrangeNewSale()
+
+    await expect(service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L1: { serial: 'ZTEG1234' } } })).rejects.toMatchObject({
+      code: 'cpq.asset.fulfillment_value_invalid',
+      status: 422,
+      params: { reason: 'not_asset_line', orderLineId: 'L1' },
+    })
+    expect(inventoryService.createSubscription).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+    expect(order.cpqStatus).toBe('pending_activation')
+    expect(emitCpqEvent).not.toHaveBeenCalled()
+  })
+
+  it('ignores an empty value map for a non-asset line', async () => {
+    const { service, order } = arrangeNewSale()
+    await service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L1: {} } })
+    expect(order.cpqStatus).toBe('active')
+  })
+
+  it('refuses device details on an ARC order (captured later through the asset update) and applies nothing', async () => {
+    const { em, service, order } = arrangeNewSale({ quoteType: 'amend' })
+
+    await expect(service.activateOrder('oc1', SCOPE, { fulfillmentValues: { L2: { serial: 'ZTEG1234' } } })).rejects.toMatchObject({
+      code: 'cpq.asset.fulfillment_value_invalid',
+      params: { reason: 'not_asset_line', orderLineId: 'L2' },
+    })
+    // Refused before the ARC branch reads its targets.
+    expect(em.find).not.toHaveBeenCalledWith(CpqQuoteTargetSubscription, expect.anything())
+    expect(order.cpqStatus).toBe('pending_activation')
+  })
+
+  it('a second activation with a serial already installed is refused and activates nothing (rollback)', async () => {
+    const { em, inventoryService, service, order } = arrangeNewSale()
+    const transaction = createMockEm()
+    transaction.findOne.mockImplementation(em.findOne.getMockImplementation()!)
+    transaction.find.mockImplementation(em.find.getMockImplementation()!)
+    let rolledBack = false
+    em.transactional.mockImplementation(async (callback) => {
+      try {
+        return await callback(transaction)
+      } catch (err) {
+        rolledBack = true
+        throw err
+      }
+    })
+    const bound = createMockInventoryService()
+    bound.createSubscription.mockResolvedValue({ id: 'sub-1' })
+    bound.createAsset.mockResolvedValue({ id: 'asset-2', name: 'ONT', configuration: {} })
+    bound.captureFulfillmentValues.mockRejectedValue(
+      new CpqCatalogRuleError('cpq.asset.attribute_value_taken', 'Serial ZTEG1234 is already held by the device AST-1 (ONT) on subscription SUB-1 (Fiber 300).', 422, undefined, {
+        attributeKey: 'serial', attributeName: 'Serial', value: 'ZTEG1234', assetCode: 'AST-1', subscriptionCode: 'SUB-1',
+      }),
+    )
+    inventoryService.withEntityManager.mockReturnValue(bound)
+
+    await expect(
+      service.activateOrder('oc1', SCOPE, { activationDate: '2026-12-05', activateSubscription: true, fulfillmentValues: { L2: { serial: 'ZTEG1234' } } }),
+    ).rejects.toMatchObject({ code: 'cpq.asset.attribute_value_taken', status: 422, params: { assetCode: 'AST-1', subscriptionCode: 'SUB-1' } })
+
+    expect(rolledBack).toBe(true)
+    // The subscription and the asset were written in the transaction, then rolled back with it.
+    expect(bound.createSubscription).toHaveBeenCalledTimes(1)
+    expect(bound.createAsset).toHaveBeenCalledTimes(1)
+    expect(bound.transitionSubscriptionStatus).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
     expect(order.cpqStatus).toBe('pending_activation')
     expect(order.activatedAt).toBeNull()
     expect(emitCpqEvent).not.toHaveBeenCalled()

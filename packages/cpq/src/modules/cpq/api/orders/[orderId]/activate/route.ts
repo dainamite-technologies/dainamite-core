@@ -53,6 +53,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ orderId
     const result = await service.activateOrder(orderId, scope, {
       activationDate: body.activationDate,
       activateSubscription: body.activateSubscription,
+      // UC-C2: device details per order line that becomes an asset.
+      ...(body.fulfillmentValues ? { fulfillmentValues: body.fulfillmentValues } : {}),
     })
     // Callback failures are caught and logged by the wrapper, so a committed
     // activation still answers 200.
@@ -107,7 +109,10 @@ export const openApi: OpenApiRouteDoc = {
         'new assets\' `purchaseDate`; it may not be before the order date, and a day after today needs ' +
         '`allowFutureProcessingDates` in the CPQ settings. `activateSubscription: true` (new sales only, ignored for ' +
         'ARC orders) also moves the new subscription and its items from pending to active, with `activatedAt` on the ' +
-        'activation date. An empty body activates as before. Registered mutation guards run first (resource ' +
+        'activation date. `fulfillmentValues` (new sales only) captures device details on the new assets, keyed by ' +
+        'order line id and then fulfillment-time attribute code; every new asset is checked, so a required ' +
+        'fulfillment-time attribute without a value refuses the activation even without a body. ' +
+        'An empty body activates as before. Registered mutation guards run first (resource ' +
         'kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId, activationDate? }`). A guard that blocks returns ' +
         'its own status and body, typically 422 `{ error, code, ...details }` — add-on packages use this to enforce ' +
         'rules CPQ does not own (e.g. no activation before a date). A concurrent activation touching the same ' +
@@ -119,7 +124,7 @@ export const openApi: OpenApiRouteDoc = {
         cpqErrorDoc(401, 'Unauthorized'),
         cpqErrorDoc(404, 'Order not found'),
         cpqErrorDoc(409, 'Order cannot be activated in its status, or concurrent modification detected'),
-        cpqErrorDoc(422, 'The activation date is out of range (`{ error, code: cpq.order.activation_date_out_of_range, params: { activationDate, orderDate, today, reason } }`, `reason` `before_order_date` or `after_today`: before the order date, or after today while future processing dates are off; nothing is activated), or a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
+        cpqErrorDoc(422, 'A device detail is refused, nothing is activated (`{ error, code, params }`): `cpq.asset.fulfillment_value_required` (`params: { attributeKey, attributeName, assetName, orderLineId }`), `cpq.asset.fulfillment_value_invalid` (`params.reason` `not_asset_line` with `orderLineId`, `not_fulfillment_attribute` with `attributeKey`, or `check` with the V-OFF-4 `check`, `attributeName` and `min` / `max` / `step` / `options`), or `cpq.asset.attribute_value_taken` (a unique value held by another live asset: `params: { attributeKey, attributeName, value, assetId, assetCode, assetName, subscriptionId, subscriptionCode, subscriptionName }`; the holder fields are missing when a concurrent activation claimed it first); or the activation date is out of range (`{ error, code: cpq.order.activation_date_out_of_range, params: { activationDate, orderDate, today, reason } }`, `reason` `before_order_date` or `after_today`: before the order date, or after today while future processing dates are off; nothing is activated), or a line carries a charge that could not be priced (`PRICING_UNAVAILABLE`, with the next step as English `message` and code `hint: cancel_order`, and V-LINE-2 `errors` `{ lineId, code: V-LINE-2, chargeCode, chargeName, message }`: its pricing table is missing, inactive or deleted), or blocked by a mutation guard (body passed through from the guard: `error`, usually `code` and details)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

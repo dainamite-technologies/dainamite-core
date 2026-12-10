@@ -335,7 +335,7 @@ export class CpqOfferingComponent {
   properties: ['organizationId', 'tenantId', 'productId', 'code'],
 })
 export class CpqProductAttribute {
-  [OptionalProps]?: 'resolutionTime' | 'isRequired' | 'isActive' | 'sortOrder' | 'createdAt' | 'updatedAt' | 'deletedAt'
+  [OptionalProps]?: 'resolutionTime' | 'isRequired' | 'isUnique' | 'isSearchable' | 'isActive' | 'sortOrder' | 'createdAt' | 'updatedAt' | 'deletedAt'
 
   @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
   id!: string
@@ -361,6 +361,12 @@ export class CpqProductAttribute {
   @Property({ name: 'attribute_type', type: 'text' })
   attributeType!: string
 
+  /**
+   * `design_time` (fixed per offering), `run_time` (chosen when quoting) or
+   * `fulfillment_time` (captured on the asset at installation, spec
+   * 2026-12-10 CPQ dated fulfillment operations, UC-C2; assetizable
+   * specifications only).
+   */
   @Property({ name: 'resolution_time', type: 'text', default: 'run_time' })
   resolutionTime: string = 'run_time'
 
@@ -390,6 +396,17 @@ export class CpqProductAttribute {
 
   @Property({ name: 'is_required', type: 'boolean', default: true })
   isRequired: boolean = true
+
+  /**
+   * UC-C2 (fulfillment-time attributes only): a value may be held by one live
+   * asset of the organization at a time (`CpqAssetAttributeValue`).
+   */
+  @Property({ name: 'is_unique', type: 'boolean', default: false })
+  isUnique: boolean = false
+
+  /** UC-C2 (fulfillment-time attributes only): assets can be found by this value. */
+  @Property({ name: 'is_searchable', type: 'boolean', default: false })
+  isSearchable: boolean = false
 
   @Property({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean = true
@@ -1267,6 +1284,69 @@ export class CpqInventoryAsset {
 
   @Property({ name: 'deleted_at', type: Date, nullable: true })
   deletedAt?: Date | null
+}
+
+// ─── CpqAssetAttributeValue ─────────────────────────────────────
+
+/**
+ * Index of the fulfillment-time values of assets whose attribute is unique or
+ * searchable (spec 2026-12-10 CPQ dated fulfillment operations, UC-C2, rule
+ * 9). The value itself lives in the asset's `configuration`; this row only
+ * enforces uniqueness and serves the asset search.
+ *
+ * - `value_normalized`: trimmed, lower-cased text (numbers as their decimal
+ *   text), so `ztEG1234` and `ZTEG1234` are the same serial.
+ * - `released_at`: set when the value leaves the asset (changed or cleared),
+ *   or when another asset claims a value whose holder is no longer live
+ *   (returned, cancelled or deleted). A row without it is the asset's
+ *   current value.
+ * - The partial unique index over live unique rows is the final guard against
+ *   two activations claiming the same serial at the same moment; the service
+ *   check (under an advisory lock) gives the coded refusal.
+ */
+@Entity({ tableName: 'cpq_asset_attribute_values' })
+@Index({
+  name: 'cpq_asset_attribute_values_unique_live_uq',
+  properties: ['organizationId', 'attributeKey', 'valueNormalized'],
+  expression:
+    'CREATE UNIQUE INDEX "cpq_asset_attribute_values_unique_live_uq" ON "cpq_asset_attribute_values" ("organization_id", "attribute_key", "value_normalized") WHERE "is_unique" AND "released_at" IS NULL',
+})
+@Index({
+  name: 'cpq_asset_attribute_values_search_idx',
+  properties: ['organizationId', 'tenantId', 'valueNormalized', 'attributeKey'],
+})
+@Index({ name: 'cpq_asset_attribute_values_asset_idx', properties: ['organizationId', 'tenantId', 'assetId'] })
+export class CpqAssetAttributeValue {
+  [OptionalProps]?: 'isUnique' | 'releasedAt' | 'createdAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  // FK to CpqInventoryAsset.id (intra-module).
+  @Property({ name: 'asset_id', type: 'uuid' })
+  assetId!: string
+
+  /** The attribute code (the key in the asset's `configuration`). */
+  @Property({ name: 'attribute_key', type: 'text' })
+  attributeKey!: string
+
+  @Property({ name: 'value_normalized', type: 'text' })
+  valueNormalized!: string
+
+  @Property({ name: 'is_unique', type: 'boolean', default: false })
+  isUnique: boolean = false
+
+  @Property({ name: 'released_at', type: Date, nullable: true })
+  releasedAt: Date | null = null
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
 }
 
 // ─── CpqOrderConfiguration ──────────────────────────────────────

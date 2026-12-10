@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 import { ensureSellerSettings } from './sellerSettings'
 
 /**
@@ -44,7 +45,7 @@ async function postedInvoices(request: APIRequestContext, token: string): Promis
   })
   expect(item.ok()).toBeTruthy()
   // Catch-up: as of 2026-10-15 → bill dates 2026-09-01 and 2026-10-01 → two drafts.
-  const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+  const run = await postBillRun(request, {
     token,
     data: { mode: 'real', asOfDate: '2026-10-15', scopedAccountIds: [accountId] },
   })

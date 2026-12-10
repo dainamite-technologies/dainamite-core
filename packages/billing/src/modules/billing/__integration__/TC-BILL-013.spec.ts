@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 
 /**
  * TC-BILL-013: Gross-basis item price reaches the invoice exactly (Spec F, F3)
@@ -70,7 +71,7 @@ test.describe('TC-BILL-013: gross price basis (Spec F)', () => {
     const items = await apiRequest(request, 'GET', `/api/billing/items?billAccountId=${accountId}`, { token })
     expect(((await items.json()) as { items: Array<{ price_basis: string }> }).items[0].price_basis).toBe('gross')
 
-    const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+    const run = await postBillRun(request, {
       token,
       data: { mode: 'test', asOfDate: '2026-11-01', scopedAccountIds: [accountId] },
     })

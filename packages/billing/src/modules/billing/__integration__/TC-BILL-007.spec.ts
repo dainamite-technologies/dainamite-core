@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 import { ensureSellerSettings } from './sellerSettings'
 
 /**
@@ -87,7 +88,7 @@ test.describe('TC-BILL-007: VAT, due date and PDF', () => {
 
   test('VAT per line, draft PDF preview, due date and frozen PDF at post', async ({ request }) => {
     const accountId = await createAccountWithVatItems(request, token)
-    const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+    const run = await postBillRun(request, {
       token,
       data: { mode: 'real', asOfDate: '2026-10-15', scopedAccountIds: [accountId] },
     })

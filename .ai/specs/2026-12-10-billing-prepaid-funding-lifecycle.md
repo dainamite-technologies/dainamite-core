@@ -1,0 +1,268 @@
+# Billing: Prepaid Funding Lifecycle (reservation, grace, lapse, reactivation, invoice at close)
+
+**Date**: 2026-12-10
+**Status**: Approved (2026-12-10, Kamil)
+**Last synced with code**: not started (base: main ca0df5fa, billing 2.0.0)
+**Package**: `@dainamite/billing` (no change in `@dainamite/cpq-billing-connector`)
+**Jira**: none
+**Related**:
+- [SPEC-002 prepaid billing](SPEC-002-2026-06-17-prepaid-billing.md): the prepaid mode this spec extends
+- [Line period and status](2026-11-26-billing-line-period-and-status.md): dated line status, decision D6 (status actions come from the CPQ subscription)
+- [Billing payments](2026-11-14-billing-payments.md), [Cycle semantics](2026-11-14-billing-cycle-semantics.md)
+- Sibling spec: [CPQ dated fulfillment operations](2026-12-10-cpq-dated-fulfillment-operations.md)
+- Driver: Walix BSS Phase 1 App Spec and upstream change register (project-walix PR #4, `.ai/specs/2026-12-09-*`), items UC-B1, UC-B2, UC-B3, UC-B4, UC-B5, UC-B11
+
+---
+
+## TLDR
+
+**Key points:**
+- Add an opt-in **funded prepaid** mode for prepaid accounts that pay for a service period before they use it (an ISP's monthly internet), next to today's metered prepaid (SPEC-002).
+- Billing **reserves** the money for the open period, decides at each close whether the next period is funded, gives the account **grace days** when it is not, **lapses** it when grace ends, and **reactivates** it, with a new cycle day, when a payment covers a full period.
+- Billing **reports** every funding change as an event. It never suspends a line itself: the consumer (CPQ subscription status actions, or an app subscriber) does that, as decided in D6 of the line-period spec.
+- Optional for the same accounts: the close issues **one fiscal invoice** settled from the wallet, instead of a statement plus fiscal top-up receipts.
+- Two independent additions any account can use: a **one-step idempotent wallet payment**, and a **VAT category** next to the VAT rate.
+
+**Scope (6 parts, one per phase):**
+1. Idempotent wallet payment with a method and an external reference (UC-B5).
+2. VAT category on items, invoice lines and VAT summaries (UC-B11).
+3. Wallet reservation: total, reserved, available, shortfall, atomic increase and preview (UC-B2).
+4. Invoice at prepaid close, settled from the wallet (UC-B1).
+5. Funding state: renewal decision, grace days, funding check, events (UC-B3).
+6. Reactivation: re-anchor of the cycle day, unfunded-window policy (UC-B4).
+
+**Out of scope:**
+- Suspending or resuming lines. CPQ status actions do it; for Walix an app subscriber maps the funding events (WX-17).
+- Rules on what a change may cost ("funds before every change"). The app calls the reservation increase from its own guard (WX-18).
+- Reconnection fees (Walix answered "none", W-09). An app that needs one adds a one-time item.
+- Rounding to whole currency units (W-03 is still open). Amounts stay at 2 decimals.
+- Dunning messages, notifications to customers, network signals.
+- Bill-cycle-day overflow for days 29 to 31 (UC-B9, Phase 2). Days clamp as today.
+
+---
+
+## Decisions
+
+| # | Decision | Source |
+|---|---|---|
+| BD1 | The new behavior is opt-in per organization with `prepaidFundingMode: 'off' \| 'reserve'` (default `off`). With `off`, every prepaid account behaves exactly as today, including SPEC-002's "usage is never rejected". | register UC-B2/B3, SPEC-002 assumption 1 |
+| BD2 | Funding is decided **per billing account**, never per line. An account with two services and money for one is unfunded as a whole, so both lines are suspended by the consumer. | Walix W-04 ("suspend both") |
+| BD3 | Grace days live on the **billing account** (`renewalGraceDays`, `installationGraceDays`, organization defaults). The line shows the `grace` status only through the consumer's status action. | D-06 |
+| BD4 | Installation grace counts from the **activation date**, which billing reads as the start date of the account's first billable item (with CPQ, the installation date of UC-C1). A backdated activation whose grace has already passed lapses at the next funding check. | Walix N4 |
+| BD5 | Reactivation needs **available funds after the payment** (balance after the payment, minus open invoice amounts) to cover one full period (plus the unfunded window with `charge`). Not the payment amount alone. | Walix Q3 |
+| BD6 | The unfunded window `[unfundedFrom, reactivation date)` follows `unfundedDaysPolicy: 'charge' \| 'waive'` (default `charge`). With `waive`, billing writes an **account no-charge window** that the engine excludes for every item, whatever the line statuses say. Item and account timelines show it with its own label ("Not charged: unfunded, waived"), so an operator does not read grace days as billed. | D-05, Walix Q4 |
+| BD7 | Invoice at close is a setting: `prepaidCloseDocument: 'statement' \| 'invoice'` (default `statement`). `invoice` implies VAT at consumption, and top-ups then produce **no fiscal receipt**: the payment and its ledger transaction are the record. The same money is never on two fiscal documents. | register UC-B1 |
+| BD8 | `allowFutureProcessingDates` (default `false`) is a **billing** setting and governs only billing date inputs (`asOfDate`, `receivedAt`). CPQ has its own flag (sibling spec). | Walix Q1 |
+| BD9 | The funding check runs as the **last step of the scheduled Bill Run** of the organization, after the due closes, and on demand (API, CLI) with an `asOfDate`. No second cron, so closes always come first. | register UC-B3 job order |
+| BD10 | The VAT category never changes amounts. It is a classification next to the rate, with organization-defined codes and localized labels. | register UC-B11 |
+
+---
+
+## 1. Problem Statement
+
+Billing 2.0.0 prepaid is built for metered consumption (SPEC-002): the balance goes down, billing reports low or exhausted, and the client throttles itself. A service provider that sells a monthly service paid in advance needs more:
+
+- **No reservation.** Only `BillingAccountBalance.balance` exists, with no reserved / available split. Nothing tells whether next month is paid.
+- **No funding decision.** Nothing decides at the bill date that the next period is unpaid, no grace exists, and nothing reports a lapse. `billing.balance.low` / `exhausted` fire on thresholds only.
+- **No reactivation.** Changing the cycle day of a live account bills an alignment period (`lib/accountCycle.ts:63-91`), which is the wrong outcome after a lapse.
+- **Not idempotent.** `POST /api/billing/payments` gives each call a random `sourceRef` (`commands/payments.ts:274`), so posting the same payment twice records it twice. Funding a wallet takes two calls (payment, then `convert_to_topup`).
+- **No fiscal invoice at close.** The close writes a non-fiscal `BillingStatement`, and the only fiscal documents are receipts on each top-up (`lib/topupReceipt.ts:70`). A market that invoices the service period at its end cannot use it.
+- **One VAT dimension.** Items and invoice lines carry only `taxRate`, so two 0 % treatments (exempt and excluded) merge on the invoice and in any export.
+
+## 2. Current state (verified 2026-12-10, main ca0df5fa)
+
+Paths are relative to `packages/billing/src/modules/billing/`.
+
+| Area | Today | Anchor |
+|---|---|---|
+| Settings | `BillingSettings`, one row per organization. Pattern: entity property, `BILLING_SETTINGS_DEFAULTS`, serializer, zod, command assign, page | `data/entities.ts:1468-1583`, `lib/billingSettings.ts:17-29,80,122`, `data/validators.ts:1140-1186`, `commands/settings.ts:33-96`, `backend/config/billing/page.tsx` |
+| Prepaid close | `processPrepaidAccount` / `closePrepaidPeriod` debit charges through `applyBalanceMovement` with deterministic `sourceRef` and `metadata.bill_date`, then write a statement | `lib/prepaidPeriodClose.ts:185,385,450-462,526-557` |
+| Ledger | `applyBalanceMovement`: `sourceRef` dedupe + atomic balance update. Period close and top-up capture do not take the account advisory lock | `lib/balanceLedger.ts:124-202`, `lib/accountLock.ts:23-41` |
+| Payments | `billing.payments.create`, random `sourceRef`, no method field; allocation oldest-due-first under the account lock | `commands/payments.ts:245-292`, `lib/allocation.ts:471` |
+| Top-up | `captureTopup` credits the wallet and writes a fiscal receipt | `lib/topupCapture.ts:47-107`, `lib/topupReceipt.ts:53-70` |
+| Line status | `BillingItemStatusPeriod` (paused, suspended, grace; charge / no_charge). No account-level window | `data/entities.ts:416-463`, `lib/servicePeriods.ts:420,556,652` |
+| Tax | `taxRate`, `priceBasis` on items; invoice line snapshots rate and amounts; VAT summaries by rate only | `data/entities.ts:290,296,1394-1406`, `lib/prepaidTaxPoint.ts:58-76`, `lib/pdf/invoiceModel.ts:236-250` |
+| Postpaid invoice path | `buildInvoiceLinesFromItems`, `writeDraftInvoice`, `billing.invoices.post` (numbering, PDF freeze, events) | `lib/invoiceWriter.ts:97,183,247`, `commands/invoices.ts:84-275` |
+| Schedules | org Bill Run registration, per-tenant jobs | `lib/billingSchedules.ts:137,154,176-233` |
+| Migrations | hand-written, no snapshot in this package; latest `Migration20261208000000_billing_performance.ts` | `migrations/` |
+
+## 3. Business rules
+
+Money is in the account currency with 2 decimals. Proration is by calendar days, as today.
+
+### 3.1 Reservation (UC-B2), `prepaidFundingMode = reserve`
+
+1. **Requirement** of a period = the expected charges of that service period: the forecast of `computeRecurringLines` for the period, plus uninvoiced one-time items, plus VAT (when the tax point is consumption).
+2. Each account has **at most one open reservation**, for its open period: `reserved = min(requirement, balance)`, `shortfall = requirement - reserved`, `available = balance - reserved`.
+3. **Grow-only within a period.** The reservation grows when the requirement rises (an added item, an upgrade) or money arrives. It is released only at close: a pause or a downgrade frees money at settlement.
+4. **Atomic increase.** A caller asks for `amount` more under the account lock. If `available >= amount`, the reservation grows and the call returns the new figures. Otherwise nothing changes and the call returns `409 { shortfall }`. The call is idempotent on `idempotencyKey`, and `release-increase` with the same key undoes it (for a caller whose own transaction failed).
+5. **Preview.** For proposed item additions and endings, billing returns the new requirement and the amount still needed, without writing anything.
+
+### 3.2 Invoice at close (UC-B1), `prepaidCloseDocument = invoice`
+
+6. The close writes **one invoice per account and bill date** from exactly the lines it debits (service period, phase splits, proration, VAT per line). The invoice is posted at once (gap-free number, PDF), and it links to its debit transactions (and they to it).
+7. The invoice is **settled from the wallet**: the debit settles the reservation, and its amount is allocated to the invoice. If the balance is below the invoice gross, the wallet goes to zero and the rest stays open (`partially_paid`). The wallet never goes negative in this mode.
+8. A later payment settles the **oldest open invoice first**, then funds the wallet (rule 14).
+9. A rerun for the same (account, bill date) returns the existing invoice and debits.
+10. Top-ups produce no fiscal receipt in this mode (BD7). With `statement`, everything is as today.
+
+### 3.3 Funding state (UC-B3), `prepaidFundingMode = reserve`
+
+11. States, derived from dates and stored as a read model per account:
+    - `not_started`: no billable item yet;
+    - `funded`: the open period's shortfall is 0;
+    - `grace`: unfunded, processing date <= `graceUntil`;
+    - `lapsed`: unfunded, processing date > `graceUntil`.
+12. **Renewal decision at close** (after settlement): reserve the next period. If a shortfall remains, `graceUntil = billDate + renewalGraceDays` (with 0 days the service stays on through the bill date and lapses the next day), and emit `billing.account.funding_grace_started` with `trigger: 'close'`.
+13. **First activation.** The first billable item on a `not_started` account that available funds do not cover starts installation grace: `graceUntil = activation date + installationGraceDays` (BD4), `trigger: 'activation'`.
+14. **Payments during grace.** A payment with `receivedAt <= graceUntil` that clears the shortfall returns the account to `funded`, keeps the bill date and emits `billing.account.funding_restored`.
+15. **Funding check** (BD9): every account past `graceUntil` and still unfunded becomes `lapsed` on `graceUntil + 1 day`, and billing emits `billing.account.funding_lapsed { lapsedOn, unfundedFrom, shortfall }`. The check skips an account whose due close has not run.
+16. **Late payment.** A payment with `receivedAt > graceUntil` on an account the check has not lapsed yet applies the due lapse first, then rule 18.
+17. **Date bounds.** `receivedAt` and `asOfDate` must be >= the account's latest funding decision date and <= today, unless `allowFutureProcessingDates` is on (BD8).
+
+### 3.4 Reactivation (UC-B4)
+
+18. A payment on a `lapsed` account reactivates it when **available funds after the payment** (open invoice amounts settled first) cover one full period, plus the unfunded window with `charge` (BD5). Otherwise the account stays `lapsed` and the read model shows the amount still needed.
+19. **Re-anchor.** `billCycleDay` = the payment day, `nextBillDate` = payment date + 1 cycle, the new period starts on the payment date and is reserved. No alignment stub is billed. Days 29 to 31 clamp as today.
+20. **Unfunded window** `[unfundedFrom, payment date)`: with `waive`, billing writes one account no-charge window (BD6); with `charge`, those days are billed at the next close.
+21. Billing emits `billing.account.funding_reactivated { restoredOn, billCycleDay, nextBillDate, unfundedFrom, waivedFrom?, waivedTo? }`.
+
+### 3.5 Wallet payment (UC-B5)
+
+22. One command records a payment and credits the wallet in **one transaction**: `{ accountId, amount, currencyCode, receivedAt, method, externalReference, payerName?, note? }`. Allocation order: oldest open invoice first, then the wallet, then the funding rules (14, 16, 18).
+23. Unique on (organization, method, `externalReference`). A repeat with the same data returns the original (200, same id) and changes nothing. A repeat with different data is refused (409).
+24. `POST /api/billing/payments` accepts the same optional `method` + `externalReference` and the same idempotency, for postpaid accounts.
+
+### 3.6 VAT category (UC-B11)
+
+25. Billing items get an optional `taxCategory` code (`null` = taxed at the rate, as today). The organization keeps the list of codes with localized labels in settings (for example `exempt`, `excluded`, `zero_rated`, `reverse_charge`).
+26. Invoice lines snapshot the code and the label. The VAT summary (invoice page, PDF, prepaid statement, JSON) groups by (rate, category).
+
+## 4. User stories
+
+- **Operator** records a cash or digital payment once, and a retry with the same reference changes nothing (3.5).
+- **Operator** sees Total, Reserved, Available and Shortfall on the account, and the funding state with its dates (3.1, 3.3).
+- **Integrator** blocks a change that is not funded by calling the reservation increase, and quotes the amount needed from the preview (3.1).
+- **Consumer module** (CPQ app subscriber) suspends and resumes service lines from the funding events (3.3, 3.4).
+- **Accountant** gets one fiscal invoice per account and bill date, settled from the wallet, with exempt and excluded lines told apart (3.2, 3.6).
+- **Demo operator** runs a close and the funding check on a chosen processing date (3.3, BD8).
+
+## 5. Data models
+
+All new tables carry `id` (uuid), `tenant_id`, `organization_id`, `created_at`, `updated_at`, `deleted_at` where the package does so today. Cross-package links are ids only. Migrations are hand-written and additive.
+
+### 5.1 `BillingSettings` (new columns)
+
+| Column | Type | Default |
+|---|---|---|
+| `prepaid_funding_mode` | text `off` \| `reserve` | `off` |
+| `prepaid_close_document` | text `statement` \| `invoice` | `statement` |
+| `default_renewal_grace_days` | int 0-27 | 0 |
+| `default_installation_grace_days` | int 0-27 | 0 |
+| `unfunded_days_policy` | text `charge` \| `waive` | `charge` |
+| `allow_future_processing_dates` | boolean | false |
+| `tax_categories` | jsonb `[{ code, labels: { <locale>: text } }]` | `[]` |
+
+Validation: `prepaid_close_document = invoice` requires `prepaid_tax_point = consumption`.
+
+### 5.2 `BillingAccount` (new columns)
+
+`renewal_grace_days` int null, `installation_grace_days` int null (null = organization default; 0-27).
+
+### 5.3 `BillingAccountFunding` (new, one row per prepaid account in `reserve` mode)
+
+`account_id` (unique), `state` (`not_started` \| `funded` \| `grace` \| `lapsed`), `grace_until` date null, `unfunded_from` date null, `last_decision_date` date null, `last_trigger` text null, `last_transition_key` text null. A separate row keeps job writes from bumping the account's `updated_at` (operators edit accounts with optimistic concurrency).
+
+### 5.4 `BillingAccountReservation` (new)
+
+`account_id`, `period_start`, `period_end`, `requirement`, `reserved`, `status` (`open` \| `settled` \| `released`), `settled_amount`, `released_amount`, `invoice_id` null, `increases` jsonb (`[{ key, amount, reason, at, released }]`). Partial unique index: one `open` row per account.
+
+### 5.5 `BillingAccountNoChargeWindow` (new)
+
+`account_id`, `from_date`, `to_date`, `reason` (`unfunded_waived`), `source_ref` (unique per account). The engine adds these days to the no-charge set of every item of the account (`lib/servicePeriods.ts:556`). Item and account timelines render them with the label of BD6.
+
+### 5.6 `BillingPayment` (new columns)
+
+`method` text null, `external_reference` text null. Partial unique index on (`organization_id`, `method`, `external_reference`) where both are set and the row is not deleted.
+
+### 5.7 `BillingItem` and invoice lines (new columns)
+
+`billing_items.tax_category` text null; invoice lines `tax_category_code` text null, `tax_category_label` text null. `BillingInvoice` gets `settled_from_wallet` boolean default false; `BillingAccountTransaction` gets `invoice_id` uuid null.
+
+## 6. API contracts
+
+Every route exports `openApi`, authorizes with `requireFeatures`, and ships its AI tool (`mcp-tools` skill). Errors use the package's coded error shape with i18n keys in `i18n/{en,de,es,pl}.json`.
+
+| Route | Request | Response | Feature |
+|---|---|---|---|
+| `POST /api/billing/wallet-payments` | `{ accountId, amount, currencyCode, receivedAt, method, externalReference, payerName?, note? }` | `200/201 { payment, transaction, allocations[], funding }`; `409 { code: 'billing.payment.reference_conflict' }`; `422` date bounds | `billing.payment.manage` |
+| `POST /api/billing/payments` (existing) | + optional `method`, `externalReference` | as today; replay returns the original | unchanged |
+| `GET /api/billing/accounts/{id}/funding` | none | `{ state, graceUntil, unfundedFrom, reservation: { periodStart, periodEnd, requirement, reserved, available, shortfall }, amountNeeded }` | `billing.funding.view` |
+| `POST /api/billing/accounts/{id}/reservation/increase` | `{ amount, reason, idempotencyKey }` | `200 { reserved, available, shortfall }`; `409 { code: 'billing.reservation.insufficient_funds', shortfall }` | `billing.funding.manage` |
+| `POST /api/billing/accounts/{id}/reservation/release-increase` | `{ idempotencyKey }` | `200 { reserved, available }` | `billing.funding.manage` |
+| `POST /api/billing/accounts/{id}/reservation/preview` | `{ addItems[], endItems[] }` (item-create shape; `{ itemId, endDate }`) | `{ requirement, reserved, available, amountNeeded }` | `billing.funding.view` |
+| `POST /api/billing/funding-check` | `{ asOfDate?, accountIds? }` | `{ lapsed, restored, skipped }` | `billing.funding.manage` |
+| Settings `GET/PUT /api/billing/settings` (existing) | + 5.1 fields | + 5.1 fields | unchanged |
+| Accounts / items (existing) | + 5.2 / `taxCategory` | + same | unchanged |
+
+**CLI:** `mercato billing funding-check [--as-of YYYY-MM-DD] [--tenant] [--org]`.
+
+**Events** (declared in `events.ts`, emitted after commit, payloads with `tenantId`, `organizationId`, `accountId`):
+- `billing.account.funding_grace_started { trigger: 'close' | 'activation', triggerDate, graceUntil, requirement, reserved, shortfall }`
+- `billing.account.funding_restored { restoredOn }`
+- `billing.account.funding_lapsed { lapsedOn, unfundedFrom, shortfall }`
+- `billing.account.funding_reactivated { restoredOn, billCycleDay, nextBillDate, unfundedFrom, waivedFrom?, waivedTo? }`
+
+Existing events keep their payloads (`billing.invoice.posted`, `paid`, `partially_paid`, `billing.payment.created`).
+
+**ACL** (`acl.ts`): new `billing.funding.view`, `billing.funding.manage`, granted to the roles that hold `billing.balance.view` / `billing.balance.adjust` today (`setup.ts`).
+
+## 7. Implementation plan
+
+Each phase is one or more atomic commits with unit tests, plus an API integration test (`__integration__/TC-BILL-0xx.spec.ts`) where a route changes. Phases 1, 2 and 3 are independent; 4 follows 3; 5 follows 3 and 4; 6 follows 5.
+
+### Phase 1: Wallet payment (UC-B5), 2 commits
+1. Migration + entity: `billing_payments.method`, `external_reference`, partial unique index. Optional fields on `billing.payments.create` with replay / conflict. Tests: replay returns the original, different data answers 409, postpaid allocation unchanged.
+2. Command `billing.wallet_payments.record` + route + AI tool: payment, allocation to open invoices, credit of the rest in one transaction under the account lock; date bounds (rule 17). Tests: posting `DEMO-DIG-001` twice credits once; balances after the second call equal those after the first.
+
+### Phase 2: VAT category (UC-B11), 2 commits
+1. Settings `tax_categories`, item `tax_category` (validators, API, item form, AI tools), invoice line snapshot columns. Tests: an item without a category behaves as today.
+2. VAT summary by (rate, category) in the invoice page, PDF model, prepaid statement, JSON read. Tests: an invoice with an exempt 0 % line, an excluded 0 % line and a 19 % line lists three rows.
+
+### Phase 3: Reservation (UC-B2), 4 commits
+1. Settings `prepaid_funding_mode`; entity `BillingAccountReservation` + migration; requirement forecast reused from the close engine (`computeRecurringLines`).
+2. Reservation upkeep: top-up and wallet payment grow it, close settles and releases it, all under `withAccountLock` in `reserve` mode.
+3. Increase / release-increase / preview routes + AI tools. Tests: two concurrent increases that together exceed `available`: exactly one succeeds.
+4. UI: Total / Reserved / Available / Shortfall in `PrepaidPanel` and the account summary (i18n, loading / empty / error states).
+
+### Phase 4: Invoice at close (UC-B1), 3 commits
+1. Settings `prepaid_close_document` + validation; transaction `invoice_id`, invoice `settled_from_wallet`.
+2. Close in `invoice` mode: build lines with the postpaid line builders from the charges the close debits, write and post one invoice (number, PDF, events), allocate the debit, leave any shortfall open. Rerun returns the same invoice. Tests: the reference close gives one posted, paid invoice of 79,900.00 (59,900.00 service + 20,000.00 installation with VAT 3,193.28 at 19 % included), one linked debit, the same result on a rerun.
+3. Top-ups in `invoice` mode write no fiscal receipt; payments settle the oldest open invoice first.
+
+### Phase 5: Funding state (UC-B3), 3 commits
+1. Settings grace defaults, `allow_future_processing_dates`; account grace fields; entity `BillingAccountFunding`; funding read route + AI tool; events declared.
+2. Renewal decision at close (rule 12) and first-activation grace (rule 13), payments during grace (rule 14). Tests: zero grace, unfunded 5 Jan close: `graceUntil` = 5 Jan; grace 3 days: `graceUntil` = 8 Jan, a payment on 7 Jan restores and keeps the 5th.
+3. Funding check: last step of the scheduled run, API, CLI with `asOfDate`, idempotent per (account, transition, trigger). Tests: the 6 Jan check lapses with `lapsedOn` 6 Jan and `unfundedFrom` 5 Jan; running it twice emits one event; a backdated activation past its grace lapses at the next check (BD4).
+
+### Phase 6: Reactivation (UC-B4), 3 commits
+1. Settings `unfunded_days_policy`; entity `BillingAccountNoChargeWindow`; the engine excludes its days for every item.
+2. Reactivation on payment (rule 18) with re-anchor (rule 19), window (rule 20), event (rule 21). Tests: with `waive`, 59,900 paid on 6 Jan gives period 6 Jan to 5 Feb reserved, next bill date 6 Feb, and a 6 Feb invoice of 59,900; with `charge` the payment must be 61,832.26; with 30,000 in the wallet, a payment of 40,000 reactivates (BD5).
+3. Timelines: the account and item status views show the waived window with its label (BD6).
+
+## 8. Risks
+
+| Risk | Severity | Mitigation | Residual |
+|---|---|---|---|
+| Close, top-up and consumption write the balance without the account advisory lock today; reservation upkeep adds a second writer | High | In `reserve` mode every wallet writer (close, payment, top-up, increase) takes `withAccountLock`; `off` mode keeps today's path | Lock wait on very busy accounts; measured with the 100k perf harness before merge |
+| Bill Run chunks (parallel, `finalizeLock`) gain extra writes per account | Medium | Reservation and funding rows are written inside the account SAVEPOINT; events collected and emitted after the chunk commit, as today | Longer chunks |
+| Invoice mode changes the fiscal story of SPEC-002 (VAT at top-up) | Medium | Opt-in per organization; validation forces VAT at consumption; no fiscal receipt in that mode | An organization switching modes mid-life: refused while open prepaid periods exist |
+| Re-anchor double-bills or skips days | High | Watermarks stay the only double-billing guard; no alignment stub; acceptance tests for waive and charge | Days 29 to 31 clamp until UC-B9 |
+| Events fire twice on reruns | Medium | Transition key per (account, transition, trigger id); one event per transition | none known |
+| Backdated activation lapses at once (BD4) | Low | Accepted by the business; the event carries the dates | Operator may need to raise installation grace before activating |
+
+## Changelog
+
+| Date | Change |
+|---|---|
+| 2026-12-10 | Initial spec from the Walix Phase 1 register (UC-B1, B2, B3, B4, B5, B11) with the decisions of 2026-12-10 (BD1-BD10) |

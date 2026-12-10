@@ -40,13 +40,17 @@ export const openApi = {
       responses: [
         {
           status: 200,
-          description: '`{ paymentId, status, topupId, allocatedAmount, creditedAmount, replayed }`',
+          description: '`{ paymentId, status, topupId, allocatedAmount, creditedAmount, replayed, funding }`; `funding` is ' +
+            '`{ state, graceUntil, unfundedFrom }` in `reserve` mode (absent in `off` mode, before the first funding decision and on a replay)',
         },
       ],
       errors: [
         { status: 404, description: '`billing.payment.account_missing`' },
         { status: 409, description: '`billing.payment.not_prepaid` / `currency_mismatch` / `reference_conflict`' },
-        { status: 422, description: '`billing.processing_date.future_not_allowed`' },
+        {
+          status: 422,
+          description: '`billing.processing_date.future_not_allowed` / `billing.funding.date_before_decision` (rule 17)',
+        },
       ],
     },
   },

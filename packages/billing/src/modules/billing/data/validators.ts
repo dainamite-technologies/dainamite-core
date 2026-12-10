@@ -336,6 +336,9 @@ const moneyNonNegative = z.number().finite().nonnegative()
 // Case/whitespace-tolerant on input, canonical lowercase code on output.
 // Spec B: payment terms in days (0 = due on issue).
 const paymentTermsDaysSchema = z.coerce.number().int().min(0).max(365)
+// Spec 2026-12-10 (BD3, UC-B3): grace days of an unfunded prepaid account.
+export const GRACE_DAYS_MAX = 27
+const graceDaysSchema = z.coerce.number().int().min(0).max(GRACE_DAYS_MAX)
 
 const invoiceLanguageSchema = z.string().trim().toLowerCase().pipe(z.enum(INVOICE_LANGUAGE_CODES))
 
@@ -373,6 +376,9 @@ export const billingAccountCreateSchema = scopedSchema.extend({
   // Spec B: null/omitted = the organization default payment terms.
   paymentTermsDays: paymentTermsDaysSchema.nullable().optional(),
   autoSendInvoice: z.boolean().optional(),
+  // Spec 2026-12-10 BD3: null/omitted = the organization default grace days.
+  renewalGraceDays: graceDaysSchema.nullable().optional(),
+  installationGraceDays: graceDaysSchema.nullable().optional(),
 }).superRefine((value, ctx) => {
   // Full cross-field check only when the day is given; an omitted day is
   // defaulted by the create command, so only the interval range applies.
@@ -411,6 +417,9 @@ export const billingAccountUpdateSchema = scopedSchema.extend({
   lowBalanceThreshold: moneyNonNegative.nullable().optional(),
   paymentTermsDays: paymentTermsDaysSchema.nullable().optional(),
   autoSendInvoice: z.boolean().optional(),
+  // Spec 2026-12-10 BD3: null/omitted = the organization default grace days.
+  renewalGraceDays: graceDaysSchema.nullable().optional(),
+  installationGraceDays: graceDaysSchema.nullable().optional(),
   // `currencyCode` is intentionally NOT updatable — currency is frozen at
   // account create time so historical invoices keep their currency context.
   // `customerId` is also immutable; create a new account if the customer
@@ -1273,6 +1282,9 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
   // Spec 2026-12-10 BD7 / UC-B1: 'invoice' needs `prepaidTaxPoint = consumption`
   // (checked by the command against the saved value too).
   prepaidCloseDocument: z.enum(PREPAID_CLOSE_DOCUMENTS).optional(),
+  // Spec 2026-12-10 BD3 / UC-B3: organization defaults of the account grace days.
+  defaultRenewalGraceDays: graceDaysSchema.optional(),
+  defaultInstallationGraceDays: graceDaysSchema.optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>
@@ -1529,3 +1541,12 @@ export const billingReservationPreviewSchema = z.object({
     .optional(),
 })
 export type BillingReservationPreviewInput = z.infer<typeof billingReservationPreviewSchema>
+
+// ─── Spec 2026-12-10 UC-B3: funding check ──────────────────────
+
+/** `POST /api/billing/funding-check` (rule 15, BD9). */
+export const billingFundingCheckSchema = scopedSchema.extend({
+  asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  accountIds: z.array(z.string().uuid()).max(1000).optional(),
+})
+export type BillingFundingCheckInput = z.infer<typeof billingFundingCheckSchema>

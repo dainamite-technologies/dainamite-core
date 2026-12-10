@@ -79,6 +79,10 @@ const updateSettingsCommand: CommandHandler<
     if (parsed.allowFutureProcessingDates !== undefined) {
       settings.allowFutureProcessingDates = parsed.allowFutureProcessingDates
     }
+    if (parsed.defaultRenewalGraceDays !== undefined) settings.defaultRenewalGraceDays = parsed.defaultRenewalGraceDays
+    if (parsed.defaultInstallationGraceDays !== undefined) {
+      settings.defaultInstallationGraceDays = parsed.defaultInstallationGraceDays
+    }
     if (parsed.taxCategories !== undefined) {
       await assertRemovedCategoriesUnused(em, settings, parsed.taxCategories)
       settings.taxCategories = parsed.taxCategories.map((entry) => ({ code: entry.code, labels: { ...entry.labels } }))

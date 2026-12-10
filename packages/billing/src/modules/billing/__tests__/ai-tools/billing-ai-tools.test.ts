@@ -103,6 +103,7 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.preview_reservation', [['POST', 'api/accounts/[id]/reservation/preview/route.ts']]],
   ['billing.increase_reservation', [['POST', 'api/accounts/[id]/reservation/increase/route.ts']]],
   ['billing.release_reservation_increase', [['POST', 'api/accounts/[id]/reservation/release-increase/route.ts']]],
+  ['billing.run_funding_check', [['POST', 'api/funding-check/route.ts']]],
 ]
 
 describe('billing AI tool registry', () => {
@@ -145,6 +146,7 @@ describe('billing AI tool registry', () => {
       'billing.record_wallet_payment',
       'billing.release_reservation_increase',
       'billing.retry_payment_import',
+      'billing.run_funding_check',
       'billing.set_account_lines_status',
       'billing.set_item_status',
       'billing.trigger_bill_run',
@@ -555,6 +557,17 @@ describe('funded prepaid tools (spec 2026-12-10, UC-B2)', () => {
 
     mockRun.mockResolvedValueOnce(fail(409, 'The wallet does not hold enough available money for this increase'))
     await expect(increaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-11' }))).rejects.toThrow(/available money/)
+  })
+
+  it('billing.run_funding_check fails closed without approval and posts the processing date once approved', async () => {
+    const checkTool = tool('billing.run_funding_check')
+    const input = checkTool.inputSchema.parse({ asOfDate: '2027-01-06' })
+    await expect(checkTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+    mockRun.mockResolvedValueOnce(ok({ mode: 'reserve', asOfDate: '2027-01-06', checked: 1, lapsed: 1, restored: 0 }))
+    const result = await checkTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-20' }))
+    expect(mockRun).toHaveBeenCalledWith({ method: 'POST', path: '/billing/funding-check', body: { asOfDate: '2027-01-06' } })
+    expect(result).toMatchObject({ lapsed: 1 })
   })
 
   it('billing.release_reservation_increase fails closed without approval and posts the key once approved', async () => {

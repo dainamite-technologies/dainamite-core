@@ -30,6 +30,8 @@ export type AccountRow = {
   billing_mode: 'postpaid' | 'prepaid'
   credit_limit: string
   payment_terms_days: number | null
+  renewal_grace_days?: number | null
+  installation_grace_days?: number | null
   auto_send_invoice: boolean
   is_active: boolean
   created_at: string
@@ -67,8 +69,16 @@ export function toFormValues(row: AccountRow): AccountFormValues {
     creditLimit: row.credit_limit ?? '0',
     paymentTermsDays: row.payment_terms_days != null ? String(row.payment_terms_days) : '',
     autoSendInvoice: row.auto_send_invoice ?? false,
+    renewalGraceDays: row.renewal_grace_days != null ? String(row.renewal_grace_days) : '',
+    installationGraceDays: row.installation_grace_days != null ? String(row.installation_grace_days) : '',
     // The threshold lives on the balance row, not the account row — blank
     // means "leave unchanged" on save.
     lowBalanceThreshold: '',
   }
+}
+
+/** Spec 2026-12-10 BD3: a grace-days field as sent to the API (blank = organization default). */
+export function graceDaysPayload(value: string): number | null {
+  const days = Number.parseInt(value, 10)
+  return value.trim() && Number.isInteger(days) && days >= 0 && days <= 27 ? days : null
 }

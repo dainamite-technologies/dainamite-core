@@ -31,6 +31,8 @@ export const BILLING_SETTINGS_DEFAULTS = {
   taxCategories: [] as TaxCategory[],
   prepaidFundingMode: 'off',
   prepaidCloseDocument: 'statement',
+  defaultRenewalGraceDays: 0,
+  defaultInstallationGraceDays: 0,
 } as const
 
 /**
@@ -154,5 +156,8 @@ export function serializeBillingSettings(settings: BillingSettings) {
     taxCategories: normalizeTaxCategories(settings.taxCategories),
     prepaidFundingMode: settings.prepaidFundingMode === 'reserve' ? ('reserve' as const) : ('off' as const),
     prepaidCloseDocument: settings.prepaidCloseDocument === 'invoice' ? ('invoice' as const) : ('statement' as const),
+    defaultRenewalGraceDays: settings.defaultRenewalGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultRenewalGraceDays,
+    defaultInstallationGraceDays:
+      settings.defaultInstallationGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultInstallationGraceDays,
   }
 }

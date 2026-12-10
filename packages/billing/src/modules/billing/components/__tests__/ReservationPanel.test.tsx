@@ -91,6 +91,39 @@ describe('ReservationPanelView', () => {
     expect(html).toContain('text-status-error-text')
   })
 
+  it('shows the grace state, its last day and the amount needed (UC-B3)', () => {
+    const html = render({
+      kind: 'ready',
+      funding: {
+        mode: 'reserve',
+        state: 'grace',
+        graceUntil: '2027-01-08',
+        unfundedFrom: '2027-01-05',
+        amountNeeded: '40.0000',
+        reservation: { ...reservation, reserved: '60.0000', available: '0.0000', shortfall: '40.0000' },
+      },
+    })
+    for (const label of ['Grace', 'Grace until', 'Amount needed']) expect(html).toContain(label)
+    expect(html).toMatch(/40\.00/)
+    expect(html).not.toContain('Not funded')
+  })
+
+  it('shows a lapsed account with its first unfunded day', () => {
+    const html = render({
+      kind: 'ready',
+      funding: {
+        mode: 'reserve',
+        state: 'lapsed',
+        graceUntil: '2027-01-05',
+        unfundedFrom: '2027-01-05',
+        amountNeeded: '100.0000',
+        reservation: { ...reservation, reserved: '0.0000', available: '0.0000', shortfall: '100.0000', status: 'projected' },
+      },
+    })
+    for (const label of ['Lapsed', 'Unfunded since', 'Amount needed']) expect(html).toContain(label)
+    expect(html).not.toContain('Grace until')
+  })
+
   it('explains an account with nothing to reserve yet', () => {
     const html = render({
       kind: 'ready',

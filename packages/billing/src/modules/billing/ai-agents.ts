@@ -51,6 +51,7 @@ export const BILLING_AGENT_MUTATION_TOOLS: readonly string[] = [
   'billing.post_bill_run_drafts',
   'billing.increase_reservation',
   'billing.release_reservation_increase',
+  'billing.run_funding_check',
 ]
 
 /** General-purpose packs shipped by `@open-mercato/ai-assistant`. */
@@ -110,6 +111,11 @@ const SYSTEM_PROMPT = [
   '  billing.preview_reservation computes the requirement after proposed item changes without writing, and',
   '  billing.increase_reservation reserves more only when available covers it (else nothing changes and the error',
   '  carries the shortfall). Usage is never rejected; the reservation is settled at the period close.',
+  '  Funding state per account: funded, grace (unfunded, service on through graceUntil), lapsed (from the day after',
+  '  graceUntil; the consumer suspends the lines, billing never does). Each close reserves the next period; a',
+  '  shortfall starts grace (graceUntil = bill date + renewal grace days). A wallet payment in grace that covers the',
+  '  shortfall restores the account. billing.run_funding_check lapses accounts past their grace (daily as the last',
+  '  step of the scheduled Bill Run).',
   '',
   'TOOLS',
   'Use only the billing.* tools and the general search / attachments / meta tools you are given. List tools page with',

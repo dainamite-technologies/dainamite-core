@@ -53,6 +53,8 @@ import { toIsoDate, toUtcMidnight } from './dateOnly'
 import { createTaxCategoryLabeler } from './taxCategoryLabels'
 import { lockAccountInTransaction } from './accountLock'
 import { findOpenReservation, lockBalanceRow, settleReservation } from './reservationStore'
+import { decideActivation, decideRenewalAtClose, findFunding } from './fundingState'
+import { getBillingSettings } from './billingSettings'
 
 /**
  * Prepaid period close (SPEC-002 P3, reworked by Spec F).
@@ -240,6 +242,19 @@ export async function processPrepaidAccount(
     await lockAccountInTransaction(em, { tenantId: account.tenantId, billAccountId: account.id })
     await lockBalanceRow(em, reservationScope)
   }
+  // Funding state (spec 2026-12-10, UC-B3): a real close in `reserve` mode is
+  // a funding decision point. An account never decided before takes its
+  // activation decision first (rule 13), which opens the reservation of the
+  // period this close charges; each closed cycle then decides the renewal
+  // (rule 12). Events go out with the statement events, after the commit.
+  const fundingSettings = reserveMode ? await getBillingSettings(em, scope) : null
+  let funding = reserveMode ? await findFunding(em, reservationScope) : null
+  const fundingEvents: DomainEvent[] = []
+  if (fundingSettings && isCycleDue(toUtcMidnight(account.nextBillDate), params.asOfDate)) {
+    const activation = await decideActivation(em, account, fundingSettings, funding, toIsoDate(account.nextBillDate))
+    funding = activation.row
+    fundingEvents.push(...activation.events)
+  }
   if (reserveMode) {
     openReservation = await findOpenReservation(em, reservationScope)
     reservedAtClose = openReservation?.reserved ?? '0'
@@ -371,11 +386,21 @@ export async function processPrepaidAccount(
       account.lastBillDate = closedThrough
       account.updatedAt = now
       await em.flush()
+      if (fundingSettings) {
+        // Rule 12: reserve the next period (A4: never for a lapsed account).
+        // The reservation it opens is the one the next cycle of a catch-up settles.
+        const renewal = await decideRenewalAtClose(em, account, fundingSettings, funding, billDate)
+        funding = renewal.row
+        fundingEvents.push(...renewal.events)
+        openReservation = await findOpenReservation(em, reservationScope)
+        reservedAtClose = openReservation?.reserved ?? '0'
+      }
     }
     billDate = nextBillDate
     lastBilled = closedThrough
   }
 
+  statementEvents.push(...fundingEvents)
   const finalWarnings: PrepaidAccountWarnings = {
     ...warnings,
     ...(skippedItems.length ? { skipped_items: skippedItems } : {}),

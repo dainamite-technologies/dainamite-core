@@ -44,6 +44,8 @@ export class BillingAccount {
     | 'creditLimit'
     | 'paymentTermsDays'
     | 'autoSendInvoice'
+    | 'renewalGraceDays'
+    | 'installationGraceDays'
     | 'isActive'
     | 'createdAt'
     | 'updatedAt'
@@ -141,6 +143,16 @@ export class BillingAccount {
   // Spec B — email each invoice to `invoice_email` automatically at post.
   @Property({ name: 'auto_send_invoice', type: 'boolean', default: false })
   autoSendInvoice: boolean = false
+
+  // Funded prepaid (spec 2026-12-10, BD3, UC-B3): grace days after an
+  // unfunded renewal at close / after an unfunded first activation. Null =
+  // the organization default (`billing_settings.default_renewal_grace_days`,
+  // `default_installation_grace_days`). 0-27.
+  @Property({ name: 'renewal_grace_days', type: 'integer', nullable: true })
+  renewalGraceDays?: number | null
+
+  @Property({ name: 'installation_grace_days', type: 'integer', nullable: true })
+  installationGraceDays?: number | null
 
   @Property({ name: 'is_active', type: 'boolean', default: true })
   isActive: boolean = true
@@ -953,6 +965,71 @@ export class BillingAccountReservation {
   updatedAt: Date = new Date()
 }
 
+// ─── BillingAccountFunding (spec 2026-12-10, UC-B3) ──────────────
+//
+// Funding state read model of a prepaid account in `prepaid_funding_mode =
+// 'reserve'`: `not_started` | `funded` | `grace` | `lapsed` (rule 11) and the
+// dates of the last decision. One row per account (unique index
+// `billing_account_funding_account_uq` in
+// Migration20261210040000_billing_funding_state). A separate table so the
+// daily funding check never bumps the account row's `updated_at` (A6).
+// Written only under the account lock (`lib/fundingState.ts`).
+
+@Entity({ tableName: 'billing_account_funding' })
+export class BillingAccountFunding {
+  [OptionalProps]?:
+    | 'state'
+    | 'graceUntil'
+    | 'unfundedFrom'
+    | 'lastDecisionDate'
+    | 'lastTrigger'
+    | 'lastTransitionKey'
+    | 'createdAt'
+    | 'updatedAt'
+
+  @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
+  id!: string
+
+  @Property({ name: 'organization_id', type: 'uuid' })
+  organizationId!: string
+
+  @Property({ name: 'tenant_id', type: 'uuid' })
+  tenantId!: string
+
+  @Property({ name: 'bill_account_id', type: 'uuid' })
+  billAccountId!: string
+
+  // not_started | funded | grace | lapsed
+  @Property({ name: 'state', type: 'text', default: 'not_started' })
+  state: 'not_started' | 'funded' | 'grace' | 'lapsed' = 'not_started'
+
+  // Last day with service while unfunded (date-only); null unless grace / lapsed.
+  @Property({ name: 'grace_until', type: 'date', columnType: 'date', nullable: true })
+  graceUntil?: string | null
+
+  // First unfunded day (the bill date of the unfunded renewal, or the activation date).
+  @Property({ name: 'unfunded_from', type: 'date', columnType: 'date', nullable: true })
+  unfundedFrom?: string | null
+
+  // Date of the latest decision; payments and funding checks must not be dated before it (rule 17).
+  @Property({ name: 'last_decision_date', type: 'date', columnType: 'date', nullable: true })
+  lastDecisionDate?: string | null
+
+  // close | activation | payment | funding_check
+  @Property({ name: 'last_trigger', type: 'text', nullable: true })
+  lastTrigger?: string | null
+
+  // `<transition>:<trigger>:<date>` of the last event emitted (one event per transition).
+  @Property({ name: 'last_transition_key', type: 'text', nullable: true })
+  lastTransitionKey?: string | null
+
+  @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
+  createdAt: Date = new Date()
+
+  @Property({ name: 'updated_at', type: Date, onUpdate: () => new Date() })
+  updatedAt: Date = new Date()
+}
+
 export type ReservationIncrease = {
   key: string
   amount: string
@@ -1620,6 +1697,8 @@ export class BillingSettings {
     | 'taxCategories'
     | 'prepaidFundingMode'
     | 'prepaidCloseDocument'
+    | 'defaultRenewalGraceDays'
+    | 'defaultInstallationGraceDays'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1724,6 +1803,15 @@ export class BillingSettings {
   // requires `prepaidTaxPoint = 'consumption'` (validated on save).
   @Property({ name: 'prepaid_close_document', type: 'text', default: 'statement' })
   prepaidCloseDocument: 'statement' | 'invoice' = 'statement'
+
+  // Spec 2026-12-10 (BD3, UC-B3): organization defaults of the account grace
+  // days (0-27). 0 = an unfunded account keeps service through the decision
+  // day and lapses the next day.
+  @Property({ name: 'default_renewal_grace_days', type: 'integer', default: 0 })
+  defaultRenewalGraceDays: number = 0
+
+  @Property({ name: 'default_installation_grace_days', type: 'integer', default: 0 })
+  defaultInstallationGraceDays: number = 0
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

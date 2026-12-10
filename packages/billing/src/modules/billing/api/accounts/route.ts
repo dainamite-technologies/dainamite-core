@@ -57,6 +57,9 @@ const billingAccountListItemSchema = z.object({
   credit_limit: z.string(),
   payment_terms_days: z.number().int().nullable(),
   auto_send_invoice: z.boolean(),
+  /** Spec 2026-12-10 BD3: null = the organization default grace days. */
+  renewal_grace_days: z.number().int().nullable(),
+  installation_grace_days: z.number().int().nullable(),
   /** Spec F (F8): Σ outstanding of open receivables and its overdue subset (batched per page). */
   balance_due: z.string(),
   overdue_amount: z.string(),
@@ -102,6 +105,8 @@ const crud = makeCrudRoute({
       'credit_limit',
       'payment_terms_days',
       'auto_send_invoice',
+      'renewal_grace_days',
+      'installation_grace_days',
       'is_active',
       'organization_id',
       'tenant_id',

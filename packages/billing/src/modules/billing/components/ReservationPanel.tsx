@@ -11,7 +11,9 @@ import { formatBillingDay } from '../lib/displayDate'
 /**
  * Wallet reservation of a prepaid account (spec 2026-12-10, UC-B2), read
  * only: Total, Reserved, Available and Shortfall from
- * `GET /api/billing/accounts/{id}/funding`. Shown only when the
+ * `GET /api/billing/accounts/{id}/funding`, plus the funding state (UC-B3):
+ * grace with its last day of service, lapsed with the first unfunded day,
+ * and the amount still to pay in. Shown only when the
  * organization runs `prepaidFundingMode = 'reserve'` and the operator may
  * read funding (`billing.funding.view`); otherwise it renders nothing.
  */
@@ -29,7 +31,10 @@ type ReservationView = {
 
 type FundingView = {
   mode: 'off' | 'reserve'
-  state: 'not_started' | 'funded' | null
+  state: 'not_started' | 'funded' | 'grace' | 'lapsed' | null
+  graceUntil?: string | null
+  unfundedFrom?: string | null
+  amountNeeded?: string | null
   reservation: ReservationView | null
 }
 
@@ -117,6 +122,7 @@ export function ReservationPanelView({
   const { funding } = state
   const reservation = funding.reservation
   const shortfall = Number(reservation.shortfall)
+  const unfunded = funding.state === 'grace' || funding.state === 'lapsed'
   const money = (value: string) => formatBillingMoney(value, currencyCode, locale)
   return (
     <StatCard title={title}>
@@ -147,12 +153,34 @@ export function ReservationPanelView({
             </span>
             {funding.state === 'funded' ? (
               <Tag variant="success">{t('billing.funding.state.funded', 'Funded')}</Tag>
+            ) : funding.state === 'grace' ? (
+              <Tag variant="warning">{t('billing.funding.state.grace', 'Grace')}</Tag>
+            ) : funding.state === 'lapsed' ? (
+              <Tag variant="error">{t('billing.funding.state.lapsed', 'Lapsed')}</Tag>
             ) : shortfall > 0 ? (
               <Tag variant="warning">{t('billing.funding.state.unfunded', 'Not funded')}</Tag>
             ) : null}
           </span>
         }
       />
+      {unfunded ? (
+        <Stat
+          label={t('billing.funding.panel.amount_needed', 'Amount needed')}
+          value={<span className="font-mono tabular-nums text-status-error-text">{money(funding.amountNeeded ?? reservation.shortfall)}</span>}
+        />
+      ) : null}
+      {funding.state === 'grace' && funding.graceUntil ? (
+        <Stat
+          label={t('billing.funding.panel.grace_until', 'Grace until')}
+          value={<span className="text-sm font-normal">{formatBillingDay(funding.graceUntil, locale)}</span>}
+        />
+      ) : null}
+      {funding.state === 'lapsed' && funding.unfundedFrom ? (
+        <Stat
+          label={t('billing.funding.panel.unfunded_from', 'Unfunded since')}
+          value={<span className="text-sm font-normal">{formatBillingDay(funding.unfundedFrom, locale)}</span>}
+        />
+      ) : null}
       <Stat
         label={t('billing.funding.panel.period', 'Period')}
         value={

@@ -28,7 +28,7 @@ import { AccountRunsTab } from '../../../../components/account/AccountRunsTab'
 import { AccountStatementsTab } from '../../../../components/account/AccountStatementsTab'
 import { AccountSummaryCards } from '../../../../components/account/AccountSummaryCards'
 import { AccountRunBillingDialog } from '../../../../components/account/AccountRunBillingDialog'
-import { toFormValues, type AccountRow } from '../../../../components/account/accountRow'
+import { graceDaysPayload, toFormValues, type AccountRow } from '../../../../components/account/accountRow'
 import { accountHref, isAccountTab, type AccountTab } from '../../../../lib/navigation'
 import { AccountBillingPill } from '../../../../components/account/AccountBillingPill'
 import { localTodayIso } from '../../../../lib/dateOnly'
@@ -148,6 +148,10 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         payload.paymentTermsDays =
           values.paymentTermsDays.trim() && Number.isInteger(termsDays) && termsDays >= 0 ? termsDays : null
         payload.autoSendInvoice = values.autoSendInvoice
+        if (values.billingMode === 'prepaid') {
+          payload.renewalGraceDays = graceDaysPayload(values.renewalGraceDays)
+          payload.installationGraceDays = graceDaysPayload(values.installationGraceDays)
+        }
         if (row.billing_mode === 'prepaid' && values.lowBalanceThreshold.trim()) {
           const threshold = Number.parseFloat(values.lowBalanceThreshold)
           if (Number.isFinite(threshold) && threshold >= 0) payload.lowBalanceThreshold = threshold

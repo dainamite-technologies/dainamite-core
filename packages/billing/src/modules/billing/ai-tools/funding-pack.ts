@@ -9,6 +9,8 @@
  * - `billing.increase_reservation` / `billing.release_reservation_increase`
  *   (mutations, approval card first, see `mutation-pack.ts` for the contract):
  *   `POST .../reservation/increase` and `.../reservation/release-increase`.
+ * - `billing.run_funding_check` (mutation, UC-B3 rule 15): lapses accounts
+ *   past their grace, restores funded ones, `POST /api/billing/funding-check`.
  */
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
@@ -46,10 +48,12 @@ export const getAccountFundingTool = defineAiTool<GetAccountFundingInput, GetAcc
   name: GET_FUNDING.name,
   displayName: 'Get prepaid funding',
   description:
-    'Wallet reservation of a prepaid account: { mode, state, graceUntil, unfundedFrom, reservation, amountNeeded }. ' +
+    'Funding of a prepaid account: { mode, state, graceUntil, unfundedFrom, lastDecisionDate, reservation, amountNeeded }. ' +
     'With mode off the rest is null. reservation = { periodStart, periodEnd, total (balance), requirement (what the ' +
     'next close debits), reserved, available (balance - reserved), shortfall, status (open | projected) }. ' +
-    'state: not_started, funded, or null when unfunded. Returns { found: false } when the account is missing.',
+    'state: not_started, funded, grace (unfunded, service on through graceUntil), lapsed (unfunded since the day after ' +
+    'graceUntil; unfundedFrom = first unfunded day), or null while an unfunded account waits for its first decision. ' +
+    'amountNeeded = money still to pay in. Returns { found: false } when the account is missing.',
   inputSchema: getAccountFundingInput,
   requiredFeatures: [...GET_FUNDING.requiredFeatures],
   tags: ['read', 'billing'],
@@ -233,11 +237,64 @@ export const releaseReservationIncreaseTool = defineAiTool<ReleaseReservationInc
   },
 })
 
+/* ------------------------------------------------------------------------ */
+/*  billing.run_funding_check                                                */
+/* ------------------------------------------------------------------------ */
+
+export const runFundingCheckInput = z
+  .object({
+    asOfDate: isoDateInput.optional().describe('YYYY-MM-DD processing date (default today).'),
+    accountIds: z.array(z.string().uuid()).max(100).optional().describe('Only these prepaid accounts (optional).'),
+  })
+  .strict()
+export type RunFundingCheckInput = z.infer<typeof runFundingCheckInput>
+
+const FUNDING_CHECK = { name: 'billing.run_funding_check', requiredFeatures: [FUNDING_MANAGE_FEATURE] }
+
+export const runFundingCheckTool = defineAiTool<RunFundingCheckInput, Figures>({
+  name: FUNDING_CHECK.name,
+  displayName: 'Run prepaid funding check',
+  description:
+    'Run the funding check of the organization (funding mode reserve) on asOfDate: accounts still unfunded after their ' +
+    'grace become lapsed, funded ones are restored, never-closed accounts whose first item started get their ' +
+    'activation decision. Idempotent; the scheduled Bill Run runs it daily. Requires the operator to approve the ' +
+    'preview card. Returns { mode, asOfDate, checked, lapsed, restored, graceStarted, skipped, failed, details }.',
+  inputSchema: runFundingCheckInput,
+  requiredFeatures: [...FUNDING_CHECK.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = runFundingCheckInput.parse(rawInput)
+    return {
+      recordId: input.accountIds?.[0] ?? 'funding-check',
+      entityType: billingEntityIds.account,
+      recordVersion: null,
+      before: {},
+      after: { asOfDate: input.asOfDate ?? 'today', accounts: input.accountIds?.length ?? 'all' },
+      display: { fieldLabels: { asOfDate: 'Processing date', accounts: 'Accounts' } },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, FUNDING_CHECK.name)
+    const input = runFundingCheckInput.parse(rawInput)
+    const response = await runBillingOperation<Figures>(ctx, FUNDING_CHECK, {
+      method: 'POST',
+      path: '/billing/funding-check',
+      body: { ...(input.asOfDate ? { asOfDate: input.asOfDate } : {}), ...(input.accountIds ? { accountIds: input.accountIds } : {}) },
+    })
+    if (!response.success) throw new Error(failureMessage(response, 'Failed to run the funding check'))
+    return response.data ?? {}
+  },
+})
+
 export const fundingAiTools: BillingAiToolDefinition[] = [
   asBillingTool(getAccountFundingTool),
   asBillingTool(previewReservationTool),
   asBillingTool(increaseReservationTool),
   asBillingTool(releaseReservationIncreaseTool),
+  asBillingTool(runFundingCheckTool),
 ]
 
 export default fundingAiTools

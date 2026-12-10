@@ -155,6 +155,51 @@ const schedule: ModuleCli = {
   },
 }
 
+/**
+ * `mercato billing funding-check [--as-of YYYY-MM-DD] [--tenant <id>] [--org <id>]`
+ *
+ * Spec 2026-12-10 (UC-B3, rule 15, BD9): runs the funded prepaid funding
+ * check now for every active organization, or the ones matching `--tenant` /
+ * `--org`: accounts past their grace and still unfunded lapse, funded ones
+ * are restored, pending activations are decided. `--as-of` (default today,
+ * UTC) must not be after today unless the organization allows future
+ * processing dates. Idempotent; a no-op for organizations in `off` mode.
+ */
+const fundingCheck: ModuleCli = {
+  command: 'funding-check',
+  async run(rest) {
+    const args = parseArgs(rest)
+    const asOf = typeof args['as-of'] === 'string' ? args['as-of'] : undefined
+    if (asOf !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) {
+      console.error('[billing funding-check] --as-of must be YYYY-MM-DD.')
+      process.exitCode = 1
+      return
+    }
+    const container = await createRequestContainer()
+    const em = container.resolve<EntityManager>('em')
+    const scopes = await resolveAllScopes(em, args)
+    if (scopes.length === 0) {
+      console.error('[billing funding-check] No matching organization found.')
+      return
+    }
+    const { runFundingCheck } = await import('./lib/fundingState')
+    for (const scope of scopes) {
+      try {
+        const result = await runFundingCheck(em.fork(), scope, { asOfDate: asOf })
+        console.log(
+          `[billing funding-check] org=${scope.organizationId} mode=${result.mode} as-of=${result.asOfDate} ` +
+            `checked=${result.checked} lapsed=${result.lapsed} restored=${result.restored} ` +
+            `grace_started=${result.graceStarted} skipped=${result.skipped} failed=${result.failed}`,
+        )
+        if (result.failed > 0) process.exitCode = 1
+      } catch (err) {
+        console.error(`[billing funding-check] org=${scope.organizationId} failed:`, err instanceof Error ? err.message : err)
+        process.exitCode = 1
+      }
+    }
+  },
+}
+
 export async function resolveAllScopes(
   em: EntityManager,
   args: Record<string, string | boolean>,
@@ -170,4 +215,4 @@ export async function resolveAllScopes(
   return orgs.map((org) => ({ organizationId: org.id, tenantId: org.tenant.id }))
 }
 
-export default [seed, paymentsSample, schedule]
+export default [seed, paymentsSample, schedule, fundingCheck]

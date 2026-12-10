@@ -409,7 +409,10 @@ export async function previewReservation(
   }
 }
 
-/** Phase 3 view of the funding state (spec 3.3); grace and lapse come with Phase 5. */
+/**
+ * Funding state derived from the reservation alone (spec 3.3). The stored
+ * state (grace, lapsed) is overlaid by `readFundingState` (`lib/fundingState.ts`).
+ */
 export type FundingState = 'not_started' | 'funded'
 
 export type FundingView = {
@@ -422,7 +425,7 @@ export type FundingView = {
   amountNeeded: string | null
 }
 
-/** `GET /api/billing/accounts/{id}/funding`: reads only. */
+/** Reservation figures of `GET /api/billing/accounts/{id}/funding` (reads only); see `readFundingState`. */
 export async function readFunding(
   em: EntityManager,
   account: BillingAccount,

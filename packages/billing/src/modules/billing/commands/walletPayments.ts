@@ -21,6 +21,9 @@ import { assertProcessingDateAllowed } from '../lib/processingDate'
 import { captureTopup } from '../lib/topupCapture'
 import { fundingModeOf } from '../lib/reservation'
 import { closeDocumentOf } from '../lib/prepaidConfig'
+import type { DomainEvent } from '../lib/balanceEvents'
+import { toIsoDate } from '../lib/dateOnly'
+import { emitFundingEvents, fundingAfterPayment, fundingBeforePayment } from '../lib/fundingState'
 
 /**
  * `billing.wallet_payments.record` (spec 2026-12-10, UC-B5): one step for a
@@ -33,6 +36,12 @@ import { closeDocumentOf } from '../lib/prepaidConfig'
  * original payment and writes nothing; with different data it is refused.
  *
  * Events fire after the commit, only for a new payment.
+ *
+ * Funded prepaid (`reserve` mode, spec 2026-12-10 UC-B3): `receivedAt` must
+ * not be before the account's latest funding decision (rule 17); a payment
+ * after `graceUntil` applies the due lapse first (rule 16); a payment in
+ * grace that clears the shortfall restores the account (rule 14). The
+ * funding events go out after the commit with the payment's.
  */
 
 export type WalletPaymentResult = {
@@ -42,6 +51,8 @@ export type WalletPaymentResult = {
   allocatedAmount: string
   creditedAmount: string
   replayed: boolean
+  /** Funded prepaid (`reserve` mode): the funding state after this payment; absent in `off` mode, before the first decision, and on a replay. */
+  funding?: { state: string; graceUntil: string | null; unfundedFrom: string | null }
 }
 
 function getEm(ctx: CommandRuntimeContext): EntityManager {
@@ -77,6 +88,7 @@ async function unallocatedCents(em: EntityManager, scope: ArScope, paymentId: st
 type Written = {
   result: WalletPaymentResult
   effects: AllocationEffects
+  fundingEvents: DomainEvent[]
 }
 
 const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput, WalletPaymentResult> = {
@@ -114,6 +126,9 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
           if (!isSameReferencedPayment(existing, data)) throw referenceConflictError()
           return null
         }
+        // Rules 17 and 16, before anything is written (reserve mode only).
+        const reserveMode = fundingModeOf(settings) === 'reserve'
+        const before = reserveMode ? await fundingBeforePayment(tem, account, parsed.receivedAt) : null
         const now = new Date()
         const payment = tem.create(BillingPayment, {
           ...scope,
@@ -186,8 +201,12 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
             [topup.id, JSON.stringify({ allocated_amount: fromCents(allocatedCents) }), payment.id, scope.tenantId, scope.organizationId],
           )
         }
+        // Rule 14: a payment in grace that clears the shortfall restores the account.
+        const after = before ? await fundingAfterPayment(tem, account, before.row, parsed.receivedAt) : null
+        const fundingRow = after?.row ?? before?.row ?? null
         return {
           effects,
+          fundingEvents: [...(before?.events ?? []), ...(after?.events ?? [])],
           result: {
             paymentId: payment.id,
             status,
@@ -195,6 +214,15 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
             allocatedAmount: fromCents(allocatedCents),
             creditedAmount: fromCents(restCents),
             replayed: false,
+            ...(fundingRow
+              ? {
+                  funding: {
+                    state: fundingRow.state,
+                    graceUntil: fundingRow.graceUntil ? toIsoDate(fundingRow.graceUntil) : null,
+                    unfundedFrom: fundingRow.unfundedFrom ? toIsoDate(fundingRow.unfundedFrom) : null,
+                  },
+                }
+              : {}),
           },
         }
       })
@@ -221,6 +249,7 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
         billAccountId: account.id,
       })
     }
+    await emitFundingEvents(written.fundingEvents)
     return written.result
   },
 }

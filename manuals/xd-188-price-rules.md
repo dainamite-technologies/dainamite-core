@@ -97,6 +97,23 @@ This page lets you create, edit, and delete price rules through the UI. You can 
 
 **Expected**: The rule appears in the table. The **Filter** column shows `mrc / data_centre = equinix-ld5`. This rule only applies when the product configuration has `data_centre = equinix-ld5`.
 
+### Test 2d: A rule on the quote type (`quote_type`)
+
+CPQ adds the key `quote_type` to every quote line's pricing configuration: the
+quote's type, `new`, `amend`, `renew` or `cancel` (package README, "Pricing
+context"). The form shows a hint about it under the condition fields.
+
+1. Create a rule `Change fee`, **Rule Type** `Surcharge %`, **Value** `10`,
+   **Applicability Condition** attribute `quote_type`, operator
+   `not equals (≠)`, value `new`.
+2. Add a line to a new-sale quote: no surcharge.
+3. Amend a subscription and add the same line to the amend quote: the line
+   gets the 10% surcharge.
+
+The calculate-price preview (`POST /api/cpq/quotes/price`) prices the
+configuration as sent and adds no quote context: send `quote_type` in
+`configuration` to preview such a rule.
+
 ### Test 3 — Create a second rule via UI
 
 1. Click **Create Rule** again

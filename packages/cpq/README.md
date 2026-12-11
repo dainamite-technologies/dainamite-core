@@ -75,6 +75,10 @@ the quote's type, as before the key existed: do not use `quote_type` as an
 attribute code. Source of truth: `src/modules/cpq/lib/pricingContext.ts`
 (`QUOTE_TYPE_CONTEXT_KEY`, `QUOTE_TYPE_CONTEXT_VALUES`).
 
+The calculate-price preview (`POST /api/cpq/quotes/price`, AI tool
+`cpq.calculate_price`) prices the configuration exactly as sent and merges no
+quote context: send `quote_type` in `configuration` to preview such a rule.
+
 ## Header action spots
 
 Every CPQ record page renders its header buttons through `DetailHeaderActions`.

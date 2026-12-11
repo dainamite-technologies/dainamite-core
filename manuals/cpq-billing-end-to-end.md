@@ -75,6 +75,14 @@ aktualizują pozycje same. Operator tylko **dokańcza dane konta**
 > zmieniło; polityka „anuluj na koniec okresu, bez zwrotu" to po prostu
 > data efektywna na granicy okresu.
 
+> **Opis pozycji na fakturze.** Pozycja billingowa ma opis
+> `<produkt> - <opłata>`, domyślnie `Fibra 300 - Recurring charge` /
+> `One-time charge`. Po włączeniu ustawienia connectora
+> `invoice_line_charge_names` zamiast tekstu ogólnego idzie nazwa opłaty z CPQ
+> (`Fibra 300 - Servicio mensual`):
+> `yarn mercato cpq_billing_connector invoice-line-names --on [--tenant <id>]`.
+> Dotyczy tylko pozycji utworzonych po włączeniu (README connectora).
+
 ---
 
 ## Część 1 — CPQ: oferta → zamówienie → subskrypcja

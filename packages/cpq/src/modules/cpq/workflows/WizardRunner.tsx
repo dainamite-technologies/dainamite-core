@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { Button } from '@open-mercato/ui/primitives/button'
 import { WizardEngineProvider, useWizardEngine } from './engine'
 import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
 import { getStepType } from './registry'
@@ -29,14 +30,14 @@ function UnknownStepType({ stepDefinition }: WizardStepProps) {
       </p>
       <div className="flex gap-2 justify-center pt-2">
         {state.canGoBack && (
-          <button type="button" onClick={goBack} className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">
+          <Button type="button" variant="outline" onClick={goBack}>
             {t('cpq.common.back', 'Back')}
-          </button>
+          </Button>
         )}
         {state.canSkip && (
-          <button type="button" onClick={skipStep} className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">
+          <Button type="button" variant="outline" onClick={skipStep}>
             {t('cpq.wizard.skip', 'Skip')}
-          </button>
+          </Button>
         )}
       </div>
     </div>

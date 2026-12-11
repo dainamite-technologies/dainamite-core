@@ -1,4 +1,4 @@
-import { arcItemEndDate, buildArcEndDateUpdate, buildArcEndDateUpdates } from '../../lib/arcEndDate'
+import { arcItemEndDate, buildArcEndDateUpdate, buildArcEndDateUpdates, isIncurredOneTime } from '../../lib/arcEndDate'
 
 describe('arcItemEndDate — max(effective − 1, billStart − 1)', () => {
   it('ends a started item the day before the effective date', () => {
@@ -65,5 +65,40 @@ describe('buildArcEndDateUpdate', () => {
       ['started', '2026-11-15'],
       ['future', '2026-11-30'],
     ])
+  })
+})
+
+describe('keepIncurredOneTime (Walix item 14)', () => {
+  const amend = { effectiveDate: '2027-01-11', code: 'subscription_amended' as const, keepIncurredOneTime: true }
+  const installation = { id: 'install', type: 'one_time', billStartDate: '2027-01-11', billEndDate: null }
+
+  it('keeps a one-time item charged on the effective date (plan change on the installation day)', () => {
+    expect(buildArcEndDateUpdate(installation, amend)).toBeNull()
+  })
+
+  it('keeps a one-time item charged before the effective date', () => {
+    expect(buildArcEndDateUpdate({ ...installation, billStartDate: new Date('2026-12-20T00:00:00.000Z') }, amend)).toBeNull()
+  })
+
+  it('still ends a one-time item that would charge after the effective date before its start', () => {
+    expect(buildArcEndDateUpdate({ ...installation, billStartDate: '2027-01-20' }, amend)).toMatchObject({ id: 'install', billEndDate: '2027-01-19' })
+  })
+
+  it('still ends recurring and usage items, and items of unknown type', () => {
+    for (const type of ['recurring', 'usage', undefined]) {
+      expect(buildArcEndDateUpdate({ id: 'r', type, billStartDate: '2027-01-11', billEndDate: null }, amend)).toMatchObject({ billEndDate: '2027-01-10' })
+    }
+  })
+
+  it('without the option a one-time item ends as before (cancel, supersede, terminate)', () => {
+    const { keepIncurredOneTime: _omit, ...cancel } = { ...amend, code: 'subscription_cancelled' as const }
+    expect(buildArcEndDateUpdate(installation, cancel)).toMatchObject({ billEndDate: '2027-01-10' })
+  })
+
+  it('isIncurredOneTime compares the charge date with the effective date', () => {
+    expect(isIncurredOneTime({ type: 'one_time', billStartDate: '2027-01-11' }, '2027-01-11')).toBe(true)
+    expect(isIncurredOneTime({ type: 'one_time', billStartDate: '2027-01-12' }, '2027-01-11')).toBe(false)
+    expect(isIncurredOneTime({ type: 'recurring', billStartDate: '2027-01-01' }, '2027-01-11')).toBe(false)
+    expect(isIncurredOneTime({ type: 'one_time', billStartDate: 'not a date' }, '2027-01-11')).toBe(false)
   })
 })

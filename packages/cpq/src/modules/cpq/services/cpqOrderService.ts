@@ -34,6 +34,7 @@ import {
 import { emitCpqEvent } from '../events'
 import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
+import { resolveCustomerDisplayName } from '../lib/customerDisplayName'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
@@ -1059,6 +1060,11 @@ export class DefaultCpqOrderService {
       deletedAt: null,
     })
     return this.buildOrderResult(em, orderConfig, salesOrder, lines, scope)
+  }
+
+  /** The customer's display name (person or company), for read models; null when not found. */
+  async resolveCustomerName(customerId: string | null | undefined, scope: TenantScope): Promise<string | null> {
+    return resolveCustomerDisplayName(this.em, customerId, scope)
   }
 
   async listOrders(filters: OrderListFilters, scope: TenantScope) {

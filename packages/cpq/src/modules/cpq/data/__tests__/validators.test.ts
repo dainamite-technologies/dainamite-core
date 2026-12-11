@@ -17,6 +17,7 @@ import {
   cpqValidateRelationshipsSchema,
   cpqPricePreviewSchema,
   cpqWizardDefinitionCreateSchema,
+  cpqWizardDefinitionUpdateSchema,
   cpqInventorySubscriptionCreateSchema,
   cpqInventoryAssetCreateSchema,
   cpqConvertQuoteToOrderSchema,
@@ -769,6 +770,37 @@ describe('cpqWizardDefinitionCreateSchema', () => {
     if (!result.success) return
     expect(result.data.steps[0].isOptional).toBe(false)
     expect(result.data.surface).toBe('backend')
+  })
+
+  // L17: the same step types defineWizardStepType accepts (letters, digits, `_`, `-`).
+  it.each(['customer_select', 'walix_customer', 'site-survey', 'Step2'])('accepts the step type %s', (type) => {
+    const result = cpqWizardDefinitionCreateSchema.safeParse({ code: 'wiz', name: 'Wiz', steps: [{ stepId: 's1', type, title: 'S' }] })
+    expect(result.success).toBe(true)
+  })
+
+  it.each(['walix.customer', 'bad type', 'acme/step', 'café'])('refuses the step type %s with a clear message', (type) => {
+    const result = cpqWizardDefinitionCreateSchema.safeParse({ code: 'wiz', name: 'Wiz', steps: [{ stepId: 's1', type, title: 'S' }] })
+    expect(result.success).toBe(false)
+    if (result.success) return
+    const issue = result.error.issues.find((i) => i.path.join('.') === 'steps.0.type')
+    expect(issue?.message).toContain(`Invalid wizard step type "${type}"`)
+    expect(issue?.message).toContain('letters, digits, "_" and "-"')
+  })
+})
+
+describe('cpqWizardDefinitionUpdateSchema', () => {
+  it('leaves stored step types to the service, so a legacy definition stays editable', () => {
+    const result = cpqWizardDefinitionUpdateSchema.safeParse({
+      id: VALID_UUID,
+      steps: [{ stepId: 's1', type: 'walix.customer', title: 'S' }],
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('still requires a non-empty step type and leaves omitted steps alone', () => {
+    expect(cpqWizardDefinitionUpdateSchema.safeParse({ id: VALID_UUID, steps: [{ stepId: 's1', type: '', title: 'S' }] }).success).toBe(false)
+    const nameOnly = cpqWizardDefinitionUpdateSchema.safeParse({ id: VALID_UUID, name: 'Renamed' })
+    expect(nameOnly.success && nameOnly.data.steps).toBeUndefined()
   })
 })
 

@@ -95,6 +95,8 @@ type OrderResult = {
   orderId: string
   orderNumber: string
   customerId: string
+  /** Customer display name (person or company), resolved by the GET; null when it cannot be read. */
+  customerName?: string | null
   cpqStatus: string
   sourceQuoteId: string | null
   quoteType: string
@@ -225,14 +227,8 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
               })
               .catch(() => {})
           }
-          fetch(`/api/customers/companies?id=${result.customerId}&pageSize=1`)
-            .then((r) => r.json())
-            .then((data) => {
-              const items = data.items ?? data ?? []
-              const c = items[0]
-              if (c && !cancelled) setCustomerName(c.display_name || c.displayName || c.name || null)
-            })
-            .catch(() => {})
+          // The GET resolves the name for a person and a company alike.
+          setCustomerName(result.customerName ?? null)
           if (result.cpqStatus === 'active' || result.cpqStatus === 'fulfilled') {
             void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
           }

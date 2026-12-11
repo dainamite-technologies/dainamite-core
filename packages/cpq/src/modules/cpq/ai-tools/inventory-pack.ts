@@ -161,7 +161,7 @@ type GetAssetInput = z.infer<typeof getAssetInput>
 const getAssetTool = defineCpqApiTool<GetAssetInput, Record<string, unknown>, { asset: Record<string, unknown> }>({
   name: 'cpq.get_asset',
   displayName: 'Get customer asset',
-  description: 'Fetch one customer asset with its status, type and subscription linkage. Returns { asset }.',
+  description: 'Fetch one customer asset with its status, type, subscription linkage and customer (`customerName`: the display name of a person or a company). Returns { asset }.',
   inputSchema: getAssetInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({

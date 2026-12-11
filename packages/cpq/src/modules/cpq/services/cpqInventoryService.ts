@@ -1,7 +1,6 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
-import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
-import { CustomerEntity } from '@open-mercato/core/modules/customers/data/entities'
+import { resolveCustomerDisplayName } from '../lib/customerDisplayName'
 import {
   NEXT_SCHEDULED_STATUS_DATE_KEY,
   SCHEDULED_STATUS_METADATA_KEY,
@@ -1110,20 +1109,7 @@ export class DefaultCpqInventoryService {
 
   /** The customer's display name, for read models (null when not found). */
   async resolveCustomerName(customerId: string | null | undefined, scope: TenantScope): Promise<string | null> {
-    if (!customerId) return null
-    try {
-      const customer = await findOneWithDecryption(
-        this.em,
-        CustomerEntity,
-        { id: customerId, organizationId: scope.organizationId, tenantId: scope.tenantId },
-        undefined,
-        scope,
-      )
-      const name = (customer as { displayName?: string | null } | null)?.displayName
-      return typeof name === 'string' && name.trim().length > 0 ? name.trim() : null
-    } catch {
-      return null
-    }
+    return resolveCustomerDisplayName(this.em, customerId, scope)
   }
 
   // ═══════════════════════════════════════════════════════════════

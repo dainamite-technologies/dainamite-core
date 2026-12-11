@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { normalizeChargePricing } from './charge-pricing'
 import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, CHARGE_BILLING_PERIOD_UNITS, isSupportedBillingPeriod } from '../lib/chargeBillingPeriod'
 import { MAX_PHASE_MONTH } from '../lib/priceSchedule'
+import { invalidWizardStepTypeMessage, isValidWizardStepType } from '../lib/wizardStepType'
 import { CPQ_STATUSES, INVENTORY_SUBSCRIPTION_STATUSES, STATUS_CHARGE_BEHAVIORS, SUBSCRIPTION_STATUS_ACTIONS } from '../services/types'
 
 /**
@@ -663,7 +664,12 @@ const wizardStepValidationSchema = z.object({
   message: z.string().min(1),
 })
 
-const wizardStepDefinitionSchema = z.object({
+/**
+ * A step as stored: any non-empty `type`. Used on update, where the service
+ * lets a definition keep the legacy types it already stores (L17) and refuses
+ * only new invalid ones (`newInvalidStepTypeIndexes`).
+ */
+const wizardStepDefinitionStoredSchema = z.object({
   stepId: z.string().min(1),
   type: z.string().min(1),
   title: z.string().min(1),
@@ -673,6 +679,17 @@ const wizardStepDefinitionSchema = z.object({
   isOptional: z.boolean().optional().default(false),
   validationRules: z.array(wizardStepValidationSchema).optional(),
 })
+
+/**
+ * A step `type` must be one `defineWizardStepType` can register: letters,
+ * digits, `_` and `-` (`lib/wizardStepType.ts`).
+ */
+export const wizardStepTypeSchema = z
+  .string()
+  .min(1)
+  .refine((type) => isValidWizardStepType(type), { error: (issue) => invalidWizardStepTypeMessage(String(issue.input)) })
+
+const wizardStepDefinitionSchema = wizardStepDefinitionStoredSchema.extend({ type: wizardStepTypeSchema })
 
 const wizardApplicabilitySchema = z.object({
   specCodes: z.array(z.string()).optional(),
@@ -696,6 +713,9 @@ export const cpqWizardDefinitionCreateSchema = z.object({
 
 export const cpqWizardDefinitionUpdateSchema = partialWithoutDefaults(cpqWizardDefinitionCreateSchema).extend({
   id: z.string().uuid(),
+  // Step types are checked by the service against the stored definition: a
+  // type it already stores may stay, a new one must be valid (L17).
+  steps: z.array(wizardStepDefinitionStoredSchema).min(1).optional(),
 })
 // ─── Inventory Subscription ──────────────────────────────────────
 

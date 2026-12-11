@@ -105,6 +105,45 @@ The widget renders one `Button` (no wrapper, no helper text) and gets
 `context = { recordId, record, reload? }` and `data = record`. Source of truth:
 `src/modules/cpq/lib/detailHeaderActions.ts`.
 
+### Hide or replace a built-in button
+
+Each header row is also a UMES component handle:
+`section:<spot id with ':' turned into '.'>`, for example
+`section:cpq.order.detail.header-actions` (`detailHeaderActionsComponentId(spotId)`,
+or `CPQ_ORDER_HEADER_ACTIONS.componentId`). A `propsTransform` override in your
+module's `widgets/components.ts` gets the row's props (`spotId`, `context`,
+`actions`, `trailing`) and can hide or replace a built-in button by its id.
+The order page publishes its ids in `CPQ_ORDER_HEADER_ACTIONS.actionIds`
+(`view-sales-order`, `source-quote`, `activate`, `cancel`); these ids are a
+public contract like the spot ids.
+
+```ts
+// widgets/components.ts of your module
+import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
+import {
+  CPQ_ORDER_HEADER_ACTIONS,
+  hideHeaderActions,
+  replaceHeaderAction,
+} from '@dainamite/cpq/modules/cpq/lib/detailHeaderActions'
+
+export const componentOverrides: ComponentOverride[] = [
+  // Hide the built-in Activate button (e.g. an injected widget activates instead):
+  {
+    target: { componentId: CPQ_ORDER_HEADER_ACTIONS.componentId },
+    priority: 100,
+    propsTransform: hideHeaderActions(CPQ_ORDER_HEADER_ACTIONS.actionIds.activate),
+  },
+  // Or render your own button in its place (same priority, shown only when Activate would be):
+  // propsTransform: replaceHeaderAction(CPQ_ORDER_HEADER_ACTIONS.actionIds.activate,
+  //   (action, props) => (action.node ? <MyActivateButton order={props.context.record} /> : null)),
+]
+export default componentOverrides
+```
+
+Run `yarn generate` after adding `widgets/components.ts`. Gate an override
+with `features` to apply it only to some users. Without an override every row
+renders as before.
+
 ## Distribution model (per SPEC-001)
 
 - **L1** — Open Mercato core consumed from `@open-mercato/*` (npm).

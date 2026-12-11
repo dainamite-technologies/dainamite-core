@@ -1,6 +1,8 @@
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { registerComponentOverrides } from '@open-mercato/shared/modules/widgets/component-registry'
 import { DetailHeaderActions } from '../DetailHeaderActions'
+import { CPQ_ORDER_HEADER_ACTIONS, detailHeaderActionsComponentId, hideHeaderActions, replaceHeaderAction } from '../../lib/detailHeaderActions'
 
 type FakeWidget = {
   widgetId: string
@@ -100,4 +102,80 @@ it('renders nothing without page buttons, widgets or a trailing menu', () => {
   expect(
     renderToStaticMarkup(<DetailHeaderActions spotId="cpq.asset.detail:header-actions" context={context} actions={[]} />),
   ).toBe('')
+})
+
+describe('UMES component handle of the row', () => {
+  const SPOT = 'cpq.order.detail:header-actions'
+  const rowActions = [
+    { id: 'view', priority: 500, node: button('View') },
+    { id: 'activate', priority: 300, node: button('Activate') },
+    { id: 'cancel', priority: 200, node: button('Cancel') },
+  ]
+
+  afterEach(() => registerComponentOverrides([]))
+
+  it('is the spot id with ":" turned into "."', () => {
+    expect(detailHeaderActionsComponentId(SPOT)).toBe('section:cpq.order.detail.header-actions')
+  })
+
+  it('renders as before without an override', () => {
+    const html = renderToStaticMarkup(<DetailHeaderActions spotId={SPOT} context={context} actions={rowActions} />)
+    expect(order(html)).toEqual(['View', 'Activate', 'Cancel'])
+  })
+
+  it('lets a propsTransform hide a built-in button by id, keeping widgets and the trailing menu', () => {
+    injected = [widget('Injected', 250)]
+    registerComponentOverrides([
+      { target: { componentId: detailHeaderActionsComponentId(SPOT) }, priority: 10, propsTransform: hideHeaderActions('activate') },
+    ])
+    const html = renderToStaticMarkup(
+      <DetailHeaderActions spotId={SPOT} context={context} actions={rowActions} trailing={button('More')} />,
+    )
+    expect(order(html)).toEqual(['View', 'Injected', 'Cancel', 'More'])
+  })
+
+  it('lets a propsTransform replace a built-in button in its place, with the record at hand', () => {
+    registerComponentOverrides([
+      {
+        target: { componentId: detailHeaderActionsComponentId(SPOT) },
+        priority: 10,
+        propsTransform: replaceHeaderAction<typeof record>('activate', (action, props) =>
+          action.node ? button(`Install ${props.context.record.id}`) : null,
+        ),
+      },
+    ])
+    const html = renderToStaticMarkup(<DetailHeaderActions spotId={SPOT} context={context} actions={rowActions} />)
+    expect(order(html)).toEqual(['View', 'Install q1', 'Cancel'])
+  })
+
+  it('does not touch the rows of other spots', () => {
+    registerComponentOverrides([
+      { target: { componentId: detailHeaderActionsComponentId('other.entity.detail:header-actions') }, priority: 10, propsTransform: hideHeaderActions('activate') },
+    ])
+    const html = renderToStaticMarkup(<DetailHeaderActions spotId={SPOT} context={context} actions={rowActions} />)
+    expect(order(html)).toEqual(['View', 'Activate', 'Cancel'])
+  })
+})
+
+describe('header action transforms', () => {
+  it('leave props without an actions array unchanged', () => {
+    const props = { spotId: 'x' }
+    expect(hideHeaderActions('a')(props)).toBe(props)
+    expect(replaceHeaderAction('a', () => null)(props)).toBe(props)
+  })
+
+  it('replaceHeaderAction keeps the id and priority and can hide the button', () => {
+    const result = replaceHeaderAction('a', () => null)({ actions: [{ id: 'a', priority: 300, node: 'A' }, { id: 'b', priority: 200, node: 'B' }] })
+    expect(result.actions).toEqual([{ id: 'a', priority: 300, node: null }, { id: 'b', priority: 200, node: 'B' }])
+  })
+})
+
+it('publishes the order row handle and the Activate action id', () => {
+  expect(CPQ_ORDER_HEADER_ACTIONS.componentId).toBe('section:cpq.order.detail.header-actions')
+  expect(CPQ_ORDER_HEADER_ACTIONS.actionIds).toEqual({
+    viewSalesOrder: 'view-sales-order',
+    sourceQuote: 'source-quote',
+    activate: 'activate',
+    cancel: 'cancel',
+  })
 })

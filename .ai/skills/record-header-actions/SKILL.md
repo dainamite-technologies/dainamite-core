@@ -102,6 +102,19 @@ no wrapper `div`, no helper text (use `title` for a hint). It reads
 changes the record. Gate it with `metadata.features`. Run `yarn generate`
 after adding the widget.
 
+## Hiding or replacing a built-in button (UMES component handle)
+
+`DetailHeaderActions` resolves its row through `useRegisteredComponent` with the
+handle `detailHeaderActionsComponentId(spotId)`:
+`section:<module>.<entity>.detail.header-actions` (the spot id, `:` turned into
+`.`). A consumer's `widgets/components.ts` adds a `propsTransform` override on
+that handle; `hideHeaderActions(...ids)` and `replaceHeaderAction(id, render)` in
+the package's `lib/detailHeaderActions.ts` build it. The ids are the `id` of
+each `actions` entry. A page whose ids are a public contract lists them in its
+constant's `actionIds` (CPQ order page today) and uses them in the page; a
+removed or renamed listed id is breaking (changeset + `MIGRATION.md`). Keep the
+row a module-level component (the hook needs a stable fallback).
+
 ## Checklist for a new record page
 
 - [ ] Constant `<MODULE>_<ENTITY>_HEADER_ACTIONS` in `lib/detailHeaderActions.ts`

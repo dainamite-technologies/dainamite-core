@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { z } from 'zod'
+import { z, type ZodType } from 'zod'
 import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
 import type { WizardStepProps } from './types'
 
@@ -65,8 +65,12 @@ export type WizardStepTypeContribution = {
 
 const STEP_TYPE_PATTERN = /^[A-Za-z0-9_-]+$/
 
-/** The `widgets/components.ts` entry that contributes (or replaces) one wizard step type. */
-export function defineWizardStepType(input: WizardStepTypeContribution): ComponentOverride<WizardStepProps> {
+/**
+ * The `widgets/components.ts` entry that contributes (or replaces) one wizard
+ * step type. Typed as a plain `ComponentOverride`, so it goes straight into the
+ * module's `componentOverrides: ComponentOverride[]`.
+ */
+export function defineWizardStepType(input: WizardStepTypeContribution): ComponentOverride {
   if (!STEP_TYPE_PATTERN.test(input.type)) {
     throw new Error(`Invalid wizard step type "${input.type}": use letters, digits, "_" and "-" only`)
   }
@@ -75,7 +79,7 @@ export function defineWizardStepType(input: WizardStepTypeContribution): Compone
     priority: input.priority ?? 0,
     ...(input.features && input.features.length > 0 ? { features: input.features } : {}),
     ...(input.moduleId ? { metadata: { module: input.moduleId } } : {}),
-    replacement: input.component,
-    propsSchema: wizardStepPropsSchema,
+    replacement: input.component as ComponentType<unknown>,
+    propsSchema: wizardStepPropsSchema as ZodType<unknown>,
   }
 }

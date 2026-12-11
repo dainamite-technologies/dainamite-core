@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { registerComponentOverrides } from '@open-mercato/shared/modules/widgets/component-registry'
+import { registerComponentOverrides, type ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
 import { I18nProvider } from '@open-mercato/shared/lib/i18n/context'
 import { WizardRunner } from '../WizardRunner'
 import { registerStepType } from '../registry'
@@ -47,6 +47,11 @@ describe('wizardStepComponentId', () => {
 })
 
 describe('defineWizardStepType', () => {
+  it('fits a module\'s componentOverrides array as is', () => {
+    const componentOverrides: ComponentOverride[] = [defineWizardStepType({ type: 'acme_typed', component: SiteSurveyStep })]
+    expect(componentOverrides).toHaveLength(1)
+  })
+
   it('builds a replacement override on the step handle', () => {
     const override = defineWizardStepType({ type: 'acme_site_survey', component: SiteSurveyStep, features: ['acme.view'], moduleId: 'acme' })
     expect(override).toMatchObject({

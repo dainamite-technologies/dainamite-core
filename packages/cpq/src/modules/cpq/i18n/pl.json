@@ -1534,7 +1534,7 @@
   "cpq.wizard.next": "Dalej",
   "cpq.wizard.remove": "Usuń",
   "cpq.wizard.runner.currentStep": "Krok: {title}",
-  "cpq.wizard.runner.notRegistered": "Ten typ kroku nie jest zarejestrowany. Zarejestruj go przez",
+  "cpq.wizard.runner.notRegisteredHint": "Ten typ kroku nie jest zarejestrowany. Dodaj go w widgets/components.ts modułu przez defineWizardStepType() (uchwyt komponentu {handle}).",
   "cpq.wizard.runner.unknownStepType": "Nieznany typ kroku:",
   "cpq.wizard.selectPlaceholder": "Wybierz...",
   "cpq.wizard.skip": "Pomiń",

@@ -1534,7 +1534,7 @@
   "cpq.wizard.next": "Next",
   "cpq.wizard.remove": "Remove",
   "cpq.wizard.runner.currentStep": "Step: {title}",
-  "cpq.wizard.runner.notRegistered": "This step type is not registered. Register it via",
+  "cpq.wizard.runner.notRegisteredHint": "This step type is not registered. Contribute it from a module's widgets/components.ts with defineWizardStepType() (component handle {handle}).",
   "cpq.wizard.runner.unknownStepType": "Unknown step type:",
   "cpq.wizard.selectPlaceholder": "Select...",
   "cpq.wizard.skip": "Skip",

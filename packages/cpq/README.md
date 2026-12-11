@@ -144,6 +144,36 @@ Run `yarn generate` after adding `widgets/components.ts`. Gate an override
 with `features` to apply it only to some users. Without an override every row
 renders as before.
 
+## Wizard step types from your module
+
+The wizard runner (the built-in run page `/backend/cpq/wizards/<code>` and every
+`WizardRunner`) renders each step through the UMES component handle
+`section:cpq.wizard.step.<type>`. Contribute a step type from your module's
+`widgets/components.ts`; the generator discovers it, so no registration call is
+needed:
+
+```ts
+// src/modules/<your_module>/widgets/components.ts
+import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
+import { defineWizardStepType } from '@dainamite/cpq/modules/cpq/workflows/stepTypeOverrides'
+import { SiteSurveyStep } from '../components/SiteSurveyStep' // a client component taking WizardStepProps
+
+export const componentOverrides: ComponentOverride[] = [
+  defineWizardStepType({ type: 'acme_site_survey', component: SiteSurveyStep }),
+]
+export default componentOverrides
+```
+
+Then `yarn generate` and use `"type": "acme_site_survey"` in a wizard
+definition's steps. The step gets `WizardStepProps`
+(`@dainamite/cpq/modules/cpq/workflows/types`): `stepDefinition`, `config`,
+`stepData`, `params`, `quoteId`, `customerId`, `scope`, `onComplete(output)`,
+`onBack()`, `onSkip()`. Options: `features` (only users with them get the
+step), `priority` (highest wins when two modules provide the same type),
+`moduleId`. The same handle can wrap or replace a built-in step type
+(`customer_select`, `offering_select`, `product_configure`, `item_list`,
+`review`, `inventory_select`). `registerStepType` keeps working as a fallback.
+
 ## Public entry points
 
 Besides the module itself (`@dainamite/cpq`), these subpaths are a documented,

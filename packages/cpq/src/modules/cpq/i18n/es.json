@@ -1534,7 +1534,7 @@
   "cpq.wizard.next": "Siguiente",
   "cpq.wizard.remove": "Quitar",
   "cpq.wizard.runner.currentStep": "Paso: {title}",
-  "cpq.wizard.runner.notRegistered": "Este tipo de paso no está registrado. Regístrelo mediante",
+  "cpq.wizard.runner.notRegisteredHint": "Este tipo de paso no está registrado. Añádalo desde widgets/components.ts de un módulo con defineWizardStepType() (identificador de componente {handle}).",
   "cpq.wizard.runner.unknownStepType": "Tipo de paso desconocido:",
   "cpq.wizard.selectPlaceholder": "Seleccionar...",
   "cpq.wizard.skip": "Omitir",

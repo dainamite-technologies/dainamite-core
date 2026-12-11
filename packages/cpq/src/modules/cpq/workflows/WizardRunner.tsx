@@ -3,18 +3,60 @@
 import React from 'react'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { WizardEngineProvider, useWizardEngine } from './engine'
+import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
 import { getStepType } from './registry'
+import { wizardStepComponentId } from './stepTypeOverrides'
 import type { WizardDefinitionResult, WizardStepProps } from './types'
 import type { TenantScope } from '../services/types'
 
 // ─── Step renderer ──────────────────────────────────────────────
 
-function StepRenderer({ scope }: { scope: TenantScope }) {
+/** Fallback of a step type nobody registered or contributed. */
+function UnknownStepType({ stepDefinition }: WizardStepProps) {
   const t = useT()
+  const { state, goBack, skipStep } = useWizardEngine()
+  return (
+    <div className="rounded-lg border bg-card p-6 text-center space-y-3">
+      <p className="text-sm text-destructive">
+        {t('cpq.wizard.runner.unknownStepType', 'Unknown step type:')} <strong>{stepDefinition.type}</strong>
+      </p>
+      <p className="text-sm text-muted-foreground">
+        {t(
+          'cpq.wizard.runner.notRegisteredHint',
+          'This step type is not registered. Contribute it from a module\'s widgets/components.ts with defineWizardStepType() (component handle {handle}).',
+          { handle: wizardStepComponentId(stepDefinition.type) },
+        )}
+      </p>
+      <div className="flex gap-2 justify-center pt-2">
+        {state.canGoBack && (
+          <button type="button" onClick={goBack} className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">
+            {t('cpq.common.back', 'Back')}
+          </button>
+        )}
+        {state.canSkip && (
+          <button type="button" onClick={skipStep} className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">
+            {t('cpq.wizard.skip', 'Skip')}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Renders the current step through its component handle
+ * (`section:cpq.wizard.step.<type>`): an app's `defineWizardStepType` override
+ * when there is one, else the registered step type, else `UnknownStepType`.
+ */
+function StepRenderer({ scope }: { scope: TenantScope }) {
   const { state, completeStep, goBack, skipStep } = useWizardEngine()
   const { currentStep, stepData, completedSteps, currentStepId, params, quoteId, customerId } = state
 
-  const stepType = getStepType(currentStep.type)
+  const registered = getStepType(currentStep.type)
+  const Step = useRegisteredComponent<WizardStepProps>(
+    wizardStepComponentId(currentStep.type),
+    registered?.component ?? UnknownStepType,
+  )
 
   const stepProps: WizardStepProps = {
     stepData,
@@ -31,31 +73,7 @@ function StepRenderer({ scope }: { scope: TenantScope }) {
     scope,
   }
 
-  if (!stepType) {
-    return (
-      <div className="rounded-lg border bg-card p-6 text-center space-y-3">
-        <p className="text-sm text-destructive">
-          {t('cpq.wizard.runner.unknownStepType', 'Unknown step type:')} <strong>{currentStep.type}</strong>
-        </p>
-        <p className="text-sm text-muted-foreground">{t('cpq.wizard.runner.notRegistered', 'This step type is not registered. Register it via')} <code className="font-mono text-xs bg-muted px-1 py-0.5 rounded">{'registerStepType()'}</code>.</p>
-        <div className="flex gap-2 justify-center pt-2">
-          {state.canGoBack && (
-            <button type="button" onClick={goBack} className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">
-              {t('cpq.common.back', 'Back')}
-            </button>
-          )}
-          {state.canSkip && (
-            <button type="button" onClick={skipStep} className="inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted">
-              {t('cpq.wizard.skip', 'Skip')}
-            </button>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  const Component = stepType.component
-  return <Component {...stepProps} />
+  return <Step {...stepProps} />
 }
 
 // ─── Progress bar ───────────────────────────────────────────────

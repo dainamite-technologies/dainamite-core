@@ -41,6 +41,9 @@ export function DetailHeaderActions<TRecord>(props: DetailHeaderActionsProps<TRe
     detailHeaderActionsComponentId(props.spotId),
     DetailHeaderActionsRow as React.ComponentType<DetailHeaderActionsProps<TRecord>>,
   )
+  // useRegisteredComponent keeps the component identity stable per handle (a ref), like
+  // Open Mercato's own DataTable / NotesSection hosts: not a component created per render.
+  // eslint-disable-next-line react-hooks/static-components
   return <Row {...props} />
 }
 

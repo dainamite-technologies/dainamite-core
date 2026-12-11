@@ -73,6 +73,9 @@ function StepRenderer({ scope }: { scope: TenantScope }) {
     scope,
   }
 
+  // useRegisteredComponent keeps the component identity stable per handle (a ref): not a
+  // component created per render.
+  // eslint-disable-next-line react-hooks/static-components
   return <Step {...stepProps} />
 }
 

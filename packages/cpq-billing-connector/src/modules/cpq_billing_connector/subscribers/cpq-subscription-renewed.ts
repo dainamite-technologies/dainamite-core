@@ -1,4 +1,5 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import { applyInvoiceLineSetting } from '../lib/invoiceLineDescriptions'
 import { BillingApiClient, type Scope } from '../lib/billingApiClient'
 import {
   billingItemCreateFields,
@@ -131,6 +132,8 @@ export default async function handle(payload: RenewedPayload): Promise<void> {
   if (!payload.subscriptionId || !payload.newTermStart) return
 
   const container = await createRequestContainer()
+  // Item 6 (spec 2026-12-11): CPQ charge names as item text, when the setting is on.
+  payload = await applyInvoiceLineSetting(container, payload)
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,

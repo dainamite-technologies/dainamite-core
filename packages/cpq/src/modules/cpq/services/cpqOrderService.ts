@@ -32,7 +32,7 @@ import {
   type TenantScope,
 } from './types'
 import { emitCpqEvent } from '../events'
-import { buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
+import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
@@ -1601,9 +1601,7 @@ async function emitActivatedEvent(
     // period; `billingPeriod` is omitted for every 1 month (today's payload).
     charges: [
       ...(it.mrcTotal > 0 ? buildRecurringPayloadCharges(it.charges, it.quantity ?? 1, it.mrcTotal) : []),
-      ...(it.nrcTotal > 0
-        ? [{ type: 'one_time', amount: it.nrcTotal, description: 'One-time charge' }]
-        : []),
+      ...(it.nrcTotal > 0 ? [buildOneTimePayloadCharge(it.charges, it.nrcTotal)] : []),
     ],
   }))
   await emitCpqEvent('cpq.subscription.activated' as never, {
@@ -1698,9 +1696,7 @@ export function buildArcAddedItems(
       quantity: 1,
       charges: [
         ...(mrc > 0 ? recurringFromSnapshot(itemById.get(billedId), mrc) : []),
-        ...(nrc > 0
-          ? [{ type: 'one_time', amount: nrc, description: 'One-time charge' }]
-          : []),
+        ...(nrc > 0 ? [buildOneTimePayloadCharge(itemById.get(billedId)?.charges, nrc)] : []),
       ],
     })
   }

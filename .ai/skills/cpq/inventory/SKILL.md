@@ -61,6 +61,23 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   applies it. `transitionSubscriptionStatus` stays the event-free internal
   cascade (used by ARC cancel, which emits its own event). Status actions
   need an active subscription (409 otherwise).
+- **Status planner rules (`lib/statusSchedule.ts`).** A resume cancels the
+  scheduled stops dated on or after it unless `keepLaterStops: true`
+  (opt-in, resume only): then only the stop in force ends and later
+  scheduled stops stay (a stop starting on the resume date is still
+  cancelled). A stop in force that starts on or after the resume date ends
+  at once (never an end date before its start). `reasonCode` (optional,
+  `STATUS_REASON_CODE_PATTERN`) is a structured reason beside `reason`: the
+  row keeps the code of the period in force in `metadata.statusReasonCode`
+  (read models: `statusReasonCode`), scheduled entries keep their own, events
+  send `reasonCode`, change-log entries `statusReasonCode` (the log row's
+  `reasonCode` stays the action). New optional keys are added only when set,
+  so stored schedules and exact-equality tests stay as they were.
+- **Change log labels.** `GET .../change-log` adds `valueLabel` /
+  `previousValueLabel` to `fulfillment` entries from the attribute options
+  (`services/changeLogFulfillmentLabels.ts`, two batched reads); the page
+  renders the device entries `add_asset` / `retire_asset` / `move_asset`
+  (`assetChangeText` in `lib/viewText.ts`).
 - **Charge billing period (D5).** Item `charges[].billingPeriod` (absent =
   every 1 month) is the period of an MRC price; `mrcAmount` is the monthly
   equivalent. Payloads split recurring charges per period

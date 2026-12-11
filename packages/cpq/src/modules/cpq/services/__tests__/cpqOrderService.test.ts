@@ -23,7 +23,7 @@ import {
   CpqSettings,
 } from '../../data/entities'
 import { SalesOrder } from '@open-mercato/core/modules/sales/data/entities'
-import { DefaultCpqOrderService, OrderError } from '../cpqOrderService'
+import { DefaultCpqOrderService, OrderError, arcOrderLineNames } from '../cpqOrderService'
 import { CpqCatalogRuleError } from '../catalogRuleError'
 import type { TenantScope } from '../types'
 
@@ -1411,6 +1411,86 @@ describe('amend with an effective date and the performer (spec 2026-12-10 UC-C5,
     const missing = createService()
     missing.em.findOne.mockResolvedValue(null)
     await expect(missing.service.getActivationGuardContext('nope', SCOPE)).resolves.toBeNull()
+  })
+})
+
+describe('an item added by an amend is named like a new sale (offering name, Walix L18)', () => {
+  beforeEach(() => (emitCpqEvent as jest.Mock).mockClear())
+
+  /** Plan change on SUB-1: the old plan line is removed, a new plan (spec "Internet 900 Mbps") is added. */
+  function arrangePlanChange(orderLineConfiguration: Record<string, unknown>) {
+    const ctx = createService()
+    const inventoryService = ctx.inventoryService as MockInventoryService & { applyAmendment: jest.Mock }
+    inventoryService.applyAmendment = jest.fn(async () => ({
+      changeLog: { effectiveAt: new Date(), lineChanges: [] },
+      subscription: { id: 'sub-1', customerId: 'cust', currentTermStart: '2026-11-01', currentTermEnd: '2027-10-31' },
+    }))
+    const order = {
+      id: 'oc1', orderId: 'o1', cpqStatus: 'pending_activation', customerId: 'cust', currencyCode: 'COP',
+      pricingSummary: { nrcTotal: 0, mrcTotal: 90, currencyCode: 'COP' }, sourceQuoteId: 'q1',
+      activatedAt: null as Date | null, createdAt: new Date('2026-12-01T08:00:00.000Z'), arcEffectiveDate: null,
+    }
+    ctx.em.findOne.mockImplementation(async (entity) => {
+      if (entity === CpqOrderConfiguration) return order
+      if (entity === SalesOrder) return { id: 'o1', status: 'draft', orderNumber: 'ORD-1', placedAt: null }
+      if (entity === CpqQuoteConfiguration) return { id: 'q1', quoteType: 'amend', arcReasonCode: 'customer_request' }
+      return null
+    })
+    ctx.em.find.mockImplementation(async (entity) => {
+      if (entity === CpqOrderLineConfiguration) {
+        return [
+          { orderLineId: 'OL-OLD', sourceQuoteLineId: 'L-OLD', quantity: 1, action: 'cancel', nrcTotal: '0', mrcTotal: '0', charges: [], configuration: { offeringName: 'Walix Plus 600 Mbps' } },
+          { orderLineId: 'OL-NEW', sourceQuoteLineId: 'L-NEW', quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '90', charges: [], configuration: orderLineConfiguration },
+        ]
+      }
+      if (entity === CpqQuoteTargetSubscription) return [{ id: 't1', subscriptionId: 'sub-1', mergeAction: null }]
+      if (entity === CpqQuoteLineConfiguration) {
+        return [
+          { quoteLineId: 'L-OLD', quantity: 1, action: 'cancel', nrcTotal: '0', mrcTotal: '0', charges: [], configuration: {}, targetSubscriptionId: 'sub-1', sourceSubscriptionItemId: 'item-old' },
+          { quoteLineId: 'L-NEW', quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '90', charges: [], configuration: { speed: 900 }, targetSubscriptionId: 'sub-1', specId: 'spec-900', offeringId: 'off-900' },
+        ]
+      }
+      if (entity === CpqProductSpecification) return [{ id: 'spec-900', name: 'Internet 900 Mbps' }]
+      return []
+    })
+    return { ...ctx, inventoryService }
+  }
+
+  function addedItemName(inventoryService: { applyAmendment: jest.Mock }): unknown {
+    const changes = inventoryService.applyAmendment.mock.calls[0][0].lineChanges as Array<{ action: string; itemInput?: { name: string } }>
+    return changes.find((change) => change.action === 'add')?.itemInput?.name
+  }
+
+  it('takes the offering name the order line got at conversion, not the specification name', async () => {
+    const { inventoryService, service } = arrangePlanChange({ speed: 900, offeringName: 'Walix Plus 900 Mbps' })
+    await service.activateOrder('oc1', SCOPE)
+    expect(addedItemName(inventoryService)).toBe('Walix Plus 900 Mbps')
+  })
+
+  it('falls back to the specification name when the order line has no offering name', async () => {
+    const generic = arrangePlanChange({ speed: 900, offeringName: 'Configured Item' })
+    await generic.service.activateOrder('oc1', SCOPE)
+    expect(addedItemName(generic.inventoryService)).toBe('Internet 900 Mbps')
+
+    const none = arrangePlanChange({ speed: 900 })
+    await none.service.activateOrder('oc1', SCOPE)
+    expect(addedItemName(none.inventoryService)).toBe('Internet 900 Mbps')
+  })
+})
+
+describe('arcOrderLineNames', () => {
+  it('maps quote line ids to the order line names, skipping unnamed and generic lines', () => {
+    const names = arcOrderLineNames([
+      { sourceQuoteLineId: 'L1', configuration: { offeringName: 'Walix Plus 900 Mbps' } },
+      { sourceQuoteLineId: 'L2', configuration: { _arcMirroredName: 'ONT de fibra', offeringName: 'ONT' } },
+      { sourceQuoteLineId: 'L3', configuration: { offeringName: 'Configured Item' } },
+      { sourceQuoteLineId: 'L4', configuration: null },
+      { sourceQuoteLineId: null, configuration: { offeringName: 'No source' } },
+    ] as never)
+    expect([...names.entries()]).toEqual([
+      ['L1', 'Walix Plus 900 Mbps'],
+      ['L2', 'ONT de fibra'],
+    ])
   })
 })
 

@@ -12,7 +12,17 @@
  *     job sets the row back to `active` the day after `statusToDate`.
  *   - A resume cancels every scheduled stop dated on or after it (CPQ and
  *     billing: the event lists them in `cancelledScheduled`) and ends the stop
- *     in force on its date the day before.
+ *     in force on its date the day before. With `keepLaterStops` (opt-in,
+ *     Walix L4) it ends only the stop in force on its date and keeps the stops
+ *     scheduled after it; a stop starting on the resume date is still
+ *     cancelled. A stop in force that starts on or after the resume date never
+ *     runs, so the resume ends it now (it used to get an end date before its
+ *     start).
+ *   - Every action may carry a structured `reasonCode` beside the free-text
+ *     `reason` (Walix L3), e.g. `prepaid.insufficient_funds`, so an
+ *     integration finds its own stops without matching text. The code of the
+ *     period in force is kept in `metadata.statusReasonCode`, a scheduled
+ *     change keeps its own.
  *   - Another action is checked against the status the row will have on its
  *     date (current status plus the earlier scheduled changes). It replaces
  *     the scheduled stops dated on or after it; a later scheduled terminate
@@ -35,6 +45,15 @@ import {
 export const SCHEDULED_STATUS_METADATA_KEY = 'scheduledStatuses'
 /** The first scheduled date, kept next to the list so the daily job can query it. */
 export const NEXT_SCHEDULED_STATUS_DATE_KEY = 'nextScheduledStatusDate'
+/** The structured reason code of the status period in force (`reason` is its text). */
+export const STATUS_REASON_CODE_METADATA_KEY = 'statusReasonCode'
+
+/**
+ * A reason code: a short machine token, namespaced by its owner, e.g.
+ * `prepaid.insufficient_funds`, `walix:funding_grace`. Letters, digits and
+ * `_ . : -`, starting with a letter or digit, at most 64 characters.
+ */
+export const STATUS_REASON_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/
 
 export type ScheduledStatusAction = Exclude<SubscriptionStatusAction, 'resume'>
 
@@ -46,12 +65,16 @@ export interface ScheduledStatusChange {
   toDate: string | null
   chargeBehavior: StatusChargeBehavior | null
   reason: string | null
+  /** Structured reason code; absent when the action had none. */
+  reasonCode?: string | null
 }
 
 /** A scheduled stop that was cancelled; billing removes its period. */
 export interface CancelledScheduledStatus {
   status: InventorySubscriptionStatus
   fromDate: string
+  /** The cancelled stop's reason code, when it had one (whose stop it was). */
+  reasonCode?: string
 }
 
 export const STOP_STATUSES: readonly InventorySubscriptionStatus[] = ['paused', 'suspended', 'grace']
@@ -91,7 +114,34 @@ function readOne(raw: unknown): ScheduledStatusChange | null {
     toDate: isoDay(record.toDate),
     chargeBehavior,
     reason: typeof record.reason === 'string' && record.reason.length > 0 ? record.reason : null,
+    ...(isReasonCode(record.reasonCode) ? { reasonCode: record.reasonCode } : {}),
   }
+}
+
+export function isReasonCode(value: unknown): value is string {
+  return typeof value === 'string' && STATUS_REASON_CODE_PATTERN.test(value)
+}
+
+/** The reason code of the status period in force, stored in the row's `metadata`; null when none. */
+export function readStatusReasonCode(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== 'object') return null
+  const code = (metadata as Record<string, unknown>)[STATUS_REASON_CODE_METADATA_KEY]
+  return isReasonCode(code) ? code : null
+}
+
+/** A copy of `metadata` with the reason code of the period in force set (removed when null); null when nothing is left. */
+export function withStatusReasonCode(
+  metadata: Record<string, unknown> | null | undefined,
+  code: string | null | undefined,
+): Record<string, unknown> | null {
+  const next: Record<string, unknown> = { ...(metadata ?? {}) }
+  if (code) next[STATUS_REASON_CODE_METADATA_KEY] = code
+  else delete next[STATUS_REASON_CODE_METADATA_KEY]
+  return Object.keys(next).length > 0 ? next : null
+}
+
+function cancelledEntry(change: Pick<ScheduledStatusChange, 'status' | 'fromDate' | 'reasonCode'>): CancelledScheduledStatus {
+  return { status: change.status, fromDate: change.fromDate, ...(change.reasonCode ? { reasonCode: change.reasonCode } : {}) }
 }
 
 /** The scheduled changes stored on a row, in date order (malformed entries are ignored). */
@@ -125,6 +175,8 @@ export interface StatusRowState {
   statusToDate: string | null
   statusChargeBehavior: StatusChargeBehavior | null
   statusReason: string | null
+  /** Structured reason code of the period in force (`metadata.statusReasonCode`). */
+  statusReasonCode?: string | null
   /** Date order. */
   scheduled: ScheduledStatusChange[]
 }
@@ -137,6 +189,14 @@ export interface StatusActionRequest {
   /** Stop actions only (already defaulted). */
   chargeBehavior: StatusChargeBehavior | null
   reason: string | null
+  /** Structured reason code beside `reason` (any action). */
+  reasonCode?: string | null
+  /**
+   * Resume only, opt-in: end only the stop in force on `fromDate` and keep
+   * the stops scheduled after it. Default (false): cancel every scheduled
+   * stop dated on or after `fromDate`.
+   */
+  keepLaterStops?: boolean
 }
 
 export type StatusActionErrorCode =
@@ -184,8 +244,8 @@ export function projectedStatusOn(row: StatusRowState, day: string): string {
   return status
 }
 
-function activeFrom(row: StatusRowState, fromDate: string, reason: string | null): StatusRowState {
-  return { ...row, status: 'active', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason }
+function activeFrom(row: StatusRowState, fromDate: string, reason: string | null, reasonCode: string | null = null): StatusRowState {
+  return { ...row, status: 'active', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason, statusReasonCode: reasonCode }
 }
 
 function planResume(row: StatusRowState, req: StatusActionRequest, today: string): StatusRowPlan {
@@ -195,9 +255,16 @@ function planResume(row: StatusRowState, req: StatusActionRequest, today: string
   let changed = false
   let effect: StatusPlanEffect = 'dates_only'
   for (const change of row.scheduled) {
+    if (req.keepLaterStops && change.fromDate > req.fromDate) {
+      // L4 opt-in: a stop scheduled after the resume date stays. (One
+      // starting ON it is cancelled below: billing's resume removes a period
+      // that starts on the resume date.)
+      next.scheduled.push(change)
+      continue
+    }
     if (change.action !== 'terminate' && change.fromDate >= req.fromDate) {
       // Resumed before the stop starts: the scheduled stop never happens.
-      cancelled.push({ status: change.status, fromDate: change.fromDate })
+      cancelled.push(cancelledEntry(change))
       changed = true
       continue
     }
@@ -213,13 +280,19 @@ function planResume(row: StatusRowState, req: StatusActionRequest, today: string
   // The current stop runs on the resume date unless a scheduled change starts in between.
   const currentStillInForce = isStopStatus(current) && !row.scheduled.some((change) => change.fromDate < req.fromDate)
   if (currentStillInForce) {
-    if (req.fromDate <= today) {
+    // A stop that starts on or after the resume date has no day before it to
+    // run on (e.g. applied by a run for a later processing date): the resume
+    // ends it now. Ending it "the day before" would put its end before its
+    // start ("Grace from 11 Jan until 10 Jan").
+    const neverRuns = !!row.statusFromDate && row.statusFromDate >= req.fromDate
+    if (req.fromDate <= today || neverRuns) {
       // A stop recorded with a start after the resume date (data written
-      // before effective dating) is cancelled in billing too.
+      // before effective dating, or by a later processing date) is cancelled
+      // in billing too.
       if (row.statusFromDate && row.statusFromDate > req.fromDate) {
-        cancelled.push({ status: row.status as InventorySubscriptionStatus, fromDate: row.statusFromDate })
+        cancelled.push(cancelledEntry({ status: row.status as InventorySubscriptionStatus, fromDate: row.statusFromDate, reasonCode: row.statusReasonCode }))
       }
-      Object.assign(next, activeFrom(next, req.fromDate, req.reason))
+      Object.assign(next, activeFrom(next, req.fromDate, req.reason, req.reasonCode ?? null))
       effect = 'now'
       changed = true
     } else if (row.statusToDate === null || row.statusToDate > end) {
@@ -263,7 +336,7 @@ export function planStatusAction(row: StatusRowState, req: StatusActionRequest, 
       if (req.action !== 'terminate') kept.push(change)
       continue
     }
-    cancelled.push({ status: change.status, fromDate: change.fromDate })
+    cancelled.push(cancelledEntry(change))
   }
   const isStop = target !== 'terminated'
   // An earlier scheduled stop still running on the new date ends the day before.
@@ -280,6 +353,7 @@ export function planStatusAction(row: StatusRowState, req: StatusActionRequest, 
       toDate: isStop ? req.toDate : null,
       chargeBehavior: isStop ? req.chargeBehavior : null,
       reason: req.reason,
+      ...(req.reasonCode ? { reasonCode: req.reasonCode } : {}),
     }].sort((a, b) => a.fromDate.localeCompare(b.fromDate))
     return { ok: true, next, effect: 'scheduled', fromStatus: onDate, toStatus: target, cancelled }
   }
@@ -288,6 +362,7 @@ export function planStatusAction(row: StatusRowState, req: StatusActionRequest, 
   next.statusToDate = isStop ? req.toDate : null
   next.statusChargeBehavior = isStop ? req.chargeBehavior : null
   next.statusReason = req.reason
+  next.statusReasonCode = req.reasonCode ?? null
   return { ok: true, next, effect: 'now', fromStatus: row.status, toStatus: target, cancelled }
 }
 
@@ -303,6 +378,7 @@ export function applyScheduledNow(row: StatusRowState): StatusRowState | null {
     statusToDate: isStop ? scheduled.toDate : null,
     statusChargeBehavior: isStop ? scheduled.chargeBehavior : null,
     statusReason: scheduled.reason,
+    statusReasonCode: scheduled.reasonCode ?? null,
     scheduled: rest,
   }
 }

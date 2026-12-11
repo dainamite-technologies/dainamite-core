@@ -160,7 +160,7 @@ Behaviour notes:
 
 | `changeType` | When | `beforeSnapshot` | `afterSnapshot` | `lineChanges` summary |
 |---|---|---|---|---|
-| `amend` | `applyAmendment` | sub state pre-mutation | sub state post-mutation | `{action, itemId, mrcDelta}` for actual deltas only |
+| `amend` | `applyAmendment` | sub state pre-mutation | sub state post-mutation | `{action, itemId, mrcDelta}` for actual deltas only; device entries `add_asset` / `retire_asset` (with `name`, `status`) and `move_asset` (`fromItemId`, `toItemId`) |
 | `renew` | `applyRenewal` | pre | post (+ `termChange`) | as above |
 | `cancel` | `applyCancel` | pre | post (status=`terminated`) | `null` (UI derives from `beforeSnapshot.items`) |
 | `merge-source` | `applyMergeRenewal` per source | pre | `null` (sources end terminal) | - |
@@ -226,6 +226,35 @@ ARC quote approval (status transitions through the lifecycle) reuses
   (`isArcCancelledLine`), and `restoreQuoteItem` rebuilds them from the
   subscription item. Pure rules live in `services/arcLineRemoval.ts`. Cancel
   quotes are excluded - their cancel lines keep their price.
+
+- **Plan change keeps the loaned device (Walix item 4).** When an amend
+  cancels the item a delivered / active device belongs to and adds a device
+  line of the same kind (offering, else product, else spec) under a bundle
+  line the same change adds, `applyLineChanges` moves the device to the new
+  item (`move_asset` entry) instead of returning it and creating a pending
+  one. Pure rule: `services/arcDeviceCarryOver.ts`; the pre-pass
+  (`loadDeviceCarryOver`) queries assets only when both a cancelled item and
+  such a device line exist, so sequential-mock tests are not shifted. A swap
+  under a kept bundle stays a swap.
+
+- **Added items take the offering name (Walix item 2).** `applyArcOrder`
+  passes `arcOrderLineNames(orderLines)` (source quote line id ->
+  `_arcMirroredName`, else `offeringName`, else `name`, skipping
+  "Configured Item") into `buildArcLineChange`, so an amend-added item is
+  named like a new sale, not after its specification.
+
+- **The subscription name follows a plan swap (Walix item 5).**
+  `applyLineChanges` returns the removed and added top-level item names;
+  `applyAmendment` / `applyRenewal` call `renameAfterItemSwap`
+  (`lib/subscriptionName.ts`), which replaces a removed name only where it is
+  a whole ", " part of the subscription name (an operator-edited name stays).
+
+- **Items change at activation, billing at the effective date (by design).**
+  A future-dated amend still replaces the items when the order is activated
+  (the old item reads `terminated` at once); only `effectiveAt` and the
+  event's `effectiveDate` move, and the connector ends the old billing items
+  the day before it. See the risk table of
+  `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`.
 
 - **`buildArcLineChange.add` MUST carry `parentQuoteLineId`.** Otherwise
   bundle-component lines added through ARC end up as standalone sub items

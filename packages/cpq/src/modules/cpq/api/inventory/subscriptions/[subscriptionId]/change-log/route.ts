@@ -3,6 +3,7 @@ import { cpqContextError, resolveCpqRouteContext } from '../../../../context'
 import { cpqChangeLogQuerySchema } from '../../../../../data/validators'
 import type { DefaultCpqInventoryService } from '../../../../../services/cpqInventoryService'
 import { withPerformers } from '../../../../../services/changeLogPerformers'
+import { withFulfillmentLabels } from '../../../../../services/changeLogFulfillmentLabels'
 import { handleArcError } from '../../../../_helpers/handleArcError'
 import { z } from 'zod'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
@@ -39,8 +40,10 @@ export async function GET(
       { page: query.page, pageSize: query.pageSize },
       scope,
     )
-    // UC-C5 rule 12: the performer's name, not only the id.
-    return NextResponse.json({ ...result, items: await withPerformers(ctx.em, result.items, scope) })
+    // UC-C5 rule 12: the performer's name, not only the id. Device details
+    // read with their option labels (Walix item 6).
+    const items = await withFulfillmentLabels(ctx.em, await withPerformers(ctx.em, result.items, scope), scope)
+    return NextResponse.json({ ...result, items })
   } catch (err) {
     return handleArcError(err, 'cpq/inventory/subscriptions/[subscriptionId]/change-log.GET')
   }
@@ -57,7 +60,9 @@ export const openApi: OpenApiRouteDoc = {
         'Paginated history of ARC changes applied to the subscription, most recent first. Each row carries ' +
         '`effectiveAt` (when the change takes effect: an amendment may take effect on a later, operator-chosen day), ' +
         '`performedAt` (when it was performed; null on rows written before 2026-12-10) and the performer: ' +
-        '`performedByUserId`, `performedByName`, `performedByEmail` (null for system jobs).',
+        '`performedByUserId`, `performedByName`, `performedByEmail` (null for system jobs). ' +
+        'Device-detail entries (`changeType: fulfillment`, `lineChanges[].action: fulfillment`) carry `valueLabel` / ' +
+        '`previousValueLabel` when a select option names the stored value (e.g. `zte` reads "ZTE").',
       query: cpqChangeLogQuerySchema,
       responses: [{ status: 200, description: 'Paginated change-log entries' }],
       errors: [cpqErrorDoc(400, 'Validation error'), cpqErrorDoc(500, 'Internal error')],

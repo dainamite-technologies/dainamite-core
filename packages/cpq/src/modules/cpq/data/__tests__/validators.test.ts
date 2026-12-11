@@ -22,6 +22,8 @@ import {
   cpqInventoryAssetCreateSchema,
   cpqConvertQuoteToOrderSchema,
   cpqOrderStatusTransitionSchema,
+  cpqSubscriptionStatusActionSchema,
+  cpqInventoryStatusTransitionSchema,
 } from '../validators'
 import { CPQ_STATUSES } from '../../services/types'
 
@@ -905,5 +907,30 @@ describe('offering sellability fields (#133)', () => {
     expect(updated.success).toBe(true)
     if (!updated.success) return
     expect(updated.data).not.toHaveProperty('defaultOfferingSellable')
+  })
+})
+
+describe('status action reason code and keepLaterStops (Walix L3, L4)', () => {
+  const subscriptionId = '11111111-1111-4111-8111-111111111111'
+
+  it('accepts a namespaced reason code on any action and the legacy status route', () => {
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'grace', reasonCode: 'prepaid.insufficient_funds' }).success).toBe(true)
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'terminate', reasonCode: 'walix:moved-away_2' }).success).toBe(true)
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'pause', reasonCode: null }).success).toBe(true)
+    expect(cpqInventoryStatusTransitionSchema.safeParse({ id: subscriptionId, targetStatus: 'suspended', reasonCode: 'ops.maintenance' }).success).toBe(true)
+  })
+
+  it('refuses a malformed reason code', () => {
+    for (const reasonCode of ['has space', '.leading', '', 'x'.repeat(65), 'emoji_\u2764']) {
+      expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'pause', reasonCode }).success).toBe(false)
+    }
+  })
+
+  it('accepts keepLaterStops on a resume only', () => {
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'resume', keepLaterStops: true }).success).toBe(true)
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'resume', keepLaterStops: false }).success).toBe(true)
+    const refused = cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'pause', keepLaterStops: true })
+    expect(refused.success).toBe(false)
+    if (!refused.success) expect(refused.error.issues[0].path).toEqual(['keepLaterStops'])
   })
 })

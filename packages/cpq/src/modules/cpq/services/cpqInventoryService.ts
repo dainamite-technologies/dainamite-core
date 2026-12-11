@@ -1,16 +1,21 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { resolveCustomerDisplayName } from '../lib/customerDisplayName'
+import { renameAfterItemSwap } from '../lib/subscriptionName'
+import { CARRY_OVER_DEVICE_STATUSES, planDeviceCarryOver } from './arcDeviceCarryOver'
 import {
   NEXT_SCHEDULED_STATUS_DATE_KEY,
   SCHEDULED_STATUS_METADATA_KEY,
   STOP_STATUSES,
   applyScheduledNow,
   expiredStopResumed,
+  isReasonCode,
   isoDay,
   planStatusAction,
   readScheduledStatuses,
+  readStatusReasonCode,
   withScheduledStatuses,
+  withStatusReasonCode,
   type StatusActionRequest,
   type StatusPlanEffect,
   type StatusRowPlan,
@@ -120,6 +125,18 @@ export interface ApplyStatusActionInput {
   /** Pause / suspend / grace only; defaults: paused → no_charge, suspended / grace → charge. */
   chargeBehavior?: StatusChargeBehavior | null
   reason?: string | null
+  /**
+   * Walix L3: structured reason beside the free-text `reason`, e.g.
+   * `prepaid.insufficient_funds` (`STATUS_REASON_CODE_PATTERN`). Kept on the
+   * row (`statusReasonCode`) and sent in the event (`reasonCode`).
+   */
+  reasonCode?: string | null
+  /**
+   * Walix L4, resume only (opt-in): end only the stop in force on `fromDate`
+   * and keep the stops scheduled after it. Default: a resume cancels every
+   * scheduled stop dated on or after `fromDate`.
+   */
+  keepLaterStops?: boolean
   performedByUserId?: string | null
 }
 
@@ -389,12 +406,18 @@ interface SubscriptionItemResultNode {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Walix L3: structured reason code of the current status period (`metadata.statusReasonCode`), when one was given. */
+  statusReasonCode?: string | null
   /** Review #3: status changes waiting for their date, in date order (`lib/statusSchedule.ts`). */
   scheduledStatuses?: ScheduledStatusChange[]
   children: SubscriptionItemResultNode[]
 }
 
 // ─── Service implementation ──────────────────────────────────────
+
+
+/** Names of the top-level items an ARC change removed and added, in line order. */
+type TopLevelSwap = { removed: string[]; added: string[] }
 
 export class DefaultCpqInventoryService {
   private em: EntityManager
@@ -513,7 +536,7 @@ export class DefaultCpqInventoryService {
     }, { orderBy: { sortOrder: 'asc' } })
 
     const itemTree = this.buildItemTree(allItems)
-    return { ...sub, items: itemTree, ...scheduledStatusField(sub.metadata) }
+    return { ...sub, items: itemTree, ...scheduledStatusField(sub.metadata), ...statusReasonCodeField(sub.metadata) }
   }
 
   async createSubscription(input: CreateSubscriptionInput, scope: TenantScope) {
@@ -794,7 +817,20 @@ export class DefaultCpqInventoryService {
       ? input.chargeBehavior ?? defaultChargeBehavior(target as 'paused' | 'suspended' | 'grace')
       : null
     const reason = input.reason?.trim() ? input.reason.trim() : null
-    const request: StatusActionRequest = { action, fromDate, toDate, chargeBehavior, reason }
+    const reasonCode = input.reasonCode?.trim() ? input.reasonCode.trim() : null
+    if (reasonCode && !isReasonCode(reasonCode)) {
+      throw { status: 400, error: 'reasonCode must be 1-64 letters, digits or _ . : - (starting with a letter or digit)', details: { code: 'invalid_reason_code' } }
+    }
+    if (input.keepLaterStops && action !== 'resume') throw { status: 400, error: 'keepLaterStops is only allowed for resume' }
+    const request: StatusActionRequest = {
+      action,
+      fromDate,
+      toDate,
+      chargeBehavior,
+      reason,
+      ...(reasonCode ? { reasonCode } : {}),
+      ...(input.keepLaterStops ? { keepLaterStops: true } : {}),
+    }
 
     const sub = await this.em.findOne(CpqInventorySubscription, {
       id: input.subscriptionId,
@@ -850,7 +886,7 @@ export class DefaultCpqInventoryService {
 
     const now = new Date()
     const lineChanges: Array<Record<string, unknown>> = []
-    const cancelledScheduled: Array<{ subscriptionItemId: string; status: string; fromDate: string }> = []
+    const cancelledScheduled: CancelledScheduledEntry[] = []
     for (const { item, plan } of planned) {
       lineChanges.push({
         action: 'status',
@@ -858,6 +894,7 @@ export class DefaultCpqInventoryService {
         fromStatus: plan.fromStatus,
         toStatus: plan.toStatus,
         effectiveDate: fromDate,
+        ...(reasonCode ? { statusReasonCode: reasonCode } : {}),
         ...(plan.effect === 'scheduled' ? { scheduled: true } : {}),
         ...(plan.cancelled.length > 0 ? { cancelledScheduled: plan.cancelled } : {}),
       })
@@ -876,7 +913,7 @@ export class DefaultCpqInventoryService {
       }
     }
     if (terminatedNow.length > 0 || (subPlan?.effect === 'now' && target === 'terminated')) {
-      await this.finishTermination(sub, terminatedNow, !itemLevel, fromDate, reason, scope, now)
+      await this.finishTermination(sub, terminatedNow, !itemLevel, fromDate, reason, scope, now, reasonCode)
     }
 
     await this.em.flush()
@@ -916,6 +953,7 @@ export class DefaultCpqInventoryService {
     reason: string | null,
     scope: TenantScope,
     now: Date,
+    reasonCode: string | null = null,
   ): Promise<void> {
     const itemIds = endedItems.map((item) => item.id)
     const assets = itemIds.length > 0 || wholeSubscription
@@ -941,7 +979,7 @@ export class DefaultCpqInventoryService {
       })
       const live = (remaining ?? []).filter((item) => !itemIds.includes(item.id))
       if (live.length === 0) {
-        writeStatusRowState(sub, { ...statusRowState(sub), status: 'terminated', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason, scheduled: [] })
+        writeStatusRowState(sub, { ...statusRowState(sub), status: 'terminated', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason, statusReasonCode: reasonCode, scheduled: [] })
         sub.terminatedAt = now
       }
     }
@@ -1035,7 +1073,15 @@ export class DefaultCpqInventoryService {
       const steps = dueStatusSteps(statusRowState(item), today)
       if (steps.length === 0) continue
       for (const step of steps) {
-        lineChanges.push({ action: 'status', itemId: item.id, fromStatus: step.fromStatus, toStatus: step.next.status, effectiveDate: step.request.fromDate, applied: true })
+        lineChanges.push({
+          action: 'status',
+          itemId: item.id,
+          fromStatus: step.fromStatus,
+          toStatus: step.next.status,
+          effectiveDate: step.request.fromDate,
+          ...(step.request.reasonCode ? { statusReasonCode: step.request.reasonCode } : {}),
+          applied: true,
+        })
         const key = JSON.stringify(step.request)
         const group = groups.get(key) ?? { request: step.request, itemIds: [] }
         group.itemIds.push(item.id)
@@ -1056,7 +1102,7 @@ export class DefaultCpqInventoryService {
     const wholeTerminated = subDue.some((step) => step.next.status === 'terminated')
     if (ended.length > 0 || wholeTerminated) {
       const endDate = wholeTerminated ? subDue[subDue.length - 1].request.fromDate : isoDay(ended[0]?.statusFromDate) ?? today
-      await this.finishTermination(sub, ended, wholeTerminated, endDate, sub.statusReason ?? null, scope, now)
+      await this.finishTermination(sub, ended, wholeTerminated, endDate, sub.statusReason ?? null, scope, now, readStatusReasonCode(sub.metadata))
     }
 
     await this.em.flush()
@@ -1707,12 +1753,14 @@ export class DefaultCpqInventoryService {
     const sub = await this.requireSubscription(input.subscriptionId, scope)
     const beforeSnapshot = await this.snapshotSubscription(sub, scope)
 
-    const { lineChangeSummary } = await this.applyLineChanges(
+    const { lineChangeSummary, topLevelSwap } = await this.applyLineChanges(
       sub,
       input.lineChanges,
       scope,
       null,
     )
+    // A plan change renames the subscription after the new plan (Walix item 5).
+    sub.name = renameAfterItemSwap(sub.name, topLevelSwap.removed, topLevelSwap.added)
 
     await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
 
@@ -1761,12 +1809,14 @@ export class DefaultCpqInventoryService {
     sub.currentTermEnd = toDateColumn(newEnd)
     if (input.term.newTermMonths != null) sub.termMonths = input.term.newTermMonths
 
-    const { lineChangeSummary } = await this.applyLineChanges(
+    const { lineChangeSummary, topLevelSwap } = await this.applyLineChanges(
       sub,
       input.lineChanges,
       scope,
       null,
     )
+    // A renewal that changes the plan renames the subscription too.
+    sub.name = renameAfterItemSwap(sub.name, topLevelSwap.removed, topLevelSwap.added)
 
     await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
 
@@ -2251,6 +2301,54 @@ export class DefaultCpqInventoryService {
   }
 
   /**
+   * The devices a plan change carries over, by the quote line of the new
+   * device line (`planDeviceCarryOver`). Reads nothing unless the change both
+   * cancels items and adds a device under a parent line it adds.
+   */
+  private async loadDeviceCarryOver(
+    sub: CpqInventorySubscription,
+    lineChanges: ArcLineChange[],
+    isAssetAdd: (lc: ArcLineChange) => boolean,
+    scope: TenantScope,
+  ): Promise<Map<string, CpqInventoryAsset>> {
+    const addedLineIds = new Set(
+      lineChanges.filter((lc) => lc.action === 'add' && lc.quoteLineId).map((lc) => lc.quoteLineId as string),
+    )
+    const lines = lineChanges
+      .filter(
+        (lc) =>
+          lc.action === 'add' &&
+          !!lc.quoteLineId &&
+          !!lc.itemInput &&
+          !lc.itemInput.parentItemId &&
+          !!lc.parentQuoteLineId &&
+          addedLineIds.has(lc.parentQuoteLineId) &&
+          isAssetAdd(lc),
+      )
+      .map((lc) => ({
+        quoteLineId: lc.quoteLineId as string,
+        offeringId: lc.itemInput?.offeringId ?? null,
+        productId: lc.itemInput?.productId ?? null,
+        specId: lc.itemInput?.specId ?? null,
+      }))
+    const cancelledItemIds = new Set(
+      lineChanges
+        .filter((lc) => lc.action === 'cancel' && !lc.sourceAssetId && lc.sourceSubscriptionItemId)
+        .map((lc) => lc.sourceSubscriptionItemId as string),
+    )
+    if (lines.length === 0 || cancelledItemIds.size === 0) return new Map()
+    const devices = await this.em.find(CpqInventoryAsset, {
+      subscriptionId: sub.id,
+      subscriptionItemId: { $in: Array.from(cancelledItemIds) },
+      status: { $in: [...CARRY_OVER_DEVICE_STATUSES] },
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    return planDeviceCarryOver({ devices: devices ?? [], cancelledItemIds, lines })
+  }
+
+  /**
    * Apply ARC line changes to a subscription's item set in place.
    * Returns a per-line summary ready to write into ChangeLog.line_changes.
    */
@@ -2259,11 +2357,14 @@ export class DefaultCpqInventoryService {
     lineChanges: ArcLineChange[],
     scope: TenantScope,
     _ignored: null,
-  ): Promise<{ lineChangeSummary: Array<Record<string, unknown>> }> {
+  ): Promise<{ lineChangeSummary: Array<Record<string, unknown>>; topLevelSwap: TopLevelSwap }> {
     void _ignored
 
     const summary: Array<Record<string, unknown>> = []
-    if (lineChanges.length === 0) return { lineChangeSummary: summary }
+    // Top-level items this change removes and adds (a plan change), so the
+    // caller can rename the subscription (`renameAfterItemSwap`).
+    const topLevelSwap: TopLevelSwap = { removed: [], added: [] }
+    if (lineChanges.length === 0) return { lineChangeSummary: summary, topLevelSwap }
 
     // Pre-load assetizable specs for new items to decide whether to materialize
     // assets on add lines.
@@ -2304,10 +2405,18 @@ export class DefaultCpqInventoryService {
       }
     }
 
+    // Walix item 4: a plan change keeps the loaned device at the customer's
+    // site (moves it under the new plan's item) instead of returning it and
+    // adding a pending one (`arcDeviceCarryOver.ts`).
+    const carryOver = await this.loadDeviceCarryOver(sub, lineChanges, isAssetAdd, scope)
+    const carriedAssetIds = new Set(Array.from(carryOver.values(), (asset) => asset.id))
+
     for (const lc of lineChanges) {
       if (lc.sourceAssetId && (lc.action === 'modify' || lc.action === 'cancel')) {
         // #126: a line mirrored from an asset. Keeping it changes nothing.
         if (lc.action === 'modify') continue
+        // Carried over to the new plan: recorded on the new device line.
+        if (carriedAssetIds.has(lc.sourceAssetId)) continue
         const asset = await this.em.findOne(CpqInventoryAsset, {
           id: lc.sourceAssetId,
           subscriptionId: sub.id,
@@ -2321,7 +2430,7 @@ export class DefaultCpqInventoryService {
         const before = asset.status
         asset.status = retiredAssetStatus(asset.status)
         if (asset.status !== before) {
-          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: lc.quoteLineId ?? null, status: asset.status })
+          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: lc.quoteLineId ?? null, status: asset.status, name: asset.name })
         }
         continue
       }
@@ -2333,6 +2442,22 @@ export class DefaultCpqInventoryService {
         const parentItemId =
           lc.itemInput.parentItemId ??
           (lc.parentQuoteLineId ? quoteLineToFinalItemId.get(lc.parentQuoteLineId) ?? null : null)
+        const carried = lc.quoteLineId ? carryOver.get(lc.quoteLineId) : undefined
+        if (carried) {
+          // Same device, new plan: keep its id, status, details and billing.
+          const fromItemId = carried.subscriptionItemId ?? null
+          carried.subscriptionItemId = parentItemId
+          summary.push({
+            action: 'move_asset',
+            assetId: carried.id,
+            quoteLineId: lc.quoteLineId ?? null,
+            fromItemId,
+            toItemId: parentItemId,
+            name: carried.name,
+            status: carried.status,
+          })
+          continue
+        }
         const code = await this.generateAssetCode(scope)
         const asset = this.em.create(CpqInventoryAsset, {
           id: crypto.randomUUID(),
@@ -2413,6 +2538,7 @@ export class DefaultCpqInventoryService {
           sortOrder: lc.itemInput.sortOrder ?? 0,
         })
         this.em.persist(item)
+        if (!parentItemId) topLevelSwap.added.push(item.name)
 
         summary.push({
           action: 'add',
@@ -2440,6 +2566,7 @@ export class DefaultCpqInventoryService {
           }
         }
         setRowStatus(item, 'terminated')
+        if (!item.parentItemId) topLevelSwap.removed.push(item.name)
 
         // Retire the devices attached to this item (#126: delivered ones come
         // back as `returned`, undelivered ones are `cancelled`).
@@ -2451,11 +2578,13 @@ export class DefaultCpqInventoryService {
           status: { $nin: ['returned', 'cancelled'] },
         })
         for (const asset of assets) {
+          // Carried over to the new plan's item (plan change): not returned.
+          if (carriedAssetIds.has(asset.id)) continue
           asset.status = retiredAssetStatus(asset.status)
           // Recorded like a device line's own return, so billing stops the
           // device too (its line may be processed after this one and then
           // sees nothing left to change).
-          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: null, status: asset.status })
+          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: null, status: asset.status, name: asset.name })
         }
 
         summary.push({
@@ -2511,7 +2640,7 @@ export class DefaultCpqInventoryService {
       }
     }
 
-    return { lineChangeSummary: summary }
+    return { lineChangeSummary: summary, topLevelSwap }
   }
 
   private async recomputeSubscriptionAggregatesInPlace(
@@ -2611,6 +2740,7 @@ export class DefaultCpqInventoryService {
             }
           : {}),
         ...scheduledStatusField(item.metadata),
+        ...statusReasonCodeField(item.metadata),
         children: [],
       })
     }
@@ -2705,6 +2835,12 @@ function scheduledStatusField(metadata: unknown): { scheduledStatuses?: Schedule
   return scheduledStatuses.length > 0 ? { scheduledStatuses } : {}
 }
 
+/** `statusReasonCode` of a read model, present only when the row has one (Walix L3). */
+function statusReasonCodeField(metadata: unknown): { statusReasonCode?: string } {
+  const statusReasonCode = readStatusReasonCode(metadata)
+  return statusReasonCode ? { statusReasonCode } : {}
+}
+
 function statusRowState(row: CpqInventorySubscription | CpqInventorySubscriptionItem): StatusRowState {
   const charge = row.statusChargeBehavior
   return {
@@ -2713,6 +2849,7 @@ function statusRowState(row: CpqInventorySubscription | CpqInventorySubscription
     statusToDate: isoDay(row.statusToDate),
     statusChargeBehavior: charge === 'charge' || charge === 'no_charge' ? charge : null,
     statusReason: row.statusReason ?? null,
+    statusReasonCode: readStatusReasonCode(row.metadata),
     scheduled: readScheduledStatuses(row.metadata),
   }
 }
@@ -2722,10 +2859,20 @@ function writeStatusRowState(row: CpqInventorySubscription | CpqInventorySubscri
   row.statusToDate = next.statusToDate ? toDateColumn(next.statusToDate) : null
   row.statusChargeBehavior = next.statusChargeBehavior
   row.statusReason = next.statusReason
-  const before = readScheduledStatuses(row.metadata)
-  if (JSON.stringify(before) !== JSON.stringify(next.scheduled)) {
-    row.metadata = withScheduledStatuses(row.metadata ?? null, next.scheduled)
+  // The metadata is reassigned only when it changes (scheduled changes, or
+  // the reason code of the period in force).
+  let metadata = row.metadata ?? null
+  let metadataChanged = false
+  if (JSON.stringify(readScheduledStatuses(metadata)) !== JSON.stringify(next.scheduled)) {
+    metadata = withScheduledStatuses(metadata, next.scheduled)
+    metadataChanged = true
   }
+  const reasonCode = next.statusReasonCode ?? null
+  if (readStatusReasonCode(metadata) !== reasonCode) {
+    metadata = withStatusReasonCode(metadata, reasonCode)
+    metadataChanged = true
+  }
+  if (metadataChanged) row.metadata = metadata
   setRowStatus(row, next.status)
 }
 
@@ -2791,7 +2938,7 @@ function statusActionEvent(
   subscriptionItemIds: string[],
   request: StatusActionRequest,
   itemLevel: boolean,
-  cancelledScheduled: Array<{ subscriptionItemId: string; status: string; fromDate: string }>,
+  cancelledScheduled: CancelledScheduledEntry[],
 ): StatusActionEvent {
   const envelope = { tenantId: scope.tenantId, organizationId: scope.organizationId, subscriptionId, subscriptionItemIds }
   const target = SUBSCRIPTION_STATUS_ACTION_TARGET[request.action]
@@ -2799,7 +2946,16 @@ function statusActionEvent(
     // `wholeSubscription` is the action's scope, decided here (review F6): a
     // replayed item-level terminate must not end the other items just because
     // the subscription has since been terminated.
-    return { id: 'cpq.subscription.terminated', payload: { ...envelope, effectiveDate: request.fromDate, reason: request.reason, wholeSubscription: !itemLevel } }
+    return {
+      id: 'cpq.subscription.terminated',
+      payload: {
+        ...envelope,
+        effectiveDate: request.fromDate,
+        reason: request.reason,
+        ...(request.reasonCode ? { reasonCode: request.reasonCode } : {}),
+        wholeSubscription: !itemLevel,
+      },
+    }
   }
   return {
     id: 'cpq.subscription_item.status_changed',
@@ -2810,6 +2966,7 @@ function statusActionEvent(
       toDate: request.toDate,
       ...(request.chargeBehavior ? { chargeBehavior: request.chargeBehavior } : {}),
       reason: request.reason,
+      ...(request.reasonCode ? { reasonCode: request.reasonCode } : {}),
       // Scheduled stops this action cancelled: billing removes their periods.
       ...(cancelledScheduled.length > 0 ? { cancelledScheduled } : {}),
     },
@@ -2817,6 +2974,9 @@ function statusActionEvent(
 }
 
 type DueStatusStep = { fromStatus: string; next: StatusRowState; request: StatusActionRequest }
+
+/** One entry of an event's `cancelledScheduled`. */
+type CancelledScheduledEntry = { subscriptionItemId: string; status: string; fromDate: string; reasonCode?: string }
 
 /** What the daily job does to one row on `today`: end an expired stop, apply a due scheduled change (in date order). */
 export function dueStatusSteps(row: StatusRowState, today: string): DueStatusStep[] {
@@ -2831,7 +2991,14 @@ export function dueStatusSteps(row: StatusRowState, today: string): DueStatusSte
       steps.push({
         fromStatus: state.status,
         next: applied,
-        request: { action: scheduled.action, fromDate: scheduled.fromDate, toDate: scheduled.toDate, chargeBehavior: scheduled.chargeBehavior, reason: scheduled.reason },
+        request: {
+          action: scheduled.action,
+          fromDate: scheduled.fromDate,
+          toDate: scheduled.toDate,
+          chargeBehavior: scheduled.chargeBehavior,
+          reason: scheduled.reason,
+          ...(scheduled.reasonCode ? { reasonCode: scheduled.reasonCode } : {}),
+        },
       })
       state = applied
       continue

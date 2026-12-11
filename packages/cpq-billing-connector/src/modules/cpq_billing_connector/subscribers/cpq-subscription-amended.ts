@@ -26,8 +26,10 @@ import { reportRefusedCharges } from '../lib/billingSyncProblems'
  *   2. End-dates every Billing Item of each removed subscription item at
  *      `effectiveDate - 1 day`, clamped to `billStartDate - 1 day` for an
  *      item that has not started yet (`lib/arcEndDate.ts`), with the
- *      generated credit reason `subscription_amended`. A returned device
- *      (asset) arrives here too, keyed by its asset id.
+ *      generated credit reason `subscription_amended`. A one-time item whose
+ *      charge falls on or before `effectiveDate` is left as it is (already
+ *      incurred). A returned device (asset) arrives here too, keyed by its
+ *      asset id.
  *   3. Re-rates every changed item (`changedItems`, #126): its recurring
  *      Billing Items end the day before `effectiveDate` and a new one at the
  *      new price starts on it (`lib/arcRerate.ts`).
@@ -91,7 +93,13 @@ export function removedItemEndDate(effectiveDate: string, billStartDate?: Date |
   return arcItemEndDate(effectiveDate, billStartDate)
 }
 
-/** End-date updates (with the `subscription_amended` reason) for removed items. */
+/**
+ * End-date updates (with the `subscription_amended` reason) for removed items.
+ * A removed one-time item whose charge falls on or before the effective date
+ * is kept (Walix item 14): a plan change effective on the installation day
+ * must not drop the installation fee. One that would charge later still ends
+ * before its start and never bills.
+ */
 export function buildRemovedItemUpdates(
   items: ArcEndDateItem[],
   payload: Pick<AmendedPayload, 'effectiveDate'>,
@@ -101,6 +109,7 @@ export function buildRemovedItemUpdates(
     effectiveDate: payload.effectiveDate,
     code: 'subscription_amended',
     reference,
+    keepIncurredOneTime: true,
   })
 }
 

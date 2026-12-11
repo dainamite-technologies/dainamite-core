@@ -124,4 +124,30 @@ describe('cpq-subscription-amended (removed items)', () => {
       expect.objectContaining({ id: 'future', billEndDate: '2026-11-19', creditReasonCode: 'subscription_amended' }),
     ])
   })
+
+  it('keeps a one-time installation charged on the effective date, ends the recurring plan (Walix item 14)', async () => {
+    const plan = { id: 'plan', billAccountId: 'acc-1', type: 'recurring', billStartDate: new Date('2027-01-11T00:00:00Z'), billEndDate: null }
+    const installation = { id: 'install', billAccountId: 'acc-1', type: 'one_time', billStartDate: new Date('2027-01-11T00:00:00Z'), billEndDate: null }
+    const laterVisit = { id: 'visit', billAccountId: 'acc-1', type: 'one_time', billStartDate: new Date('2027-01-20T00:00:00Z'), billEndDate: null }
+    findItemsBySubscriptionItem.mockResolvedValue([plan, installation, laterVisit])
+    await handleAmended({
+      ...scope,
+      subscriptionId: 'sub-1',
+      customerId: 'c-1',
+      effectiveDate: '2027-01-11',
+      removedSubscriptionItemIds: ['si-1'],
+      sourceOrderId: 'order-1',
+    })
+    expect(writes().map((w) => [w.id, w.billEndDate])).toEqual([
+      ['plan', '2027-01-10'],
+      ['visit', '2027-01-19'],
+    ])
+  })
+
+  it('a cancel on the installation day still ends the installation before its start (unchanged)', async () => {
+    const installation = { id: 'install', billAccountId: 'acc-1', type: 'one_time', billStartDate: new Date('2027-01-11T00:00:00Z'), billEndDate: null }
+    findItemsBySubscription.mockResolvedValue([installation])
+    await handleCancelled({ ...scope, subscriptionId: 'sub-1', effectiveDate: '2027-01-11', sourceOrderId: 'order-1' })
+    expect(writes().map((w) => [w.id, w.billEndDate])).toEqual([['install', '2027-01-10']])
+  })
 })

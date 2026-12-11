@@ -54,6 +54,13 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
   `applicabilityCondition` matches the configuration. Five `ruleType`s:
   `discount_percent`, `discount_absolute`, `surcharge_percent`,
   `surcharge_absolute`, `price_override`.
+- **Pricing configuration** (what conditions and dimensions read) is built by
+  `buildPricingConfiguration` (`lib/pricingContext.ts`) at the three merge
+  points of `cpqQuotingService` (add line, update line, recalc): `quote_type`
+  (the quote's type: `new`, `amend`, `renew`, `cancel`), then `quoteContext`,
+  then the offering's design-time values, then the line configuration, later
+  sources winning. `quote_type` is a documented public key (package README,
+  "Pricing context"); do not drop it or change its values without a major.
 - **Three prices**: list (engine), standard (after rules), offer (after
   negotiated adjustments). Rules produce the standard price; offer belongs
   to [`../price-adjustments/SKILL.md`](../price-adjustments/SKILL.md).

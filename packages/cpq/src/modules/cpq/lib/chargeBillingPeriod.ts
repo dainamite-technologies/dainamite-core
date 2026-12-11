@@ -200,17 +200,58 @@ export function buildRecurringPayloadCharges(
   charges: ReadonlyArray<Record<string, unknown>> | null | undefined,
   quantity: number,
   monthlyTotal: number,
-): Array<{ type: 'recurring'; unitPrice: number; description: string; billingPeriod?: ChargeBillingPeriod; phases?: PayloadPhase[] }> {
+): Array<{ type: 'recurring'; unitPrice: number; description: string; name?: string; billingPeriod?: ChargeBillingPeriod; phases?: PayloadPhase[] }> {
   return recurringChargesByPeriod(charges, quantity, monthlyTotal).map((entry) => {
     const key = billingPeriodKey(entry.billingPeriod)
     const ofPeriod = (charges ?? []).filter((charge) => charge.chargeType === 'mrc' && billingPeriodKey(chargeBillingPeriod(charge)) === key)
     const phases = mergeRecurringPhases(ofPeriod, quantity)
+    const name = payloadChargeName(ofPeriod)
     return {
       type: 'recurring' as const,
       unitPrice: entry.unitPrice,
       description: 'Recurring charge',
+      ...(name ? { name } : {}),
       ...billingPeriodField(entry.billingPeriod),
       ...(phases.length ? { phases } : {}),
     }
   })
+}
+
+/** Longest `name` a payload charge carries (billing descriptions take 500 characters). */
+export const PAYLOAD_CHARGE_NAME_MAX = 200
+
+/**
+ * The CPQ charge name(s) behind one payload charge (spec 2026-12-11 Walix
+ * upstream seams, item 6): the `chargeName` of the stored charges that make
+ * up its amount (a positive `totalPrice`), distinct names joined with
+ * " + ", capped at `PAYLOAD_CHARGE_NAME_MAX`. Undefined when no charge
+ * contributes or one of them has no name, so the payload stays as before and
+ * the connector keeps its generic text.
+ */
+export function payloadChargeName(charges: ReadonlyArray<Record<string, unknown>>): string | undefined {
+  const contributing = charges.filter((charge) => {
+    const total = Number(charge.totalPrice)
+    return charge.totalPrice != null && Number.isFinite(total) && total > 0
+  })
+  if (contributing.length === 0) return undefined
+  const names: string[] = []
+  for (const charge of contributing) {
+    const name = typeof charge.chargeName === 'string' ? charge.chargeName.trim() : ''
+    if (!name) return undefined
+    if (!names.includes(name)) names.push(name)
+  }
+  const joined = names.join(' + ')
+  return joined.length > PAYLOAD_CHARGE_NAME_MAX ? `${joined.slice(0, PAYLOAD_CHARGE_NAME_MAX - 3).trimEnd()}...` : joined
+}
+
+/**
+ * The one-time payload charge of a line or item: `amount` is its NRC total,
+ * `name` the CPQ charge name(s) of its NRC charges (`payloadChargeName`).
+ */
+export function buildOneTimePayloadCharge(
+  charges: ReadonlyArray<Record<string, unknown>> | null | undefined,
+  amount: number,
+): { type: 'one_time'; amount: number; description: string; name?: string } {
+  const name = payloadChargeName((charges ?? []).filter((charge) => charge.chargeType === 'nrc'))
+  return { type: 'one_time', amount, description: 'One-time charge', ...(name ? { name } : {}) }
 }

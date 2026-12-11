@@ -1,4 +1,5 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import { applyInvoiceLineSetting } from '../lib/invoiceLineDescriptions'
 import { BillingApiClient, type ItemCreatePayload, type Scope } from '../lib/billingApiClient'
 import {
   billingItemCreateFields,
@@ -113,6 +114,9 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
   if (added.length === 0 && removed.length === 0 && changed.length === 0) return
 
   const container = await createRequestContainer()
+  // Item 6 (spec 2026-12-11): CPQ charge names as item text, when the setting is on.
+  payload = await applyInvoiceLineSetting(container, payload)
+  const changedItems = payload.changedItems ?? []
   const billingApi = new BillingApiClient(container)
   const scope: Scope = {
     tenantId: payload.tenantId,
@@ -158,7 +162,7 @@ export default async function handle(payload: AmendedPayload): Promise<void> {
   }
 
   // 3. Re-rate the items whose recurring price changed.
-  await applyRerates(billingApi, scope, accountId, changed, {
+  await applyRerates(billingApi, scope, accountId, changedItems, {
     subscriptionId: payload.subscriptionId,
     effectiveDate: payload.effectiveDate,
     sourceOrderId: payload.sourceOrderId,

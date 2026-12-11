@@ -95,6 +95,38 @@ Tests: `__tests__/lib/chargeMapperPeriodPhases.test.ts`, `__tests__/lib/arcRerat
 engine: spec P Example A, spec L yearly mobile plan, pause / resume / terminate).
 API test against a running app: `__integration__/TC-CONN-001.spec.ts`.
 
+### Invoice line text: CPQ charge names (setting `invoice_line_charge_names`)
+
+A Billing Item's description, which billing copies to the invoice line, is
+`<product name> - <charge text>`. By default the charge text is CPQ's generic
+`Recurring charge` / `One-time charge`, as before. CPQ also sends each
+payload charge's `name` (the CPQ charge name, or several joined with " + "
+when one payload charge sums several CPQ charges; absent when one of them has
+no name). Turn the setting on to use it:
+`Fibra 300 - Servicio mensual`, `Fibra 300 - Instalación única`. A charge
+without a name keeps the generic text.
+
+It is opt-in because the text reaches customers' invoices. It applies to
+Billing Items created after the switch (activation, items added by an
+amendment or renewal, re-rated items); existing items keep their text, and
+`source_ref` keys do not change. The value lives in Open Mercato's module
+configs (module `cpq_billing_connector`, name `invoice_line_charge_names`,
+boolean), per tenant with the instance-wide value as fallback:
+
+```bash
+yarn mercato cpq_billing_connector invoice-line-names --on                 # whole instance
+yarn mercato cpq_billing_connector invoice-line-names --on --tenant <id>   # one tenant
+yarn mercato cpq_billing_connector invoice-line-names                      # show the value
+```
+
+```ts
+// or from your module's setup.ts / a script
+import { setInvoiceLineChargeNames } from '@dainamite/cpq-billing-connector/modules/cpq_billing_connector/lib/invoiceLineDescriptions'
+await setInvoiceLineChargeNames(container, true, { tenantId })
+```
+
+Needs the Open Mercato `configs` module; without it the setting reads as off.
+
 ## Order billing setup (Billing tab)
 
 Spec: [`.ai/specs/2026-11-15-cpq-billing-connector-order-billing-setup.md`](../../.ai/specs/2026-11-15-cpq-billing-connector-order-billing-setup.md).

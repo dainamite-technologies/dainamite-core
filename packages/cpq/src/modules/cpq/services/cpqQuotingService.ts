@@ -15,6 +15,7 @@ import { withChargeWaterfall } from './priceAdjustments/chargeWaterfall'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
 import { assertAmendEffectiveDateAllowed } from '../lib/arcEffectiveDate'
+import { buildPricingConfiguration } from '../lib/pricingContext'
 import { emitQuoteWriteEvents, type QuoteWriteEvents } from './priceAdjustments/quotePricingEvents'
 import { computeWaterfallSummary } from './priceAdjustments/pricingSnapshot'
 import { storedRuleCodes, withoutSchedule } from '../lib/priceSchedule'
@@ -295,12 +296,13 @@ export class DefaultCpqQuotingService {
       })
     }
 
-    // Merge context: quoteContext + designTimeValues + user configuration
-    const mergedConfig = {
-      ...(cpqConfig.quoteContext ?? {}),
-      ...(offering?.designTimeValues ?? {}),
-      ...item.configuration,
-    }
+    // Merge context: quote_type + quoteContext + designTimeValues + user configuration
+    const mergedConfig = buildPricingConfiguration({
+      quoteType: cpqConfig.quoteType,
+      quoteContext: cpqConfig.quoteContext,
+      designTimeValues: offering?.designTimeValues,
+      configuration: item.configuration,
+    })
 
     // If termMonths is provided, include it in the merged config for pricing
     if (item.termMonths) {
@@ -559,11 +561,12 @@ export class DefaultCpqQuotingService {
       })
     }
 
-    const mergedConfig = {
-      ...(cpqConfig.quoteContext ?? {}),
-      ...(offering?.designTimeValues ?? {}),
-      ...update.configuration,
-    }
+    const mergedConfig = buildPricingConfiguration({
+      quoteType: cpqConfig.quoteType,
+      quoteContext: cpqConfig.quoteContext,
+      designTimeValues: offering?.designTimeValues,
+      configuration: update.configuration,
+    })
 
     if (update.termMonths) {
       mergedConfig.term_months = update.termMonths
@@ -1156,11 +1159,12 @@ export class DefaultCpqQuotingService {
         })
       }
 
-      const mergedConfig = {
-        ...(cpqConfig.quoteContext ?? {}),
-        ...(offering?.designTimeValues ?? {}),
-        ...lineConfig.configuration,
-      }
+      const mergedConfig = buildPricingConfiguration({
+        quoteType: cpqConfig.quoteType,
+        quoteContext: cpqConfig.quoteContext,
+        designTimeValues: offering?.designTimeValues,
+        configuration: lineConfig.configuration,
+      })
 
       if (lineConfig.termMonths) {
         mergedConfig.term_months = lineConfig.termMonths

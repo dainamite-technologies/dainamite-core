@@ -56,6 +56,29 @@ The package ships `src/` (for TypeScript consumers' types) and
 build convention, no `.d.ts` is emitted — `exports.types` resolves
 directly to source.
 
+## Pricing context
+
+Price rules (`applicabilityCondition`), charge applicability conditions and
+pricing-table dimensions read their attribute from the line's pricing
+configuration. CPQ builds it at every pricing point (add line, update line,
+recalculate) by merging, later sources winning:
+
+1. `quote_type`: the quote's type, one of `new`, `amend`, `renew`, `cancel`;
+2. the quote context (`quoteContext`, e.g. `customer_type`, `customer_domain`);
+3. the offering's design-time values;
+4. the line's own configuration.
+
+So a rule with the condition `quote_type` not equals `new` applies to amend,
+renew and cancel quotes only, and `quote_type` equals `renew` to renewals only.
+A quote context value or an attribute code named `quote_type` still wins over
+the quote's type, as before the key existed: do not use `quote_type` as an
+attribute code. Source of truth: `src/modules/cpq/lib/pricingContext.ts`
+(`QUOTE_TYPE_CONTEXT_KEY`, `QUOTE_TYPE_CONTEXT_VALUES`).
+
+The calculate-price preview (`POST /api/cpq/quotes/price`, AI tool
+`cpq.calculate_price`) prices the configuration exactly as sent and merges no
+quote context: send `quote_type` in `configuration` to preview such a rule.
+
 ## Header action spots
 
 Every CPQ record page renders its header buttons through `DetailHeaderActions`.
@@ -85,6 +108,98 @@ without one goes after the page's buttons, before the trailing menu.
 The widget renders one `Button` (no wrapper, no helper text) and gets
 `context = { recordId, record, reload? }` and `data = record`. Source of truth:
 `src/modules/cpq/lib/detailHeaderActions.ts`.
+
+### Hide or replace a built-in button
+
+Each header row is also a UMES component handle:
+`section:<spot id with ':' turned into '.'>`, for example
+`section:cpq.order.detail.header-actions` (`detailHeaderActionsComponentId(spotId)`,
+or `CPQ_ORDER_HEADER_ACTIONS.componentId`). A `propsTransform` override in your
+module's `widgets/components.ts` gets the row's props (`spotId`, `context`,
+`actions`, `trailing`) and can hide or replace a built-in button by its id.
+The order page publishes its ids in `CPQ_ORDER_HEADER_ACTIONS.actionIds`
+(`view-sales-order`, `source-quote`, `activate`, `cancel`); these ids are a
+public contract like the spot ids.
+
+```ts
+// widgets/components.ts of your module
+import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
+import {
+  CPQ_ORDER_HEADER_ACTIONS,
+  hideHeaderActions,
+  replaceHeaderAction,
+} from '@dainamite/cpq/modules/cpq/lib/detailHeaderActions'
+
+export const componentOverrides: ComponentOverride[] = [
+  // Hide the built-in Activate button (e.g. an injected widget activates instead):
+  {
+    target: { componentId: CPQ_ORDER_HEADER_ACTIONS.componentId },
+    priority: 100,
+    propsTransform: hideHeaderActions(CPQ_ORDER_HEADER_ACTIONS.actionIds.activate),
+  },
+  // Or render your own button in its place (same priority, shown only when Activate would be):
+  // propsTransform: replaceHeaderAction(CPQ_ORDER_HEADER_ACTIONS.actionIds.activate,
+  //   (action, props) => (action.node ? <MyActivateButton order={props.context.record} /> : null)),
+]
+export default componentOverrides
+```
+
+Run `yarn generate` after adding `widgets/components.ts`. Gate an override
+with `features` to apply it only to some users. Without an override every row
+renders as before.
+
+## Wizard step types from your module
+
+The wizard runner (the built-in run page `/backend/cpq/wizards/<code>` and every
+`WizardRunner`) renders each step through the UMES component handle
+`section:cpq.wizard.step.<type>`. Contribute a step type from your module's
+`widgets/components.ts`; the generator discovers it, so no registration call is
+needed:
+
+```ts
+// src/modules/<your_module>/widgets/components.ts
+import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
+import { defineWizardStepType } from '@dainamite/cpq/modules/cpq/workflows/stepTypeOverrides'
+import { SiteSurveyStep } from '../components/SiteSurveyStep' // a client component taking WizardStepProps
+
+export const componentOverrides: ComponentOverride[] = [
+  defineWizardStepType({ type: 'acme_site_survey', component: SiteSurveyStep }),
+]
+export default componentOverrides
+```
+
+Then `yarn generate` and use `"type": "acme_site_survey"` in a wizard
+definition's steps. The step gets `WizardStepProps`
+(`@dainamite/cpq/modules/cpq/workflows/types`): `stepDefinition`, `config`,
+`stepData`, `params`, `quoteId`, `customerId`, `scope`, `onComplete(output)`,
+`onBack()`, `onSkip()`. Options: `features` (only users with them get the
+step), `priority` (highest wins when two modules provide the same type),
+`moduleId`. The same handle can wrap or replace a built-in step type
+(`customer_select`, `offering_select`, `product_configure`, `item_list`,
+`review`, `inventory_select`). `registerStepType` keeps working as a fallback.
+
+## Public entry points
+
+Besides the module itself (`@dainamite/cpq`), these subpaths are a documented,
+stable API (`package.json` `exports`). Other deep imports
+(`@dainamite/cpq/modules/cpq/...`) work but are internal and may change in a
+minor release.
+
+| Import | What | Where it runs |
+|---|---|---|
+| `@dainamite/cpq/fulfillment` | Fulfillment-time ("device details") helpers: `activeFulfillmentAttributes`, `missingRequiredFulfillment`, `changedFulfillmentValues`, `filledFulfillmentValues`, `isBlankValue`, `normalizeAttributeValue`, `FULFILLMENT_TIME`, the `cpq.asset.*` / `cpq.attribute.*` error codes, type `FulfillmentAttributeView`; refusal text helpers `activationDateErrorText` (`ACTIVATION_DATE_OUT_OF_RANGE`) and `arcEffectiveDateErrorText` (`ARC_EFFECTIVE_DATE_OUT_OF_RANGE`) | server and client (pure) |
+| `@dainamite/cpq/fulfillment/editor` | `FulfillmentValuesEditor` (props `attributes`, `values`, `onChange`, `disabled?`, `testIdPrefix?`; type `FulfillmentValuesEditorProps`), the editor of the order activation dialog and the asset page | client components only |
+
+```tsx
+'use client'
+import { activeFulfillmentAttributes, missingRequiredFulfillment, activationDateErrorText } from '@dainamite/cpq/fulfillment'
+import { FulfillmentValuesEditor } from '@dainamite/cpq/fulfillment/editor'
+
+const attributes = activeFulfillmentAttributes(offeringAttributes)
+<FulfillmentValuesEditor attributes={attributes} values={values} onChange={setValues} testIdPrefix="walix-activation" />
+// After a 422 from POST /api/cpq/orders/{id}/activate:
+const text = activationDateErrorText(t, body, formatDay) ?? fallbackText
+```
 
 ## Distribution model (per SPEC-001)
 

@@ -2,26 +2,22 @@
 import * as React from 'react'
 import { useInjectionWidgets } from '@open-mercato/ui/backend/injection/InjectionSpot'
 import { getWidgetSharedState } from '@open-mercato/ui/backend/injection/WidgetSharedState'
-import type { DetailHeaderActionsContext } from '../lib/detailHeaderActions'
+import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
+import {
+  detailHeaderActionsComponentId,
+  type DetailHeaderActionsRowProps,
+  type HeaderActionEntry,
+} from '../lib/detailHeaderActions'
 
-export type DetailHeaderAction = {
-  /** Stable id, used as the React key. */
-  id: string
-  /** Higher renders further left; the page's priority table is the contract. */
-  priority: number
-  /** The button. `null` / `false` hides the action (e.g. the status does not allow it). */
-  node: React.ReactNode
-}
+/**
+ * One of the page's own buttons: stable `id` (the React key and the id a
+ * `propsTransform` matches), `priority` (higher renders further left; the
+ * page's priority table is the contract) and `node` (`null` / `false` hides
+ * the action, e.g. the status does not allow it).
+ */
+export type DetailHeaderAction = HeaderActionEntry
 
-type DetailHeaderActionsProps<TRecord> = {
-  /** Spot whose widgets are rendered as extra buttons in this row. */
-  spotId: string
-  context: DetailHeaderActionsContext<TRecord>
-  /** The page's own buttons. */
-  actions: DetailHeaderAction[]
-  /** Rendered last, after every injected button (the "More actions" menu). */
-  trailing?: React.ReactNode
-}
+type DetailHeaderActionsProps<TRecord> = DetailHeaderActionsRowProps<TRecord>
 
 type RowItem = { key: string; priority: number; injected: boolean; index: number; node: React.ReactNode }
 
@@ -33,8 +29,25 @@ type RowItem = { key: string; priority: number; injected: boolean; index: number
  * flex row. Items are sorted by priority (highest first); on a tie the page's
  * own button comes first. With nothing injected the row is the page's own
  * buttons in the order given.
+ *
+ * The row is also a UMES component handle,
+ * `detailHeaderActionsComponentId(spotId)` (`section:<spot scope>.header-actions`):
+ * a module's `widgets/components.ts` can hide or replace a built-in button by
+ * its id with a `propsTransform` (`hideHeaderActions`, `replaceHeaderAction`),
+ * or wrap / replace the whole row. Without an override it renders as before.
  */
-export function DetailHeaderActions<TRecord>({
+export function DetailHeaderActions<TRecord>(props: DetailHeaderActionsProps<TRecord>) {
+  const Row = useRegisteredComponent<DetailHeaderActionsProps<TRecord>>(
+    detailHeaderActionsComponentId(props.spotId),
+    DetailHeaderActionsRow as React.ComponentType<DetailHeaderActionsProps<TRecord>>,
+  )
+  // useRegisteredComponent keeps the component identity stable per handle (a ref), like
+  // Open Mercato's own DataTable / NotesSection hosts: not a component created per render.
+  // eslint-disable-next-line react-hooks/static-components
+  return <Row {...props} />
+}
+
+function DetailHeaderActionsRow<TRecord>({
   spotId,
   context,
   actions,

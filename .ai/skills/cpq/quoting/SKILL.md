@@ -60,16 +60,23 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
   excludes before save.
 - **Wizards are data-driven.** `CpqWizardDefinition.steps` declares steps
   with a `type`, `config` and `transitions` (one may be `isDefault`); the
-  engine walks them in the browser. Step types are registered with
-  `registerStepType` (built-ins in `workflows/steps/index.ts`; apps can add
-  their own, e.g. `src/modules/demo_puffin/workflows/steps/`).
+  engine walks them in the browser. The runner renders each step through the
+  UMES handle `section:cpq.wizard.step.<type>` (`workflows/stepTypeOverrides.ts`);
+  its fallback is the type registered with `registerStepType` (built-ins in
+  `workflows/steps/index.ts`), else the "unknown step type" notice. App modules
+  contribute a type with `defineWizardStepType({ type, component })` in their
+  `widgets/components.ts` (generator-discovered, loaded on every page); the
+  older side-effect `registerStepType` call (`src/modules/demo_puffin/workflows/steps/`)
+  still works. The handle format is a public contract.
 
 ## Common tasks
 
 ### Add a new wizard step type
 
-1. Add the component under `workflows/steps/` and register it in
-   `workflows/steps/index.ts` (app-specific types belong in the app module).
+1. Built-in: add the component under `workflows/steps/` and register it in
+   `workflows/steps/index.ts`. App-specific: keep it in the app module and add
+   `defineWizardStepType({ type, component })` to its `widgets/components.ts`,
+   then `yarn generate`.
 2. Extend `cpqWizardService` / `api/wizards/resolve` only if the server must
    know about it.
 3. Add a wizard using it in the demo seed (`src/modules/demo_gix/seeds/wizards.ts`).

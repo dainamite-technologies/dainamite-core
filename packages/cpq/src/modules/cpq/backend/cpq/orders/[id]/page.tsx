@@ -346,7 +346,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
             context={{ recordId: cpqOrderId, record: order, reload: reloadOrder }}
             actions={[
               {
-                id: 'view-sales-order',
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.viewSalesOrder,
                 priority: CPQ_ORDER_HEADER_ACTIONS.priorities.viewSalesOrder,
                 node: (
                   <Button
@@ -360,7 +360,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                 ),
               },
               {
-                id: 'source-quote',
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.sourceQuote,
                 priority: CPQ_ORDER_HEADER_ACTIONS.priorities.sourceQuote,
                 node: order.sourceQuoteId ? (
                   <Button
@@ -373,7 +373,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                 ) : null,
               },
               {
-                id: 'activate',
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.activate,
                 priority: CPQ_ORDER_HEADER_ACTIONS.priorities.activate,
                 node: canActivate ? (
                   <Button type="button" onClick={() => setActivateOpen(true)} disabled={activateOpen}>
@@ -383,7 +383,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                 ) : null,
               },
               {
-                id: 'cancel',
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.cancel,
                 priority: CPQ_ORDER_HEADER_ACTIONS.priorities.cancel,
                 node: canCancel ? (
                   <Button type="button" variant="destructive-outline" onClick={cancelOrder}>

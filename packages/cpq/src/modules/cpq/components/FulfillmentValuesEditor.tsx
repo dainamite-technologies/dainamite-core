@@ -7,7 +7,7 @@ import { NumberInput } from './NumberInput'
 import { toValueList } from '../lib/designTimeAttributes'
 import type { FulfillmentAttributeView } from '../lib/fulfillmentAttributes'
 
-type Props = {
+export type FulfillmentValuesEditorProps = {
   /** Active fulfillment-time attributes, in display order (`activeFulfillmentAttributes`). */
   attributes: ReadonlyArray<FulfillmentAttributeView>
   values: Record<string, unknown>
@@ -24,7 +24,7 @@ type Props = {
  * those); a cleared field is null. Required attributes carry a marker, unique
  * ones a hint that the value can be installed on one device only.
  */
-export function FulfillmentValuesEditor({ attributes, values, onChange, disabled = false, testIdPrefix = 'cpq-fulfillment' }: Props) {
+export function FulfillmentValuesEditor({ attributes, values, onChange, disabled = false, testIdPrefix = 'cpq-fulfillment' }: FulfillmentValuesEditorProps) {
   const t = useT()
   const setValue = (code: string, value: unknown) => onChange({ ...values, [code]: value })
 

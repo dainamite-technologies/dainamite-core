@@ -60,6 +60,7 @@ connector only sets dates and prices.
 - **Bill start per line:** operator override, then CPQ service start, then the order's default bill start, then the activation (or event) date.
 - **End dates** are the day before the change takes effect, but never more than one day before the item's own bill start (`arcEndDate.ts`).
 - **One-time charges are never re-billed** on re-rating.
+- **Item text.** `mapCharge` writes `<productName> - <charge.description>`. CPQ sends an optional `charges[].name` (the CPQ charge name(s), `payloadChargeName` in CPQ `lib/chargeBillingPeriod.ts`). With the opt-in setting `invoice_line_charge_names` (module configs, per tenant with instance fallback, `lib/invoiceLineDescriptions.ts`, CLI `invoice-line-names`) the activated / amended / renewed subscribers replace the text with the name before mapping (`applyInvoiceLineSetting`, a copy: the event payload is not changed). Off = today's text. `source_ref` never depends on it.
 - **Writes go only through billing commands**, never direct entity writes.
 - **Errors propagate** to the persistent queue worker, which retries.
 - **Package rules:** peers only (`@dainamite/billing`, `@dainamite/cpq`), FK strings only, register after `cpq` and `billing` in `src/modules.ts`. Release the connector together with any billing contract change (`packages/billing/MIGRATION.md`, Spec A: an older connector next to newer billing double-charged).

@@ -124,6 +124,15 @@ The widget renders one `Button` (no wrapper, no helper text) and gets
 `context = { recordId, record, reload? }` and `data = record`. Source of truth:
 `src/modules/billing/lib/detailHeaderActions.ts`.
 
+Each row is also a UMES component handle,
+`section:<spot id with ':' turned into '.'>` (for example
+`section:billing.invoice.detail.header-actions`, from
+`detailHeaderActionsComponentId(spotId)`). A `propsTransform` override in your
+module's `widgets/components.ts` can hide or replace a built-in button by its
+id with `hideHeaderActions(...ids)` / `replaceHeaderAction(id, render)` from the
+same file, or wrap or replace the whole row. Without an override every row
+renders as before.
+
 ## Distribution rules (per SPEC-001)
 
 - **`peerDependencies`, never `dependencies`** for `@open-mercato/*` and

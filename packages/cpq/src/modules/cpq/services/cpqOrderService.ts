@@ -34,6 +34,7 @@ import {
 import { emitCpqEvent } from '../events'
 import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
+import { resolveCustomerDisplayName } from '../lib/customerDisplayName'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
@@ -676,6 +677,8 @@ export class DefaultCpqOrderService {
         : []
     const specMap = new Map(specs.map((s) => [s.id, s]))
 
+    // Added items take the offering name like a new sale's (not the spec name).
+    const orderLineNames = arcOrderLineNames(orderLines)
     const events: Array<() => Promise<void>> = []
     const eventBaseEnvelope: ArcEventEnvelope = {
       organizationId: scope.organizationId,
@@ -719,7 +722,7 @@ export class DefaultCpqOrderService {
             sourceOrderId: orderConfig.id,
             performedByUserId,
             effectiveAt,
-            lineChanges: lines.map((l) => buildArcLineChange(l, specMap, quoteType)),
+            lineChanges: lines.map((l) => buildArcLineChange(l, specMap, quoteType, orderLineNames)),
           },
           scope,
         )
@@ -766,7 +769,7 @@ export class DefaultCpqOrderService {
                 newTermEnd: target.newTermEnd,
                 newTermMonths: target.newTermMonths ?? null,
               },
-              lineChanges: lines.map((l) => buildArcLineChange(l, specMap, quoteType)),
+              lineChanges: lines.map((l) => buildArcLineChange(l, specMap, quoteType, orderLineNames)),
             },
             scope,
           )
@@ -796,7 +799,7 @@ export class DefaultCpqOrderService {
               newSubCode: sourceQuote.arcMergeNewSubCode ?? null,
               newSubName: sourceQuote.arcMergeNewSubName ?? null,
             },
-            lineChanges: mergeLines.map((l) => buildArcLineChange(l, specMap, quoteType)),
+            lineChanges: mergeLines.map((l) => buildArcLineChange(l, specMap, quoteType, orderLineNames)),
           },
           scope,
         )
@@ -1059,6 +1062,11 @@ export class DefaultCpqOrderService {
       deletedAt: null,
     })
     return this.buildOrderResult(em, orderConfig, salesOrder, lines, scope)
+  }
+
+  /** The customer's display name (person or company), for read models; null when not found. */
+  async resolveCustomerName(customerId: string | null | undefined, scope: TenantScope): Promise<string | null> {
+    return resolveCustomerDisplayName(this.em, customerId, scope)
   }
 
   async listOrders(filters: OrderListFilters, scope: TenantScope) {
@@ -1393,6 +1401,7 @@ function buildArcLineChange(
   line: CpqQuoteLineConfiguration,
   specMap: Map<string, CpqProductSpecification>,
   quoteType: string,
+  orderLineNames?: Map<string, string>,
 ): ArcLineChange {
   const action = line.action as 'add' | 'modify' | 'cancel'
   // #126: a device line acts on its asset, never on the parent's item.
@@ -1405,7 +1414,9 @@ function buildArcLineChange(
       productId: line.productId ?? undefined,
       offeringId: line.offeringId ?? undefined,
       specId: line.specId ?? undefined,
-      name: resolveLineName(line, specMap),
+      // Named like a new sale's item: the offering name the order line got at
+      // conversion; the specification name only when the order has none.
+      name: orderLineNames?.get(line.quoteLineId) ?? resolveLineName(line, specMap),
       configuration: stripQuoteOnlyArcMarkers(line.configuration) ?? {},
       charges: (line.charges ?? null) as Array<Record<string, unknown>> | undefined,
       mrcAmount: Number(line.mrcTotal),
@@ -1454,6 +1465,31 @@ function resolveLineName(
     if (spec?.name) return spec.name
   }
   return 'Configured Item'
+}
+
+/** The generic name `getLineName` / `resolveOfferingName` fall back to when nothing names a line. */
+const GENERIC_LINE_NAME = 'Configured Item'
+
+/**
+ * Names of an ARC order's lines, by the quote line they were converted from:
+ * the offering name conversion stored on the order line
+ * (`configuration.offeringName`), which is what a new sale's activation names
+ * its items and devices with. Lines whose order line carries only the generic
+ * fallback are left out, so the caller can use the specification name.
+ */
+export function arcOrderLineNames(
+  orderLines: Array<Pick<CpqOrderLineConfiguration, 'sourceQuoteLineId' | 'configuration'>>,
+): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const line of orderLines) {
+    if (!line.sourceQuoteLineId) continue
+    const config = line.configuration as Record<string, unknown> | null
+    const name = [config?._arcMirroredName, config?.offeringName, config?.name].find(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+    )
+    if (name && name !== GENERIC_LINE_NAME) names.set(line.sourceQuoteLineId, name)
+  }
+  return names
 }
 
 interface ArcEventEnvelope {

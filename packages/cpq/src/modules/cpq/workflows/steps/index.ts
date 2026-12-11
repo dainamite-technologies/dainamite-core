@@ -6,6 +6,18 @@ import { ItemListStep } from './ItemListStep'
 import { ReviewStep } from './ReviewStep'
 import { InventorySelectStep } from './InventorySelectStep'
 
+/** The step types CPQ ships (`registerBuiltInStepTypes` registers all of them). Public contract. */
+export const BUILT_IN_WIZARD_STEP_TYPES = [
+  'customer_select',
+  'offering_select',
+  'product_configure',
+  'item_list',
+  'review',
+  'inventory_select',
+] as const
+
+export type BuiltInWizardStepType = (typeof BUILT_IN_WIZARD_STEP_TYPES)[number]
+
 export function registerBuiltInStepTypes() {
   registerStepType({
     type: 'customer_select',

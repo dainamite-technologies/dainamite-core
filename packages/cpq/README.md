@@ -128,7 +128,7 @@ import {
   CPQ_ORDER_HEADER_ACTIONS,
   hideHeaderActions,
   replaceHeaderAction,
-} from '@dainamite/cpq/modules/cpq/lib/detailHeaderActions'
+} from '@dainamite/cpq/header-actions'
 
 export const componentOverrides: ComponentOverride[] = [
   // Hide the built-in Activate button (e.g. an injected widget activates instead):
@@ -159,7 +159,7 @@ needed:
 ```ts
 // src/modules/<your_module>/widgets/components.ts
 import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
-import { defineWizardStepType } from '@dainamite/cpq/modules/cpq/workflows/stepTypeOverrides'
+import { defineWizardStepType } from '@dainamite/cpq/wizard'
 import { SiteSurveyStep } from '../components/SiteSurveyStep' // a client component taking WizardStepProps
 
 export const componentOverrides: ComponentOverride[] = [
@@ -178,6 +178,15 @@ step), `priority` (highest wins when two modules provide the same type),
 (`customer_select`, `offering_select`, `product_configure`, `item_list`,
 `review`, `inventory_select`). `registerStepType` keeps working as a fallback.
 
+A step type is letters, digits, `_` and `-` (`acme_site_survey`, not
+`acme.site_survey`): the rule of `defineWizardStepType`, and of the wizard
+definition API since 1.8 (`POST /api/cpq/wizards` refuses another type with
+400; `PUT` refuses it only for a step type the definition did not already
+store, so existing definitions keep saving).
+
+To run a wizard on your own page, render `WizardRunner` from
+`@dainamite/cpq/wizard` (call `registerBuiltInStepTypes()` once on that page).
+
 ## Public entry points
 
 Besides the module itself (`@dainamite/cpq`), these subpaths are a documented,
@@ -189,6 +198,8 @@ minor release.
 |---|---|---|
 | `@dainamite/cpq/fulfillment` | Fulfillment-time ("device details") helpers: `activeFulfillmentAttributes`, `missingRequiredFulfillment`, `changedFulfillmentValues`, `filledFulfillmentValues`, `isBlankValue`, `normalizeAttributeValue`, `FULFILLMENT_TIME`, the `cpq.asset.*` / `cpq.attribute.*` error codes, type `FulfillmentAttributeView`; refusal text helpers `activationDateErrorText` (`ACTIVATION_DATE_OUT_OF_RANGE`) and `arcEffectiveDateErrorText` (`ARC_EFFECTIVE_DATE_OUT_OF_RANGE`) | server and client (pure) |
 | `@dainamite/cpq/fulfillment/editor` | `FulfillmentValuesEditor` (props `attributes`, `values`, `onChange`, `disabled?`, `testIdPrefix?`; type `FulfillmentValuesEditorProps`), the editor of the order activation dialog and the asset page | client components only |
+| `@dainamite/cpq/wizard` | `WizardRunner` (type `WizardRunnerProps`), `registerBuiltInStepTypes`, `BUILT_IN_WIZARD_STEP_TYPES` and the six built-in step components, `defineWizardStepType`, `wizardStepComponentId`, `wizardStepPropsSchema`, `registerStepType` / `getStepType` / `listStepTypes`, `WIZARD_STEP_TYPE_PATTERN`, `isValidWizardStepType`, and the wizard types (`WizardStepProps`, definitions) | client components only |
+| `@dainamite/cpq/header-actions` | Header action spots of every CPQ record page (`CPQ_QUOTE_HEADER_ACTIONS`, `CPQ_ORDER_HEADER_ACTIONS` with `actionIds`, `CPQ_SUBSCRIPTION_HEADER_ACTIONS`, `CPQ_ASSET_HEADER_ACTIONS`, `CPQ_OFFERING_HEADER_ACTIONS`, `CPQ_SPECIFICATION_HEADER_ACTIONS`, `CPQ_PRICE_RULE_HEADER_ACTIONS`, `CPQ_PRICING_TABLE_HEADER_ACTIONS`, `CPQ_WIZARD_DEFINITION_HEADER_ACTIONS`), `detailHeaderActionsComponentId`, `hideHeaderActions`, `replaceHeaderAction` and their types | server and client (pure) |
 
 ```tsx
 'use client'

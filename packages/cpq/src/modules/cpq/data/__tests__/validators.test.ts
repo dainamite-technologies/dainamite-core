@@ -17,10 +17,13 @@ import {
   cpqValidateRelationshipsSchema,
   cpqPricePreviewSchema,
   cpqWizardDefinitionCreateSchema,
+  cpqWizardDefinitionUpdateSchema,
   cpqInventorySubscriptionCreateSchema,
   cpqInventoryAssetCreateSchema,
   cpqConvertQuoteToOrderSchema,
   cpqOrderStatusTransitionSchema,
+  cpqSubscriptionStatusActionSchema,
+  cpqInventoryStatusTransitionSchema,
 } from '../validators'
 import { CPQ_STATUSES } from '../../services/types'
 
@@ -770,6 +773,37 @@ describe('cpqWizardDefinitionCreateSchema', () => {
     expect(result.data.steps[0].isOptional).toBe(false)
     expect(result.data.surface).toBe('backend')
   })
+
+  // L17: the same step types defineWizardStepType accepts (letters, digits, `_`, `-`).
+  it.each(['customer_select', 'walix_customer', 'site-survey', 'Step2'])('accepts the step type %s', (type) => {
+    const result = cpqWizardDefinitionCreateSchema.safeParse({ code: 'wiz', name: 'Wiz', steps: [{ stepId: 's1', type, title: 'S' }] })
+    expect(result.success).toBe(true)
+  })
+
+  it.each(['walix.customer', 'bad type', 'acme/step', 'café'])('refuses the step type %s with a clear message', (type) => {
+    const result = cpqWizardDefinitionCreateSchema.safeParse({ code: 'wiz', name: 'Wiz', steps: [{ stepId: 's1', type, title: 'S' }] })
+    expect(result.success).toBe(false)
+    if (result.success) return
+    const issue = result.error.issues.find((i) => i.path.join('.') === 'steps.0.type')
+    expect(issue?.message).toContain(`Invalid wizard step type "${type}"`)
+    expect(issue?.message).toContain('letters, digits, "_" and "-"')
+  })
+})
+
+describe('cpqWizardDefinitionUpdateSchema', () => {
+  it('leaves stored step types to the service, so a legacy definition stays editable', () => {
+    const result = cpqWizardDefinitionUpdateSchema.safeParse({
+      id: VALID_UUID,
+      steps: [{ stepId: 's1', type: 'walix.customer', title: 'S' }],
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('still requires a non-empty step type and leaves omitted steps alone', () => {
+    expect(cpqWizardDefinitionUpdateSchema.safeParse({ id: VALID_UUID, steps: [{ stepId: 's1', type: '', title: 'S' }] }).success).toBe(false)
+    const nameOnly = cpqWizardDefinitionUpdateSchema.safeParse({ id: VALID_UUID, name: 'Renamed' })
+    expect(nameOnly.success && nameOnly.data.steps).toBeUndefined()
+  })
 })
 
 describe('cpqInventorySubscriptionCreateSchema', () => {
@@ -873,5 +907,30 @@ describe('offering sellability fields (#133)', () => {
     expect(updated.success).toBe(true)
     if (!updated.success) return
     expect(updated.data).not.toHaveProperty('defaultOfferingSellable')
+  })
+})
+
+describe('status action reason code and keepLaterStops (Walix L3, L4)', () => {
+  const subscriptionId = '11111111-1111-4111-8111-111111111111'
+
+  it('accepts a namespaced reason code on any action and the legacy status route', () => {
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'grace', reasonCode: 'prepaid.insufficient_funds' }).success).toBe(true)
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'terminate', reasonCode: 'walix:moved-away_2' }).success).toBe(true)
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'pause', reasonCode: null }).success).toBe(true)
+    expect(cpqInventoryStatusTransitionSchema.safeParse({ id: subscriptionId, targetStatus: 'suspended', reasonCode: 'ops.maintenance' }).success).toBe(true)
+  })
+
+  it('refuses a malformed reason code', () => {
+    for (const reasonCode of ['has space', '.leading', '', 'x'.repeat(65), 'emoji_\u2764']) {
+      expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'pause', reasonCode }).success).toBe(false)
+    }
+  })
+
+  it('accepts keepLaterStops on a resume only', () => {
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'resume', keepLaterStops: true }).success).toBe(true)
+    expect(cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'resume', keepLaterStops: false }).success).toBe(true)
+    const refused = cpqSubscriptionStatusActionSchema.safeParse({ subscriptionId, action: 'pause', keepLaterStops: true })
+    expect(refused.success).toBe(false)
+    if (!refused.success) expect(refused.error.issues[0].path).toEqual(['keepLaterStops'])
   })
 })

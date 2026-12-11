@@ -25,6 +25,8 @@ type SpecAttribute = ConfigurationAttribute & FulfillmentAttributeView
 type AssetDetail = {
   id: string
   customerId: string
+  /** Customer display name (person or company), resolved by the GET; null when it cannot be read. */
+  customerName?: string | null
   subscriptionId: string | null
   subscriptionItemId: string | null
   productId: string | null
@@ -116,16 +118,11 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
         if (!cancelled) {
           setAsset(data)
 
-          // Resolve names for every FK reference. Each lookup is fire-and-
+          // The GET resolves the customer's name, for a person and a company alike.
+          setCustomerName(data.customerName ?? null)
+
+          // Resolve names for the other FK references. Each lookup is fire-and-
           // forget; the UI falls back to a short UUID until the name lands.
-          fetch(`/api/customers/companies?id=${data.customerId}&pageSize=1`)
-            .then((r) => r.json())
-            .then((result) => {
-              const items = result.items ?? result ?? []
-              const c = items[0]
-              if (c && !cancelled) setCustomerName(c.display_name || c.displayName || c.name || null)
-            })
-            .catch(() => {})
 
           if (data.subscriptionId) {
             fetch(`/api/cpq/inventory/subscriptions?id=${data.subscriptionId}`)

@@ -130,7 +130,9 @@ const events = [
         { path: 'toDate', type: 'date', optional: true },
         { path: 'chargeBehavior', type: 'select', label: 'Charge behaviour (charge | no_charge)', optional: true },
         { path: 'reason', type: 'text', optional: true },
-        { path: 'cancelledScheduled', type: 'object', label: 'Cancelled scheduled stops [{ subscriptionItemId, status, fromDate }]', optional: true },
+        // Walix L3: structured reason beside the free text, e.g. `prepaid.insufficient_funds`.
+        { path: 'reasonCode', type: 'text', label: 'Reason code', optional: true },
+        { path: 'cancelledScheduled', type: 'object', label: 'Cancelled scheduled stops [{ subscriptionItemId, status, fromDate, reasonCode? }]', optional: true },
       ],
     },
   },
@@ -152,6 +154,7 @@ const events = [
         { path: 'subscriptionItemIds', type: 'object', label: 'Terminated subscription item ids' },
         { path: 'effectiveDate', type: 'date' },
         { path: 'reason', type: 'text', optional: true },
+        { path: 'reasonCode', type: 'text', label: 'Reason code', optional: true },
         // True when the action targeted the whole subscription; false for an
         // item-level terminate, even one that ends the last live item.
         { path: 'wholeSubscription', type: 'boolean', label: 'Whole subscription terminated' },

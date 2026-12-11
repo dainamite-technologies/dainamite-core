@@ -144,6 +144,29 @@ Run `yarn generate` after adding `widgets/components.ts`. Gate an override
 with `features` to apply it only to some users. Without an override every row
 renders as before.
 
+## Public entry points
+
+Besides the module itself (`@dainamite/cpq`), these subpaths are a documented,
+stable API (`package.json` `exports`). Other deep imports
+(`@dainamite/cpq/modules/cpq/...`) work but are internal and may change in a
+minor release.
+
+| Import | What | Where it runs |
+|---|---|---|
+| `@dainamite/cpq/fulfillment` | Fulfillment-time ("device details") helpers: `activeFulfillmentAttributes`, `missingRequiredFulfillment`, `changedFulfillmentValues`, `filledFulfillmentValues`, `isBlankValue`, `normalizeAttributeValue`, `FULFILLMENT_TIME`, the `cpq.asset.*` / `cpq.attribute.*` error codes, type `FulfillmentAttributeView`; refusal text helpers `activationDateErrorText` (`ACTIVATION_DATE_OUT_OF_RANGE`) and `arcEffectiveDateErrorText` (`ARC_EFFECTIVE_DATE_OUT_OF_RANGE`) | server and client (pure) |
+| `@dainamite/cpq/fulfillment/editor` | `FulfillmentValuesEditor` (props `attributes`, `values`, `onChange`, `disabled?`, `testIdPrefix?`; type `FulfillmentValuesEditorProps`), the editor of the order activation dialog and the asset page | client components only |
+
+```tsx
+'use client'
+import { activeFulfillmentAttributes, missingRequiredFulfillment, activationDateErrorText } from '@dainamite/cpq/fulfillment'
+import { FulfillmentValuesEditor } from '@dainamite/cpq/fulfillment/editor'
+
+const attributes = activeFulfillmentAttributes(offeringAttributes)
+<FulfillmentValuesEditor attributes={attributes} values={values} onChange={setValues} testIdPrefix="walix-activation" />
+// After a 422 from POST /api/cpq/orders/{id}/activate:
+const text = activationDateErrorText(t, body, formatDay) ?? fallbackText
+```
+
 ## Distribution model (per SPEC-001)
 
 - **L1** — Open Mercato core consumed from `@open-mercato/*` (npm).

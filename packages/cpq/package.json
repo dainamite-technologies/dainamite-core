@@ -31,6 +31,14 @@
       "types": "./src/modules/cpq/index.ts",
       "default": "./dist/modules/cpq/index.js"
     },
+    "./fulfillment": {
+      "types": "./src/modules/cpq/public/fulfillment.ts",
+      "default": "./dist/modules/cpq/public/fulfillment.js"
+    },
+    "./fulfillment/editor": {
+      "types": "./src/modules/cpq/public/fulfillmentEditor.ts",
+      "default": "./dist/modules/cpq/public/fulfillmentEditor.js"
+    },
     "./*.ts": {
       "types": "./src/*.ts",
       "default": "./dist/*.js"

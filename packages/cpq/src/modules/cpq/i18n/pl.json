@@ -928,6 +928,7 @@
   "cpq.priceRules.form.phaseHint": "(opcjonalnie: np. 1 do 1 = pierwszy miesiąc gratis; puste = każdy miesiąc; tylko opłaty cykliczne)",
   "cpq.priceRules.form.productOffering": "Produkt handlowy",
   "cpq.priceRules.form.productOfferingHint": "Pozostaw „Globalna”, aby stosować regułę do wszystkich produktów, lub wybierz konkretny produkt handlowy",
+  "cpq.priceRules.form.quoteTypeConditionHint": "Atrybut {key} zawiera typ oferty: {values}. Przykład: {key} różne od new stosuje regułę tylko do ofert amend, renew i cancel.",
   "cpq.priceRules.form.ruleType": "Typ reguły",
   "cpq.priceRules.form.sortOrder": "Kolejność sortowania",
   "cpq.priceRules.form.toMonth": "Do miesiąca (do końca)",

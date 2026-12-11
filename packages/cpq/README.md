@@ -56,6 +56,25 @@ The package ships `src/` (for TypeScript consumers' types) and
 build convention, no `.d.ts` is emitted — `exports.types` resolves
 directly to source.
 
+## Pricing context
+
+Price rules (`applicabilityCondition`), charge applicability conditions and
+pricing-table dimensions read their attribute from the line's pricing
+configuration. CPQ builds it at every pricing point (add line, update line,
+recalculate) by merging, later sources winning:
+
+1. `quote_type`: the quote's type, one of `new`, `amend`, `renew`, `cancel`;
+2. the quote context (`quoteContext`, e.g. `customer_type`, `customer_domain`);
+3. the offering's design-time values;
+4. the line's own configuration.
+
+So a rule with the condition `quote_type` not equals `new` applies to amend,
+renew and cancel quotes only, and `quote_type` equals `renew` to renewals only.
+A quote context value or an attribute code named `quote_type` still wins over
+the quote's type, as before the key existed: do not use `quote_type` as an
+attribute code. Source of truth: `src/modules/cpq/lib/pricingContext.ts`
+(`QUOTE_TYPE_CONTEXT_KEY`, `QUOTE_TYPE_CONTEXT_VALUES`).
+
 ## Header action spots
 
 Every CPQ record page renders its header buttons through `DetailHeaderActions`.

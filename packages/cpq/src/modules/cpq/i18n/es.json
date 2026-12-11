@@ -928,6 +928,7 @@
   "cpq.priceRules.form.phaseHint": "(opcional: p. ej. 1 a 1 = primer mes gratis; vacío = todos los meses; solo cargos recurrentes)",
   "cpq.priceRules.form.productOffering": "Oferta comercial",
   "cpq.priceRules.form.productOfferingHint": "Deje \"Global\" para aplicarla a todos los productos o seleccione una oferta comercial concreta",
+  "cpq.priceRules.form.quoteTypeConditionHint": "El atributo {key} contiene el tipo de cotización: {values}. Ejemplo: {key} distinto de new aplica la regla solo a cotizaciones amend, renew y cancel.",
   "cpq.priceRules.form.ruleType": "Tipo de regla",
   "cpq.priceRules.form.sortOrder": "Orden",
   "cpq.priceRules.form.toMonth": "Hasta el mes (hasta el final)",

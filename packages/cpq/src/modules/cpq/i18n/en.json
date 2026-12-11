@@ -928,6 +928,7 @@
   "cpq.priceRules.form.phaseHint": "(optional: e.g. 1 to 1 = first month free; empty = every month; recurring charges only)",
   "cpq.priceRules.form.productOffering": "Product Offering",
   "cpq.priceRules.form.productOfferingHint": "Leave as \"Global\" to apply to all products, or select a specific offering",
+  "cpq.priceRules.form.quoteTypeConditionHint": "The attribute {key} holds the quote type: {values}. Example: {key} not equals new applies the rule to amend, renew and cancel quotes only.",
   "cpq.priceRules.form.ruleType": "Rule Type",
   "cpq.priceRules.form.sortOrder": "Sort Order",
   "cpq.priceRules.form.toMonth": "To month (to the end)",

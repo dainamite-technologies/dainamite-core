@@ -12,6 +12,7 @@ import {
 } from '@open-mercato/ui/primitives/select'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { NumberInput } from '../../../components/NumberInput'
+import { QUOTE_TYPE_CONTEXT_KEY, QUOTE_TYPE_CONTEXT_VALUES } from '../../../lib/pricingContext'
 
 // ─── Shared types ────────────────────────────────────────────────
 
@@ -351,6 +352,13 @@ export function PriceRuleForm({
               onChange={(e) => onFormChange({ ...form, conditionValue: e.target.value })}
             />
           </div>
+          <p className="text-xs text-muted-foreground" data-testid="cpq-price-rule-quote-type-hint">
+            {t(
+              'cpq.priceRules.form.quoteTypeConditionHint',
+              'The attribute {key} holds the quote type: {values}. Example: {key} not equals new applies the rule to amend, renew and cancel quotes only.',
+              { key: QUOTE_TYPE_CONTEXT_KEY, values: QUOTE_TYPE_CONTEXT_VALUES.join(', ') },
+            )}
+          </p>
         </div>
       </div>
       <label className="flex items-center gap-2 text-sm">

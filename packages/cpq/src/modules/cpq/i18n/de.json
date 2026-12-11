@@ -928,6 +928,7 @@
   "cpq.priceRules.form.phaseHint": "(optional: z. B. 1 bis 1 = erster Monat kostenlos; leer = jeder Monat; nur wiederkehrende Gebühren)",
   "cpq.priceRules.form.productOffering": "Produktangebot",
   "cpq.priceRules.form.productOfferingHint": "Belassen Sie „Global“, um die Regel auf alle Produkte anzuwenden, oder wählen Sie ein bestimmtes Produktangebot",
+  "cpq.priceRules.form.quoteTypeConditionHint": "Das Attribut {key} enthält den Angebotstyp: {values}. Beispiel: {key} ungleich new wendet die Regel nur auf Angebote vom Typ amend, renew und cancel an.",
   "cpq.priceRules.form.ruleType": "Regeltyp",
   "cpq.priceRules.form.sortOrder": "Sortierreihenfolge",
   "cpq.priceRules.form.toMonth": "Bis Monat (bis zum Ende)",

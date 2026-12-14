@@ -4,7 +4,7 @@ import { withFulfillmentLabels } from '../changeLogFulfillmentLabels'
 const scope = { organizationId: 'org-1', tenantId: 'ten-1' }
 
 function emWith(assets: unknown[], attributes: unknown[]) {
-  const find = jest.fn(async (entity: { name: string }) => (entity.name === 'CpqInventoryAsset' ? assets : attributes))
+  const find = jest.fn(async (entity: { name: string }, _where?: unknown) => (entity.name === 'CpqInventoryAsset' ? assets : attributes))
   return { em: { find } as never, find }
 }
 

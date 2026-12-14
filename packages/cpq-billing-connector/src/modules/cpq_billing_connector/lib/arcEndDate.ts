@@ -32,6 +32,8 @@ export type ArcEndDateItem = {
   id: string
   billStartDate: Date | string
   billEndDate?: Date | string | null
+  /** Billing item type (`one_time` | `recurring` | `usage`), when known. */
+  type?: string | null
 }
 
 export type ArcEndDateChange = {
@@ -40,18 +42,39 @@ export type ArcEndDateChange = {
   code: CreditReasonCode
   /** Order number, when known. */
   reference?: string | null
+  /**
+   * Leave a one-time item whose charge is already incurred (bill start on or
+   * before the effective date) as it is, instead of ending it. The amended
+   * subscriber sets it (Walix item 14): a plan change effective on the
+   * installation day used to end the installation fee at `start - 1`
+   * ("cancelled before start"), so the work done that day was never billed.
+   */
+  keepIncurredOneTime?: boolean
+}
+
+/**
+ * A one-time item whose charge falls on or before `effectiveDate`: billing
+ * charges a one-time item once, on its bill start, so the charge is already
+ * incurred by the change's date.
+ */
+export function isIncurredOneTime(item: Pick<ArcEndDateItem, 'type' | 'billStartDate'>, effectiveDate: string): boolean {
+  if (item.type !== 'one_time') return false
+  const start = toIsoDate(item.billStartDate)
+  return start !== null && start <= effectiveDate.slice(0, 10)
 }
 
 /**
  * The billing-item update that ends `item` for an ARC change, or `null` when
  * there is nothing to write: the item already ends on or before that date
  * (a re-delivered event, or an earlier end set by an operator — the
- * connector never pushes an end date later).
+ * connector never pushes an end date later), or, with `keepIncurredOneTime`,
+ * it is a one-time item whose charge is already incurred.
  *
  * Every write carries the generated credit reason; billing stores it only
  * when the new end date actually credits already-billed days.
  */
 export function buildArcEndDateUpdate(item: ArcEndDateItem, change: ArcEndDateChange): ItemUpdatePayload | null {
+  if (change.keepIncurredOneTime && isIncurredOneTime(item, change.effectiveDate)) return null
   const endDate = arcItemEndDate(change.effectiveDate, item.billStartDate)
   const currentEnd = toIsoDate(item.billEndDate)
   if (currentEnd && currentEnd <= endDate) return null

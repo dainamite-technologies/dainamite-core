@@ -538,7 +538,7 @@ Applies when `@dainamite/cpq-billing-connector` is installed. An Amend or Cancel
 - **Renewals and new business** are not constrained.
 - **Workaround** for a same-day test: change the bill start of the original order (its Billing tab, before it is activated), or wait until the date.
 - **Mechanism.** CPQ's activate route runs the framework mutation guards (resource kind `cpq.order`, operation `update`, payload `{ action: "activate", orderId }`). The connector registers the guard. CPQ itself knows nothing about billing.
-- **End dates.** When a change is activated, the connector ends each billing item the day before the effective date. An item that has not started yet ends the day before its own start, so it never bills. Every end-date write carries a generated credit reason (`subscription_amended` / `_cancelled` / `_superseded`, with the order number and the effective date), which billing prints under any credit line in the invoice language.
+- **End dates.** When a change is activated, the connector ends each billing item the day before the effective date. An item that has not started yet ends the day before its own start, so it never bills. On an Amend, a removed one-time item (for example the installation fee) whose charge date is on or before the effective date is kept: the work was done, so a plan change effective on the installation day still bills it. Every end-date write carries a generated credit reason (`subscription_amended` / `_cancelled` / `_superseded`, with the order number and the effective date), which billing prints under any credit line in the invoice language.
 
 ## ETF (Early Termination Fee)
 

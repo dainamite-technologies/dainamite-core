@@ -11,6 +11,7 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { CpqListView, useCpqListData } from '../../../components/CpqListView'
+import { CustomerLink } from '../../../components/CustomerLink'
 import {
   quoteCpqStatusMap,
   type QuoteCpqStatus,
@@ -23,6 +24,8 @@ type QuoteConfig = {
   /** Resolved from SalesQuote.quoteNumber by the list API. */
   quoteNumber: string | null
   customerId: string
+  customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   version: number
   currencyCode: string
@@ -276,6 +279,18 @@ export default function CpqQuotesListPage() {
               </span>
             )}
           </span>
+        ),
+      },
+      {
+        id: 'customer',
+        header: t('cpq.quotes.table.customer', 'Customer'),
+        cell: ({ row }) => (
+          <CustomerLink
+            className="text-sm"
+            customerId={row.original.customerId}
+            customerKind={row.original.customerKind}
+            name={row.original.customerName}
+          />
         ),
       },
       {

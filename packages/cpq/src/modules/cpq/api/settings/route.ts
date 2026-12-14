@@ -77,6 +77,12 @@ export async function PUT(req: Request) {
     if (patch.allowFutureProcessingDates !== undefined) {
       settings.allowFutureProcessingDates = patch.allowFutureProcessingDates
     }
+    if (patch.allowActivationBeforeOrderDate !== undefined) {
+      settings.allowActivationBeforeOrderDate = patch.allowActivationBeforeOrderDate
+    }
+    if (patch.subscriptionNaming !== undefined) {
+      settings.subscriptionNaming = patch.subscriptionNaming
+    }
     await ctx.em.flush()
 
     return NextResponse.json({
@@ -95,6 +101,8 @@ const cpqSettingsViewSchema = z.object({
   id: z.string().uuid(),
   allowFutureProcessingDates: z.boolean().describe('Operator-chosen processing dates after today (UTC) are allowed'),
   statusScheduleTime: z.string().describe('Daily status schedule time, HH:MM 24-hour UTC'),
+  allowActivationBeforeOrderDate: z.boolean().describe('An activation (installation) date may be before the day the order was entered'),
+  subscriptionNaming: z.enum(['lines', 'code']).describe('How a new subscription is named: by its offering names or by its code'),
   updatedAt: z.string().nullable(),
 })
 

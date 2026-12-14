@@ -11,6 +11,7 @@ import {
   CpqInventorySubscription,
   CpqProductAttribute,
   CpqProductSpecification,
+  CpqSubscriptionChangeLog,
 } from '../../data/entities'
 import { DefaultCpqInventoryService } from '../cpqInventoryService'
 import {
@@ -111,6 +112,7 @@ function createEm(data: {
   values?: Row[]
   subscriptions?: Row[]
   specs?: Row[]
+  changeLogs?: Row[]
 }) {
   const values = data.values ?? []
   const matches = (row: Row, where: Row) =>
@@ -137,7 +139,8 @@ function createEm(data: {
       const pool = entity === CpqInventoryAsset ? data.assets
         : entity === CpqInventorySubscription ? data.subscriptions
           : entity === CpqProductSpecification ? data.specs
-            : []
+            : entity === CpqSubscriptionChangeLog ? data.changeLogs
+              : []
       return (pool ?? []).find((row) => row.id === where.id) ?? null
     }),
     findAndCount: jest.fn(async () => [[], 0]),
@@ -178,6 +181,32 @@ describe('captureFulfillmentValues (rules 7, 9)', () => {
         previousValue: null, value: 'ZTEG1234', orderLineId: 'L2', sourceOrderId: 'oc2',
       })],
     })
+  })
+
+  it('initial: adds the values to the subscription created entry instead of a separate fulfillment entry', async () => {
+    const asset = ont()
+    const created: Row = { id: 'log-1', subscriptionId: 'sub-2', changeType: 'created', lineChanges: [{ action: 'add', name: 'Fiber 300' }] }
+    const subscription = { id: 'sub-2', code: 'SUB-2', name: 'Fiber 300', lastChangeLogId: 'log-1', organizationId: SCOPE.organizationId, tenantId: SCOPE.tenantId }
+    const { em, values } = createEm({ attributes: [SERIAL], assets: [asset], subscriptions: [subscription], changeLogs: [created] })
+    const service = new DefaultCpqInventoryService(em as never)
+
+    await service.captureFulfillmentValues(asset as never, { serial: 'ZTEG1234' }, SCOPE, { requireAll: true, orderLineId: 'L2', sourceOrderId: 'oc2', initial: true })
+
+    expect(values.find((row) => row.changeType === 'fulfillment')).toBeUndefined()
+    expect(created.lineChanges).toEqual([
+      { action: 'add', name: 'Fiber 300' },
+      expect.objectContaining({ action: 'fulfillment', assetId: 'asset-2', attributeKey: 'serial', value: 'ZTEG1234' }),
+    ])
+  })
+
+  it('initial without a created entry falls back to a fulfillment entry', async () => {
+    const asset = ont()
+    const { em, values } = createEm({ attributes: [SERIAL], assets: [asset], subscriptions: [{ id: 'sub-2', code: 'SUB-2', name: 'Fiber 300', lastChangeLogId: null, organizationId: SCOPE.organizationId, tenantId: SCOPE.tenantId }] })
+    const service = new DefaultCpqInventoryService(em as never)
+
+    await service.captureFulfillmentValues(asset as never, { serial: 'ZTEG1234' }, SCOPE, { initial: true })
+
+    expect(values.find((row) => row.changeType === 'fulfillment')).toBeDefined()
   })
 
   it('refuses a serial held by another live asset, naming the asset and its subscription, and changes nothing', async () => {

@@ -7,10 +7,12 @@
  *   (`CPQ_<RECORD>_HEADER_ACTIONS.spotId` / `.priorities`), for widgets that
  *   add a button in the header row.
  * - The UMES handle of a header row (`detailHeaderActionsComponentId`,
- *   `CPQ_ORDER_HEADER_ACTIONS.componentId`) and the `propsTransform` helpers
- *   that hide or replace a built-in button by its action id
+ *   `CPQ_ORDER_HEADER_ACTIONS.componentId`,
+ *   `CPQ_SUBSCRIPTION_HEADER_ACTIONS.componentId`) and the `propsTransform`
+ *   helpers that hide or replace a built-in button by its action id
  *   (`hideHeaderActions`, `replaceHeaderAction`,
- *   `CPQ_ORDER_HEADER_ACTIONS.actionIds`).
+ *   `CPQ_ORDER_HEADER_ACTIONS.actionIds`,
+ *   `CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds` / `.statusActionIds`).
  *
  * Pure (no server code and no React runtime import): safe in
  * `widgets/components.ts`, `widgets/injection-table.ts`, server code and

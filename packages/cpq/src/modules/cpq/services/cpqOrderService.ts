@@ -34,13 +34,14 @@ import {
 import { emitCpqEvent } from '../events'
 import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
-import { resolveCustomerDisplayName } from '../lib/customerDisplayName'
+import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
 import { loadOrderPriceAdjustments, type OrderPriceAdjustment } from './priceAdjustments/adjustmentReadModel'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
 import { resolveActivationDate, type ResolvedActivation } from '../lib/activationDate'
+import { effectiveSubscriptionNaming, getCpqSettings } from '../lib/cpqSettings'
 import { amendEffectiveAt, assertAmendEffectiveDateAllowed } from '../lib/arcEffectiveDate'
 import { CpqCatalogRuleError } from './catalogRuleError'
 import { FULFILLMENT_VALUE_INVALID } from '../lib/fulfillmentAttributes'
@@ -874,6 +875,8 @@ export class DefaultCpqOrderService {
     if (!hasSubscriptionContent && assetLines.length === 0) return null
 
     const subscriptionName = await this.buildSubscriptionName(orderConfig, orderLines, scope)
+    // Opt-in (CPQ settings): the subscription is named by its code, not its offerings.
+    const nameFromCode = effectiveSubscriptionNaming((await getCpqSettings(this.em, scope)).subscriptionNaming) === 'code'
 
     const lineWithDates = orderLines.find((l) => l.startDate != null) ?? orderLines[0]
     const lineWithTerm = orderLines.find((l) => l.termMonths != null) ?? orderLines[0]
@@ -896,6 +899,7 @@ export class DefaultCpqOrderService {
       {
         customerId: orderConfig.customerId,
         name: subscriptionName,
+        nameFromCode,
         // The account-level default cycle. Each item's charges keep their own
         // billing period (D5), carried to billing on the activation payload.
         billingCycle: 'monthly',
@@ -967,11 +971,14 @@ export class DefaultCpqOrderService {
       // UC-C2 (rules 7a, 8, 9): device details captured at installation, in
       // the activation transaction. Runs for every new asset so a required
       // fulfillment-time attribute without a value refuses the activation.
+      // They are recorded on the subscription's `created` entry, not as a change.
       await this.inventoryService.captureFulfillmentValues(asset, fulfillmentValues[line.orderLineId] ?? {}, scope, {
         requireAll: true,
         orderLineId: line.orderLineId,
         sourceOrderId: orderConfig.id,
         performedByUserId,
+        // The subscription is created by this activation: its device details are its initial definition.
+        initial: true,
       })
       // #126: the device's own charges (e.g. an ONT's one-time price) are billed
       // too. Billing has no asset concept, so the asset id stands in for the
@@ -1069,6 +1076,11 @@ export class DefaultCpqOrderService {
     return resolveCustomerDisplayName(this.em, customerId, scope)
   }
 
+  /** Name and kind of the customer, for the detail page's link. */
+  async resolveCustomer(customerId: string | null | undefined, scope: TenantScope): Promise<CustomerRef | null> {
+    return resolveCustomerRef(this.em, customerId, scope)
+  }
+
   async listOrders(filters: OrderListFilters, scope: TenantScope) {
     const page = Math.max(1, filters.page ?? 1)
     const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 50))
@@ -1112,10 +1124,14 @@ export class DefaultCpqOrderService {
       ? await this.em.find(SalesOrder, { id: { $in: orderIds } })
       : []
     const salesOrderMap = new Map(salesOrders.map((o) => [o.id, o]))
+    // One lookup for the page's customers, so the list shows names and links.
+    const customers = await resolveCustomerRefs(this.em, configs.map((c) => c.customerId), scope)
 
     const items = configs.map((c) => ({
       ...c,
       orderNumber: salesOrderMap.get(c.orderId)?.orderNumber ?? null,
+      customerName: customers.get(c.customerId)?.name ?? null,
+      customerKind: customers.get(c.customerId)?.kind ?? null,
     }))
 
     return { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) }

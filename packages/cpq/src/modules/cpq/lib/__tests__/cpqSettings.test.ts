@@ -88,8 +88,17 @@ describe('serializeCpqSettings', () => {
       id: '33333333-3333-4333-8333-333333333333',
       allowFutureProcessingDates: true,
       statusScheduleTime: '05:15',
+      allowActivationBeforeOrderDate: false,
+      subscriptionNaming: 'lines',
       updatedAt: '2026-12-10T09:00:00.000Z',
     })
+  })
+
+  it('returns the opt-ins, and the default naming for an unknown stored value', () => {
+    const view = serializeCpqSettings(row({ allowActivationBeforeOrderDate: true, subscriptionNaming: 'code' }))
+    expect(view.allowActivationBeforeOrderDate).toBe(true)
+    expect(view.subscriptionNaming).toBe('code')
+    expect(serializeCpqSettings(row({ subscriptionNaming: 'other' })).subscriptionNaming).toBe('lines')
   })
 
   it('shows the default time for a malformed stored value', () => {

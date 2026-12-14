@@ -118,8 +118,25 @@ or `CPQ_ORDER_HEADER_ACTIONS.componentId`). A `propsTransform` override in your
 module's `widgets/components.ts` gets the row's props (`spotId`, `context`,
 `actions`, `trailing`) and can hide or replace a built-in button by its id.
 The order page publishes its ids in `CPQ_ORDER_HEADER_ACTIONS.actionIds`
-(`view-sales-order`, `source-quote`, `activate`, `cancel`); these ids are a
-public contract like the spot ids.
+(`view-sales-order`, `source-quote`, `activate`, `cancel`), the subscription
+page in `CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds` (`amend`, `renew`,
+`cancel`) and `.statusActionIds` (`status-pause`, `status-suspend`,
+`status-grace`, `status-resume`, `status-terminate`), with its handle in
+`CPQ_SUBSCRIPTION_HEADER_ACTIONS.componentId`; these ids are a public contract
+like the spot ids. For example, an app that sells without amend, renew and
+cancel quotes hides those three buttons:
+
+```ts
+{
+  target: { componentId: CPQ_SUBSCRIPTION_HEADER_ACTIONS.componentId },
+  priority: 100,
+  propsTransform: hideHeaderActions(
+    CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.amend,
+    CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.renew,
+    CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.cancel,
+  ),
+}
+```
 
 ```ts
 // widgets/components.ts of your module
@@ -187,6 +204,26 @@ store, so existing definitions keep saving).
 To run a wizard on your own page, render `WizardRunner` from
 `@dainamite/cpq/wizard` (call `registerBuiltInStepTypes()` once on that page).
 
+## Host app options
+
+Per-organization CPQ settings (`PUT /api/cpq/settings`, or patch them through
+`cpqSettingsPatchSchema` in a seed). Both default to off.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `allowActivationBeforeOrderDate` | `false` | Order activation accepts a date before the order date (installation recorded late). The other activation date rules still apply. |
+| `subscriptionNaming` | `'lines'` | `'code'`: a subscription created from an order is named by its code. Renames after a plan change leave such a name alone. |
+
+Reference attributes: a quote line configuration may carry
+`_referenceLabels: { <attributeKey>: '<label>' }` next to the stored UUID. Every
+CPQ view of the configuration shows the label instead of the id
+(`referenceLabelOf` in `lib/referenceLabels`). Write it when the value is chosen;
+it is copied with the configuration.
+
+Customers: order, quote, asset and subscription responses carry `customerName`
+and `customerKind` (`person` or `company`); the pages link the name to the
+customer's detail page.
+
 ## Public entry points
 
 Besides the module itself (`@dainamite/cpq`), these subpaths are a documented,
@@ -199,7 +236,7 @@ minor release.
 | `@dainamite/cpq/fulfillment` | Fulfillment-time ("device details") helpers: `activeFulfillmentAttributes`, `missingRequiredFulfillment`, `changedFulfillmentValues`, `filledFulfillmentValues`, `isBlankValue`, `normalizeAttributeValue`, `FULFILLMENT_TIME`, the `cpq.asset.*` / `cpq.attribute.*` error codes, type `FulfillmentAttributeView`; refusal text helpers `activationDateErrorText` (`ACTIVATION_DATE_OUT_OF_RANGE`) and `arcEffectiveDateErrorText` (`ARC_EFFECTIVE_DATE_OUT_OF_RANGE`) | server and client (pure) |
 | `@dainamite/cpq/fulfillment/editor` | `FulfillmentValuesEditor` (props `attributes`, `values`, `onChange`, `disabled?`, `testIdPrefix?`; type `FulfillmentValuesEditorProps`), the editor of the order activation dialog and the asset page | client components only |
 | `@dainamite/cpq/wizard` | `WizardRunner` (type `WizardRunnerProps`), `registerBuiltInStepTypes`, `BUILT_IN_WIZARD_STEP_TYPES` and the six built-in step components, `defineWizardStepType`, `wizardStepComponentId`, `wizardStepPropsSchema`, `registerStepType` / `getStepType` / `listStepTypes`, `WIZARD_STEP_TYPE_PATTERN`, `isValidWizardStepType`, and the wizard types (`WizardStepProps`, definitions) | client components only |
-| `@dainamite/cpq/header-actions` | Header action spots of every CPQ record page (`CPQ_QUOTE_HEADER_ACTIONS`, `CPQ_ORDER_HEADER_ACTIONS` with `actionIds`, `CPQ_SUBSCRIPTION_HEADER_ACTIONS`, `CPQ_ASSET_HEADER_ACTIONS`, `CPQ_OFFERING_HEADER_ACTIONS`, `CPQ_SPECIFICATION_HEADER_ACTIONS`, `CPQ_PRICE_RULE_HEADER_ACTIONS`, `CPQ_PRICING_TABLE_HEADER_ACTIONS`, `CPQ_WIZARD_DEFINITION_HEADER_ACTIONS`), `detailHeaderActionsComponentId`, `hideHeaderActions`, `replaceHeaderAction` and their types | server and client (pure) |
+| `@dainamite/cpq/header-actions` | Header action spots of every CPQ record page (`CPQ_QUOTE_HEADER_ACTIONS`, `CPQ_ORDER_HEADER_ACTIONS` with `actionIds`, `CPQ_SUBSCRIPTION_HEADER_ACTIONS` with `componentId`, `actionIds` and `statusActionIds`, `CPQ_ASSET_HEADER_ACTIONS`, `CPQ_OFFERING_HEADER_ACTIONS`, `CPQ_SPECIFICATION_HEADER_ACTIONS`, `CPQ_PRICE_RULE_HEADER_ACTIONS`, `CPQ_PRICING_TABLE_HEADER_ACTIONS`, `CPQ_WIZARD_DEFINITION_HEADER_ACTIONS`), `detailHeaderActionsComponentId`, `hideHeaderActions`, `replaceHeaderAction` and their types | server and client (pure) |
 
 ```tsx
 'use client'

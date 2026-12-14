@@ -6,6 +6,7 @@ import { useRouter, useParams, useSearchParams } from 'next/navigation'
 import ArcQuoteConfigurator, {
   type AttachedTarget,
 } from './_components/ArcQuoteConfigurator'
+import { CustomerLink } from '../../../../components/CustomerLink'
 import { StatusPath } from '../../../../components/StatusPath'
 import { ArrowRight, ExternalLink, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { Alert, AlertTitle, AlertDescription } from '@open-mercato/ui/primitives/alert'
@@ -113,6 +114,7 @@ type QuoteResult = {
   quoteNumber: string
   customerId: string
   customerName: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   version: number
   pricingRevision?: number
@@ -904,13 +906,12 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           sales-document detail layout. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <MetaCard label={t('cpq.quotes.detail.meta.customer', 'Customer')}>
-          {cpqQuote.customerName ? (
-            <span className="font-medium">{cpqQuote.customerName}</span>
-          ) : (
-            <span className="font-mono text-xs text-muted-foreground">
-              {cpqQuote.customerId.slice(0, 8)}…
-            </span>
-          )}
+          <CustomerLink
+            className="font-medium"
+            customerId={cpqQuote.customerId}
+            customerKind={cpqQuote.customerKind}
+            name={cpqQuote.customerName}
+          />
         </MetaCard>
         <MetaCard label={t('cpq.quotes.detail.meta.version', 'Version')}>
           <span className="font-medium">v{cpqQuote.version}</span>

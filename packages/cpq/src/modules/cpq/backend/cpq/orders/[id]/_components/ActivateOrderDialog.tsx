@@ -46,7 +46,7 @@ export type ActivateOrderTarget = {
   orderId: string
   /** `new` for a new sale; amend / renew / cancel orders cannot activate a subscription here. */
   quoteType: string
-  /** The order's creation timestamp (ISO); its day is the earliest activation date. */
+  /** The order's creation timestamp (ISO); its day is the earliest activation date unless the CPQ settings allow earlier ones. */
   createdAt: string
   /** New sales: the lines whose device details are captured here (none for ARC orders). */
   deviceLines?: ActivationDeviceLine[]
@@ -70,7 +70,21 @@ export function ActivateOrderDialog<TResult>({
   const isNewSale = (target?.quoteType ?? 'new') === 'new'
   const isAmend = target?.quoteType === 'amend'
   const quoteEffectiveDate = target?.arcEffectiveDate ?? ''
-  const minDate = target?.createdAt ? target.createdAt.slice(0, 10) : undefined
+  // The CPQ settings may allow activation dates before the order date (orders
+  // entered after the installation). Read best effort: without access to the
+  // settings the order date stays the lower bound, and the server decides.
+  const [beforeOrderAllowed, setBeforeOrderAllowed] = React.useState(false)
+  React.useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    apiCall<{ settings?: { allowActivationBeforeOrderDate?: boolean } }>('/api/cpq/settings')
+      .then((response) => {
+        if (!cancelled && response.ok) setBeforeOrderAllowed(response.result?.settings?.allowActivationBeforeOrderDate === true)
+      })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [open])
+  const minDate = !beforeOrderAllowed && target?.createdAt ? target.createdAt.slice(0, 10) : undefined
   const [activationDate, setActivationDate] = React.useState(localToday())
   const [activateSubscription, setActivateSubscription] = React.useState(false)
   const [effectiveDate, setEffectiveDate] = React.useState(quoteEffectiveDate)

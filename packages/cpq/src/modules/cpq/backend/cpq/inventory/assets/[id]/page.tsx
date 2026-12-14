@@ -6,6 +6,7 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { CustomerLink } from '../../../../../components/CustomerLink'
 import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
 import { CPQ_ASSET_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import {
@@ -27,6 +28,7 @@ type AssetDetail = {
   customerId: string
   /** Customer display name (person or company), resolved by the GET; null when it cannot be read. */
   customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   subscriptionId: string | null
   subscriptionItemId: string | null
   productId: string | null
@@ -76,6 +78,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [customerName, setCustomerName] = React.useState<string | null>(null)
+  const [customerKind, setCustomerKind] = React.useState<'person' | 'company' | null>(null)
   const [subscriptionName, setSubscriptionName] = React.useState<string | null>(null)
   // Resolved names for the other ID references on the page.
   const [productName, setProductName] = React.useState<string | null>(null)
@@ -120,6 +123,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
 
           // The GET resolves the customer's name, for a person and a company alike.
           setCustomerName(data.customerName ?? null)
+          setCustomerKind(data.customerKind ?? null)
 
           // Resolve names for the other FK references. Each lookup is fire-and-
           // forget; the UI falls back to a short UUID until the name lands.
@@ -295,7 +299,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <p className="text-lg font-semibold font-mono">{fmt(asset.purchasePrice, currency)}</p>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
-            <Field label={t('cpq.inventory.assets.detail.fields.customer', 'Customer')} value={customerName ?? `${asset.customerId.slice(0, 12)}…`} />
+            <Field label={t('cpq.inventory.assets.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={asset.customerId} customerKind={customerKind} name={customerName} />} />
             <Field label={t('cpq.inventory.assets.detail.fields.created', 'Created')} value={new Date(asset.createdAt).toLocaleString()} />
             {asset.subscriptionId && (
               <RefField
@@ -449,11 +453,11 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   )
 }
 
-function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Field({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div>
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</p>
+      <div className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</div>
     </div>
   )
 }

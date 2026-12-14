@@ -1,4 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
+import { z } from 'zod'
+import { invalidWizardStepTypeMessage, newInvalidStepTypeIndexes } from '../lib/wizardStepType'
 import { CpqWizardDefinition } from '../data/entities'
 import type { TenantScope } from './types'
 import type {
@@ -133,6 +135,23 @@ export class DefaultCpqWizardService {
       deletedAt: null,
     })
     if (!entity) return null
+
+    // L17: a step type the definition does not store yet must be one
+    // `defineWizardStepType` can register; stored legacy types may stay.
+    if (Array.isArray(updates.steps)) {
+      const steps = updates.steps as Array<{ type?: unknown }>
+      const invalid = newInvalidStepTypeIndexes(steps, entity.steps as unknown as Array<{ type?: unknown }>)
+      if (invalid.length > 0) {
+        throw new z.ZodError(
+          invalid.map((index) => ({
+            code: 'custom' as const,
+            path: ['steps', index, 'type'],
+            message: invalidWizardStepTypeMessage(String(steps[index]?.type ?? '')),
+            input: steps[index]?.type,
+          })),
+        )
+      }
+    }
 
     // Increment version when steps or applicability change
     if (updates.steps || updates.applicability) {

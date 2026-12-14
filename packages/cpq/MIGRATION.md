@@ -166,6 +166,42 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-11 - Walix manual-test findings (wizard step types, status reason codes, plan change)
+
+No migration, no schema change. Additive API changes, one tightened rule.
+
+- **Wizard step types (act if you create definitions through the API).**
+  `POST /api/cpq/wizards` now refuses a step `type` outside letters, digits,
+  `_` and `-` with 400 (`Validation error`, the issue on
+  `steps.<n>.type`), the same rule as `defineWizardStepType`: a dotted type
+  such as `acme.site_survey` could never be rendered. `PUT` refuses it only
+  for a type the definition did not already store, so stored definitions keep
+  saving. Rename such types (`acme_site_survey`) in new definitions and in
+  your `defineWizardStepType` calls.
+- **New public entries.** `@dainamite/cpq/wizard` and
+  `@dainamite/cpq/header-actions` (see the README, "Public entry points").
+  Replace deep imports of `modules/cpq/workflows/*` and
+  `modules/cpq/lib/detailHeaderActions` with them; the deep paths keep
+  working.
+- **Status actions.** `POST /api/cpq/inventory/subscriptions/actions` (and
+  the legacy `.../subscriptions/status`) accept an optional `reasonCode`;
+  the actions route also accepts `keepLaterStops` (resume only, opt-in).
+  Rows expose `statusReasonCode` (stored in `metadata.statusReasonCode`);
+  `scheduledStatuses[]` entries, `cpq.subscription_item.status_changed`,
+  `cpq.subscription.terminated` and `cancelledScheduled[]` entries carry
+  `reasonCode` when one was given. Nothing changes without them.
+- **Resume of a stop that has not started.** A resume dated on or before the
+  start of the stop in force now ends it at once (`effect: 'now'`) instead of
+  giving it an end date before its start.
+- **Read models.** `GET /api/cpq/orders/{id}` and
+  `GET /api/cpq/inventory/assets?id=` add `customerName`; the change log adds
+  `valueLabel` / `previousValueLabel` to `fulfillment` entries; amend change
+  logs gain device entries `move_asset` and a `name` on `retire_asset`.
+- **ARC behaviour.** An amend-added item takes its offering name; a plan
+  change moves a delivered / active device of the same kind to the new plan's
+  bundle item (no return, no new pending device); the subscription name
+  follows a plan swap. See `manuals/xd-250-arc-flow.md`.
+
 ### 2026-12-02 - Clean-up of rows left live behind deleted parents (XD-215, XD-223)
 
 **Migration (data only, irreversible).** Approved by Kamil on 2026-12-02 as

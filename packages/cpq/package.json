@@ -39,6 +39,14 @@
       "types": "./src/modules/cpq/public/fulfillmentEditor.ts",
       "default": "./dist/modules/cpq/public/fulfillmentEditor.js"
     },
+    "./wizard": {
+      "types": "./src/modules/cpq/public/wizard.ts",
+      "default": "./dist/modules/cpq/public/wizard.js"
+    },
+    "./header-actions": {
+      "types": "./src/modules/cpq/public/headerActions.ts",
+      "default": "./dist/modules/cpq/public/headerActions.js"
+    },
     "./*.ts": {
       "types": "./src/*.ts",
       "default": "./dist/*.js"

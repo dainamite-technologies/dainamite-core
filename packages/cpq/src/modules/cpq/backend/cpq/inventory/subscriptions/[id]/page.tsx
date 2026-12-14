@@ -35,6 +35,8 @@ import {
   customerText,
   quoteTypeLabel,
   statusChangeText,
+  assetChangeText,
+  isAssetChangeAction,
   type CancelledScheduledView,
   type ConfigurationAttribute,
 } from '../../../../../lib/viewText'
@@ -72,8 +74,10 @@ type LineChangeEntry = {
   /**
    * `status`: a D6 status action on one item (`fromStatus` → `toStatus`).
    * `fulfillment`: a device detail captured on an asset (spec 2026-12-10 UC-C2).
+   * `add_asset` / `retire_asset` / `move_asset`: a device an ARC change added,
+   * took back, or kept for the new plan (Walix item 4).
    */
-  action: 'add' | 'modify' | 'cancel' | 'status' | 'fulfillment'
+  action: 'add' | 'modify' | 'cancel' | 'status' | 'fulfillment' | 'add_asset' | 'retire_asset' | 'move_asset'
   /** Fulfillment entries: the asset and the attribute whose value changed. */
   assetId?: string
   assetCode?: string
@@ -82,6 +86,12 @@ type LineChangeEntry = {
   attributeName?: string
   previousValue?: unknown
   value?: unknown
+  /** Fulfillment entries: the option labels of `value` / `previousValue` (change-log API, Walix item 6). */
+  valueLabel?: string
+  previousValueLabel?: string
+  /** Device entries: the device name and its status after the change. */
+  name?: string
+  status?: string
   itemId?: string
   fromStatus?: string
   toStatus?: string
@@ -1246,8 +1256,8 @@ function FulfillmentChangeDetails({ entries }: { entries: LineChangeEntry[] }) {
           {t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentValue', '{asset}: {attribute} {from} → {to}', {
             asset: entry.assetName ?? entry.assetCode ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device'),
             attribute: entry.attributeName ?? entry.attributeKey ?? '',
-            from: fulfillmentValueText(t, entry.previousValue),
-            to: fulfillmentValueText(t, entry.value),
+            from: entry.previousValueLabel ?? fulfillmentValueText(t, entry.previousValue),
+            to: entry.valueLabel ?? fulfillmentValueText(t, entry.value),
           })}
         </div>
       ))}
@@ -1282,6 +1292,7 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
     scheduled?: boolean
     applied?: boolean
     cancelledScheduled?: CancelledScheduledView[]
+    assetStatus?: string
   }
 
   const derived: DerivedChange[] = []
@@ -1299,6 +1310,14 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
           beforeMrc: null, afterMrc: null, delta: null, fromStatus: lc.fromStatus, toStatus: lc.toStatus,
           effectiveDate: lc.effectiveDate, scheduled: lc.scheduled === true, applied: lc.applied === true,
           cancelledScheduled: lc.cancelledScheduled,
+        })
+        continue
+      }
+      if (isAssetChangeAction(lc.action)) {
+        derived.push({
+          key: `${lc.assetId ?? itemId}-${i}`, action: lc.action,
+          name: lc.name ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device'),
+          beforeMrc: null, afterMrc: null, delta: null, assetStatus: lc.status,
         })
         continue
       }
@@ -1390,6 +1409,9 @@ const ACTION_GLYPH: Record<ChangeLineAction, { sign: string; color: string }> = 
   cancel: { sign: '−', color: 'text-destructive' },
   status: { sign: '•', color: 'text-status-warning-text' },
   fulfillment: { sign: '•', color: 'text-status-info-text' },
+  add_asset: { sign: '+', color: 'text-status-success-text' },
+  retire_asset: { sign: '−', color: 'text-destructive' },
+  move_asset: { sign: '↪', color: 'text-status-info-text' },
 }
 
 function actionGlyphLabel(t: TranslateFn, action: ChangeLineAction): string {
@@ -1399,6 +1421,9 @@ function actionGlyphLabel(t: TranslateFn, action: ChangeLineAction): string {
     case 'cancel': return t('cpq.inventory.subscriptions.detail.changeLog.action.cancel', 'removed')
     case 'status': return t('cpq.inventory.subscriptions.detail.changeLog.action.status', 'status changed')
     case 'fulfillment': return t('cpq.inventory.subscriptions.detail.changeLog.action.fulfillment', 'device details captured')
+    case 'add_asset': return t('cpq.inventory.subscriptions.detail.changeLog.action.addAsset', 'device added')
+    case 'retire_asset': return t('cpq.inventory.subscriptions.detail.changeLog.action.retireAsset', 'device taken back')
+    case 'move_asset': return t('cpq.inventory.subscriptions.detail.changeLog.action.moveAsset', 'device kept')
     default: return String(action)
   }
 }
@@ -1419,6 +1444,7 @@ function ChangeLogLineRow({
     scheduled?: boolean
     applied?: boolean
     cancelledScheduled?: CancelledScheduledView[]
+    assetStatus?: string
   }
   currency: string
 }) {
@@ -1448,6 +1474,11 @@ function ChangeLogLineRow({
       {change.action === 'status' && change.toStatus && (
         <span className="text-muted-foreground" data-testid="cpq-change-log-status">
           {statusChangeText(t, change, (day) => formatDisplayDate(day, locale) ?? day, (status) => inventoryStatusLabel(t, status))}
+        </span>
+      )}
+      {isAssetChangeAction(change.action) && (
+        <span className="text-muted-foreground" data-testid="cpq-change-log-device">
+          {assetChangeText(t, { action: change.action, status: change.assetStatus }, (status) => inventoryStatusLabel(t, status))}
         </span>
       )}
       {showPriceChange && (

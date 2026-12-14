@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { normalizeChargePricing } from './charge-pricing'
 import { CHARGE_BILLING_PERIOD_MAX_INTERVAL, CHARGE_BILLING_PERIOD_UNITS, isSupportedBillingPeriod } from '../lib/chargeBillingPeriod'
 import { MAX_PHASE_MONTH } from '../lib/priceSchedule'
+import { STATUS_REASON_CODE_PATTERN } from '../lib/statusSchedule'
+import { invalidWizardStepTypeMessage, isValidWizardStepType } from '../lib/wizardStepType'
 import { CPQ_STATUSES, INVENTORY_SUBSCRIPTION_STATUSES, STATUS_CHARGE_BEHAVIORS, SUBSCRIPTION_STATUS_ACTIONS } from '../services/types'
 
 /**
@@ -663,7 +665,12 @@ const wizardStepValidationSchema = z.object({
   message: z.string().min(1),
 })
 
-const wizardStepDefinitionSchema = z.object({
+/**
+ * A step as stored: any non-empty `type`. Used on update, where the service
+ * lets a definition keep the legacy types it already stores (L17) and refuses
+ * only new invalid ones (`newInvalidStepTypeIndexes`).
+ */
+const wizardStepDefinitionStoredSchema = z.object({
   stepId: z.string().min(1),
   type: z.string().min(1),
   title: z.string().min(1),
@@ -673,6 +680,17 @@ const wizardStepDefinitionSchema = z.object({
   isOptional: z.boolean().optional().default(false),
   validationRules: z.array(wizardStepValidationSchema).optional(),
 })
+
+/**
+ * A step `type` must be one `defineWizardStepType` can register: letters,
+ * digits, `_` and `-` (`lib/wizardStepType.ts`).
+ */
+export const wizardStepTypeSchema = z
+  .string()
+  .min(1)
+  .refine((type) => isValidWizardStepType(type), { error: (issue) => invalidWizardStepTypeMessage(String(issue.input)) })
+
+const wizardStepDefinitionSchema = wizardStepDefinitionStoredSchema.extend({ type: wizardStepTypeSchema })
 
 const wizardApplicabilitySchema = z.object({
   specCodes: z.array(z.string()).optional(),
@@ -696,6 +714,9 @@ export const cpqWizardDefinitionCreateSchema = z.object({
 
 export const cpqWizardDefinitionUpdateSchema = partialWithoutDefaults(cpqWizardDefinitionCreateSchema).extend({
   id: z.string().uuid(),
+  // Step types are checked by the service against the stored definition: a
+  // type it already stores may stay, a new one must be valid (L17).
+  steps: z.array(wizardStepDefinitionStoredSchema).min(1).optional(),
 })
 // ─── Inventory Subscription ──────────────────────────────────────
 
@@ -756,6 +777,10 @@ const statusActionOptions = {
   chargeBehavior: z.enum(STATUS_CHARGE_BEHAVIORS).nullish()
     .describe('Pause / suspend / grace only: whether billing keeps charging. Default: paused → no_charge, suspended / grace → charge.'),
   reason: z.string().trim().max(500).nullish().describe('Why (shown on the change log and the billing credit line).'),
+  reasonCode: z.string().trim()
+    .regex(STATUS_REASON_CODE_PATTERN, 'reasonCode: 1-64 letters, digits or _ . : - (starting with a letter or digit)')
+    .nullish()
+    .describe('Structured reason beside `reason`, for integrations, e.g. "prepaid.insufficient_funds" (namespace it with your module). Kept on the rows (`statusReasonCode`) and sent in the event (`reasonCode`).'),
 }
 
 export const cpqInventoryStatusTransitionSchema = z.object({
@@ -771,8 +796,11 @@ export const cpqSubscriptionStatusActionSchema = z.object({
     .describe('One subscription item; omit for the whole subscription (every item the action applies to).'),
   action: z.enum(SUBSCRIPTION_STATUS_ACTIONS).describe('pause | suspend | grace | resume | terminate'),
   ...statusActionOptions,
+  keepLaterStops: z.boolean().optional()
+    .describe('Resume only, opt-in: end only the stop in force on fromDate and keep the stops scheduled after it. Default false: the resume cancels every scheduled stop dated on or after fromDate.'),
 }).strict().superRefine((data, ctx) => {
   const isStop = data.action === 'pause' || data.action === 'suspend' || data.action === 'grace'
+  if (data.keepLaterStops && data.action !== 'resume') ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['keepLaterStops'], message: 'keepLaterStops is only allowed for resume' })
   if (!isStop && data.toDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['toDate'], message: 'toDate is only allowed for pause, suspend and grace' })
   if (!isStop && data.chargeBehavior) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['chargeBehavior'], message: 'chargeBehavior is only allowed for pause, suspend and grace' })
   if (data.fromDate && data.toDate && data.toDate < data.fromDate) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['toDate'], message: 'toDate must not be before fromDate' })

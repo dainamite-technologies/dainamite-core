@@ -260,6 +260,38 @@ export function statusChangeText(
   return text
 }
 
+/** A device entry of an ARC change log (Walix item 4). */
+export type AssetChangeView = { action: string; status?: string | null }
+
+export const ASSET_CHANGE_ACTIONS = ['add_asset', 'retire_asset', 'move_asset'] as const
+
+export function isAssetChangeAction(action: unknown): action is (typeof ASSET_CHANGE_ACTIONS)[number] {
+  return typeof action === 'string' && (ASSET_CHANGE_ACTIONS as readonly string[]).includes(action)
+}
+
+/**
+ * The text of a device entry: "device added (Pending)", "device taken back
+ * (Returned)", or "device kept for the new item" when a plan change moved the
+ * customer's loaned device to the new plan's bundle. Null for other entries.
+ */
+export function assetChangeText(t: Translate, change: AssetChangeView, statusLabel: (status: string) => string): string | null {
+  const status = change.status ? statusLabel(change.status) : null
+  switch (change.action) {
+    case 'add_asset':
+      return status
+        ? t('cpq.inventory.changeLog.asset.addedWithStatus', 'device added ({status})', { status })
+        : t('cpq.inventory.changeLog.asset.added', 'device added')
+    case 'retire_asset':
+      return status
+        ? t('cpq.inventory.changeLog.asset.retiredWithStatus', 'device taken back ({status})', { status })
+        : t('cpq.inventory.changeLog.asset.retired', 'device taken back')
+    case 'move_asset':
+      return t('cpq.inventory.changeLog.asset.moved', 'device kept for the new item')
+    default:
+      return null
+  }
+}
+
 /** Line action badge: add / modify / cancel. */
 export function lineActionLabel(t: Translate, action: string | null | undefined): string {
   switch (action) {

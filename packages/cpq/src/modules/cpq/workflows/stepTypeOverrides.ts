@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import { z, type ZodType } from 'zod'
 import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
 import type { WizardStepProps } from './types'
+import { invalidWizardStepTypeMessage, isValidWizardStepType } from '../lib/wizardStepType'
 
 /**
  * App-contributed wizard step types (spec 2026-12-11 Walix upstream seams,
@@ -20,7 +21,7 @@ import type { WizardStepProps } from './types'
  * ```ts
  * // src/modules/<app_module>/widgets/components.ts
  * import type { ComponentOverride } from '@open-mercato/shared/modules/widgets/component-registry'
- * import { defineWizardStepType } from '@dainamite/cpq/modules/cpq/workflows/stepTypeOverrides'
+ * import { defineWizardStepType } from '@dainamite/cpq/wizard'
  * import { SiteSurveyStep } from '../components/SiteSurveyStep'
  *
  * export const componentOverrides: ComponentOverride[] = [
@@ -63,16 +64,15 @@ export type WizardStepTypeContribution = {
   moduleId?: string
 }
 
-const STEP_TYPE_PATTERN = /^[A-Za-z0-9_-]+$/
-
 /**
  * The `widgets/components.ts` entry that contributes (or replaces) one wizard
  * step type. Typed as a plain `ComponentOverride`, so it goes straight into the
  * module's `componentOverrides: ComponentOverride[]`.
  */
 export function defineWizardStepType(input: WizardStepTypeContribution): ComponentOverride {
-  if (!STEP_TYPE_PATTERN.test(input.type)) {
-    throw new Error(`Invalid wizard step type "${input.type}": use letters, digits, "_" and "-" only`)
+  // Same rule as the wizard definition validator (`lib/wizardStepType.ts`).
+  if (!isValidWizardStepType(input.type)) {
+    throw new Error(invalidWizardStepTypeMessage(String(input.type)))
   }
   return {
     target: { componentId: wizardStepComponentId(input.type) },

@@ -22,7 +22,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ orderId:
 
     const service = ctx.container.resolve('cpqOrderService') as DefaultCpqOrderService
     const result = await service.getOrder(orderId, scope)
-    return NextResponse.json(result)
+    // Display name of the customer (person or company), so readers (detail page, AI tools) never show the id.
+    const customerName = await service.resolveCustomerName(result.customerId, scope)
+    return NextResponse.json({ ...result, customerName })
   } catch (err) {
     if (isOrderError(err)) {
       return NextResponse.json({ error: err.message }, { status: err.status })
@@ -40,9 +42,10 @@ export const openApi: OpenApiRouteDoc = {
     GET: {
       summary: 'Get a CPQ order with its lines and pricing summary',
       description:
+        '`customerName` is the customer\'s display name (a person or a company; null when the customer cannot be read). ' +
         '`pricingSummary` carries NRC / MRC totals plus the source quote\'s waterfall figures (`listNrcTotal`, `listMrcTotal`, `standard*Total`, `ruleDiscountTotal`, `manualDiscountTotal`, `dealValue`, `discountDepth`), computed from the line charges copied at conversion. ARC lines carry `arcSource` (the subscription item before the change). ' +
         '`priceAdjustments` lists the source quote\'s manual price adjustments (frozen at conversion, read-only): target (`level`, `quoteLineId`, `chargeCode`, `chargeTypeFilter`), months (`fromMonth`, `toMonth`), `phaseName`, type and value, reason (`reasonCode`, `reasonLabel`, `reasonNote`) and author (`createdByName`, `createdByEmail`, `createdByUserId`). Empty when the order has no source quote.',
-      responses: [{ status: 200, description: 'The order', schema: z.object({ priceAdjustments: z.array(orderAdjustmentDocSchema) }).passthrough() }],
+      responses: [{ status: 200, description: 'The order', schema: z.object({ customerName: z.string().nullable(), priceAdjustments: z.array(orderAdjustmentDocSchema) }).passthrough() }],
       errors: [cpqErrorDoc(401, 'Unauthorized'), cpqErrorDoc(404, 'Order not found')],
     },
   },

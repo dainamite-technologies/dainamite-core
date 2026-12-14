@@ -7,7 +7,7 @@
  */
 import type { TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import type { SubscriptionStatusAction } from './subscriptionStatusActions'
-import { NEXT_SCHEDULED_STATUS_DATE_KEY, SCHEDULED_STATUS_METADATA_KEY } from './statusSchedule'
+import { NEXT_SCHEDULED_STATUS_DATE_KEY, SCHEDULED_STATUS_METADATA_KEY, addDays } from './statusSchedule'
 
 export type DayFormatter = (day: string) => string
 
@@ -108,6 +108,14 @@ export function stopPeriodText(
   fmtDay: DayFormatter,
 ): string | null {
   if (!row.statusFromDate || (row.status !== 'paused' && row.status !== 'suspended' && row.status !== 'grace')) return null
+  const from = row.statusFromDate.slice(0, 10)
+  const to = row.statusToDate ? row.statusToDate.slice(0, 10) : null
+  if (to && to < from) {
+    // Walix item 6: a resume dated on the stop's own start ended it the day
+    // before it began ("from 11 Jan until 10 Jan"). The planner now ends such
+    // a stop at once; rows stored before that read as what happened.
+    return t('cpq.inventory.statusActions.period.cancelledByResume', 'cancelled by the resume from {date}', { date: fmtDay(addDays(to, 1)) })
+  }
   const period = row.statusToDate
     ? t('cpq.inventory.statusActions.period.fromTo', 'from {from} until {to}', { from: fmtDay(row.statusFromDate), to: fmtDay(row.statusToDate) })
     : t('cpq.inventory.statusActions.period.from', 'from {from}', { from: fmtDay(row.statusFromDate) })

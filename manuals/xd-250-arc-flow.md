@@ -524,6 +524,43 @@ appears under the bundle with no price. Remove it and add a new ONT under the
 bundle, convert and activate: the old ONT is **returned**, the new one is a
 **pending** asset under the bundle item, and no ONT subscription item exists.
 
+### Plan change: the device stays with the customer
+
+A plan change on an Amend (or Renew) quote removes the old plan's bundle line
+and adds the new plan's bundle, for example "Walix Plus 600 Mbps" to "Walix
+Plus 900 Mbps". The device mirrored under the old bundle goes with the removed
+line, and the new bundle's default device line would add a new one. On
+activation CPQ keeps the box that is installed at the customer's site instead:
+
+- When the change cancels the item a device belongs to, and adds a device line
+  of the **same kind** under a bundle the same change adds, the device moves to
+  the new bundle item. Same kind means the same device offering, else the same
+  product, else the same specification.
+- The device keeps its status, serial and other device details, and its
+  billing. Nothing is returned and no new device is created or billed.
+- Only a device at the customer's site (**delivered** or **active**) moves. A
+  pending device is cancelled as before, and the new line adds a pending one.
+- A device swap under a **kept** bundle (remove the device line, add another
+  one, as in the checkpoint above) is not a plan change: the old device is
+  returned and a pending one is added. To change the plan and the box, use two
+  quotes.
+- The change log lists the device line as **device kept for the new item**
+  (returned devices read **device taken back**, new ones **device added**).
+
+**Names after a plan change.** An item added by an Amend or Renew is named
+after its offering, like on a new sale ("Walix Plus 900 Mbps", not the
+specification name "Internet 900 Mbps"). The subscription name follows: each
+removed top-level item's name in the subscription name is replaced by the
+added one's ("Walix Plus 600 Mbps" becomes "Walix Plus 900 Mbps"). A name the
+operator edited by hand no longer contains the old item name and stays as it
+is.
+
+**Checkpoint:** sell a bundle with an assetizable ONT, deliver the ONT and
+fill in its serial. Amend the subscription: remove the plan and add another
+plan whose bundle has the same ONT. Convert and activate: the ONT is still
+**delivered** with its serial, now under the new plan's item; no pending ONT
+exists; the subscription is named after the new plan.
+
 ## Concurrency safeguards
 
 - **One ARC quote per subscription at a time.** `validateArcQuote` and the attach endpoint reject attaching a sub that is already on a non-terminal ARC quote. Operators must resolve the existing quote first (accept, reject, or cancel). UI surfaces this via a confirm dialog (Scenario 8).
@@ -531,7 +568,7 @@ bundle, convert and activate: the old ONT is **returned**, the new one is a
 
 ## Activation constraint: not before billing starts (billing connector)
 
-Applies when `@dainamite/cpq-billing-connector` is installed. An Amend or Cancel order takes effect the moment it is activated (there is no separate effective date). If the target subscription's billing has not started yet, for example because its bill start was set to a future date in the original order's **Billing** tab, activating the change now would end billing items that have never billed.
+Applies when `@dainamite/cpq-billing-connector` is installed. CPQ applies an Amend or Cancel order to the subscription when it is activated: the items change at once, even when the quote carries a later effective date. The effective date is what billing follows (the connector ends the old billing items the day before it and starts the new ones on it), and it is the date the change log records. So after an amend with a future effective date the old plan item reads **Terminated** right away while billing keeps charging it until the day before the effective date; this is by design (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, residual risk). If the target subscription's billing has not started yet, for example because its bill start was set to a future date in the original order's **Billing** tab, activating the change now would end billing items that have never billed.
 
 - **Billing tab hint.** On an Amend / Cancel order whose earliest activation date is still ahead, the **Billing** tab shows an amber callout: *"This amendment can be activated from 20/11/2026, when billing for this subscription starts. Activating earlier is blocked."* The date is when billing of every target subscription has begun: for each subscription, the earliest bill start of its active billing items. A future-dated item, such as an upsell starting next term, does not block; it is ended before it starts and never bills. The callout disappears on that date.
 - **Hard stop.** Clicking **Activate Order** before that date fails with 422 (`code: cpq_billing_connector.activation_before_billing_start`, `earliestActivationDate`). The order stays in its current status. Activating on the date itself succeeds.

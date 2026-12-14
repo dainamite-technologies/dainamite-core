@@ -139,7 +139,7 @@ function WizardHeader() {
 
 // ─── Main Runner component ──────────────────────────────────────
 
-interface WizardRunnerProps {
+export interface WizardRunnerProps {
   definition: WizardDefinitionResult
   params?: Record<string, unknown>
   initialQuoteId?: string | null

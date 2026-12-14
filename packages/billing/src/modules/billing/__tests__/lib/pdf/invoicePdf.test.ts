@@ -77,6 +77,24 @@ function model(language: InvoiceLanguageCode, overrides: Partial<PdfInvoice> = {
 }
 
 describe('buildInvoiceDocumentModel', () => {
+  it('prints period ends as the next day when periodEndDisplay is next_day', () => {
+    const shifted = buildInvoiceDocumentModel({
+      invoice,
+      lines,
+      seller,
+      buyer,
+      language: 'en',
+      translate: translator(en),
+      periodEndDisplay: 'next_day',
+    })
+    const servicePeriod = shifted.meta.find(([label]) => label === 'Service period')?.[1]
+    expect(servicePeriod).toContain('01/11/2026')
+    expect(servicePeriod).toContain('01/12/2026')
+    expect(servicePeriod).not.toContain('30/11/2026')
+    expect(shifted.table.rows[0][1]).toContain('01/12/2026')
+    expect(model('en').table.rows[0][1]).toContain('30/11/2026')
+  })
+
   it('builds English labels, en-GB dates and the payment title with the invoice number', () => {
     const m = model('en')
     expect(m.title).toBe('VAT invoice')

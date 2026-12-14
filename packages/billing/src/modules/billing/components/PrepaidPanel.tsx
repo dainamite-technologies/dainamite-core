@@ -16,6 +16,8 @@ import { apiCall, apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { StatCard, Stat } from './DetailFields'
 import { ReservationPanel } from './ReservationPanel'
+import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
+import { BILLING_PREPAID_BALANCE_CARD_HANDLE } from '../lib/componentHandles'
 
 /**
  * Prepaid panel (SPEC-002 P4) injected into the Billing Account detail page
@@ -50,6 +52,68 @@ type TransactionRow = {
   created_at: string
 }
 
+export type PrepaidBalanceCardProps = {
+  balance: BalanceSnapshot | null
+  credit: CreditSnapshot | null
+  currencyCode: string
+}
+
+/**
+ * The "Prepaid balance" card of the account's Balance tab: balance and its
+ * status, low threshold, credit, last movement. Rendered through the UMES
+ * handle `BILLING_PREPAID_BALANCE_CARD_HANDLE`, so an app can hide it
+ * (`replacement` returning null) or wrap it; without an override it renders
+ * as before.
+ */
+export function PrepaidBalanceCard({ balance, credit, currencyCode }: PrepaidBalanceCardProps) {
+  const t = useT()
+  const locale = useLocale()
+  return (
+    <StatCard title={t('billing.prepaid.panel.title', 'Prepaid balance')}>
+      <Stat
+        label={t('billing.prepaid.panel.balance', 'Balance')}
+        value={
+          <span className="flex items-center gap-2">
+            <span className="font-mono tabular-nums">
+              {formatBillingMoney(balance?.balance, currencyCode, locale)}
+            </span>
+            {balance ? (
+              <Tag variant={balanceVariant(balance.balanceStatus)}>
+                {t(`billing.prepaid.status.${balance.balanceStatus}`, balance.balanceStatus)}
+              </Tag>
+            ) : null}
+          </span>
+        }
+      />
+      <Stat
+        label={t('billing.prepaid.panel.threshold', 'Low threshold')}
+        value={
+          <span className="font-mono tabular-nums">{formatBillingMoney(balance?.lowBalanceThreshold, currencyCode, locale)}</span>
+        }
+      />
+      {credit ? (
+        <Stat
+          label={t('billing.prepaid.panel.credit', 'Credit')}
+          value={
+            <span className="flex items-center gap-2">
+              <span className="font-mono tabular-nums">
+                {formatBillingMoney(credit.creditUsed, currencyCode, locale)} / {formatBillingMoney(credit.creditLimit, currencyCode, locale)}
+              </span>
+              <Tag variant={creditVariant(credit.creditStatus)}>
+                {t(`billing.prepaid.credit.${credit.creditStatus}`, credit.creditStatus)}
+              </Tag>
+            </span>
+          }
+        />
+      ) : null}
+      <Stat
+        label={t('billing.prepaid.panel.last_movement', 'Last movement')}
+        value={formatBillingDateTime(balance?.lastMovementAt, locale)}
+      />
+    </StatCard>
+  )
+}
+
 function balanceVariant(status: string): 'success' | 'warning' | 'error' {
   if (status === 'low') return 'warning'
   if (status === 'exhausted') return 'error'
@@ -80,6 +144,8 @@ export function PrepaidPanel({
   const router = useRouter()
   const [balance, setBalance] = React.useState<BalanceSnapshot | null>(null)
   const [credit, setCredit] = React.useState<CreditSnapshot | null>(null)
+  // UMES handle: an app may hide or replace the balance card (stable per handle).
+  const BalanceCard = useRegisteredComponent<PrepaidBalanceCardProps>(BILLING_PREPAID_BALANCE_CARD_HANDLE, PrepaidBalanceCard)
   const [rows, setRows] = React.useState<TransactionRow[]>([])
   const [page, setPage] = React.useState(1)
   const [total, setTotal] = React.useState(0)
@@ -264,48 +330,8 @@ export function PrepaidPanel({
 
   return (
     <div className="mt-6 space-y-4">
-      <StatCard title={t('billing.prepaid.panel.title', 'Prepaid balance')}>
-        <Stat
-          label={t('billing.prepaid.panel.balance', 'Balance')}
-          value={
-            <span className="flex items-center gap-2">
-              <span className="font-mono tabular-nums">
-                {formatBillingMoney(balance?.balance, currencyCode, locale)}
-              </span>
-              {balance ? (
-                <Tag variant={balanceVariant(balance.balanceStatus)}>
-                  {t(`billing.prepaid.status.${balance.balanceStatus}`, balance.balanceStatus)}
-                </Tag>
-              ) : null}
-            </span>
-          }
-        />
-        <Stat
-          label={t('billing.prepaid.panel.threshold', 'Low threshold')}
-          value={
-            <span className="font-mono tabular-nums">{formatBillingMoney(balance?.lowBalanceThreshold, currencyCode, locale)}</span>
-          }
-        />
-        {credit ? (
-          <Stat
-            label={t('billing.prepaid.panel.credit', 'Credit')}
-            value={
-              <span className="flex items-center gap-2">
-                <span className="font-mono tabular-nums">
-                  {formatBillingMoney(credit.creditUsed, currencyCode, locale)} / {formatBillingMoney(credit.creditLimit, currencyCode, locale)}
-                </span>
-                <Tag variant={creditVariant(credit.creditStatus)}>
-                  {t(`billing.prepaid.credit.${credit.creditStatus}`, credit.creditStatus)}
-                </Tag>
-              </span>
-            }
-          />
-        ) : null}
-        <Stat
-          label={t('billing.prepaid.panel.last_movement', 'Last movement')}
-          value={formatBillingDateTime(balance?.lastMovementAt, locale)}
-        />
-      </StatCard>
+      {/* eslint-disable-next-line react-hooks/static-components -- stable per handle, like DetailHeaderActions */}
+      <BalanceCard balance={balance} credit={credit} currencyCode={currencyCode} />
 
       <ReservationPanel accountId={accountId} currencyCode={currencyCode} />
 

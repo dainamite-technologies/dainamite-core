@@ -133,6 +133,24 @@ id with `hideHeaderActions(...ids)` / `replaceHeaderAction(id, render)` from the
 same file, or wrap or replace the whole row. Without an override every row
 renders as before.
 
+## Host app options
+
+- **Prepaid balance card**: the account's "Prepaid balance" card is the UMES
+  component `BILLING_PREPAID_BALANCE_CARD_HANDLE`
+  (`section:billing.account.prepaid-balance`, from `lib/componentHandles`).
+  Override it with `replacement: () => null` to hide it, or with your own card
+  (props `balance`, `credit`, `currencyCode`).
+- **Service period end on documents**: billing setting
+  `servicePeriodEndDisplay`, `'last_day'` (default) or `'next_day'`. With
+  `'next_day'` invoice and statement PDFs print a November period as 01/11 to
+  01/12. Display only: stored periods and the admin screens keep the last day.
+- **Wallet payment reference**: `externalReference` of
+  `POST /api/billing/wallet-payments` is optional. Without it the payment is not
+  deduplicated by reference; with it a repeat stays idempotent.
+- **Customer tab**: the person and company detail pages get a "Billing accounts"
+  tab (`billing.injection.customer-billing-accounts`, feature
+  `billing.account.view`).
+
 ## Distribution rules (per SPEC-001)
 
 - **`peerDependencies`, never `dependencies`** for `@open-mercato/*` and

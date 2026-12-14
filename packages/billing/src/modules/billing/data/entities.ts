@@ -1750,6 +1750,7 @@ export class BillingSettings {
     | 'defaultRenewalGraceDays'
     | 'defaultInstallationGraceDays'
     | 'unfundedDaysPolicy'
+    | 'servicePeriodEndDisplay'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -1869,6 +1870,13 @@ export class BillingSettings {
   // own line; 'waive' writes an account no-charge window.
   @Property({ name: 'unfunded_days_policy', type: 'text', default: 'charge' })
   unfundedDaysPolicy: 'charge' | 'waive' = 'charge'
+
+  // Display only: how the end of a service period reads on customer
+  // documents (invoice PDF). 'last_day' (default) prints the last billed day
+  // ("14 Dec - 13 Jan"); 'next_day' prints the day after it ("14 Dec - 14 Jan"),
+  // the anniversary style some customers expect. Periods are not changed.
+  @Property({ name: 'service_period_end_display', type: 'text', default: 'last_day' })
+  servicePeriodEndDisplay: 'last_day' | 'next_day' = 'last_day'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

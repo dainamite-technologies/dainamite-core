@@ -1294,5 +1294,15 @@
   "billing.payments.import.retry.text": "Die gespeicherte Datei wird im Hintergrund erneut verarbeitet. Bereits importierte Zeilen bleiben erhalten und werden nicht doppelt gezählt.",
   "billing.runs.detail.progress": "Konten in Bearbeitung: {done} von {total}",
   "billing.runs.detail.refresh": "Aktualisieren",
-  "billing.runs.detail.failed_reason": "Der Lauf wurde gestoppt: {error}"
+  "billing.runs.detail.failed_reason": "Der Lauf wurde gestoppt: {error}",
+  "billing.settings.document.period_end": "Ende des Leistungszeitraums auf Dokumenten",
+  "billing.settings.document.period_end.last_day": "Letzter Tag des Zeitraums",
+  "billing.settings.document.period_end.last_day_help": "Ein Novemberzeitraum wird als 01.11. bis 30.11. gedruckt.",
+  "billing.settings.document.period_end.next_day": "Tag nach dem Zeitraum",
+  "billing.settings.document.period_end.next_day_help": "Ein Novemberzeitraum wird als 01.11. bis 01.12. gedruckt. Nur Anzeige: gespeicherte Zeiträume und die Verwaltungsansichten behalten den letzten Tag.",
+  "billing.customerAccounts.tab": "Abrechnungskonten",
+  "billing.customerAccounts.empty": "Dieser Kunde hat noch keine Abrechnungskonten.",
+  "billing.customerAccounts.loadError": "Die Abrechnungskonten konnten nicht geladen werden.",
+  "billing.customerAccounts.noCustomer": "Kein Kundenkontext verfügbar.",
+  "billing.customerAccounts.retry": "Erneut versuchen"
 }

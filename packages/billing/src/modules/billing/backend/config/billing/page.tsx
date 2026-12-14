@@ -56,6 +56,7 @@ type Settings = {
   iban: string
   bic: string
   invoiceFooter: string
+  servicePeriodEndDisplay: 'last_day' | 'next_day'
   logoAttachmentId: string | null
   defaultPaymentTermsDays: number
   defaultTaxRate: number
@@ -389,6 +390,7 @@ export default function BillingSettingsPage() {
         defaultRenewalGraceDays: t('billing.settings.prepaid.renewal_grace_days', 'Renewal grace (days)'),
         defaultInstallationGraceDays: t('billing.settings.prepaid.installation_grace_days', 'Installation grace (days)'),
         unfundedDaysPolicy: t('billing.settings.prepaid.unfunded_days_policy', 'Unfunded days on reactivation'),
+        servicePeriodEndDisplay: t('billing.settings.document.period_end', 'Service period end on documents'),
       }
       const root = field.split('.')[0]
       const rest = field.slice(root.length + 1)
@@ -584,6 +586,34 @@ export default function BillingSettingsPage() {
                   {t('billing.settings.document.footer.help', 'Registration court, share capital and similar legal notes.')}
                 </span>
               </label>
+              <div className="flex flex-col gap-2 text-sm sm:col-span-2">
+                <span className="text-muted-foreground" id="billing-settings-period-end">
+                  {t('billing.settings.document.period_end', 'Service period end on documents')}
+                </span>
+                <RadioGroup
+                  aria-labelledby="billing-settings-period-end"
+                  value={values.servicePeriodEndDisplay ?? 'last_day'}
+                  onValueChange={(next) => set('servicePeriodEndDisplay', next === 'next_day' ? 'next_day' : 'last_day')}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                >
+                  <RadioField
+                    value="last_day"
+                    label={t('billing.settings.document.period_end.last_day', 'Last day of the period')}
+                    description={t(
+                      'billing.settings.document.period_end.last_day_help',
+                      'A November period prints as 01/11 to 30/11.',
+                    )}
+                  />
+                  <RadioField
+                    value="next_day"
+                    label={t('billing.settings.document.period_end.next_day', 'Day after the period')}
+                    description={t(
+                      'billing.settings.document.period_end.next_day_help',
+                      'A November period prints as 01/11 to 01/12. Display only: stored periods and the admin screens keep the last day.',
+                    )}
+                  />
+                </RadioGroup>
+              </div>
               <div className="flex flex-col gap-2 text-sm sm:col-span-2">
                 <span className="text-muted-foreground">{t('billing.settings.document.logo', 'Logo (PNG or JPEG)')}</span>
                 {values.logoAttachmentId ? (

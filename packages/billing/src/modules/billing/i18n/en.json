@@ -1294,5 +1294,15 @@
   "billing.payments.import.retry.text": "The stored file is processed again in the background. Rows already imported are kept and not counted twice.",
   "billing.runs.detail.progress": "Processing accounts: {done} of {total}",
   "billing.runs.detail.refresh": "Refresh",
-  "billing.runs.detail.failed_reason": "The run stopped: {error}"
+  "billing.runs.detail.failed_reason": "The run stopped: {error}",
+  "billing.settings.document.period_end": "Service period end on documents",
+  "billing.settings.document.period_end.last_day": "Last day of the period",
+  "billing.settings.document.period_end.last_day_help": "A November period prints as 01/11 to 30/11.",
+  "billing.settings.document.period_end.next_day": "Day after the period",
+  "billing.settings.document.period_end.next_day_help": "A November period prints as 01/11 to 01/12. Display only: stored periods and the admin screens keep the last day.",
+  "billing.customerAccounts.tab": "Billing accounts",
+  "billing.customerAccounts.empty": "This customer has no billing accounts yet.",
+  "billing.customerAccounts.loadError": "Could not load the billing accounts.",
+  "billing.customerAccounts.noCustomer": "No customer context available.",
+  "billing.customerAccounts.retry": "Retry"
 }

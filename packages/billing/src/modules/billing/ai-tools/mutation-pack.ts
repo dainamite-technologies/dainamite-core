@@ -287,7 +287,8 @@ export const recordWalletPaymentInput = z
       .trim()
       .min(1)
       .max(255)
-      .describe('Receipt or transaction reference. Recording the same reference again changes nothing.'),
+      .optional()
+      .describe('Receipt or transaction reference, optional. Recording the same reference again changes nothing; without one each call records a new payment.'),
     payerName: z.string().trim().max(255).optional().describe('Name of the payer.'),
     note: z.string().trim().max(1000).optional().describe('Internal note.'),
   })
@@ -311,7 +312,7 @@ export const recordWalletPaymentTool = defineAiTool<RecordWalletPaymentInput, Re
   displayName: 'Record wallet payment',
   description:
     'Record a cash, bank transfer or digital payment on a prepaid account in one step: it settles open invoices ' +
-    'oldest first and credits the rest to the wallet. Idempotent on (method, externalReference). Requires the ' +
+    'oldest first and credits the rest to the wallet. Idempotent on (method, externalReference) when a reference is given. Requires the ' +
     'operator to approve the preview card before it is saved. Returns { paymentId, status, topupId, allocatedAmount, ' +
     'creditedAmount, replayed, funding? }. Funded prepaid: a payment that covers one full period (plus the unfunded ' +
     'days with the charge policy) reactivates a lapsed account and moves its cycle day to the payment day ' +
@@ -334,7 +335,7 @@ export const recordWalletPaymentTool = defineAiTool<RecordWalletPaymentInput, Re
         amount: input.amount,
         currencyCode: input.currencyCode.toUpperCase(),
         method: input.method,
-        externalReference: input.externalReference,
+        externalReference: input.externalReference ?? null,
         payerName: input.payerName ?? null,
       },
       display: {
@@ -360,7 +361,7 @@ export const recordWalletPaymentTool = defineAiTool<RecordWalletPaymentInput, Re
       currencyCode: input.currencyCode.toUpperCase(),
       receivedAt: input.receivedAt,
       method: input.method,
-      externalReference: input.externalReference,
+      ...(input.externalReference ? { externalReference: input.externalReference } : {}),
     }
     if (input.payerName) body.payerName = input.payerName
     if (input.note) body.note = input.note

@@ -1294,5 +1294,15 @@
   "billing.payments.import.retry.text": "El archivo guardado se procesa de nuevo en segundo plano. Las filas ya importadas se conservan y no se cuentan dos veces.",
   "billing.runs.detail.progress": "Procesando cuentas: {done} de {total}",
   "billing.runs.detail.refresh": "Actualizar",
-  "billing.runs.detail.failed_reason": "La ejecución se detuvo: {error}"
+  "billing.runs.detail.failed_reason": "La ejecución se detuvo: {error}",
+  "billing.settings.document.period_end": "Fin del periodo de servicio en los documentos",
+  "billing.settings.document.period_end.last_day": "Último día del periodo",
+  "billing.settings.document.period_end.last_day_help": "Un periodo de noviembre se imprime como 01/11 a 30/11.",
+  "billing.settings.document.period_end.next_day": "Día siguiente al periodo",
+  "billing.settings.document.period_end.next_day_help": "Un periodo de noviembre se imprime como 01/11 a 01/12. Solo visual: los periodos guardados y las pantallas de administración mantienen el último día.",
+  "billing.customerAccounts.tab": "Cuentas de facturación",
+  "billing.customerAccounts.empty": "Este cliente aún no tiene cuentas de facturación.",
+  "billing.customerAccounts.loadError": "No se pudieron cargar las cuentas de facturación.",
+  "billing.customerAccounts.noCustomer": "No hay un cliente disponible.",
+  "billing.customerAccounts.retry": "Reintentar"
 }

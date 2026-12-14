@@ -484,9 +484,9 @@ describe('billing.record_wallet_payment', () => {
     externalReference: 'DEMO-CASH-001',
   }
 
-  it('requires the method and the reference', () => {
+  it('requires the method; the reference is optional', () => {
     expect(walletTool().inputSchema.safeParse(valid).success).toBe(true)
-    expect(walletTool().inputSchema.safeParse({ ...valid, externalReference: undefined }).success).toBe(false)
+    expect(walletTool().inputSchema.safeParse({ ...valid, externalReference: undefined }).success).toBe(true)
     expect(walletTool().inputSchema.safeParse({ ...valid, method: undefined }).success).toBe(false)
     expect(walletTool().inputSchema.safeParse({ ...valid, amount: 0 }).success).toBe(false)
   })

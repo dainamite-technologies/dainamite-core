@@ -13,7 +13,7 @@
  */
 
 import { invoiceIntlLocale } from '../invoiceLanguages'
-import { lineServicePeriod, localizeDescriptionPeriod } from '../linePeriod'
+import { PERIOD_DATE_SEPARATOR, displayPeriodEnd, lineServicePeriod, localizeDescriptionPeriod, type ServicePeriodEndDisplay } from '../linePeriod'
 import { creditReasonText, type CreditReason } from '../creditReason'
 import { groupVatSummary } from '../vatSummary'
 
@@ -175,8 +175,12 @@ export function buildInvoiceDocumentModel(params: {
   buyer: PdfBuyer
   language: string
   translate: DocumentTranslate
+  /** Billing setting `servicePeriodEndDisplay` (display only); default `last_day`. */
+  periodEndDisplay?: ServicePeriodEndDisplay
 }): InvoiceDocumentModel {
   const { invoice, lines, seller, buyer, translate: t } = params
+  const endDisplay = params.periodEndDisplay ?? 'last_day'
+  const periodEnd = (value: Date | string) => displayPeriodEnd(value, endDisplay)
   const locale = documentLocale(params.language)
   const money = (value: string | number) => plain(formatDocumentMoney(value, invoice.currencyCode, locale))
   const date = (value: Date | string | null | undefined) => plain(formatDocumentDate(value, locale))
@@ -192,7 +196,7 @@ export function buildInvoiceDocumentModel(params: {
   if (invoice.periodStart && invoice.periodEnd) {
     meta.push([
       t('billing.pdf.meta.service_period', 'Service period'),
-      `${date(invoice.periodStart)} – ${date(invoice.periodEnd)}`,
+      `${date(invoice.periodStart)}${PERIOD_DATE_SEPARATOR}${date(periodEnd(invoice.periodEnd))}`,
     ])
   }
   if (invoice.correctsNumber) {
@@ -221,8 +225,8 @@ export function buildInvoiceDocumentModel(params: {
   const rows = lines.map((line, index) => {
     const servicePeriod = lineServicePeriod(line)
     const described = servicePeriod
-      ? `${line.description} (${date(servicePeriod.start)} – ${date(servicePeriod.end)})`
-      : localizeDescriptionPeriod(line.description, (day) => date(day))
+      ? `${line.description} (${date(servicePeriod.start)}${PERIOD_DATE_SEPARATOR}${date(periodEnd(servicePeriod.end))})`
+      : localizeDescriptionPeriod(line.description, (day) => date(day), endDisplay)
     const withReason = line.creditReason
       ? `${described}\n${t('billing.pdf.credit_reason', 'Reason')}: ${creditReasonText(line.creditReason, t, (day) => date(day))}`
       : described

@@ -187,8 +187,19 @@ describe('billing.wallet_payments.record', () => {
     })
   })
 
-  it('requires the method and the reference', async () => {
+  it('requires the method', async () => {
     await expect(recordWalletPaymentCommand.execute(input({ method: undefined }), env().ctx as never)).rejects.toThrow()
-    await expect(recordWalletPaymentCommand.execute(input({ externalReference: '' }), env().ctx as never)).rejects.toThrow()
+  })
+
+  it.each([undefined, '', '  '])('records a payment without a reference (%p): no idempotency key, never a replay', async (externalReference) => {
+    const e = env({ existing: { id: 'old', amount: '59900.0000', currencyCode: 'COP', receivedAt: '2026-12-05', billAccountId: ACC } })
+    const result = await recordWalletPaymentCommand.execute(input({ externalReference }), e.ctx as never)
+    const payment = e.created.find((c) => c.entity === BillingPayment)!.row
+    expect(payment.reference).toBeNull()
+    expect(String(payment.sourceRef)).toMatch(/^manual:/)
+    expect(captureTopup).toHaveBeenCalledWith(e.em, expect.objectContaining({ gatewayTransactionId: null }), e.ctx.container)
+    expect(result).toMatchObject({ paymentId: 'new-1', replayed: false })
+    // No lookup of a referenced payment: an earlier one is never returned.
+    expect(e.em.findOne.mock.calls.some(([entity]) => entity === BillingPayment)).toBe(false)
   })
 })

@@ -917,6 +917,10 @@ export const cpqSettingsPatchSchema = z.object({
     .describe('Allow operator-chosen processing dates after today (UTC), for example the status schedule run as of a future date. Default false; meant for demo instances.'),
   statusScheduleTime: z.string().trim().regex(STATUS_SCHEDULE_TIME_PATTERN, 'cpq.settings.errors.timeInvalid').optional()
     .describe('Time of the daily subscription status schedule, HH:MM on a 24-hour clock in UTC (default 00:15). Saving it moves the organization\'s schedule.'),
+  allowActivationBeforeOrderDate: z.boolean().optional()
+    .describe('Allow an activation (installation) date before the day the order was entered, for orders entered after the installation. Default false.'),
+  subscriptionNaming: z.enum(['lines', 'code']).optional()
+    .describe('How a new subscription is named: `lines` (its offering names, the default) or `code` (its code, for example SUB-2026-00002). Existing subscriptions keep their names.'),
 }).strict()
 export type CpqSettingsPatch = z.infer<typeof cpqSettingsPatchSchema>
 

@@ -67,6 +67,8 @@ export type PrepaidCloseDocument = (typeof PREPAID_CLOSE_DOCUMENTS)[number]
 // 'charge' (default) = the window days are billed at the next close, on their
 // own labeled line; 'waive' = an account no-charge window excludes them.
 export const UNFUNDED_DAYS_POLICIES = ['charge', 'waive'] as const
+/** How customer documents print the end of a service period (display only). */
+export const SERVICE_PERIOD_END_DISPLAYS = ['last_day', 'next_day'] as const
 export type UnfundedDaysPolicy = (typeof UNFUNDED_DAYS_POLICIES)[number]
 
 export const BILL_RUN_TRIGGERS = ['schedule', 'manual'] as const
@@ -1300,6 +1302,9 @@ export const billingSettingsUpdateSchema = scopedSchema.extend({
   defaultInstallationGraceDays: graceDaysSchema.optional(),
   // Spec 2026-12-10 BD6 / UC-B4: the unfunded window on reactivation.
   unfundedDaysPolicy: z.enum(UNFUNDED_DAYS_POLICIES).optional(),
+  // Display only: 'next_day' prints a service period's end as the day after
+  // its last day on customer documents ("14 Dec - 14 Jan").
+  servicePeriodEndDisplay: z.enum(SERVICE_PERIOD_END_DISPLAYS).optional(),
 })
 
 export type BillingSettingsUpdateInput = z.infer<typeof billingSettingsUpdateSchema>
@@ -1375,7 +1380,8 @@ export type BillingPaymentCreateInput = z.infer<typeof billingPaymentCreateSchem
 /**
  * One-step wallet payment for a prepaid account (spec 2026-12-10 UC-B5):
  * records the payment, settles open invoices oldest first and credits the
- * rest to the wallet, idempotent on (method, externalReference).
+ * rest to the wallet. Idempotent on (method, externalReference) when a
+ * reference is given; without one every call records a new payment.
  */
 export const billingWalletPaymentRecordSchema = scopedSchema.extend({
   accountId: z.string().uuid(),
@@ -1383,7 +1389,8 @@ export const billingWalletPaymentRecordSchema = scopedSchema.extend({
   currencyCode: z.string().trim().toUpperCase().length(3),
   receivedAt: isoDateString,
   method: paymentMethodSchema,
-  externalReference: paymentExternalReferenceSchema,
+  // Optional; an empty reference reads as none (a form sends "" for a blank field).
+  externalReference: z.union([paymentExternalReferenceSchema, z.string().trim().length(0)]).optional(),
   payerName: z.string().trim().max(255).optional(),
   note: z.string().trim().max(1000).optional(),
 })

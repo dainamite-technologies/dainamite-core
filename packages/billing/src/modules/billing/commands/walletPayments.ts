@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { UniqueConstraintViolationException } from '@mikro-orm/core'
 import type { CommandHandler, CommandRuntimeContext } from '@open-mercato/shared/lib/commands/types'
@@ -31,9 +32,10 @@ import { emitFundingEvents, fundingAfterPayment, fundingBeforePayment } from '..
  *
  * Under the account lock and in one transaction it records the payment,
  * settles the account's open invoices oldest first, and credits the rest to
- * the wallet as a captured top-up. It is idempotent on (method,
- * externalReference): the same reference with the same data returns the
- * original payment and writes nothing; with different data it is refused.
+ * the wallet as a captured top-up. With an external reference it is
+ * idempotent on (method, externalReference): the same reference with the
+ * same data returns the original payment and writes nothing; with different
+ * data it is refused. Without a reference every call records a new payment.
  *
  * Events fire after the commit, only for a new payment.
  *
@@ -122,7 +124,8 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
     assertProcessingDateAllowed(parsed.receivedAt, settings)
 
     const amount = parsed.amount.toFixed(4)
-    const sourceRef = referencedSourceRef(parsed.method, parsed.externalReference)
+    // Idempotency key only when the operator gave a reference.
+    const referencedRef = parsed.externalReference ? referencedSourceRef(parsed.method, parsed.externalReference) : null
     const data = { amount, currencyCode: parsed.currencyCode, receivedAt: parsed.receivedAt, billAccountId: account.id }
     const taxRate = receiptTaxRate(settings)
 
@@ -131,7 +134,7 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
       written = await withAccountLock(em, { tenantId: scope.tenantId, billAccountId: account.id }, async (tem) => {
         // Checked under the lock, so two calls for the same account and
         // reference cannot both pass it.
-        const existing = await findReferencedPayment(tem, scope, sourceRef)
+        const existing = referencedRef ? await findReferencedPayment(tem, scope, referencedRef) : null
         if (existing) {
           if (!isSameReferencedPayment(existing, data)) throw referenceConflictError()
           return null
@@ -145,14 +148,15 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
           receivedAt: new Date(`${parsed.receivedAt}T00:00:00Z`),
           amount,
           currencyCode: parsed.currencyCode,
-          reference: parsed.externalReference,
+          reference: parsed.externalReference || null,
           payerName: parsed.payerName ?? null,
           source: 'manual',
           method: parsed.method,
           billAccountId: account.id,
           status: 'matched',
           unallocatedAmount: amount,
-          sourceRef,
+          // Unreferenced payments get a unique key, as manual payments do.
+          sourceRef: referencedRef ?? `manual:${randomUUID()}`,
           metadata: parsed.note ? { note: parsed.note } : null,
           createdAt: now,
           updatedAt: now,
@@ -180,7 +184,7 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
             providerKey: parsed.method,
             paymentId: payment.id,
             sourceRef: `topup-${payment.id}`,
-            metadata: { billing_payment_id: payment.id, reference: parsed.externalReference },
+            metadata: { billing_payment_id: payment.id, reference: parsed.externalReference || null },
             createdAt: now,
             updatedAt: now,
           } as never)
@@ -192,7 +196,7 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
               topup,
               account: { id: account.id, organizationId: account.organizationId, tenantId: account.tenantId, currencyCode: account.currencyCode },
               taxRate,
-              gatewayTransactionId: parsed.externalReference,
+              gatewayTransactionId: parsed.externalReference || null,
               // Spec 2026-12-10 A2: in 'reserve' mode the capture refreshes the
               // reservation after the credit (this lock is re-entered there).
               fundingMode: fundingModeOf(settings),
@@ -256,7 +260,8 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
     }
 
     if (!written) {
-      const original = await findReferencedPayment(getEm(ctx), scope, sourceRef)
+      // Only a referenced payment can be a replay.
+      const original = referencedRef ? await findReferencedPayment(getEm(ctx), scope, referencedRef) : null
       if (!original) throw referenceConflictError()
       return replayResult(original)
     }

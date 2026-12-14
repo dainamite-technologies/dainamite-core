@@ -158,12 +158,30 @@ export const CPQ_ORDER_HEADER_ACTIONS = {
 
 export const CPQ_SUBSCRIPTION_HEADER_ACTIONS = {
   spotId: 'cpq.subscription.detail:header-actions',
+  /** UMES handle of the row: `section:cpq.subscription.detail.header-actions`. */
+  componentId: detailHeaderActionsComponentId('cpq.subscription.detail:header-actions'),
   priorities: {
     /** Status transitions (suspend, resume, terminate, ...), in their own order. */
     statusActions: 500,
     amend: 400,
     renew: 300,
     cancel: 200,
+  },
+  /**
+   * Ids of the built-in buttons, for `hideHeaderActions` / `replaceHeaderAction`.
+   * A status transition button is `status-<action>` (`statusActionIds`).
+   */
+  actionIds: {
+    amend: 'amend',
+    renew: 'renew',
+    cancel: 'cancel',
+  },
+  statusActionIds: {
+    pause: 'status-pause',
+    suspend: 'status-suspend',
+    grace: 'status-grace',
+    resume: 'status-resume',
+    terminate: 'status-terminate',
   },
 } as const
 

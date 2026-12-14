@@ -2,7 +2,8 @@ import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { registerComponentOverrides } from '@open-mercato/shared/modules/widgets/component-registry'
 import { DetailHeaderActions } from '../DetailHeaderActions'
-import { CPQ_ORDER_HEADER_ACTIONS, detailHeaderActionsComponentId, hideHeaderActions, replaceHeaderAction } from '../../lib/detailHeaderActions'
+import { CPQ_ORDER_HEADER_ACTIONS, CPQ_SUBSCRIPTION_HEADER_ACTIONS, detailHeaderActionsComponentId, hideHeaderActions, replaceHeaderAction } from '../../lib/detailHeaderActions'
+import { SUBSCRIPTION_STATUS_ACTIONS } from '../../lib/subscriptionStatusActions'
 
 type FakeWidget = {
   widgetId: string
@@ -178,4 +179,14 @@ it('publishes the order row handle and the Activate action id', () => {
     activate: 'activate',
     cancel: 'cancel',
   })
+})
+
+it('publishes the subscription row handle and the ids of its buttons', () => {
+  expect(CPQ_SUBSCRIPTION_HEADER_ACTIONS.componentId).toBe('section:cpq.subscription.detail.header-actions')
+  expect(CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds).toEqual({ amend: 'amend', renew: 'renew', cancel: 'cancel' })
+  // One id per status transition the page can show.
+  expect(Object.keys(CPQ_SUBSCRIPTION_HEADER_ACTIONS.statusActionIds).sort()).toEqual([...SUBSCRIPTION_STATUS_ACTIONS].sort())
+  for (const action of SUBSCRIPTION_STATUS_ACTIONS) {
+    expect(CPQ_SUBSCRIPTION_HEADER_ACTIONS.statusActionIds[action]).toBe(`status-${action}`)
+  }
 })

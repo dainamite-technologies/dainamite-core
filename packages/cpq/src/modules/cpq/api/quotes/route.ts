@@ -7,6 +7,7 @@ import { resolveQuotingService } from '../resolveQuotingService'
 import { CpqQuoteConfiguration } from '../../data/entities'
 import { SalesQuote } from '@open-mercato/core/modules/sales/data/entities'
 import { buildIlikeTerm } from '@open-mercato/shared/lib/db/buildIlikeTerm'
+import { resolveCustomerRefs } from '../../lib/customerDisplayName'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery } from '../_helpers/quoteRouteOpenApi'
 
@@ -117,11 +118,15 @@ export async function GET(req: Request) {
     const quoteNumberById = new Map<string, string | null>(
       salesQuotes.map((q) => [q.id, q.quoteNumber ?? null]),
     )
+    // Customer names and kinds for the page, in one lookup, so the list links to the customer.
+    const customers = await resolveCustomerRefs(ctx.em, items.map((i) => i.customerId), { organizationId: ctx.organizationId, tenantId: ctx.tenantId })
 
     return NextResponse.json({
       items: items.map((item) => ({
         ...item,
         quoteNumber: quoteNumberById.get(item.quoteId) ?? null,
+        customerName: customers.get(item.customerId)?.name ?? null,
+        customerKind: customers.get(item.customerId)?.kind ?? null,
       })),
       total,
       page,

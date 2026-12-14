@@ -23,6 +23,7 @@ import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
 import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
 import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
+import { CustomerLink } from '../../../../components/CustomerLink'
 import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, configurationEntries, orderStatusLabel, quoteTypeLabel, type ConfigurationAttribute } from '../../../../lib/viewText'
 import { apiErrorText } from '../../../../lib/quoteErrorText'
 import { inventoryStatusLabel } from '../../inventory/shared'
@@ -97,6 +98,7 @@ type OrderResult = {
   customerId: string
   /** Customer display name (person or company), resolved by the GET; null when it cannot be read. */
   customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   sourceQuoteId: string | null
   quoteType: string
@@ -251,14 +253,24 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
     void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
   }, [fetchLinkedSubscriptions])
 
-  // Lets an injected header button refresh the order after it changed it.
+  // Lets an injected header button refresh the order after it changed it
+  // (an app's own activation, for example). Refreshes what the page loads
+  // next to the order too: the customer name and the linked subscriptions,
+  // which only exist once the order is active.
   const reloadOrder = React.useCallback(async () => {
     try {
-      setOrder(await apiJson<OrderResult>(t, `/api/cpq/orders/${cpqOrderId}`))
+      const result = await apiJson<OrderResult>(t, `/api/cpq/orders/${cpqOrderId}`)
+      setOrder(result)
+      setCustomerName(result.customerName ?? null)
+      if (result.cpqStatus === 'active' || result.cpqStatus === 'fulfilled') {
+        await fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
+      } else {
+        setLinkedSubscriptions([])
+      }
     } catch (err) {
       setError((err as Error).message)
     }
-  }, [cpqOrderId, t])
+  }, [cpqOrderId, fetchLinkedSubscriptions, t])
 
   const cancelOrder = async () => {
     if (!order) return
@@ -458,8 +470,11 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                   </Tag>
                 </div>
                 <div className="text-sm font-medium">
-                  {sub.name}{' '}
-                  <span className="text-muted-foreground font-mono text-xs">({sub.code})</span>
+                  {sub.name}
+                  {/* A subscription named by its code (CPQ settings) shows the code once. */}
+                  {sub.code && sub.code !== sub.name ? (
+                    <> <span className="text-muted-foreground font-mono text-xs">({sub.code})</span></>
+                  ) : null}
                 </div>
                 {order.activatedAt && (
                   <div className="text-xs text-muted-foreground">
@@ -483,13 +498,12 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
       {/* Meta cards — secondary reference info, matches the quote layout. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <MetaCard label={t('cpq.orders.detail.meta.customer', 'Customer')}>
-          {customerName ? (
-            <span className="font-medium">{customerName}</span>
-          ) : (
-            <span className="font-mono text-xs text-muted-foreground">
-              {order.customerId.slice(0, 8)}…
-            </span>
-          )}
+          <CustomerLink
+            className="font-medium"
+            customerId={order.customerId}
+            customerKind={order.customerKind}
+            name={customerName}
+          />
         </MetaCard>
         <MetaCard label={t('cpq.orders.detail.meta.created', 'Created')}>
           <span className="font-medium">{new Date(order.createdAt).toLocaleDateString()}</span>

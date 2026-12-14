@@ -10,6 +10,7 @@ import {
   newSaleOrder,
   rememberCpqSettings,
   restoreCpqSettings,
+  setCpqSettings,
   setFutureDates,
   subscriptionsOf,
   type Catalog,
@@ -36,6 +37,9 @@ import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './_helpers/orgSe
  *      same `activatedAt`, date the new device's `purchaseDate`, and the
  *      connector starts billing on that day (`cpq.subscription.activated`
  *      carries the date).
+ *   4. With `allowActivationBeforeOrderDate` on (orders keyed in after the
+ *      installation), a date before the order date activates and stamps
+ *      that day; it stays refused after today without the future flag.
  *
  * The order date is the conversion day (today), so the only earlier day a
  * test can refuse is yesterday, and the only later day it can stamp needs
@@ -59,6 +63,7 @@ test.describe.serial('TC-CPQ-019: activation with an installation date (UC-C1)',
     token = await getAuthToken(request, 'admin')
     saved = await rememberCpqSettings(request, token)
     await setFutureDates(request, token, false)
+    await setCpqSettings(request, token, { allowActivationBeforeOrderDate: false })
     catalog = await createCatalog(request, token, `c19${tag}`)
     cleanup.push(...catalog.cleanup)
   })
@@ -131,5 +136,24 @@ test.describe.serial('TC-CPQ-019: activation with an installation date (UC-C1)',
       return (items ?? []).map((row) => String(row.billStartDate ?? row.bill_start_date ?? '').slice(0, 10)).sort()
     }
     await expect.poll(billingStarts, { timeout: 15_000 }).toEqual([installDay, installDay])
+  })
+
+  test('with allowActivationBeforeOrderDate, a date before the order date activates on that day', async ({ request }) => {
+    await setFutureDates(request, token, false)
+    await setCpqSettings(request, token, { allowActivationBeforeOrderDate: true })
+    const customerId = await seedCustomer(request, token, `CPQ19-Co-late-${tag}`)
+    cleanup.push(() => deleteCustomer(request, token, customerId))
+    const orderId = await newSaleOrder(request, token, customerId, [catalog.internet])
+    const installDay = dayFromToday(-2)
+
+    const late = await activate(request, token, orderId, { activationDate: dayFromToday(3) })
+    expect(late.status, JSON.stringify(late.body)).toBe(422)
+    expect(late.body).toMatchObject({ code: 'cpq.order.activation_date_out_of_range', params: { reason: 'after_today' } })
+
+    const res = await activate(request, token, orderId, { activationDate: installDay, activateSubscription: true })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body).toMatchObject({ cpqStatus: 'active', activatedAt: `${installDay}T00:00:00.000Z` })
+    const [sub] = await subscriptionsOf(request, token, customerId)
+    expect(sub).toMatchObject({ status: 'active', activatedAt: `${installDay}T00:00:00.000Z` })
   })
 })

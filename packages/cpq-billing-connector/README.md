@@ -163,6 +163,14 @@ read-only and keeps a re-fired event on the same account.
 Without the connector, CPQ's spot stays empty and the order page looks as it
 always did — CPQ never references billing.
 
+## Billing account link on the subscription page
+
+The CPQ subscription header (`cpq.subscription.detail:header-actions`) gets a
+"Billing account" button that opens the billing account(s) the subscription's
+billing items belong to (`cpq_billing_connector.injection.subscription-billing-account`,
+features `billing.item.view` and `billing.account.view`). With several accounts
+each button carries the account name.
+
 ## Status
 
 Published on npm; versions in `CHANGELOG.md`. A `@dainamite/billing` major

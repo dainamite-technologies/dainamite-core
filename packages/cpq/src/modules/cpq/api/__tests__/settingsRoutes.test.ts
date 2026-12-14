@@ -83,7 +83,7 @@ describe('GET /api/cpq/settings', () => {
     const res = await GET(new Request('http://localhost/api/cpq/settings'))
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({
-      settings: { id: settingsRow.id, allowFutureProcessingDates: false, statusScheduleTime: '00:15', updatedAt: '2026-12-10T09:00:00.000Z' },
+      settings: { id: settingsRow.id, allowFutureProcessingDates: false, allowActivationBeforeOrderDate: false, statusScheduleTime: '00:15', subscriptionNaming: 'lines', updatedAt: '2026-12-10T09:00:00.000Z' },
       capabilities: { scheduler: true },
     })
   })

@@ -11,6 +11,7 @@
  */
 import { formatMoney } from './formatMoney'
 import { ARC_REASON_CODES } from '../services/types'
+import { referenceLabelOf } from './referenceLabels'
 
 export type TranslateParams = Record<string, string | number>
 /** A translate function; `locale` (when set) picks plural forms (`countText`). */
@@ -466,7 +467,8 @@ function configurationValueText(t: Translate, value: unknown, attribute: Configu
 /**
  * The configuration a person reads: internal keys left out, each key named
  * by its specification attribute (else the key in words), option values as
- * their labels, booleans as Yes / No. Empty values are left out.
+ * their labels, reference ids as their stored label (`lib/referenceLabels.ts`),
+ * booleans as Yes / No. Empty values are left out.
  */
 export function configurationEntries(
   t: Translate,
@@ -478,6 +480,8 @@ export function configurationEntries(
     .filter(([key, value]) => !key.startsWith('_') && !INTERNAL_CONFIGURATION_KEYS.includes(key) && value !== null && value !== undefined && value !== '')
     .map(([key, value]) => {
       const attribute = byCode.get(key)
-      return { key, label: attribute?.name?.trim() || humanizeKey(key), value: configurationValueText(t, value, attribute) }
+      // A reference value reads as the label its writer stored with it (`_referenceLabels`), not as the id.
+      const referenceLabel = typeof value === 'string' ? referenceLabelOf(configuration, key) : null
+      return { key, label: attribute?.name?.trim() || humanizeKey(key), value: referenceLabel ?? configurationValueText(t, value, attribute) }
     })
 }

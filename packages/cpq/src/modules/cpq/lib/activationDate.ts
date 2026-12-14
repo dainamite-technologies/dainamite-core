@@ -9,9 +9,10 @@ import { ACTIVATION_DATE_OUT_OF_RANGE } from './activationDateText'
  * fulfillment operations, UC-C1, rules 2-3, CD2, CD6).
  *
  * Without a requested date the activation is "now", as before. A requested
- * date must be on or after the order's creation date (UTC) and on or before
- * today (UTC); a later day needs `allowFutureProcessingDates` in the CPQ
- * settings. Both refusals are the coded 422
+ * date must be on or after the order's creation date (UTC), unless the CPQ
+ * settings allow `allowActivationBeforeOrderDate` (orders entered after the
+ * installation), and on or before today (UTC); a later day needs
+ * `allowFutureProcessingDates`. Both refusals are the coded 422
  * `cpq.order.activation_date_out_of_range` with params
  * `{ activationDate, orderDate, today, reason }`, `reason` being
  * `before_order_date` or `after_today`.
@@ -60,7 +61,10 @@ export async function resolveActivationDate(
   const requested = input.requested?.trim()
   if (!requested) return { date: today, activatedAt: now }
   const orderDate = dayOf(input.orderCreatedAt)
-  if (orderDate && requested < orderDate) throw refusal('before_order_date', requested, orderDate, today)
+  if (orderDate && requested < orderDate) {
+    const settings = await getCpqSettings(em, scope)
+    if (settings.allowActivationBeforeOrderDate !== true) throw refusal('before_order_date', requested, orderDate, today)
+  }
   if (requested > today) {
     const settings = await getCpqSettings(em, scope)
     if (settings.allowFutureProcessingDates !== true) throw refusal('after_today', requested, orderDate, today)

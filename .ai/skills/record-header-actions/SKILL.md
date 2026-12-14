@@ -111,7 +111,7 @@ handle `detailHeaderActionsComponentId(spotId)`:
 that handle; `hideHeaderActions(...ids)` and `replaceHeaderAction(id, render)` in
 the package's `lib/detailHeaderActions.ts` build it. The ids are the `id` of
 each `actions` entry. A page whose ids are a public contract lists them in its
-constant's `actionIds` (CPQ order page today) and uses them in the page; a
+constant's `actionIds` (CPQ order and subscription pages today) and uses them in the page; a
 removed or renamed listed id is breaking (changeset + `MIGRATION.md`). Keep the
 row a module-level component (the hook needs a stable fallback).
 

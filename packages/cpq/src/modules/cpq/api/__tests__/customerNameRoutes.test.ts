@@ -1,6 +1,6 @@
 /**
  * The order and asset detail GETs name the customer for a person and a
- * company alike (`customerName`), so the detail pages never ask the
+ * company alike (`customerName`, `customerKind`), so the detail pages never ask the
  * companies list for a person's id and fall back to the raw UUID.
  */
 const service: Record<string, jest.Mock> = {}
@@ -29,31 +29,33 @@ beforeEach(() => {
 describe('GET /api/cpq/orders/:orderId', () => {
   it('adds the customer display name to the order', async () => {
     service.getOrder = jest.fn().mockResolvedValue({ id: ORDER_ID, customerId: PERSON_ID, lines: [] })
-    service.resolveCustomerName = jest.fn().mockResolvedValue('Ana Gómez')
+    service.resolveCustomer = jest.fn().mockResolvedValue({ name: 'Ana Gómez', kind: 'person' })
     const response = await getOrder(new Request(`http://localhost/api/cpq/orders/${ORDER_ID}`), {
       params: Promise.resolve({ orderId: ORDER_ID }),
     })
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ id: ORDER_ID, customerId: PERSON_ID, lines: [], customerName: 'Ana Gómez' })
-    expect(service.resolveCustomerName).toHaveBeenCalledWith(PERSON_ID, scope)
+    expect(await response.json()).toEqual({ id: ORDER_ID, customerId: PERSON_ID, lines: [], customerName: 'Ana Gómez', customerKind: 'person' })
+    expect(service.resolveCustomer).toHaveBeenCalledWith(PERSON_ID, scope)
   })
 
   it('answers customerName null when the customer cannot be read', async () => {
     service.getOrder = jest.fn().mockResolvedValue({ id: ORDER_ID, customerId: PERSON_ID, lines: [] })
-    service.resolveCustomerName = jest.fn().mockResolvedValue(null)
+    service.resolveCustomer = jest.fn().mockResolvedValue(null)
     const response = await getOrder(new Request(`http://localhost/api/cpq/orders/${ORDER_ID}`), {
       params: Promise.resolve({ orderId: ORDER_ID }),
     })
-    expect((await response.json()).customerName).toBeNull()
+    const body = await response.json()
+    expect(body.customerName).toBeNull()
+    expect(body.customerKind).toBeNull()
   })
 })
 
 describe('GET /api/cpq/inventory/assets?id=', () => {
   it('adds the customer display name to a single asset', async () => {
     service.getAsset = jest.fn().mockResolvedValue({ id: 'a1', customerId: PERSON_ID, name: 'ONT' })
-    service.resolveCustomerName = jest.fn().mockResolvedValue('Ana Gómez')
+    service.resolveCustomer = jest.fn().mockResolvedValue({ name: 'Ana Gómez', kind: 'person' })
     const response = await getAssets(new Request(`http://localhost/api/cpq/inventory/assets?id=${ORDER_ID}`))
-    expect(await response.json()).toEqual({ id: 'a1', customerId: PERSON_ID, name: 'ONT', customerName: 'Ana Gómez' })
-    expect(service.resolveCustomerName).toHaveBeenCalledWith(PERSON_ID, scope)
+    expect(await response.json()).toEqual({ id: 'a1', customerId: PERSON_ID, name: 'ONT', customerName: 'Ana Gómez', customerKind: 'person' })
+    expect(service.resolveCustomer).toHaveBeenCalledWith(PERSON_ID, scope)
   })
 })

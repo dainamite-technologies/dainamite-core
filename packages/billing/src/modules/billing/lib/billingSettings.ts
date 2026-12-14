@@ -34,6 +34,7 @@ export const BILLING_SETTINGS_DEFAULTS = {
   defaultRenewalGraceDays: 0,
   defaultInstallationGraceDays: 0,
   unfundedDaysPolicy: 'charge',
+  servicePeriodEndDisplay: 'last_day',
 } as const
 
 /**
@@ -161,5 +162,6 @@ export function serializeBillingSettings(settings: BillingSettings) {
     defaultInstallationGraceDays:
       settings.defaultInstallationGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultInstallationGraceDays,
     unfundedDaysPolicy: settings.unfundedDaysPolicy === 'waive' ? ('waive' as const) : ('charge' as const),
+    servicePeriodEndDisplay: settings.servicePeriodEndDisplay === 'next_day' ? ('next_day' as const) : ('last_day' as const),
   }
 }

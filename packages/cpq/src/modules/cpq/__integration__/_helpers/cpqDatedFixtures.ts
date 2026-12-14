@@ -133,7 +133,19 @@ export async function rememberCpqSettings(request: APIRequestContext, token: str
   const res = await call(request, token, 'GET', '/api/cpq/settings')
   expect(res.status, JSON.stringify(res.body)).toBe(200)
   const settings = res.body.settings as Json
-  return { allowFutureProcessingDates: settings.allowFutureProcessingDates, statusScheduleTime: settings.statusScheduleTime }
+  return {
+    allowFutureProcessingDates: settings.allowFutureProcessingDates,
+    statusScheduleTime: settings.statusScheduleTime,
+    allowActivationBeforeOrderDate: settings.allowActivationBeforeOrderDate,
+    subscriptionNaming: settings.subscriptionNaming,
+  }
+}
+
+/** PUT a partial CPQ settings patch and expect it to be saved. */
+export async function setCpqSettings(request: APIRequestContext, token: string, patch: Json): Promise<Json> {
+  const res = await call(request, token, 'PUT', '/api/cpq/settings', patch)
+  expect(res.status, JSON.stringify(res.body)).toBe(200)
+  return res.body
 }
 
 export async function setFutureDates(request: APIRequestContext, token: string, allowFutureProcessingDates: boolean): Promise<void> {

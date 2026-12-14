@@ -17,7 +17,9 @@ import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLoc
  *      `billing.payment.reference_conflict` and writes nothing.
  *   4. `receivedAt` after today without `allowFutureProcessingDates` answers
  *      422 `billing.processing_date.future_not_allowed`.
- *   5. A postpaid account is refused (409 `billing.payment.not_prepaid`); the
+ *   5. Without `externalReference` (optional since 2026-12-14) every call is
+ *      a new payment: two equal calls credit twice, never a replay.
+ *   6. A postpaid account is refused (409 `billing.payment.not_prepaid`); the
  *      postpaid route `POST /api/billing/payments` takes the same optional
  *      method + externalReference and replays the original (rule 24).
  *
@@ -80,6 +82,20 @@ test.describe('TC-BILL-014: wallet payment (UC-B5)', () => {
     const future = await walletPayment(request, token, { accountId, amount: 10, receivedAt: '2099-01-01', externalReference: `FUT-${uniq()}` })
     expect(future.status, JSON.stringify(future.body)).toBe(422)
     expect(future.body.code).toBe('billing.processing_date.future_not_allowed')
+  })
+
+  test('without a reference every payment is recorded, never replayed', async ({ request }) => {
+    const accountId = await createAccount(request, token, { name: `TC-BILL-014 no reference ${uniq()}`, nextBillDate: '2027-01-05', billCycleDay: '5' })
+    accounts.push(accountId)
+
+    const first = await walletPayment(request, token, { accountId, amount: 1000, receivedAt: '2026-12-05' })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    expect(first.body).toMatchObject({ status: 'converted_to_topup', creditedAmount: '1000.0000', replayed: false })
+    const second = await walletPayment(request, token, { accountId, amount: 1000, receivedAt: '2026-12-05' })
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    expect(second.body.replayed).toBe(false)
+    expect(second.body.paymentId).not.toBe(first.body.paymentId)
+    expect(await balance(request, token, accountId)).toBe('2000.0000')
   })
 
   test('postpaid accounts: refused on the wallet route, idempotent on the payments route', async ({ request }) => {

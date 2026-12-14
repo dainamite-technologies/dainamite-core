@@ -1,6 +1,6 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
-import { resolveCustomerDisplayName } from '../lib/customerDisplayName'
+import { resolveCustomerDisplayName, resolveCustomerRef, type CustomerRef } from '../lib/customerDisplayName'
 import { renameAfterItemSwap } from '../lib/subscriptionName'
 import { CARRY_OVER_DEVICE_STATUSES, planDeviceCarryOver } from './arcDeviceCarryOver'
 import {
@@ -276,6 +276,8 @@ export interface CreateSubscriptionInput {
   customerId: string
   code?: string
   name: string
+  /** Name the subscription by its code (`subscriptionNaming: 'code'` in the CPQ settings); `name` is ignored. */
+  nameFromCode?: boolean
   description?: string
   billingCycle?: string
   currencyCode?: string
@@ -371,6 +373,13 @@ export interface CaptureFulfillmentOptions {
   /** Activation: the CPQ order, recorded on the change-log entry. */
   sourceOrderId?: string | null
   performedByUserId?: string | null
+  /**
+   * Activation of a NEW subscription: the values are part of its initial
+   * definition, so they are added to the subscription's `created` change-log
+   * entry (same `fulfillment` line entries) instead of a separate
+   * `fulfillment` entry. Later captures stay changes.
+   */
+  initial?: boolean
 }
 
 interface PaginatedResult<T> {
@@ -549,7 +558,7 @@ export class DefaultCpqInventoryService {
       tenantId: scope.tenantId,
       customerId: input.customerId,
       code,
-      name: input.name,
+      name: input.nameFromCode ? code : input.name,
       description: input.description ?? null,
       status: 'pending',
       billingCycle: input.billingCycle ?? 'monthly',
@@ -1158,6 +1167,11 @@ export class DefaultCpqInventoryService {
     return resolveCustomerDisplayName(this.em, customerId, scope)
   }
 
+  /** Name and kind of the customer, for the detail page's link. */
+  async resolveCustomer(customerId: string | null | undefined, scope: TenantScope): Promise<CustomerRef | null> {
+    return resolveCustomerRef(this.em, customerId, scope)
+  }
+
   // ═══════════════════════════════════════════════════════════════
   //  Subscription Items
   // ═══════════════════════════════════════════════════════════════
@@ -1506,27 +1520,45 @@ export class DefaultCpqInventoryService {
           })
         : null
       if (subscription) {
-        // The order id goes on the entries, not on the row: the activation's
-        // `created` entry already holds (sourceOrderId, subscriptionId).
-        this.createChangeLog({
-          subscription,
-          changeType: 'fulfillment',
-          performedByUserId: options.performedByUserId ?? null,
-          beforeSnapshot: null,
-          afterSnapshot: null,
-          lineChanges: plan.changes.map((change) => ({
-            action: 'fulfillment',
-            assetId: asset.id,
-            assetCode: asset.code,
-            assetName: asset.name,
-            attributeKey: change.attribute.code,
-            attributeName: change.attribute.name,
-            previousValue: change.previous ?? null,
-            value: change.value ?? null,
-            ...(options.orderLineId ? { orderLineId: options.orderLineId } : {}),
-            ...(options.sourceOrderId ? { sourceOrderId: options.sourceOrderId } : {}),
-          })),
-        })
+        const lineChanges = plan.changes.map((change) => ({
+          action: 'fulfillment',
+          assetId: asset.id,
+          assetCode: asset.code,
+          assetName: asset.name,
+          attributeKey: change.attribute.code,
+          attributeName: change.attribute.name,
+          previousValue: change.previous ?? null,
+          value: change.value ?? null,
+          ...(options.orderLineId ? { orderLineId: options.orderLineId } : {}),
+          ...(options.sourceOrderId ? { sourceOrderId: options.sourceOrderId } : {}),
+        }))
+        // A new subscription's device details belong to its initial definition:
+        // they join the `created` entry written by the same activation, found by
+        // (subscription, source order), which is unique. Not by
+        // `lastChangeLogId`: that is assigned before the entry's id exists.
+        const createdEntry = options.initial && options.sourceOrderId
+          ? await this.em.findOne(CpqSubscriptionChangeLog, {
+              subscriptionId: subscription.id,
+              sourceOrderId: options.sourceOrderId,
+              changeType: 'created',
+              organizationId: scope.organizationId,
+              tenantId: scope.tenantId,
+            })
+          : null
+        if (createdEntry && createdEntry.changeType === 'created') {
+          createdEntry.lineChanges = [...(createdEntry.lineChanges ?? []), ...lineChanges]
+        } else {
+          // The order id goes on the entries, not on the row: the activation's
+          // `created` entry already holds (sourceOrderId, subscriptionId).
+          this.createChangeLog({
+            subscription,
+            changeType: 'fulfillment',
+            performedByUserId: options.performedByUserId ?? null,
+            beforeSnapshot: null,
+            afterSnapshot: null,
+            lineChanges,
+          })
+        }
       }
       await this.em.flush()
     } catch (err) {

@@ -7,6 +7,7 @@ import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { CpqListView, useCpqListData } from '../../../components/CpqListView'
+import { CustomerLink } from '../../../components/CustomerLink'
 import {
   orderCpqStatusMap,
   type OrderCpqStatus,
@@ -18,6 +19,8 @@ type OrderConfig = {
   orderId: string
   orderNumber: string | null
   customerId: string
+  customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   currencyCode: string
   pricingSummary: {
@@ -92,6 +95,18 @@ export default function CpqOrdersListPage() {
           <span className="text-sm font-medium text-primary">
             {row.original.orderNumber ?? `${row.original.orderId?.slice(0, 8)}…`}
           </span>
+        ),
+      },
+      {
+        id: 'customer',
+        header: t('cpq.orders.table.customer', 'Customer'),
+        cell: ({ row }) => (
+          <CustomerLink
+            className="text-sm"
+            customerId={row.original.customerId}
+            customerKind={row.original.customerKind}
+            name={row.original.customerName}
+          />
         ),
       },
       {

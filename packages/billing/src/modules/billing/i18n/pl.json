@@ -1294,5 +1294,15 @@
   "billing.payments.import.retry.text": "Zapisany plik zostanie ponownie przetworzony w tle. Już zaimportowane wiersze zostają i nie są liczone dwa razy.",
   "billing.runs.detail.progress": "Przetwarzanie kont: {done} z {total}",
   "billing.runs.detail.refresh": "Odśwież",
-  "billing.runs.detail.failed_reason": "Przebieg zatrzymał się: {error}"
+  "billing.runs.detail.failed_reason": "Przebieg zatrzymał się: {error}",
+  "billing.settings.document.period_end": "Koniec okresu usługi na dokumentach",
+  "billing.settings.document.period_end.last_day": "Ostatni dzień okresu",
+  "billing.settings.document.period_end.last_day_help": "Okres listopadowy drukuje się jako 01.11 do 30.11.",
+  "billing.settings.document.period_end.next_day": "Dzień po okresie",
+  "billing.settings.document.period_end.next_day_help": "Okres listopadowy drukuje się jako 01.11 do 01.12. Tylko wyświetlanie: zapisane okresy i ekrany administracyjne zachowują ostatni dzień.",
+  "billing.customerAccounts.tab": "Konta rozliczeniowe",
+  "billing.customerAccounts.empty": "Ten klient nie ma jeszcze kont rozliczeniowych.",
+  "billing.customerAccounts.loadError": "Nie udało się wczytać kont rozliczeniowych.",
+  "billing.customerAccounts.noCustomer": "Brak kontekstu klienta.",
+  "billing.customerAccounts.retry": "Ponów"
 }

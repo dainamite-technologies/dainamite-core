@@ -7,6 +7,7 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { CustomerLink } from '../../../../../components/CustomerLink'
 import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
 import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
@@ -32,7 +33,6 @@ import {
   assetTypeLabel,
   chargeTypeLabel,
   configurationEntries,
-  customerText,
   quoteTypeLabel,
   statusChangeText,
   assetChangeText,
@@ -209,6 +209,7 @@ type SubscriptionDetail = {
   customerId: string
   /** Resolved by the GET (`?id=`); null when the customer cannot be read. */
   customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   code: string
   name: string
   description: string | null
@@ -643,7 +644,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             context={{ recordId: subId, record: sub, reload: reloadAfterStatusChange }}
             actions={[
               ...subscriptionActions.map((action) => ({
-                id: `status-${action}`,
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.statusActionIds[action],
                 priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.statusActions,
                 node: (
                   <Button
@@ -658,7 +659,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                 ),
               })),
               {
-                id: 'amend',
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.amend,
                 priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.amend,
                 node: showArc ? (
                   <Button
@@ -673,7 +674,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                 ) : null,
               },
               {
-                id: 'renew',
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.renew,
                 priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.renew,
                 node: showArc ? (
                   <Button
@@ -688,7 +689,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                 ) : null,
               },
               {
-                id: 'cancel',
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.cancel,
                 priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.cancel,
                 node: showArc ? (
                   <Button
@@ -776,7 +777,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             </div>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={customerText(t, sub.customerName)} />
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={sub.customerId} customerKind={sub.customerKind} name={sub.customerName} />} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={new Date(sub.createdAt).toLocaleString()} />
             {sub.sourceQuoteId && (
               <div>
@@ -1184,11 +1185,11 @@ function statusActionButtonHint(t: TranslateFn, action: SubscriptionStatusAction
   }
 }
 
-function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Field({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div>
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</p>
+      <div className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</div>
     </div>
   )
 }
@@ -1246,31 +1247,55 @@ function fulfillmentValueText(t: TranslateFn, value: unknown): string {
   return String(value)
 }
 
-/** Spec 2026-12-10 UC-C2: the device details a `fulfillment` entry captured, one line per value. */
-function FulfillmentChangeDetails({ entries }: { entries: LineChangeEntry[] }) {
+/**
+ * Spec 2026-12-10 UC-C2: the device details a `fulfillment` entry captured,
+ * one line per value. `initial`: the values the activation captured, shown
+ * on the `created` entry as part of the subscription's definition (no "from").
+ */
+function FulfillmentChangeDetails({ entries, initial = false }: { entries: LineChangeEntry[]; initial?: boolean }) {
   const t = useT()
   return (
     <div className="mt-1.5 rounded border bg-muted/20 px-3 py-2 space-y-1" data-testid="cpq-change-log-fulfillment">
-      {entries.map((entry, index) => (
-        <div key={`${entry.assetId ?? ''}-${entry.attributeKey ?? ''}-${index}`} className="text-xs">
-          {t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentValue', '{asset}: {attribute} {from} → {to}', {
-            asset: entry.assetName ?? entry.assetCode ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device'),
-            attribute: entry.attributeName ?? entry.attributeKey ?? '',
-            from: entry.previousValueLabel ?? fulfillmentValueText(t, entry.previousValue),
-            to: entry.valueLabel ?? fulfillmentValueText(t, entry.value),
-          })}
-        </div>
-      ))}
+      {entries.map((entry, index) => {
+        const asset = entry.assetName ?? entry.assetCode ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device')
+        const attribute = entry.attributeName ?? entry.attributeKey ?? ''
+        const to = entry.valueLabel ?? fulfillmentValueText(t, entry.value)
+        return (
+          <div key={`${entry.assetId ?? ''}-${entry.attributeKey ?? ''}-${index}`} className="text-xs">
+            {initial
+              ? t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentInitialValue', '{asset}: {attribute}: {value}', { asset, attribute, value: to })
+              : t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentValue', '{asset}: {attribute} {from} → {to}', {
+                  asset,
+                  attribute,
+                  from: entry.previousValueLabel ?? fulfillmentValueText(t, entry.previousValue),
+                  to,
+                })}
+          </div>
+        )
+      })}
     </div>
   )
 }
 
 function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: string }) {
-  const t = useT()
+  const fulfillment = (row.lineChanges ?? []).filter((entry) => entry.action === 'fulfillment')
   if (row.changeType === 'fulfillment') {
-    const entries = (row.lineChanges ?? []).filter((entry) => entry.action === 'fulfillment')
-    return entries.length > 0 ? <FulfillmentChangeDetails entries={entries} /> : null
+    return fulfillment.length > 0 ? <FulfillmentChangeDetails entries={fulfillment} /> : null
   }
+  // A `created` entry may carry the device details its activation captured:
+  // they are shown with the items, as part of the initial definition.
+  const items = <ChangeLogItemDetails row={row} currency={currency} />
+  if (row.changeType !== 'created' || fulfillment.length === 0) return items
+  return (
+    <>
+      {items}
+      <FulfillmentChangeDetails entries={fulfillment} initial />
+    </>
+  )
+}
+
+function ChangeLogItemDetails({ row, currency }: { row: ChangeLogRow; currency: string }) {
+  const t = useT()
   const itemFallback = t('cpq.inventory.subscriptions.detail.changeLog.item', 'Item')
   const beforeItems = new Map<string, SnapshotItem>(
     (row.beforeSnapshot?.items ?? []).map((it) => [it.id, it]),
@@ -1300,6 +1325,8 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
   if (row.lineChanges && row.lineChanges.length > 0) {
     for (let i = 0; i < row.lineChanges.length; i++) {
       const lc = row.lineChanges[i]
+      // Device details render on their own (`FulfillmentChangeDetails`).
+      if (lc.action === 'fulfillment') continue
       const itemId = lc.itemId ?? ''
       const before = beforeItems.get(itemId)
       const after = afterItems.get(itemId)

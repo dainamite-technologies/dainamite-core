@@ -118,9 +118,15 @@ test.describe.serial('TC-CPQ-020: device details at installation (UC-C2)', () =>
     expect(firstAsset.configuration).toMatchObject({ serial })
 
     const log = (await call(request, token, 'GET', `/api/cpq/inventory/subscriptions/${firstSubscription}/change-log`)).body.items as Json[]
-    const fulfillment = log.find((row) => row.changeType === 'fulfillment')
-    expect(fulfillment, JSON.stringify(log)).toBeTruthy()
-    expect(fulfillment).toMatchObject({ performedByEmail: 'admin@acme.com' })
+    // Device details captured at activation are the subscription's initial definition:
+    // they are part of its `created` entry, not a separate `fulfillment` change.
+    expect(log.find((row) => row.changeType === 'fulfillment'), JSON.stringify(log)).toBeUndefined()
+    const created = log.find((row) => row.changeType === 'created')
+    expect(created, JSON.stringify(log)).toBeTruthy()
+    expect(created).toMatchObject({ performedByEmail: 'admin@acme.com', sourceOrderId: orderId })
+    expect(created!.lineChanges as Json[]).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'fulfillment', attributeKey: 'serial', value: serial, orderLineId: ontLine }),
+    ]))
   })
 
   test('a second activation with the same serial is refused and activates nothing', async ({ request }) => {

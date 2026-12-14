@@ -6,9 +6,12 @@ import type { TenantScope } from './types'
 type ChangeLogRow = { changeType?: string | null; lineChanges?: unknown }
 type Entry = Record<string, unknown>
 
-/** Device-detail entries (`fulfillment`) of a change-log row. */
+/**
+ * Device-detail entries (`fulfillment`) of a change-log row: a `fulfillment`
+ * row, or the `created` row of a subscription whose activation captured them.
+ */
 function fulfillmentEntries(row: ChangeLogRow): Entry[] {
-  if (row.changeType !== 'fulfillment' || !Array.isArray(row.lineChanges)) return []
+  if ((row.changeType !== 'fulfillment' && row.changeType !== 'created') || !Array.isArray(row.lineChanges)) return []
   return (row.lineChanges as unknown[]).filter(
     (entry): entry is Entry => typeof entry === 'object' && entry !== null && (entry as Entry).action === 'fulfillment',
   )

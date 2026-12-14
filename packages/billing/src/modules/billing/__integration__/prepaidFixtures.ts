@@ -80,7 +80,7 @@ export type WalletPaymentInput = {
   accountId: string
   amount: number
   receivedAt: string
-  externalReference: string
+  externalReference?: string
   method?: string
 }
 

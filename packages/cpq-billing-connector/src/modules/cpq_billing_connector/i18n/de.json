@@ -113,5 +113,6 @@
   "cpq_billing_connector.orderSetup.tab": "Abrechnung",
   "cpq_billing_connector.orderSetup.unsaved": "Nicht gespeicherte Änderungen",
   "cpq_billing_connector.orderSetup.usingDefaults": "Noch nicht gespeichert: Die Abrechnung verwendet die Kundendaten und das Aktivierungsdatum.",
+  "cpq_billing_connector.subscriptionBillingAccount.open": "Abrechnungskonto",
   "notifications.categories.cpq_billing_connector": "CPQ und Abrechnung"
 }

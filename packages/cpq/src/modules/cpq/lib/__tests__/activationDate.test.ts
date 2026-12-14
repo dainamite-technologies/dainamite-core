@@ -70,6 +70,24 @@ describe('resolveActivationDate (spec 2026-12-10 UC-C1, CD2, CD6)', () => {
     expect(result).toEqual({ date: '2026-12-20', activatedAt: new Date('2026-12-20T00:00:00.000Z') })
   })
 
+  it('accepts a date before the order date with allowActivationBeforeOrderDate (orders entered late)', async () => {
+    const em = {
+      findOne: jest.fn(async () => ({ id: 's-1', allowFutureProcessingDates: false, allowActivationBeforeOrderDate: true })),
+      execute: jest.fn(),
+    }
+    const result = await resolveActivationDate(em as never, SCOPE, { requested: '2026-11-20', orderCreatedAt: ORDER_CREATED }, NOW)
+    expect(result).toEqual({ date: '2026-11-20', activatedAt: new Date('2026-11-20T00:00:00.000Z') })
+  })
+
+  it('still refuses a future date when only earlier dates are allowed', async () => {
+    const em = {
+      findOne: jest.fn(async () => ({ id: 's-1', allowFutureProcessingDates: false, allowActivationBeforeOrderDate: true })),
+      execute: jest.fn(),
+    }
+    const err = await refusal(resolveActivationDate(em as never, SCOPE, { requested: '2026-12-10', orderCreatedAt: ORDER_CREATED }, NOW))
+    expect(err.params).toMatchObject({ reason: 'after_today' })
+  })
+
   it('has no lower bound when the order date is unknown', async () => {
     const result = await resolveActivationDate(emWithSettings(false) as never, SCOPE, { requested: '2020-01-01', orderCreatedAt: null }, NOW)
     expect(result.date).toBe('2020-01-01')

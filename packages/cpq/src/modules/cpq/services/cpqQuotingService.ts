@@ -1560,7 +1560,7 @@ export class DefaultCpqQuotingService {
       })), adjustments, cpqConfig.currencyCode))
     }
 
-    const { customerName, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
+    const { customerName, customerKind, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
 
     return {
       id: cpqConfig.id,
@@ -1568,6 +1568,7 @@ export class DefaultCpqQuotingService {
       quoteNumber: salesQuote.quoteNumber ?? '',
       customerId: cpqConfig.customerId,
       customerName,
+      customerKind,
       cpqStatus: cpqConfig.cpqStatus,
       version: cpqConfig.version,
       pricingRevision: cpqConfig.pricingRevision ?? 0,
@@ -1656,7 +1657,7 @@ export class DefaultCpqQuotingService {
       })
     }
 
-    const { customerName, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
+    const { customerName, customerKind, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
 
     return {
       id: cpqConfig.id,
@@ -1664,6 +1665,7 @@ export class DefaultCpqQuotingService {
       quoteNumber: salesQuote.quoteNumber ?? '',
       customerId: cpqConfig.customerId,
       customerName,
+      customerKind,
       cpqStatus: cpqConfig.cpqStatus,
       version: cpqConfig.version,
       pricingRevision: cpqConfig.pricingRevision ?? 0,
@@ -1688,7 +1690,7 @@ export class DefaultCpqQuotingService {
 async function resolveQuoteSideData(
   em: EntityManager,
   cpqConfig: CpqQuoteConfiguration,
-): Promise<{ customerName: string | null; convertedOrderId: string | null }> {
+): Promise<{ customerName: string | null; customerKind: 'person' | 'company' | null; convertedOrderId: string | null }> {
   const scope = {
     organizationId: cpqConfig.organizationId,
     tenantId: cpqConfig.tenantId,
@@ -1705,6 +1707,7 @@ async function resolveQuoteSideData(
 
   return {
     customerName: customer?.displayName ?? null,
+    customerKind: customer?.kind === 'person' || customer?.kind === 'company' ? customer.kind : null,
     convertedOrderId: existingOrder?.orderId ?? null,
   }
 }

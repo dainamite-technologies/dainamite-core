@@ -169,6 +169,15 @@ płyną do billingu **same**:
 
 ---
 
+## Ustawienia opcjonalne (CPQ i Billing)
+
+Wszystkie są domyślnie wyłączone, więc bez zmiany ustawień zachowanie jest takie jak wcześniej.
+
+- **CPQ, Konfiguracja → CPQ, "Aktywacja przed datą zamówienia"** (`allowActivationBeforeOrderDate`): pozwala wybrać datę aktywacji (instalacji) wcześniejszą niż data zamówienia, gdy zamówienie wprowadzono po instalacji. Data po dzisiejszej nadal wymaga `allowFutureProcessingDates`.
+- **CPQ, "Nazwa subskrypcji"** (`subscriptionNaming`): `lines` (domyślnie) nazywa nową subskrypcję nazwami ofert, `code` nazywa ją jej kodem.
+- **Billing, Konfiguracja → Billing, "Koniec okresu na dokumentach"** (`servicePeriodEndDisplay`): `last_day` (domyślnie) drukuje ostatni dzień okresu ("14 gru - 13 sty"), `next_day` drukuje dzień następny ("14 gru - 14 sty"). Zmienia tylko PDF faktury; okresy rozliczeniowe i ekrany administracyjne się nie zmieniają.
+- **Billing, płatność do portfela**: numer referencyjny jest opcjonalny. Bez niego każda płatność jest zapisywana jako nowa (bez ochrony przed duplikatem).
+
 ## Co jest automatyczne, a co ręczne
 
 | Etap | Stan |

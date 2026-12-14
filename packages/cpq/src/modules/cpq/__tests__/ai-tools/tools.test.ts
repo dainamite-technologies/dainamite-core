@@ -119,7 +119,7 @@ const RAMP_TARGET_VIEW = {
 }
 
 const SETTINGS_RESPONSE = {
-  settings: { id: SPEC_ID, allowFutureProcessingDates: false, statusScheduleTime: '00:15', updatedAt: '2026-12-10T09:00:00.000Z' },
+  settings: { id: SPEC_ID, allowFutureProcessingDates: false, allowActivationBeforeOrderDate: false, subscriptionNaming: 'lines', statusScheduleTime: '00:15', updatedAt: '2026-12-10T09:00:00.000Z' },
   capabilities: { scheduler: true },
 }
 

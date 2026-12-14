@@ -1769,7 +1769,7 @@ export class CpqQuotePriceAdjustment {
     'CREATE UNIQUE INDEX "cpq_settings_org_uq" ON "cpq_settings" ("tenant_id", "organization_id") WHERE "deleted_at" IS NULL',
 })
 export class CpqSettings {
-  [OptionalProps]?: 'allowFutureProcessingDates' | 'statusScheduleTime' | 'createdAt' | 'updatedAt' | 'deletedAt'
+  [OptionalProps]?: 'allowFutureProcessingDates' | 'statusScheduleTime' | 'allowActivationBeforeOrderDate' | 'subscriptionNaming' | 'createdAt' | 'updatedAt' | 'deletedAt'
 
   @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
   id!: string
@@ -1785,6 +1785,14 @@ export class CpqSettings {
 
   @Property({ name: 'status_schedule_time', type: 'text', default: '00:15' })
   statusScheduleTime: string = '00:15'
+
+  /** An order may be activated (installed) on a day before it was entered, for orders entered late. */
+  @Property({ name: 'allow_activation_before_order_date', type: 'boolean', default: false })
+  allowActivationBeforeOrderDate: boolean = false
+
+  /** How a new subscription is named: `lines` (its offering names, the default) or `code` (its code). */
+  @Property({ name: 'subscription_naming', type: 'text', default: 'lines' })
+  subscriptionNaming: 'lines' | 'code' = 'lines'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

@@ -6,7 +6,8 @@ import { STATUS_SCHEDULE_TIME_PATTERN } from '../data/validators'
 
 /**
  * Per-organization CPQ settings (spec 2026-12-10 CPQ dated fulfillment
- * operations, CD1 / CD2 / CD4).
+ * operations, CD1 / CD2 / CD4), plus two opt-ins: activating an order on a
+ * day before it was entered, and naming new subscriptions by their code.
  *
  * CPQ keeps its own settings instead of reading billing's: the two packages
  * are joined only by the connector. One row per (tenant, organization),
@@ -19,10 +20,21 @@ export { STATUS_SCHEDULE_TIME_PATTERN }
 /** Time of the daily status job before settings existed (`15 0 * * *` UTC). */
 export const DEFAULT_STATUS_SCHEDULE_TIME = '00:15'
 
+/** How a new subscription is named: by its offering names (default) or by its code. */
+export const SUBSCRIPTION_NAMING_MODES = ['lines', 'code'] as const
+export type SubscriptionNaming = (typeof SUBSCRIPTION_NAMING_MODES)[number]
+
 export const CPQ_SETTINGS_DEFAULTS = {
   allowFutureProcessingDates: false,
   statusScheduleTime: DEFAULT_STATUS_SCHEDULE_TIME,
+  allowActivationBeforeOrderDate: false,
+  subscriptionNaming: 'lines' as SubscriptionNaming,
 } as const
+
+/** The stored naming mode when it is known, the default otherwise. */
+export function effectiveSubscriptionNaming(value: string | null | undefined): SubscriptionNaming {
+  return value === 'code' ? 'code' : 'lines'
+}
 
 /** Coded refusal of a processing date after today without `allowFutureProcessingDates` (CD2). */
 export const FUTURE_PROCESSING_DATE_NOT_ALLOWED = 'cpq.status_schedule.future_not_allowed'
@@ -31,6 +43,8 @@ export type CpqSettingsView = {
   id: string
   allowFutureProcessingDates: boolean
   statusScheduleTime: string
+  allowActivationBeforeOrderDate: boolean
+  subscriptionNaming: SubscriptionNaming
   updatedAt: string | null
 }
 
@@ -106,6 +120,8 @@ export function serializeCpqSettings(settings: CpqSettings): CpqSettingsView {
     id: settings.id,
     allowFutureProcessingDates: settings.allowFutureProcessingDates === true,
     statusScheduleTime: effectiveStatusScheduleTime(settings.statusScheduleTime),
+    allowActivationBeforeOrderDate: settings.allowActivationBeforeOrderDate === true,
+    subscriptionNaming: effectiveSubscriptionNaming(settings.subscriptionNaming),
     updatedAt: updatedAt && !Number.isNaN(updatedAt.getTime()) ? updatedAt.toISOString() : null,
   }
 }

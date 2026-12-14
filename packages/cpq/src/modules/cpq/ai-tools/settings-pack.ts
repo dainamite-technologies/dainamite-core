@@ -19,6 +19,8 @@ type SettingsView = {
   id?: string
   allowFutureProcessingDates?: boolean
   statusScheduleTime?: string
+  allowActivationBeforeOrderDate?: boolean
+  subscriptionNaming?: 'lines' | 'code'
   updatedAt?: string | null
 }
 
@@ -32,6 +34,8 @@ function settingsOutput(data: unknown): { settings: SettingsView; capabilities: 
       id: settings.id,
       allowFutureProcessingDates: settings.allowFutureProcessingDates === true,
       statusScheduleTime: settings.statusScheduleTime,
+      allowActivationBeforeOrderDate: settings.allowActivationBeforeOrderDate === true,
+      subscriptionNaming: settings.subscriptionNaming === 'code' ? 'code' : 'lines',
       updatedAt: settings.updatedAt ?? null,
     },
     capabilities: { scheduler: record.capabilities?.scheduler === true },
@@ -49,7 +53,7 @@ const getSettingsTool = defineCpqApiTool<GetSettingsInput, SettingsResponse, Ret
   name: 'cpq.get_settings',
   displayName: 'Get CPQ settings',
   description:
-    'Read the organization\'s CPQ settings: allowFutureProcessingDates (whether operator-chosen processing dates after today, UTC, are allowed) and statusScheduleTime (HH:MM UTC, when the daily subscription status job runs). Returns { settings: { id, allowFutureProcessingDates, statusScheduleTime, updatedAt }, capabilities: { scheduler } }.',
+    'Read the organization\'s CPQ settings: allowFutureProcessingDates (whether operator-chosen processing dates after today, UTC, are allowed), statusScheduleTime (HH:MM UTC, when the daily subscription status job runs), allowActivationBeforeOrderDate (whether an activation date may be before the order date) and subscriptionNaming (`lines`: new subscriptions are named by their offerings, `code`: by their code). Returns { settings: { id, allowFutureProcessingDates, statusScheduleTime, allowActivationBeforeOrderDate, subscriptionNaming, updatedAt }, capabilities: { scheduler } }.',
   inputSchema: getSettingsInput,
   requiredFeatures: ['cpq.settings.view'],
   toOperation: () => ({ method: 'GET', path: '/cpq/settings' }),
@@ -72,6 +76,14 @@ export const updateSettingsInput = z
       .regex(STATUS_SCHEDULE_TIME_PATTERN, 'Expected HH:MM on a 24-hour clock')
       .optional()
       .describe('Time of the daily subscription status job, HH:MM on a 24-hour clock in UTC, for example 05:15. Saving it moves the schedule.'),
+    allowActivationBeforeOrderDate: z
+      .boolean()
+      .optional()
+      .describe('Allow an activation (installation) date before the day the order was entered, for orders entered after the installation.'),
+    subscriptionNaming: z
+      .enum(['lines', 'code'])
+      .optional()
+      .describe('How new subscriptions are named: `lines` (their offering names) or `code` (their code). Existing subscriptions keep their names.'),
   })
   .strict()
 type UpdateSettingsInput = z.infer<typeof updateSettingsInput>
@@ -90,7 +102,7 @@ const updateSettingsTool: CpqAiToolDefinition = defineCpqApiTool<UpdateSettingsI
   name: 'cpq.update_settings',
   displayName: 'Update CPQ settings',
   description:
-    'Change the organization\'s CPQ settings: allowFutureProcessingDates and / or statusScheduleTime (HH:MM UTC; the daily status job moves to that time). Read them first with cpq.get_settings. Goes through the operator approval card before anything is saved. Returns { settings, capabilities } after the save.',
+    'Change the organization\'s CPQ settings: allowFutureProcessingDates, statusScheduleTime (HH:MM UTC; the daily status job moves to that time), allowActivationBeforeOrderDate and / or subscriptionNaming (`lines` or `code`). Read them first with cpq.get_settings. Goes through the operator approval card before anything is saved. Returns { settings, capabilities } after the save.',
   inputSchema: updateSettingsInput,
   // settings.view: the approval card reads the current settings.
   requiredFeatures: ['cpq.settings.manage', 'cpq.settings.view'],
@@ -110,6 +122,14 @@ const updateSettingsTool: CpqAiToolDefinition = defineCpqApiTool<UpdateSettingsI
       before.statusScheduleTime = current.statusScheduleTime ?? null
       after.statusScheduleTime = input.statusScheduleTime
     }
+    if (input.allowActivationBeforeOrderDate !== undefined) {
+      before.allowActivationBeforeOrderDate = current.allowActivationBeforeOrderDate === true
+      after.allowActivationBeforeOrderDate = input.allowActivationBeforeOrderDate
+    }
+    if (input.subscriptionNaming !== undefined) {
+      before.subscriptionNaming = current.subscriptionNaming ?? 'lines'
+      after.subscriptionNaming = input.subscriptionNaming
+    }
     return {
       recordId: current.id,
       entityType: SETTINGS_ENTITY,
@@ -120,6 +140,8 @@ const updateSettingsTool: CpqAiToolDefinition = defineCpqApiTool<UpdateSettingsI
         fieldLabels: {
           allowFutureProcessingDates: t('cpq.settings.futureDates.label', 'Allow processing dates after today'),
           statusScheduleTime: t('cpq.settings.statusSchedule.time', 'Daily run time (UTC)'),
+          allowActivationBeforeOrderDate: t('cpq.settings.activationBeforeOrder.label', 'Allow activation dates before the order date'),
+          subscriptionNaming: t('cpq.settings.subscriptionNaming.label', 'Name new subscriptions by their code'),
         },
       },
     }
@@ -130,6 +152,8 @@ const updateSettingsTool: CpqAiToolDefinition = defineCpqApiTool<UpdateSettingsI
     body: {
       ...(input.allowFutureProcessingDates !== undefined ? { allowFutureProcessingDates: input.allowFutureProcessingDates } : {}),
       ...(input.statusScheduleTime !== undefined ? { statusScheduleTime: input.statusScheduleTime } : {}),
+      ...(input.allowActivationBeforeOrderDate !== undefined ? { allowActivationBeforeOrderDate: input.allowActivationBeforeOrderDate } : {}),
+      ...(input.subscriptionNaming !== undefined ? { subscriptionNaming: input.subscriptionNaming } : {}),
     },
   }),
   mapResponse: (response) => settingsOutput(response.data),

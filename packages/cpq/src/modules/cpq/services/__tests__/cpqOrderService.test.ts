@@ -887,7 +887,7 @@ describe('activateOrder with an installation date (spec 2026-12-10 UC-C1, CD6, C
   afterEach(() => jest.useRealTimers())
 
   /** A new-sale order with one service line (MRC 50) and one ONT device line (NRC 100) under it. */
-  function arrangeNewSale(opts: { allowFutureProcessingDates?: boolean } = {}) {
+  function arrangeNewSale(opts: { allowFutureProcessingDates?: boolean; allowActivationBeforeOrderDate?: boolean; subscriptionNaming?: 'lines' | 'code' } = {}) {
     const ctx = createService()
     const order = {
       id: 'oc1', orderId: 'o1', cpqStatus: 'pending_activation', customerId: 'cust', currencyCode: 'EUR',
@@ -902,8 +902,14 @@ describe('activateOrder with an installation date (spec 2026-12-10 UC-C1, CD6, C
     ctx.em.findOne.mockImplementation(async (entity) => {
       if (entity === CpqOrderConfiguration) return order
       if (entity === SalesOrder) return salesOrder
-      if (entity === CpqSettings && opts.allowFutureProcessingDates !== undefined) {
-        return { id: 's-1', allowFutureProcessingDates: opts.allowFutureProcessingDates }
+      // Activation reads the settings for the subscription naming (and a dated activation for its date rules).
+      if (entity === CpqSettings) {
+        return {
+          id: 's-1',
+          allowFutureProcessingDates: opts.allowFutureProcessingDates ?? false,
+          allowActivationBeforeOrderDate: opts.allowActivationBeforeOrderDate ?? false,
+          subscriptionNaming: opts.subscriptionNaming ?? 'lines',
+        }
       }
       return null
     })
@@ -935,9 +941,26 @@ describe('activateOrder with an installation date (spec 2026-12-10 UC-C1, CD6, C
     expect(inventoryService.createAsset).toHaveBeenCalledWith(expect.objectContaining({ purchaseDate: '2026-12-09' }), SCOPE)
     expect(inventoryService.transitionSubscriptionStatus).not.toHaveBeenCalled()
     expect(activatedEventPayload()).toMatchObject({ subscriptionId: 'sub-1', activationDate: '2026-12-09' })
-    // CA1: one transaction on a clean fork; the settings are not read for today.
+    // CA1: one transaction on a clean fork.
     expect(em.transactional).toHaveBeenCalledWith(expect.any(Function), { clear: true })
-    expect(em.findOne).not.toHaveBeenCalledWith(CpqSettings, expect.anything())
+    // The default naming keeps the offerings' name.
+    expect(inventoryService.createSubscription).toHaveBeenCalledWith(expect.objectContaining({ nameFromCode: false }), SCOPE)
+  })
+
+  it('names the subscription by its code when the CPQ settings say so', async () => {
+    const { inventoryService, service } = arrangeNewSale({ subscriptionNaming: 'code' })
+
+    await service.activateOrder('oc1', SCOPE)
+
+    expect(inventoryService.createSubscription).toHaveBeenCalledWith(expect.objectContaining({ nameFromCode: true }), SCOPE)
+  })
+
+  it('accepts a date before the order date when the CPQ settings allow it', async () => {
+    const { inventoryService, service } = arrangeNewSale({ allowActivationBeforeOrderDate: true })
+
+    await service.activateOrder('oc1', SCOPE, { activationDate: '2026-11-30' })
+
+    expect(inventoryService.createAsset).toHaveBeenCalledWith(expect.objectContaining({ purchaseDate: '2026-11-30' }), SCOPE)
   })
 
   it('a backdated activation stamps the order, the event, the assets and the subscription (CD6)', async () => {
@@ -1059,6 +1082,7 @@ describe('activateOrder with device details (spec 2026-12-10 UC-C2, rules 7a, 8,
       if (entity === CpqOrderConfiguration) return order
       if (entity === SalesOrder) return salesOrder
       if (entity === CpqQuoteConfiguration && opts.quoteType) return { id: 'qc1', quoteType: opts.quoteType }
+      if (entity === CpqSettings) return { id: 's-1', subscriptionNaming: 'lines' }
       return null
     })
     ctx.em.find.mockImplementation(async (entity) => {
@@ -1084,6 +1108,7 @@ describe('activateOrder with device details (spec 2026-12-10 UC-C2, rules 7a, 8,
       orderLineId: 'L2',
       sourceOrderId: 'oc1',
       performedByUserId: null,
+      initial: true,
     })
     // Captured on the bound (transaction) service, before the order is flushed active.
     expect(inventoryService.withEntityManager).toHaveBeenCalledWith(em)

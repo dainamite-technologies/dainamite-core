@@ -99,6 +99,8 @@ export async function renderBillingDocument(
     { orderBy: { lineNumber: 'asc' } as never },
   )
   const { seller, buyer } = await resolveParties(em, invoice)
+  // Display only: how the end of a service period prints (billing settings).
+  const periodEndDisplay = (await getBillingSettings(em, scope)).servicePeriodEndDisplay === 'next_day' ? 'next_day' : 'last_day'
   const language = resolveInvoiceLanguage(str(buyer.invoice_language))
   const translate = await (deps.loadTranslator ?? loadDocumentTranslator)(language)
 
@@ -157,6 +159,7 @@ export async function renderBillingDocument(
     },
     language,
     translate,
+    periodEndDisplay,
   })
   return renderInvoicePdf(model, { logo: await resolveLogo(em, invoice, seller) })
 }

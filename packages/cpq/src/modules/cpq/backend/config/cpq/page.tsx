@@ -14,7 +14,8 @@ import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverE
 
 /**
  * CPQ settings (spec 2026-12-10 CPQ dated fulfillment operations, CD1 / CD2 /
- * CD4): future processing dates and the daily status schedule time.
+ * CD4): future processing dates and the daily status schedule time; plus
+ * activation dates before the order date and how new subscriptions are named.
  * Cmd/Ctrl+Enter saves, Escape puts back the saved values.
  */
 
@@ -22,6 +23,8 @@ type Settings = {
   id: string
   allowFutureProcessingDates: boolean
   statusScheduleTime: string
+  allowActivationBeforeOrderDate: boolean
+  subscriptionNaming: 'lines' | 'code'
   updatedAt: string | null
 }
 
@@ -69,6 +72,8 @@ export default function CpqSettingsPage() {
     !!values &&
     !!loaded &&
     (values.allowFutureProcessingDates !== loaded.settings.allowFutureProcessingDates ||
+      values.allowActivationBeforeOrderDate !== loaded.settings.allowActivationBeforeOrderDate ||
+      values.subscriptionNaming !== loaded.settings.subscriptionNaming ||
       values.statusScheduleTime.trim() !== loaded.settings.statusScheduleTime)
 
   const handleSave = React.useCallback(async () => {
@@ -82,6 +87,12 @@ export default function CpqSettingsPage() {
       const body: Record<string, unknown> = {}
       if (values.allowFutureProcessingDates !== loaded.settings.allowFutureProcessingDates) {
         body.allowFutureProcessingDates = values.allowFutureProcessingDates
+      }
+      if (values.allowActivationBeforeOrderDate !== loaded.settings.allowActivationBeforeOrderDate) {
+        body.allowActivationBeforeOrderDate = values.allowActivationBeforeOrderDate
+      }
+      if (values.subscriptionNaming !== loaded.settings.subscriptionNaming) {
+        body.subscriptionNaming = values.subscriptionNaming
       }
       if (values.statusScheduleTime.trim() !== loaded.settings.statusScheduleTime) {
         body.statusScheduleTime = values.statusScheduleTime.trim()
@@ -180,6 +191,42 @@ export default function CpqSettingsPage() {
                   checked={values.allowFutureProcessingDates === true}
                   onCheckedChange={(next) => set('allowFutureProcessingDates', next === true)}
                   aria-label={t('cpq.settings.futureDates.label', 'Allow processing dates after today')}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex flex-col gap-1 text-sm">
+                  <span>{t('cpq.settings.activationBeforeOrder.label', 'Allow activation dates before the order date')}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'cpq.settings.activationBeforeOrder.help',
+                      'For orders entered after the installation: the activation (installation) date may then be before the day the order was entered.',
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  checked={values.allowActivationBeforeOrderDate === true}
+                  onCheckedChange={(next) => set('allowActivationBeforeOrderDate', next === true)}
+                  aria-label={t('cpq.settings.activationBeforeOrder.label', 'Allow activation dates before the order date')}
+                />
+              </div>
+            </section>
+
+            <section className="rounded-lg border bg-card p-6 grid grid-cols-1 gap-4">
+              <h2 className="text-base font-semibold">{t('cpq.settings.subscriptionNaming.title', 'Subscriptions')}</h2>
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex flex-col gap-1 text-sm">
+                  <span>{t('cpq.settings.subscriptionNaming.label', 'Name new subscriptions by their code')}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      'cpq.settings.subscriptionNaming.help',
+                      'A new subscription is then named by its code (for example SUB-2026-00002) instead of its offering names. Existing subscriptions keep their names.',
+                    )}
+                  </span>
+                </span>
+                <Switch
+                  checked={values.subscriptionNaming === 'code'}
+                  onCheckedChange={(next) => set('subscriptionNaming', next === true ? 'code' : 'lines')}
+                  aria-label={t('cpq.settings.subscriptionNaming.label', 'Name new subscriptions by their code')}
                 />
               </div>
             </section>

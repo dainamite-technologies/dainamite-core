@@ -211,6 +211,8 @@ export interface QuoteResult {
   customerId: string
   /** Resolved customer display name (CustomerEntity.displayName). */
   customerName: string | null
+  /** The customer's kind, for links to its page; null when unknown. */
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   version: number
   parentQuoteId: string | null

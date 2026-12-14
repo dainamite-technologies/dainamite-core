@@ -33,8 +33,8 @@ export async function GET(req: Request) {
     if (id) {
       const result = await service.getAsset(id, scope)
       // Display name of the customer (person or company), so readers (detail page, AI tools) never show the id.
-      const customerName = await service.resolveCustomerName(result?.customerId, scope)
-      return NextResponse.json({ ...result, customerName })
+      const customer = await service.resolveCustomer(result?.customerId, scope)
+      return NextResponse.json({ ...result, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null })
     }
 
     const filters: Record<string, unknown> = {}
@@ -138,7 +138,7 @@ export const openApi: OpenApiRouteDoc = {
       summary: 'List customer assets in CPQ inventory, or get one by id',
       description:
         'With `id` returns a single asset with `customerName` (the customer\'s display name, a person or a company; null when ' +
-        'it cannot be read); otherwise a paged list. `search` matches the code or name (contains) and the ' +
+        'it cannot be read) and `customerKind` (`person` or `company`); otherwise a paged list. `search` matches the code or name (contains) and the ' +
         'current value of any searchable fulfillment-time attribute (exact, case-insensitive), so a device serial finds ' +
         'its asset. `attributeValue` (exact, case-insensitive) and `attributeKey` (attribute code) filter by a ' +
         'searchable fulfillment-time value; `attributeKey` alone keeps assets that have a value for it.',

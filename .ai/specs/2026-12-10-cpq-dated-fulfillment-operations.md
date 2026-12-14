@@ -63,14 +63,14 @@
 ### 2.2 Activate with an installation date (UC-C1)
 
 2. The activate call takes an optional body `{ activationDate?, activateSubscription?, fulfillmentValues? }`. Without a body, behavior is unchanged.
-3. `activationDate` must be >= the order's creation date and <= today (or later with CD2). It sets `orderConfig.activatedAt`, the event's `activationDate`, and (with `activateSubscription`) the subscription's and items' `activatedAt`.
+3. `activationDate` must be >= the order's creation date (unless the CPQ setting `allowActivationBeforeOrderDate` is on, 2026-12-14) and <= today (or later with CD2). It sets `orderConfig.activatedAt`, the event's `activationDate`, and (with `activateSubscription`) the subscription's and items' `activatedAt`.
 4. `activateSubscription: true` moves the new subscription and its items `pending -> active` in the same transaction (new sales only; ARC orders already act on an active subscription).
 5. Mutation guards receive `activationDate` in their payload. The connector guard `activation-before-billing-start` compares the bill start with `activationDate` instead of today (`cpq-billing-connector/data/guards.ts:59-90`).
 
 ### 2.3 Device details at installation (UC-C2)
 
 6. Attribute `resolutionTime` gains `fulfillment_time`, allowed only on assetizable specifications. These attributes are not asked at sale.
-7. Values are captured (a) in the activate body, `fulfillmentValues: { [orderLineId]: { [attributeKey]: value } }`, for the assets it creates, and (b) later through the asset update, which accepts a `configuration` patch limited to `fulfillment_time` keys. Each capture writes a change-log entry.
+7. Values are captured (a) in the activate body, `fulfillmentValues: { [orderLineId]: { [attributeKey]: value } }`, for the assets it creates, and (b) later through the asset update, which accepts a `configuration` patch limited to `fulfillment_time` keys. Each capture writes a change-log entry; since 2026-12-14 a capture in the activation that creates the subscription is added to that subscription's `created` entry (its initial definition) instead of a separate `fulfillment` entry.
 8. Values are validated against the attribute definition (type, options, required at fulfillment). A required fulfillment attribute missing at activation refuses the activation; nothing is created.
 9. Attribute flags: `isUnique` (unique among the organization's live assets for that attribute key) and `isSearchable` (asset list filter by value). Returned or cancelled assets free their unique values. A duplicate is refused naming the asset and subscription that hold the value.
 
@@ -228,3 +228,4 @@ These rules complete the spec and win over the sections above where they differ.
 | 2026-12-10 | API integration tests `TC-CPQ-018` to `TC-CPQ-021` and `TC-CONN-002` written for Phases 1 to 4; As-built notes updated |
 | 2026-12-10 | Concurrency fix: subscription and asset code allocation serialized per organization with a transaction-scoped advisory lock (parallel activations got the same `SUB-` code and a 500 on `cpq_inventory_subscriptions_code_unique`); As-built notes updated |
 | 2026-12-10 | UI integration tests `TC-CPQ-022` to `TC-CPQ-025` for the settings page, activation dialog, device details and the amend flow; Implementation Status and As-built notes updated |
+| 2026-12-14 | Rule 3 gains the opt-in `allowActivationBeforeOrderDate`; rule 7: a capture in the activation that creates the subscription joins its `created` change-log entry (`TC-CPQ-019`, `TC-CPQ-020` updated). See `2026-12-14-walix-initial-build-feedback.md` |

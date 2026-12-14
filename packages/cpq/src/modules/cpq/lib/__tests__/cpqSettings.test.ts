@@ -98,7 +98,7 @@ describe('serializeCpqSettings', () => {
     const view = serializeCpqSettings(row({ allowActivationBeforeOrderDate: true, subscriptionNaming: 'code' }))
     expect(view.allowActivationBeforeOrderDate).toBe(true)
     expect(view.subscriptionNaming).toBe('code')
-    expect(serializeCpqSettings(row({ subscriptionNaming: 'other' })).subscriptionNaming).toBe('lines')
+    expect(serializeCpqSettings(row({ subscriptionNaming: 'other' as never })).subscriptionNaming).toBe('lines')
   })
 
   it('shows the default time for a malformed stored value', () => {

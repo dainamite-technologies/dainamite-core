@@ -53,7 +53,7 @@ const getSettingsTool = defineCpqApiTool<GetSettingsInput, SettingsResponse, Ret
   name: 'cpq.get_settings',
   displayName: 'Get CPQ settings',
   description:
-    'Read the organization\'s CPQ settings: allowFutureProcessingDates (whether operator-chosen processing dates after today, UTC, are allowed) statusScheduleTime (HH:MM UTC, when the daily subscription status job runs), allowActivationBeforeOrderDate (whether an activation date may be before the order date) and subscriptionNaming (`lines`: new subscriptions are named by their offerings, `code`: by their code). Returns { settings: { id, allowFutureProcessingDates, statusScheduleTime, allowActivationBeforeOrderDate, subscriptionNaming, updatedAt }, capabilities: { scheduler } }.',
+    'Read the organization\'s CPQ settings: allowFutureProcessingDates (whether operator-chosen processing dates after today, UTC, are allowed), statusScheduleTime (HH:MM UTC, when the daily subscription status job runs), allowActivationBeforeOrderDate (whether an activation date may be before the order date) and subscriptionNaming (`lines`: new subscriptions are named by their offerings, `code`: by their code). Returns { settings: { id, allowFutureProcessingDates, statusScheduleTime, allowActivationBeforeOrderDate, subscriptionNaming, updatedAt }, capabilities: { scheduler } }.',
   inputSchema: getSettingsInput,
   requiredFeatures: ['cpq.settings.view'],
   toOperation: () => ({ method: 'GET', path: '/cpq/settings' }),

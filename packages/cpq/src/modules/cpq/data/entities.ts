@@ -1792,7 +1792,7 @@ export class CpqSettings {
 
   /** How a new subscription is named: `lines` (its offering names, the default) or `code` (its code). */
   @Property({ name: 'subscription_naming', type: 'text', default: 'lines' })
-  subscriptionNaming: string = 'lines'
+  subscriptionNaming: 'lines' | 'code' = 'lines'
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

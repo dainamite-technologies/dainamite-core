@@ -1533,11 +1533,14 @@ export class DefaultCpqInventoryService {
           ...(options.sourceOrderId ? { sourceOrderId: options.sourceOrderId } : {}),
         }))
         // A new subscription's device details belong to its initial definition:
-        // they join the `created` entry written by the same activation.
-        const createdEntry = options.initial && subscription.lastChangeLogId
+        // they join the `created` entry written by the same activation, found by
+        // (subscription, source order), which is unique. Not by
+        // `lastChangeLogId`: that is assigned before the entry's id exists.
+        const createdEntry = options.initial && options.sourceOrderId
           ? await this.em.findOne(CpqSubscriptionChangeLog, {
-              id: subscription.lastChangeLogId,
               subscriptionId: subscription.id,
+              sourceOrderId: options.sourceOrderId,
+              changeType: 'created',
               organizationId: scope.organizationId,
               tenantId: scope.tenantId,
             })

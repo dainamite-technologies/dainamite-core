@@ -40,7 +40,8 @@ export async function resolveCustomerRef(
       scope,
     )
     return customer ? toRef(customer) : null
-  } catch {
+  } catch (err) {
+    console.warn('[cpq] could not read a customer name', { customerId, err })
     return null
   }
 }
@@ -66,8 +67,9 @@ export async function resolveCustomerRefs(
       scope,
     )
     for (const customer of customers as Array<{ id: string }>) refs.set(customer.id, toRef(customer))
-  } catch {
-    // Names are a convenience: a failed lookup leaves the list without them.
+  } catch (err) {
+    // Names are a convenience: a failed lookup leaves the list without them, but is logged.
+    console.warn('[cpq] could not read customer names for a list', { count: ids.length, err })
   }
   return refs
 }

@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../../../../lib/displayDate'
+import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { addDays } from '../../../../lib/billPeriod'
 import { toIsoDate } from '../../../../lib/dateOnly'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
@@ -98,6 +99,11 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
   const vatSummary = row?.vat_summary ?? []
   // Spec F: VAT columns only when VAT was charged at consumption.
   const showVat = vatSummary.length > 0
+  const currency = row?.currency_code ?? null
+  const money = React.useCallback(
+    (value: string | number | null | undefined) => formatBillingMoney(value, currency, locale),
+    [currency, locale],
+  )
   const columns = React.useMemo<ColumnDef<BreakdownEntry>[]>(
     () => [
       {
@@ -133,7 +139,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
               accessorKey: 'net',
               header: t('billing.statements.breakdown.net', 'Net'),
               cell: ({ row }: { row: { original: BreakdownEntry } }) => (
-                <span className="font-mono tabular-nums">{row.original.net ?? '—'}</span>
+                <span className="font-mono tabular-nums">{money(row.original.net)}</span>
               ),
             } satisfies ColumnDef<BreakdownEntry>,
             {
@@ -142,7 +148,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
               cell: ({ row }: { row: { original: BreakdownEntry } }) =>
                 row.original.tax !== undefined ? (
                   <span className="font-mono tabular-nums">
-                    {row.original.tax} ({row.original.tax_rate ?? '0'} %)
+                    {money(row.original.tax)} ({row.original.tax_rate ?? '0'} %)
                   </span>
                 ) : (
                   '—'
@@ -153,10 +159,10 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
       {
         accessorKey: 'amount',
         header: t('billing.statements.breakdown.charged', 'Charged to balance'),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.amount}</span>,
+        cell: ({ row }) => <span className="font-mono tabular-nums">{money(row.original.amount)}</span>,
       },
     ],
-    [showVat, t],
+    [showVat, t, money],
   )
   const vatColumns = React.useMemo<ColumnDef<VatSummaryEntry>[]>(
     () => [
@@ -171,20 +177,20 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
       {
         accessorKey: 'net',
         header: t('billing.statements.breakdown.net', 'Net'),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.net}</span>,
+        cell: ({ row }) => <span className="font-mono tabular-nums">{money(row.original.net)}</span>,
       },
       {
         accessorKey: 'tax',
         header: t('billing.statements.breakdown.vat', 'VAT'),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.tax}</span>,
+        cell: ({ row }) => <span className="font-mono tabular-nums">{money(row.original.tax)}</span>,
       },
       {
         accessorKey: 'gross',
         header: t('billing.statements.vat.gross', 'Gross'),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.gross}</span>,
+        cell: ({ row }) => <span className="font-mono tabular-nums">{money(row.original.gross)}</span>,
       },
     ],
-    [t],
+    [t, money],
   )
 
   if (error) {
@@ -241,24 +247,22 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
       <PageBody>
         <DetailCard>
           <DetailField label={t('billing.statements.columns.opening', 'Opening')}>
-            <span className="font-mono tabular-nums">{row.opening_balance}</span>
+            <span className="font-mono tabular-nums">{money(row.opening_balance)}</span>
           </DetailField>
           <DetailField label={t('billing.statements.columns.topups', 'Top-ups')}>
-            <span className="font-mono tabular-nums">{row.total_topups}</span>
+            <span className="font-mono tabular-nums">{money(row.total_topups)}</span>
           </DetailField>
           <DetailField label={t('billing.statements.columns.usage', 'Usage')}>
-            <span className="font-mono tabular-nums">{row.total_usage}</span>
+            <span className="font-mono tabular-nums">{money(row.total_usage)}</span>
           </DetailField>
           <DetailField label={t('billing.statements.columns.charges_on_bill_date', 'Charges (taken on bill date)')}>
-            <span className="font-mono tabular-nums">{row.total_recurring}</span>
+            <span className="font-mono tabular-nums">{money(row.total_recurring)}</span>
           </DetailField>
           <DetailField label={t('billing.statements.columns.adjustments', 'Adjustments')}>
-            <span className="font-mono tabular-nums">{row.total_adjustments}</span>
+            <span className="font-mono tabular-nums">{money(row.total_adjustments)}</span>
           </DetailField>
           <DetailField label={t('billing.statements.columns.closing', 'Closing')}>
-            <span className="font-mono tabular-nums">
-              {row.closing_balance} {row.currency_code}
-            </span>
+            <span className="font-mono tabular-nums">{money(row.closing_balance)}</span>
           </DetailField>
           <DetailField label={t('billing.statements.detail.bill_run', 'Bill Run')}>
             {row.bill_run_id ? (

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../../lib/displayDate'
+import { formatBillingMoney } from '../../../lib/displayMoney'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { BillingDataTable as DataTable } from '../../../components/BillingDataTable'
@@ -133,7 +134,7 @@ export default function BillingTransactionsListPage() {
         header: t('billing.transactions.columns.amount', 'Amount'),
         cell: ({ row }) => (
           <span className="font-mono tabular-nums">
-            {row.original.amount} {row.original.currency_code}
+            {formatBillingMoney(row.original.amount, row.original.currency_code, locale)}
           </span>
         ),
       },
@@ -141,7 +142,9 @@ export default function BillingTransactionsListPage() {
         accessorKey: 'balance_after',
         header: t('billing.transactions.columns.balance_after', 'Balance'),
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.balance_after}</span>
+          <span className="font-mono tabular-nums">
+            {formatBillingMoney(row.original.balance_after, row.original.currency_code, locale)}
+          </span>
         ),
       },
       {

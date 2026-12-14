@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A panel that reads routes behind different ACL features must load them independently, never with one `Promise.all`.** (2026-12-11, Walix item 12, `components/PrepaidPanel.tsx`, `lib/prepaidStatus.ts`)
+  The prepaid wallet card read `/accounts/{id}/balance` (`billing.balance.view`) and `/accounts/{id}/credit-status` (`billing.credit.view`) in one `Promise.all`. The Walix operator role had the first feature only: the credit read answered 403, the whole load rejected, the error was swallowed, and the card showed "- COP" while the account header showed 79,900 COP. No error anywhere. Read each value on its own (`Promise.allSettled`, `loadPrepaidStatus`) and hide only the part the role may not see.
+
 - **Every list of tenant-scoped billing schedule rows must come from `tenantScheduleRegistrations`, never a hand-written list of kinds.** (2026-12-09, perf/billing-100k Phase 13, `lib/billingSchedules.ts`)
   Tenant delete (`unregisterSchedulesForDeletedDirectoryRecord`) removed a hard-coded `['reap-stale-runs', 'reconcile-prepaid']`; adding the third row (`purge-import-files`) would have left an orphaned scheduler row per deleted tenant, with no error. It now maps `tenantScheduleRegistrations(tenantId)` (ids and queues), the same list setup, the CLI and the `directory.*.created` subscribers register. A new tenant row kind needs only an entry there plus its queue in `KIND_BY_QUEUE`.
 

@@ -5,6 +5,8 @@ import { Plus, SlidersHorizontal } from 'lucide-react'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../lib/displayDate'
+import { formatBillingMoney } from '../lib/displayMoney'
+import { loadPrepaidStatus } from '../lib/prepaidStatus'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { TransactionDescription } from './TransactionDescription'
@@ -42,6 +44,7 @@ type TransactionRow = {
   type: string
   amount: string
   balance_after: string
+  currency_code?: string | null
   description: string
   metadata: Record<string, unknown> | null
   created_at: string
@@ -102,13 +105,17 @@ export function PrepaidPanel({
   }, [])
   const pageSize = 10
 
+  // Balance and credit load independently: a role without `billing.credit.view`
+  // (403 on credit-status) still sees the balance; the credit row is hidden.
   const loadStatus = React.useCallback(async () => {
-    const [bal, cred] = await Promise.all([
-      readApiResultOrThrow<BalanceSnapshot>(`/api/billing/accounts/${accountId}/balance`),
-      readApiResultOrThrow<CreditSnapshot>(`/api/billing/accounts/${accountId}/credit-status`),
-    ])
-    setBalance(bal)
-    setCredit(cred)
+    const status = await loadPrepaidStatus(
+      () => readApiResultOrThrow<BalanceSnapshot>(`/api/billing/accounts/${accountId}/balance`),
+      () => readApiResultOrThrow<CreditSnapshot>(`/api/billing/accounts/${accountId}/credit-status`),
+    )
+    // A failed refresh keeps the balance shown before; a credit read the role
+    // may not do stays hidden.
+    setBalance((previous) => status.balance ?? previous)
+    setCredit(status.credit)
   }, [accountId])
 
   const loadTransactions = React.useCallback(async () => {
@@ -237,18 +244,22 @@ export function PrepaidPanel({
         accessorKey: 'amount',
         header: t('billing.transactions.columns.amount', 'Amount'),
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.amount}</span>
+          <span className="font-mono tabular-nums">
+            {formatBillingMoney(row.original.amount, row.original.currency_code || currencyCode, locale)}
+          </span>
         ),
       },
       {
         accessorKey: 'balance_after',
         header: t('billing.transactions.columns.balance_after', 'Balance'),
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.balance_after}</span>
+          <span className="font-mono tabular-nums">
+            {formatBillingMoney(row.original.balance_after, row.original.currency_code || currencyCode, locale)}
+          </span>
         ),
       },
     ],
-    [t, locale],
+    [t, locale, currencyCode],
   )
 
   return (
@@ -259,7 +270,7 @@ export function PrepaidPanel({
           value={
             <span className="flex items-center gap-2">
               <span className="font-mono tabular-nums">
-                {balance?.balance ?? '—'} {currencyCode}
+                {formatBillingMoney(balance?.balance, currencyCode, locale)}
               </span>
               {balance ? (
                 <Tag variant={balanceVariant(balance.balanceStatus)}>
@@ -272,7 +283,7 @@ export function PrepaidPanel({
         <Stat
           label={t('billing.prepaid.panel.threshold', 'Low threshold')}
           value={
-            <span className="font-mono tabular-nums">{balance?.lowBalanceThreshold ?? '—'}</span>
+            <span className="font-mono tabular-nums">{formatBillingMoney(balance?.lowBalanceThreshold, currencyCode, locale)}</span>
           }
         />
         {credit ? (
@@ -281,7 +292,7 @@ export function PrepaidPanel({
             value={
               <span className="flex items-center gap-2">
                 <span className="font-mono tabular-nums">
-                  {credit.creditUsed} / {credit.creditLimit}
+                  {formatBillingMoney(credit.creditUsed, currencyCode, locale)} / {formatBillingMoney(credit.creditLimit, currencyCode, locale)}
                 </span>
                 <Tag variant={creditVariant(credit.creditStatus)}>
                   {t(`billing.prepaid.credit.${credit.creditStatus}`, credit.creditStatus)}

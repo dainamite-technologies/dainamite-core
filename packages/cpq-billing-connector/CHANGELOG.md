@@ -1,5 +1,11 @@
 # @dainamite/cpq-billing-connector
 
+## 6.3.0
+
+### Minor Changes
+
+- 22f8ada: The CPQ subscription page header gets a "Billing account" button that opens the billing account(s) of the subscription's billing items.
+
 ## 6.2.1
 
 ### Patch Changes

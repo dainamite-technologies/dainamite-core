@@ -89,7 +89,7 @@ test.describe.serial('TC-CONN-003: the subscription page opens its billing accou
 
     await login(page, 'admin')
     await page.goto(`/backend/cpq/inventory/subscriptions/${subscriptionId}`, { waitUntil: 'domcontentloaded' })
-    const button = page.getByRole('link', { name: 'Billing account' })
+    const button = page.getByRole('link', { name: 'Billing account', exact: true })
     await expect(button).toBeVisible({ timeout: 15_000 })
     await expect(button).toHaveAttribute('href', `/backend/billing/accounts/${accountId}`)
     await button.click()

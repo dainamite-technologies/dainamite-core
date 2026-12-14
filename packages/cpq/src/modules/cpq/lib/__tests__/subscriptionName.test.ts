@@ -26,4 +26,10 @@ describe('renameAfterItemSwap (Walix item 5)', () => {
   it('pairs several swaps in order', () => {
     expect(renameAfterItemSwap('Plan 600, TV Basic', ['Plan 600', 'TV Basic'], ['Plan 900', 'TV Plus'])).toBe('Plan 900, TV Plus')
   })
+
+  it('keeps the name when the change removes and adds a different number of items', () => {
+    // The add-on is dropped and the plan swapped: pairing by order would put "Plan 900" in place of "Static IP".
+    expect(renameAfterItemSwap('Plan 600, Static IP', ['Static IP', 'Plan 600'], ['Plan 900'])).toBe('Plan 600, Static IP')
+    expect(renameAfterItemSwap('Plan 600', ['Plan 600'], ['Plan 900', 'Static IP'])).toBe('Plan 600')
+  })
 })

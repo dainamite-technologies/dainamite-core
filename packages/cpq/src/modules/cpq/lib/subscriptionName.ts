@@ -8,7 +8,10 @@
  * a top-level item it adds; where the removed item's name is a whole part of
  * the subscription name (the whole name, or one of its ", " parts), it is
  * replaced by the added item's name. A name an operator edited no longer
- * contains the old item name, so it stays as it is. Pure.
+ * contains the old item name, so it stays as it is. When the change removes
+ * and adds a different number of top-level items (for example it drops an
+ * add-on and swaps the plan), the order does not tell which item replaced
+ * which, so the name stays as it is. Pure.
  */
 export function renameAfterItemSwap(
   name: string,
@@ -17,8 +20,8 @@ export function renameAfterItemSwap(
 ): string {
   const suffix = / \(\+\d+ more\)$/.exec(name)?.[0] ?? ''
   let body = suffix ? name.slice(0, -suffix.length) : name
-  const pairs = Math.min(removedNames.length, addedNames.length)
-  for (let i = 0; i < pairs; i++) {
+  if (removedNames.length !== addedNames.length) return name
+  for (let i = 0; i < removedNames.length; i++) {
     const removed = removedNames[i]?.trim()
     const added = addedNames[i]?.trim()
     if (!removed || !added || removed === added) continue

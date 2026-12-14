@@ -113,5 +113,6 @@
   "cpq_billing_connector.orderSetup.tab": "Billing",
   "cpq_billing_connector.orderSetup.unsaved": "Unsaved changes",
   "cpq_billing_connector.orderSetup.usingDefaults": "Not saved yet: billing will use the customer’s data and the activation date.",
+  "cpq_billing_connector.subscriptionBillingAccount.open": "Billing account",
   "notifications.categories.cpq_billing_connector": "CPQ and billing"
 }

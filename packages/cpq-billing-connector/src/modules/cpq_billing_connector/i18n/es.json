@@ -113,5 +113,6 @@
   "cpq_billing_connector.orderSetup.tab": "Facturación",
   "cpq_billing_connector.orderSetup.unsaved": "Cambios sin guardar",
   "cpq_billing_connector.orderSetup.usingDefaults": "Aún sin guardar: la facturación usará los datos del cliente y la fecha de activación.",
+  "cpq_billing_connector.subscriptionBillingAccount.open": "Cuenta de facturación",
   "notifications.categories.cpq_billing_connector": "CPQ y facturación"
 }

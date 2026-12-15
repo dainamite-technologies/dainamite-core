@@ -107,7 +107,7 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| C1 internal quotes | Implemented | 42c2a8a5 | 2026-12-15 | Migration `Migration20261215100000_cpq_quote_internal`; unit `cpqQuotingService.test.ts`, `quoteCloneAdjustments.test.ts`, `sourceQuoteInternal.test.ts`, `cpqOrderService.test.ts`, `api/__tests__/internalQuoteRoutes.test.ts`, `api/quotes/__tests__/list-search.test.ts`, `__tests__/ai-tools/tools.test.ts`; integration `TC-CPQ-028` (written, not run) |
+| C1 internal quotes | Implemented | 42c2a8a5 | 2026-12-15 | Migration `Migration20261215100000_cpq_quote_internal`; unit `cpqQuotingService.test.ts`, `quoteCloneAdjustments.test.ts`, `sourceQuoteInternal.test.ts`, `cpqOrderService.test.ts`, `api/__tests__/internalQuoteRoutes.test.ts`, `api/quotes/__tests__/list-search.test.ts`, `__tests__/ai-tools/tools.test.ts`; integration `TC-CPQ-028` (passed on the ephemeral app) |
 | C2 subscription list customer | Implemented | 42c2a8a5 | 2026-12-15 | Unit `subscriptionListCustomers.test.ts`, `api/__tests__/customerNameRoutes.test.ts` |
 | C3 grouped device history | Implemented | 42c2a8a5 | 2026-12-15 | `lib/changeLogFulfillment.ts`; unit `lib/__tests__/changeLogFulfillment.test.ts` |
 | C4 subscription cards spot | Implemented | 42c2a8a5 | 2026-12-15 | `lib/detailCards.ts`, re-exported by `public/headerActions.ts`; unit `public/__tests__/wizardAndHeaderEntries.test.ts` |
@@ -125,7 +125,7 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 - C2 also enriches `GET /api/cpq/inventory/subscriptions/expiring` rows (same service type), so `cpq.list_expiring_subscriptions` names the customer too.
 - C3: the i18n keys `...changeLog.fulfillmentInitialValue` / `...fulfillmentValue` are replaced by `...fulfillmentAttributeValue` / `...fulfillmentAttributeChange` (MIGRATION.md). Entries without any asset identity form one "Device" group.
 - C4: the spot is exported from `lib/detailCards.ts` and re-exported by `@dainamite/cpq/header-actions`; the page renders `InjectionSpot` directly in its vertical stack (no wrapper), so it adds no space without widgets.
-- Integration spec: `TC-CPQ-028` (not run in this change).
+- Integration specs: `TC-CPQ-028` (new) and `TC-CONN-003` (rewritten) passed with the full suite (161 passed, 1 skipped) on the ephemeral app.
 
 ### Connector
 

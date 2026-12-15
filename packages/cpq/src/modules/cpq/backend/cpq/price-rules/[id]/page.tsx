@@ -6,7 +6,7 @@ import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
 import { CPQ_PRICE_RULE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
-import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { NumberInput } from '../../../../components/NumberInput'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { buildRuleTypeLabels } from '../PriceRuleForm'
@@ -545,11 +545,11 @@ export default function PriceRuleDetailPage(props: { params?: { id?: string } })
             <dl className="flex gap-8 text-sm">
               <div>
                 <dt className="text-muted-foreground">{t('cpq.priceRules.detail.created', 'Created')}</dt>
-                <dd>{new Date(rule.createdAt).toLocaleString()}</dd>
+                <dd>{formatDisplayDateTime(rule.createdAt, locale) ?? rule.createdAt}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">{t('cpq.priceRules.detail.updated', 'Updated')}</dt>
-                <dd>{new Date(rule.updatedAt).toLocaleString()}</dd>
+                <dd>{formatDisplayDateTime(rule.updatedAt, locale) ?? rule.updatedAt}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">{t('cpq.priceRules.detail.id', 'ID')}</dt>

@@ -19,6 +19,7 @@ import { apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/u
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { StatCard, Stat } from './DetailFields'
 import { ReservationPanel } from './ReservationPanel'
+import { useLatestRequest } from './useLatestRequest'
 import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
 import { BILLING_PREPAID_BALANCE_CARD_HANDLE } from '../lib/componentHandles'
 
@@ -181,7 +182,13 @@ export function PrepaidPanel({
   // still sees the balance; the credit row is hidden and credit-status is not
   // called (no 403, no toast).
   const canReadCredit = mayCall(creditAccess)
+  // The status loads once while the features are still loading (credit
+  // skipped) and again once access is known; the answers arrive in any
+  // order, so only the latest request writes (the first one could otherwise
+  // clear the credit row last).
+  const statusRequests = useLatestRequest()
   const loadStatus = React.useCallback(async () => {
+    const request = statusRequests.begin()
     const status = await loadPrepaidStatus(
       () => readApiResultOrThrow<BalanceSnapshot>(`/api/billing/accounts/${accountId}/balance`),
       canReadCredit
@@ -191,11 +198,12 @@ export function PrepaidPanel({
             })
         : null,
     )
+    if (!request.isCurrent()) return
     // A failed refresh keeps the balance shown before; a credit read the role
     // may not do stays hidden.
     setBalance((previous) => status.balance ?? previous)
     setCredit(status.credit)
-  }, [accountId, canReadCredit])
+  }, [accountId, canReadCredit, statusRequests])
 
   const loadTransactions = React.useCallback(async () => {
     setLoading(true)

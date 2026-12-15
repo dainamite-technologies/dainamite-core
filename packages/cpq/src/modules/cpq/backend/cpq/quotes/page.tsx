@@ -1,7 +1,8 @@
 "use client"
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
@@ -194,6 +195,7 @@ function CustomerPickerModal({ open, onClose, onSelect, creating, error }: Custo
 export default function CpqQuotesListPage() {
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
 
   const data = useCpqListData<QuoteConfig>({
     endpoint: '/api/cpq/quotes',
@@ -335,12 +337,12 @@ export default function CpqQuotesListPage() {
         header: t('cpq.quotes.table.createdAt', 'Created'),
         cell: ({ row }) => (
           <span className="text-xs text-muted-foreground">
-            {new Date(row.original.createdAt).toLocaleDateString()}
+            {formatDisplayDate(row.original.createdAt, locale) ?? row.original.createdAt}
           </span>
         ),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   return (

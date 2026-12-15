@@ -189,14 +189,19 @@ All additive; no migration.
   key (README "Status reason codes"), else the stored text. Change-log status
   entries carry the code in `lineChanges[].statusReasonCode` (unchanged
   storage, now documented in the change-log `openApi`).
-- **Subscription start date.** The first activation of a subscription that
-  has no `startDate` (no service start on its quote lines) sets it to the
-  activation day. Existing active subscriptions without one keep showing "-"
-  until a data fix sets `start_date` from `activated_at`.
-- **Dates on the subscription page** (Start Date, Term End, Activated,
-  Created, item and change-log times) use the UI language through
-  `formatDisplayDate` / `formatDisplayDateTime`, like the rest of the page,
-  instead of the browser locale.
+- **Subscription start date (display only).** A subscription without a
+  `startDate` (no service start on its quote lines) shows its activation day
+  (UTC) as the Start Date on the subscription list, the subscription page and
+  the customer inventory widget (`lib/subscriptionStartDay.ts`). The stored
+  `startDate` is not written on activation: the ARC rule
+  `before_subscription_start` reads it, and a start set from the activation
+  refused amend quotes at creation. Sorting and filtering by start date
+  still use the stored column. No backfill needed.
+- **Dates in the UI language.** Every CPQ screen (lists, detail pages,
+  widgets) renders dates through `formatDisplayDate` /
+  `formatDisplayDateTime` with the UI locale instead of the browser locale;
+  date columns are formatted as their day (no UTC shift to the previous
+  day).
 
 ### 2026-12-15 - Walix iteration 2: internal quotes, subscription list customer, card spot
 

@@ -82,10 +82,15 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   writes the code ships the key in its own dictionaries; CPQ ships none.
   `statusReasonCodeKey` concatenates on purpose: CPQ's i18n guard demands
   en.json entries for a template-literal key prefix (lessons, "CPQ").
-- **First activation sets a missing start date.** `transitionSubscriptionStatus`
-  to `active` gives a subscription without `startDate` its activation day; a
-  start taken from the order is kept. Existing rows stay null unless
-  backfilled. Dates on the page are in the UI language (`formatDisplayDate`).
+- **Start Date falls back to the activation day, on screen only.** A
+  subscription without `startDate` shows its activation day (UTC) as the
+  Start Date (`subscriptionStartDay` in `lib/subscriptionStartDay.ts`; list,
+  detail page, customer inventory widget). Do not write `startDate` on
+  activation: the ARC rule `before_subscription_start` reads it and would
+  refuse amend quotes (integration TC-CONN-002). Dates on every CPQ screen use
+  `formatDisplayDate` / `formatDisplayDateTime` with `useLocale()`; a source
+  guard (`__tests__/dateDisplayGuard.test.ts`) bans `toLocaleDateString(` /
+  `toLocaleString(` in CPQ tsx.
 - **Change log labels.** `GET .../change-log` adds `valueLabel` /
   `previousValueLabel` to `fulfillment` entries from the attribute options
   (`services/changeLogFulfillmentLabels.ts`, two batched reads); the page

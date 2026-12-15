@@ -2,7 +2,8 @@
 import * as React from 'react'
 import type { InjectionWidgetComponentProps } from '@open-mercato/shared/modules/widgets/injection'
 import { useRouter } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import {
   assetStatusMap,
@@ -13,6 +14,7 @@ import {
 import { inventoryStatusLabel } from '../../../backend/cpq/inventory/shared'
 import { billingCycleText } from '../../../lib/statusActionText'
 import { assetTypeLabel } from '../../../lib/viewText'
+import { subscriptionStartDay } from '../../../lib/subscriptionStartDay'
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -25,7 +27,9 @@ type Subscription = {
   nrcAmount: number
   billingCycle: string
   currencyCode: string
-  startDate: string
+  startDate: string | null
+  /** Shown as the Start Date when the subscription has no start date of its own. */
+  activatedAt?: string | null
   currentTermEnd: string | null
   autoRenew: boolean
   createdAt: string
@@ -216,6 +220,7 @@ function SummaryCard({ label, value, mono }: { label: string; value: string; mon
 
 function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]; currency: string; onOpen: (id: string) => void }) {
   const t = useT()
+  const locale = useLocale()
   if (items.length === 0) return <EmptyTab />
   return (
     <div className="rounded-lg border bg-card overflow-hidden">
@@ -241,8 +246,8 @@ function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]
               <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
               <td className="px-4 py-3 text-right font-mono">{fmt(s.mrcAmount, s.currencyCode || currency)}</td>
               <td className="px-4 py-3">{billingCycleText(t, s.billingCycle)}</td>
-              <td className="px-4 py-3 text-muted-foreground">{s.startDate ? new Date(s.startDate).toLocaleDateString() : '—'}</td>
-              <td className="px-4 py-3 text-muted-foreground">{s.currentTermEnd ? new Date(s.currentTermEnd).toLocaleDateString() : '—'}</td>
+              <td className="px-4 py-3 text-muted-foreground">{formatDisplayDate(subscriptionStartDay(s), locale) ?? '—'}</td>
+              <td className="px-4 py-3 text-muted-foreground">{formatDisplayDate(s.currentTermEnd?.slice(0, 10), locale) ?? '—'}</td>
             </tr>
           ))}
         </tbody>

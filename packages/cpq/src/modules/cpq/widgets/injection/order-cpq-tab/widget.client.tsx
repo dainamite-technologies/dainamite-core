@@ -3,7 +3,8 @@ import * as React from 'react'
 import type { InjectionWidgetComponentProps } from '@open-mercato/shared/modules/widgets/injection'
 import { useRouter } from 'next/navigation'
 import { Tag } from '@open-mercato/ui/primitives/tag'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import {
   orderCpqStatusMap,
   type OrderCpqStatus,
@@ -30,6 +31,7 @@ function fmt(amount: number | undefined | null, currency: string): string {
 export default function OrderCpqTabWidget({ data }: InjectionWidgetComponentProps<any, any>) {
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
   const salesOrderId = data?.id as string | undefined
   const [cpqOrders, setCpqOrders] = React.useState<CpqOrderSummary[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -88,7 +90,7 @@ export default function OrderCpqTabWidget({ data }: InjectionWidgetComponentProp
                 <span><span className="text-muted-foreground">{t('cpq.lines.mrc', 'MRC')} </span><span className="font-mono font-medium">{fmt(o.pricingSummary.mrcTotal, o.currencyCode)}</span></span>
               </>
             )}
-            <span className="text-muted-foreground">{new Date(o.createdAt).toLocaleDateString()}</span>
+            <span className="text-muted-foreground">{formatDisplayDate(o.createdAt, locale) ?? o.createdAt}</span>
             <span className="text-primary font-medium">{t('cpq.widgets.orderCpqTab.open', 'Open →')}</span>
           </div>
         </div>

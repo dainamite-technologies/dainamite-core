@@ -752,12 +752,6 @@ export class DefaultCpqInventoryService {
     if (targetStatus === 'active' && !sub.activatedAt) {
       sub.activatedAt = options.activatedAt ?? now
     }
-    // A subscription sold without a service start date (no start on its quote
-    // lines) starts when it is first activated; the list and the detail page
-    // showed "-" as its Start Date for ever. A start taken from the order is kept.
-    if (targetStatus === 'active' && !sub.startDate && sub.activatedAt) {
-      sub.startDate = toDateColumn(sub.activatedAt)
-    }
     if (targetStatus === 'suspended') {
       sub.suspendedAt = now
     }

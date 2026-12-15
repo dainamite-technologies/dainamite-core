@@ -2,6 +2,8 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A stored field that a validation rule reads is a contract: fix a display gap on screen, not by writing the field.** (2026-12-15, fix/walix-iteration-2-ui-findings)
+  To stop the Start Date showing "-", the first activation set a missing `startDate` from `activatedAt`. The ARC rule `before_subscription_start` reads `startDate`, so amend quotes were refused at creation and integration TC-CONN-002 failed. The fix is display only: `subscriptionStartDay` (`startDate ?? activatedAt`, day) on the list, page and widget. Before writing a field to fix how it looks, grep the rules and services that read it.
 - **CPQ creates core sales documents with `em.create`, so anything the core sales commands derive is missing unless CPQ writes it.** (2026-12-15, fix/walix-iteration-2-ui-findings)
   The quote to order conversion set only `customerEntityId`; the core Sales order page and the "New orders" widget read the customer's name and person / company kind from `customerSnapshot` alone, so they showed the raw id with a company icon and "No customer". `lib/salesCustomerSnapshot.ts` now writes the snapshot core would (`resolveCustomerSnapshot` in core `sales/commands/documents.ts` is not exported) and copies contact and addresses from the quote like the core conversion. When CPQ adds a field to a `SalesQuote` / `SalesOrder` it creates, check what the core command fills for that document.
 - **Labels for status reason codes come from the module that writes the code: key `cpq.statusReasonCodes.<reasonCode>`.** (2026-12-15, fix/walix-iteration-2-ui-findings)

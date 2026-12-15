@@ -28,7 +28,8 @@ export async function GET(
     const ctx = await resolveCpqRouteContext(req)
     const contextError = cpqContextError(ctx)
     if (contextError) return contextError
-    const { subscriptionId } = await params
+    // A malformed id is a 400, not a database error (500).
+    const subscriptionId = z.string().uuid().parse((await params).subscriptionId)
     const url = new URL(req.url)
     const query = cpqChangeLogQuerySchema.parse({
       page: url.searchParams.get('page') ?? undefined,

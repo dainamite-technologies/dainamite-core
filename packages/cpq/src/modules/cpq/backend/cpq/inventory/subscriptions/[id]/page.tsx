@@ -12,6 +12,7 @@ import { DetailHeaderActions } from '../../../../../components/DetailHeaderActio
 import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT } from '../../../../../lib/detailCards'
 import { groupFulfillmentEntries } from '../../../../../lib/changeLogFulfillment'
+import { subscriptionStartDay } from '../../../../../lib/subscriptionStartDay'
 import { InjectionSpot } from '@open-mercato/ui/backend/injection/InjectionSpot'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
@@ -612,6 +613,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   }
 
   const currency = sub.currencyCode || 'USD'
+  const startDay = subscriptionStartDay(sub)
   const flatItems = flattenItems(sub.items)
 
   const canArc = sub.status === 'active' || sub.status === 'suspended'
@@ -768,7 +770,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             <Field label={t('cpq.inventory.subscriptions.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.autoRenew', 'Auto-Renew')} value={sub.autoRenew ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')} />
             {sub.termMonths != null && <Field label={t('cpq.inventory.subscriptions.detail.fields.term', 'Term')} value={t('cpq.inventory.subscriptions.detail.fields.termMonths', '{count} months', { count: sub.termMonths })} />}
-            {sub.startDate && <Field label={t('cpq.inventory.subscriptions.detail.fields.startDate', 'Start Date')} value={fmtDay(sub.startDate.slice(0, 10))} />}
+            {/* No start date of its own: the activation day (UI test follow-up U5). */}
+            {startDay && <Field label={t('cpq.inventory.subscriptions.detail.fields.startDate', 'Start Date')} value={fmtDay(startDay)} />}
             {sub.currentTermEnd && <Field label={t('cpq.inventory.subscriptions.detail.fields.termEnd', 'Term End')} value={fmtDay(sub.currentTermEnd.slice(0, 10))} />}
             {sub.activatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.activated', 'Activated')} value={fmtTime(sub.activatedAt)} />}
             {sub.suspendedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.suspended', 'Suspended')} value={fmtTime(sub.suspendedAt)} />}

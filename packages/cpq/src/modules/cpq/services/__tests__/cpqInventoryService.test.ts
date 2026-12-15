@@ -75,28 +75,6 @@ describe('DefaultCpqInventoryService.transitionSubscriptionStatus', () => {
     expect(asset.status).toBe('active')
   })
 
-  it('first activation gives a subscription without a start date its activation day (list Start Date showed "-")', async () => {
-    const { em, service } = makeService()
-    const sub: Record<string, unknown> = { id: 's1', status: 'pending', startDate: null, activatedAt: null, suspendedAt: null, terminatedAt: null }
-    em.findOne.mockResolvedValueOnce(sub)
-    em.find.mockResolvedValueOnce([]).mockResolvedValueOnce([])
-
-    await service.transitionSubscriptionStatus('s1', 'active', SCOPE, { activatedAt: new Date('2026-12-05T00:00:00.000Z') })
-
-    expect(sub.startDate).toBe('2026-12-05')
-  })
-
-  it('keeps a start date the order gave, also on a later re-activation', async () => {
-    const { em, service } = makeService()
-    const sub: Record<string, unknown> = { id: 's1', status: 'pending', startDate: '2026-12-01', activatedAt: null, suspendedAt: null, terminatedAt: null }
-    em.findOne.mockResolvedValueOnce(sub)
-    em.find.mockResolvedValueOnce([]).mockResolvedValueOnce([])
-
-    await service.transitionSubscriptionStatus('s1', 'active', SCOPE, { activatedAt: new Date('2026-12-05T00:00:00.000Z') })
-
-    expect(sub.startDate).toBe('2026-12-01')
-  })
-
   it('withEntityManager returns the service on another EntityManager', () => {
     const { service } = makeService()
     const bound = service.withEntityManager(createMockEm() as unknown as never)

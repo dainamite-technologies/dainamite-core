@@ -1,7 +1,8 @@
 "use client"
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
@@ -50,6 +51,7 @@ function buildFilterParams(values: FilterValues, params: URLSearchParams) {
 export default function CpqOrdersListPage() {
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
 
   const data = useCpqListData<OrderConfig>({
     endpoint: '/api/cpq/orders',
@@ -146,7 +148,7 @@ export default function CpqOrdersListPage() {
         header: t('cpq.orders.table.createdAt', 'Created'),
         cell: ({ row }) => (
           <span className="text-xs text-muted-foreground">
-            {new Date(row.original.createdAt).toLocaleDateString()}
+            {formatDisplayDate(row.original.createdAt, locale) ?? row.original.createdAt}
           </span>
         ),
       },
@@ -155,12 +157,12 @@ export default function CpqOrdersListPage() {
         header: t('cpq.orders.table.activatedAt', 'Activated'),
         cell: ({ row }) => (
           <span className="text-xs text-muted-foreground">
-            {row.original.activatedAt ? new Date(row.original.activatedAt).toLocaleDateString() : '—'}
+            {formatDisplayDate(row.original.activatedAt, locale) ?? '—'}
           </span>
         ),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   return (

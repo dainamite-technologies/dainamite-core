@@ -126,6 +126,7 @@ Look at the folder for current counts; do not trust numbers in docs.
 - **Status reason code labels** are i18n keys `cpq.statusReasonCodes.<reasonCode>`
   shipped by the module that writes the code, never by CPQ
   (`lib/statusActionText.ts`, [`inventory/SKILL.md`](inventory/SKILL.md)).
+- **Lists with Perspectives and filters render `CpqDataTable`** (`components/CpqDataTable.tsx`, used by `CpqListView`), never the raw `DataTable`: core drops flat filters when it reads a saved view, and `useSavedViewFilters` stores them as a v2 tree (`lib/savedViewFilters.ts`). See `.ai/lessons/cpq.md`.
 - **Routes**: CPQ uses `api/<resource>/route.ts` (Next.js style). Every
   route calls `cpqContextError(ctx)` (from `api/context.ts`) for the
   organization context and exports `openApi` (checked by

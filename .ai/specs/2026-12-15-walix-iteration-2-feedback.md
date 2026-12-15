@@ -116,7 +116,7 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 | B2 Copy ID | Implemented | 64cb382f | 2026-12-15 | Unit `components/__tests__/CustomerDisplay.test.tsx` (Overview without the ID) |
 | K1 billing account card | Implemented | bcfb0c1d | 2026-12-15 | `lib/billingAccountCard.ts`; unit `__tests__/lib/billingAccountCard.test.ts`; integration `TC-CONN-003` (changed) |
 | U1-U5 UI test follow-up | Implemented | ea185aaa, 80f7fda1, 24760a2a | 2026-12-15 | See "UI test follow-up" below |
-| U6 saved view filters | Implemented | (fix/billing-cpq-saved-view-filters, not committed yet) | 2026-12-15 | See "UI test follow-up" below; unit `lib/savedViewFilters` tests (billing, cpq); integration `TC-BILL-025` |
+| U6 saved view filters | Implemented | 512c16e1 | 2026-12-15 | See "UI test follow-up" below; unit `lib/savedViewFilters` tests (billing, cpq); integration `TC-BILL-025` |
 
 ## As-built notes
 

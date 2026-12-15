@@ -143,6 +143,16 @@ const adjustTransactionCommand: CommandHandler<BillingTransactionAdjustInput, Ad
         [{ id: created.id, tenantId: created.tenantId, organizationId: created.organizationId }],
         'transactions.adjust',
       )
+      // 'reserve' mode: the adjustment moved the reservation, so the account
+      // list's shortfall and its filters changed (spec 2026-12-15 B1).
+      if (reserveMode) {
+        await invalidateBillingListCache(
+          ctx.container,
+          BILLING_CACHE_RESOURCES.account,
+          [{ id: account.id, tenantId: account.tenantId, organizationId: account.organizationId }],
+          'transactions.adjust',
+        )
+      }
     }
 
     if (!outcome.deduplicated) {

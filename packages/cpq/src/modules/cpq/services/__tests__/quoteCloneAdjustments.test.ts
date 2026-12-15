@@ -7,7 +7,8 @@ const scope = { tenantId: randomUUID(), organizationId: randomUUID() }
 it.each([false, true])('clones with remapped adjustments and safe pricing markers (ARC source=%s)', async (arc) => {
   const quoteId = randomUUID(), salesId = randomUUID(), lineId = randomUUID(), userId = randomUUID()
   const charge = { chargeCode: 'fee', chargeName: 'Fee', chargeType: 'mrc', pricingMethod: 'flat', unitPrice: 100, totalPrice: 100, quantity: 1, currencyCode: 'USD', adjustments: [] }
-  const original = { id: quoteId, quoteId: salesId, customerId: userId, cpqStatus: 'ready', quoteType: arc ? 'amend' : 'new', version: 1, pricingRevision: 0, currencyCode: 'USD', ...scope }
+  // Internal original (spec 2026-12-15, C1): the clone must come out as a standard quote.
+  const original = { id: quoteId, quoteId: salesId, customerId: userId, cpqStatus: 'ready', quoteType: arc ? 'amend' : 'new', version: 1, pricingRevision: 0, currencyCode: 'USD', isInternal: true, ...scope }
   const line = { id: randomUUID(), quoteLineId: lineId, quoteConfigurationId: quoteId, offeringId: 'offer', productId: null, parentLineId: null, quantity: 1, configuration: arc ? { _arcPriceFrozen: true, _arcMirroredFromItemId: randomUUID() } : {}, charges: [charge], mrcTotal: '100', nrcTotal: '0', isConfigured: true, deletedAt: null, ...scope }
   const rows = new Map<unknown, Array<Record<string, unknown>>>([
     [CpqQuoteConfiguration, [original]], [CpqQuoteLineConfiguration, [line]],
@@ -37,6 +38,8 @@ it.each([false, true])('clones with remapped adjustments and safe pricing marker
   expect(result.id).not.toBe(quoteId)
   expect(result.lines[0].lineId).not.toBe(lineId)
   expect(result.lines[0].configuration).not.toHaveProperty('_arcPriceFrozen')
+  expect(result.internal).toBe(false)
+  expect((rows.get(CpqQuoteConfiguration) ?? []).find((row) => row.id === result.id)).toMatchObject({ isInternal: false })
   expect(result.lines[0].charges[0].totalPrice).toBe(arc ? 100 : 80)
   if (!arc) {
     const copied = (rows.get(CpqQuotePriceAdjustment) ?? []).find((row) => row.quoteConfigurationId === result.id)

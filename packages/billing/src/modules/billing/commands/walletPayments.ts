@@ -20,6 +20,7 @@ import {
 } from '../lib/paymentReference'
 import { assertProcessingDateAllowed } from '../lib/processingDate'
 import { captureTopup } from '../lib/topupCapture'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import { fundingModeOf } from '../lib/reservation'
 import { closeDocumentOf } from '../lib/prepaidConfig'
 import type { DomainEvent } from '../lib/balanceEvents'
@@ -267,6 +268,14 @@ const recordWalletPaymentCommand: CommandHandler<BillingWalletPaymentRecordInput
     }
 
     const effects = written.effects ?? emptyEffects()
+    // Committed: the account list shows balance due, funding state and
+    // shortfall, and filters on them (spec 2026-12-15 B1).
+    await invalidateBillingListCache(
+      ctx.container,
+      BILLING_CACHE_RESOURCES.account,
+      [{ id: account.id, tenantId: scope.tenantId, organizationId: scope.organizationId }],
+      'wallet_payments.record',
+    )
     await emitBillingEvent('billing.payment.created', { ...scope, paymentId: written.result.paymentId, source: 'manual' })
     await emitAllocationEffects(scope, effects)
     if (written.result.topupId) {

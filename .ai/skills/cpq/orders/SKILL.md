@@ -39,6 +39,12 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
   adjustment (`422 ADJUSTMENT_INVALID`), complete bundles
   (`422 BUNDLE_INCOMPLETE`), sellable top-level lines. Conversion copies the
   stored prices and never re-prices.
+- **Internal source quote.** `sourceQuoteId` is the `CpqQuoteConfiguration`
+  id. The order read model answers `sourceQuoteInternal` from the source quote
+  it already loads, and the order page hides the Source quote header button
+  when it is true (order-entry flows, [`../quoting/SKILL.md`](../quoting/SKILL.md)
+  "Internal quotes"). Conversion and activation treat internal quotes like any
+  other.
 - **Activation** runs only from `draft` or `pending_activation` (otherwise
   409), so a second activate cannot duplicate inventory. New sale: creates
   the subscription (status `pending`), items and assets. ARC quote: routes to
@@ -93,7 +99,7 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 
 | Test file | Covers |
 |---|---|
-| `services/__tests__/cpqOrderService.test.ts` | conversion guards, state machine, activation guards, list / get, stored adjustment baseline, incomplete bundles |
+| `services/__tests__/cpqOrderService.test.ts` | conversion guards, state machine, activation guards, list / get (incl. `sourceQuoteInternal`), stored adjustment baseline, incomplete bundles |
 | `services/__tests__/orderPricingSummary.test.ts` | order waterfall summary |
 | `services/__tests__/types.test.ts` | `CPQ_ORDER_TRANSITIONS` |
 | `lib/__tests__/activatedEventCustomer.test.ts` | activation event customer fields |

@@ -32,7 +32,9 @@ export async function GET(req: Request) {
       const result = await service.getSubscription(id, scope)
       // Display name of the customer, so readers (detail page, AI tools) never show the id.
       const customer = await service.resolveCustomer(result.customerId, scope)
-      return NextResponse.json({ ...result, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null })
+      // Internal source quote (spec 2026-12-15, C1): the page hides its link.
+      const sourceQuoteInternal = await service.isInternalQuote(result.sourceQuoteId, scope)
+      return NextResponse.json({ ...result, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null, sourceQuoteInternal })
     }
 
     const filters: Record<string, unknown> = {}
@@ -132,8 +134,8 @@ export const openApi: OpenApiRouteDoc = {
     GET: {
       summary: 'List customer subscriptions in CPQ inventory, or get one by id',
       description:
-        'With `id` returns a single subscription with its item tree, `customerName` (display name), `customerKind` (`person` or `company`) and, on the subscription and each item, ' +
-        '`scheduledStatuses` (date order) when status changes wait for their date; otherwise a paged list. `status` accepts a comma-separated list. `expiringWithinDays` (1 to 365) keeps subscriptions whose current term ends within that window.',
+        'With `id` returns a single subscription with its item tree, `customerName` (display name), `customerKind` (`person` or `company`), `sourceQuoteInternal` (true when the source quote is internal, created by an order-entry flow) and, on the subscription and each item, ' +
+        '`scheduledStatuses` (date order) when status changes wait for their date; otherwise a paged list whose rows carry `customerName` and `customerKind`. `status` accepts a comma-separated list. `expiringWithinDays` (1 to 365) keeps subscriptions whose current term ends within that window.',
       query: cpqPaginationQuery.extend({
         id: z.string().uuid().optional(),
         customerId: z.string().uuid().optional(),

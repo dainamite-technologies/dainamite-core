@@ -48,6 +48,7 @@ events to status actions.
 | AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_transactions`, `billing.list_statements`, `billing.get_statement`) |
 | Funded prepaid: reservation (UC-B2) | `BL/lib/reservation.ts` (`refreshReservation`, increase / release / preview, `readFunding`), `BL/lib/reservationStore.ts` (row lock order, settle at close), `forecastPrepaidRequirement` in `BL/lib/prepaidPeriodClose.ts`, `BL/components/ReservationPanel.tsx` |
 | Funded prepaid: funding state and reactivation (UC-B3, UC-B4) | `BL/lib/fundingState.ts` (activation, renewal at close, payment hooks, `reactivateOnPayment`, `quoteReactivation`, funding check, `readFundingState`), `BL/lib/accountWindows.ts` (unfunded windows), `BL/commands/fundingCheck.ts`, routes `BL/api/accounts/[id]/funding/route.ts`, `BL/api/funding-check/route.ts`, AI tools `BL/ai-tools/funding-pack.ts` |
+| Funding on the accounts list (spec 2026-12-15 B1): `fundingState` / `hasShortfall` / `needsAttention` filters, `funding_state`, `grace_until`, `unfunded_from`, `shortfall` row fields (also read by the connector's subscription card) | `BL/lib/accountIssues.ts`, parent skill invariant 17 |
 
 ## Invariants
 
@@ -62,6 +63,7 @@ events to status actions.
 - **Funded prepaid (`reserve`, UC-B2 to UC-B4).** Every wallet writer takes `withAccountLock`, then the balance row (`lockBalanceRow`), then reads the reservation. `reserved = min(requirement, max(balance, 0))`; debits clamp it in the same statement (usage is never rejected); credits refresh it; the close settles it. Funding decisions return their events and the caller emits them **after the commit**, once per transition (`last_transition_key`).
 - **Lifecycle.** A real close decides activation (installation grace from the first item's start) and the renewal (next period reserved; short = renewal grace, `graceUntil = bill date + grace days`). The funding check (last step of the scheduled Bill Run, API, CLI) lapses accounts past `graceUntil`. A **payment** (wallet payment, gateway top-up capture, convert-to-top-up: one hook set, never run twice; the wallet payment passes `funding: false` to `captureTopup`) applies a due lapse first, restores an account in grace whose shortfall it cleared, and **reactivates a lapsed account** when balance minus open invoice amounts covers one full period (plus the unfunded days with `unfundedDaysPolicy = charge`). Manual adjustments are not payments.
 - **Reactivation re-anchors** the cycle on the payment day: `billCycleDay` = that day, `nextBillDate` = +1 cycle (29 to 31 clamp), `lastBillDate` = payment day - 1, so the next close bills exactly one period, no alignment stub. The unfunded window `[unfundedFrom, payment day - 1]` is stored in `billing_account_no_charge_windows`: `unfunded_waived` days are excluded for every recurring item, `unfunded_charged` days get their own line ("Unfunded days, charged"). Both act on days not billed yet only (A3). The close and the forecast read the windows in `reserve` mode only.
+- **A funding or reservation change clears the accounts list cache.** The list filters on funding state and shortfall, and `buildFilters` does not re-run on a cache hit. `runFundingCheck` clears `billing.account` after a chunk that judged an account (option `cache`; the command, the scheduled Bill Run and the CLI pass their container), the wallet payment always, `captureTopup` and `billing.transactions.adjust` in `reserve` mode. A new path that moves a funding state or a reservation must clear it too (`invalidateBillingListCache`).
 - **Attribute by `metadata.bill_date`, never `created_at`** (`sumLedgerBefore`; lessons, "Billing").
 - **Tax point.** `topup` (default): VAT is on the receipt, so debits are taken as entered. `consumption`: each debit is the line gross at the item's rate and basis. Period close and real-time consume share `prepaidTaxPoint.ts`, so they cannot drift.
 - **Credit limit is reported, never enforced.** Consumers decide what to do.
@@ -86,6 +88,7 @@ yarn test packages/billing/src/modules/billing/__tests__/lib/invoiceAtCloseSetti
 yarn test packages/billing/src/modules/billing/__tests__/lib/reservation.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/fundingState.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/fundingReactivation.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/accountIssues.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidTaxPoint.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/topupCapture.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/topupReceipt.test.ts

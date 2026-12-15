@@ -88,4 +88,11 @@ describe('AccountView', () => {
     const html = renderToStaticMarkup(<AccountView row={row} />)
     expect(html).not.toContain(CUSTOMER_ID)
   })
+
+  it('does not show the record id (spec 2026-12-15 B2: the header "Copy ID" action copies it)', () => {
+    const accountId = '7b0c2f1e-4d5a-4c6b-9e8f-0a1b2c3d4e5f'
+    const html = renderToStaticMarkup(<AccountView row={{ ...row, id: accountId } as AccountRow} />)
+    expect(html).not.toContain(accountId)
+    expect(html).not.toContain('>ID<')
+  })
 })

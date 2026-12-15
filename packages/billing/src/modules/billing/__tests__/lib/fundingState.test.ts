@@ -5,8 +5,13 @@
  * grace, event payloads, idempotent reruns, and the `off` mode no-op.
  */
 jest.mock('../../events', () => ({ emitBillingEvent: jest.fn(async () => undefined) }))
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
 
 import { emitBillingEvent } from '../../events'
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import {
   checkAccountFunding,
   decideActivation,
@@ -403,6 +408,32 @@ describe('funding check (rule 15, BD9)', () => {
     const second = await runFundingCheck(em as never, scope, { asOfDate: '2027-01-06', emit })
     expect(second).toMatchObject({ checked: 1, lapsed: 0, restored: 0 })
     expect(emitted).toHaveLength(1)
+  })
+
+  it('clears the cached account list pages after a chunk that judged an account (spec 2026-12-15 B1)', async () => {
+    const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+    clear.mockClear()
+    const { em } = await graceUntil5Jan()
+    withCandidates(em, [ACCT])
+    const order: string[] = []
+    const emit = jest.fn(async () => {
+      order.push('emit')
+    })
+    clear.mockImplementation(async () => {
+      order.push('clear')
+    })
+    const cache = { resolve: jest.fn() }
+    await runFundingCheck(em as never, scope, { asOfDate: '2027-01-06', emit, cache })
+    expect(clear).toHaveBeenCalledTimes(1)
+    expect(clear).toHaveBeenCalledWith(cache, 'billing.account', [scope], 'funding.check')
+    expect(order).toEqual(['emit', 'clear'])
+
+    // Nothing to judge: nothing cleared.
+    clear.mockClear()
+    withCandidates(em, [])
+    await runFundingCheck(em as never, scope, { asOfDate: '2027-01-06', emit, cache })
+    expect(clear).not.toHaveBeenCalled()
+    clear.mockImplementation(async () => undefined)
   })
 
   it('emits through emitBillingEvent (persistent) by default', async () => {

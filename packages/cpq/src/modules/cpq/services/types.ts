@@ -75,6 +75,13 @@ export interface CreateQuoteInput {
   dealId?: string
   currencyCode?: string
   quoteContext?: Record<string, string | number | boolean>
+  /**
+   * Internal quote (spec 2026-12-15, C1): created in the background by an
+   * order-entry flow. Hidden from `GET /api/cpq/quotes` (unless
+   * `includeInternal=true`) and from the source-quote links. Set on create
+   * only; default false.
+   */
+  internal?: boolean
 }
 
 export interface QuoteItemInput {
@@ -228,6 +235,11 @@ export interface QuoteResult {
    * operator-chosen effective date, `YYYY-MM-DD`; null = the activation day.
    */
   arcEffectiveDate?: string | null
+  /**
+   * Internal quote (spec 2026-12-15, C1): created by an order-entry flow and
+   * hidden from the operator's quote list. Set on create, never changed.
+   */
+  internal?: boolean
   validationResult: {
     valid: boolean
     errors: ValidationError[]

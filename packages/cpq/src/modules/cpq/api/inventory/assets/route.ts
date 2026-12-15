@@ -34,7 +34,9 @@ export async function GET(req: Request) {
       const result = await service.getAsset(id, scope)
       // Display name of the customer (person or company), so readers (detail page, AI tools) never show the id.
       const customer = await service.resolveCustomer(result?.customerId, scope)
-      return NextResponse.json({ ...result, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null })
+      // Internal source quote (spec 2026-12-15, C1): the page hides its link.
+      const sourceQuoteInternal = await service.isInternalQuote(result?.sourceQuoteId, scope)
+      return NextResponse.json({ ...result, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null, sourceQuoteInternal })
     }
 
     const filters: Record<string, unknown> = {}
@@ -138,7 +140,8 @@ export const openApi: OpenApiRouteDoc = {
       summary: 'List customer assets in CPQ inventory, or get one by id',
       description:
         'With `id` returns a single asset with `customerName` (the customer\'s display name, a person or a company; null when ' +
-        'it cannot be read) and `customerKind` (`person` or `company`); otherwise a paged list. `search` matches the code or name (contains) and the ' +
+        'it cannot be read), `customerKind` (`person` or `company`) and `sourceQuoteInternal` (true when the source quote is internal, ' +
+        'created by an order-entry flow); otherwise a paged list. `search` matches the code or name (contains) and the ' +
         'current value of any searchable fulfillment-time attribute (exact, case-insensitive), so a device serial finds ' +
         'its asset. `attributeValue` (exact, case-insensitive) and `attributeKey` (attribute code) filter by a ' +
         'searchable fulfillment-time value; `attributeKey` alone keeps assets that have a value for it.',

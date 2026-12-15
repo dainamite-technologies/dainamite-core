@@ -105,6 +105,11 @@ interface OrderResult {
   customerId: string
   cpqStatus: string
   sourceQuoteId: string | null
+  /**
+   * True when the source quote is internal (spec 2026-12-15, C1): created by
+   * an order-entry flow, so the order page hides its Source quote link.
+   */
+  sourceQuoteInternal: boolean
   /** XD-250 ARC quote type carried over from the source quote — used by the
    * order detail page to render the AMEND / RENEW / CANCEL badge. */
   quoteType: string
@@ -1332,6 +1337,7 @@ export class DefaultCpqOrderService {
     // (see convertFromConfig — sourceQuoteId: cpqConfig.id), NOT the
     // SalesQuote.id, so we look it up by `id` rather than by `quoteId`.
     let quoteType = 'new'
+    let sourceQuoteInternal = false
     if (orderConfig.sourceQuoteId) {
       const sourceCfg = await em.findOne(CpqQuoteConfiguration, {
         id: orderConfig.sourceQuoteId,
@@ -1339,6 +1345,7 @@ export class DefaultCpqOrderService {
         tenantId: scope.tenantId,
       })
       if (sourceCfg?.quoteType) quoteType = sourceCfg.quoteType
+      sourceQuoteInternal = sourceCfg?.isInternal === true
     }
 
     const pricing = orderConfig.pricingSummary ?? {}
@@ -1350,6 +1357,7 @@ export class DefaultCpqOrderService {
       customerId: orderConfig.customerId,
       cpqStatus: orderConfig.cpqStatus,
       sourceQuoteId: orderConfig.sourceQuoteId ?? null,
+      sourceQuoteInternal,
       quoteType,
       currencyCode: orderConfig.currencyCode,
       pricingSummary: {

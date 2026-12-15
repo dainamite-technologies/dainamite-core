@@ -1,6 +1,7 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
-import { resolveCustomerDisplayName, resolveCustomerRef, type CustomerRef } from '../lib/customerDisplayName'
+import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
+import { findInternalQuoteIds } from './sourceQuoteInternal'
 import { renameAfterItemSwap } from '../lib/subscriptionName'
 import { CARRY_OVER_DEVICE_STATUSES, planDeviceCarryOver } from './arcDeviceCarryOver'
 import {
@@ -390,6 +391,17 @@ interface PaginatedResult<T> {
   totalPages: number
 }
 
+/**
+ * A subscription list row (spec 2026-12-15 Walix iteration 2, C2): the
+ * subscription plus its customer's display name and kind, so the list (and
+ * the AI tools) can name and link the customer instead of showing the id.
+ * Null when the customer cannot be read.
+ */
+export type SubscriptionListRow = CpqInventorySubscription & {
+  customerName: string | null
+  customerKind: CustomerRef['kind']
+}
+
 interface SubscriptionItemResultNode {
   id: string
   subscriptionId: string
@@ -448,7 +460,7 @@ export class DefaultCpqInventoryService {
   //  Subscriptions
   // ═══════════════════════════════════════════════════════════════
 
-  async listSubscriptions(filters: SubscriptionListFilters, scope: TenantScope): Promise<PaginatedResult<CpqInventorySubscription>> {
+  async listSubscriptions(filters: SubscriptionListFilters, scope: TenantScope): Promise<PaginatedResult<SubscriptionListRow>> {
     const page = Math.max(1, filters.page ?? 1)
     const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 50))
     const offset = (page - 1) * pageSize
@@ -520,7 +532,7 @@ export class DefaultCpqInventoryService {
     )
 
     return {
-      items,
+      items: await this.withCustomerRefs(items, scope),
       total,
       page,
       pageSize,
@@ -1172,6 +1184,27 @@ export class DefaultCpqInventoryService {
     return resolveCustomerRef(this.em, customerId, scope)
   }
 
+  /**
+   * Customer name and kind for a page of subscriptions (spec 2026-12-15, C2),
+   * in one batched read of the shared customer entity (person or company).
+   */
+  private async withCustomerRefs(items: CpqInventorySubscription[], scope: TenantScope): Promise<SubscriptionListRow[]> {
+    const customers = await resolveCustomerRefs(this.em, items.map((item) => item.customerId), scope)
+    return items.map((item) => {
+      const customer = customers.get(item.customerId)
+      return { ...item, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null } as SubscriptionListRow
+    })
+  }
+
+  /**
+   * True when the source quote is internal (spec 2026-12-15, C1), so the
+   * subscription and asset pages hide its link. False for no / a missing quote.
+   */
+  async isInternalQuote(quoteId: string | null | undefined, scope: TenantScope): Promise<boolean> {
+    if (!quoteId) return false
+    return (await findInternalQuoteIds(this.em, [quoteId], scope)).has(quoteId)
+  }
+
   // ═══════════════════════════════════════════════════════════════
   //  Subscription Items
   // ═══════════════════════════════════════════════════════════════
@@ -1717,7 +1750,7 @@ export class DefaultCpqInventoryService {
       pageSize?: number
     },
     scope: TenantScope,
-  ): Promise<PaginatedResult<CpqInventorySubscription>> {
+  ): Promise<PaginatedResult<SubscriptionListRow>> {
     const withinDays = Math.min(365, Math.max(1, filters.withinDays ?? 30))
     const status = filters.status ?? 'active'
     const page = Math.max(1, filters.page ?? 1)
@@ -1743,7 +1776,7 @@ export class DefaultCpqInventoryService {
       { limit: pageSize, offset, orderBy: { currentTermEnd: 'asc' } },
     )
 
-    return { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) }
+    return { items: await this.withCustomerRefs(items, scope), total, page, pageSize, totalPages: Math.ceil(total / pageSize) }
   }
 
   async listChangeLog(

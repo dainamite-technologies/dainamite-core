@@ -131,5 +131,7 @@ describe('adjustTransactionCommand - cached Transactions list', () => {
       [{ id: result.transactionId, tenantId: TENANT, organizationId: ORG }],
       'transactions.adjust',
     )
+    // 'off' mode moves no reservation: the account list stays cached (spec 2026-12-15 B1).
+    expect(clear).not.toHaveBeenCalledWith(ctx.container, 'billing.account', expect.anything(), expect.anything())
   })
 })

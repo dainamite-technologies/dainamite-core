@@ -86,3 +86,28 @@ it('returns an empty page without querying quotes when nothing matches', async (
   await expect(res.json()).resolves.toEqual({ items: [], total: 0, page: 1, pageSize: 50, totalPages: 0 })
   expect(findAndCount).not.toHaveBeenCalled()
 })
+
+describe('internal quotes (spec 2026-12-15, C1)', () => {
+  it('leaves internal quotes out by default', async () => {
+    const res = await GET(new Request('http://localhost/api/cpq/quotes'))
+    expect(res.status).toBe(200)
+    expect(cpqFilter().isInternal).toBe(false)
+  })
+
+  it('brings internal quotes back with includeInternal=true and marks each row', async () => {
+    findAndCount.mockResolvedValue([[{ id: 'cfg-1', quoteId, customerId: 'cust-1', isInternal: true }], 1])
+    find.mockResolvedValue([])
+
+    const res = await GET(new Request('http://localhost/api/cpq/quotes?includeInternal=true'))
+
+    expect(res.status).toBe(200)
+    expect(cpqFilter()).not.toHaveProperty('isInternal')
+    const body = await res.json()
+    expect(body.items[0]).toEqual(expect.objectContaining({ id: 'cfg-1', internal: true }))
+  })
+
+  it('keeps the default for any other includeInternal value', async () => {
+    await GET(new Request('http://localhost/api/cpq/quotes?includeInternal=yes'))
+    expect(cpqFilter().isInternal).toBe(false)
+  })
+})

@@ -450,6 +450,20 @@ export const billingAccountDeleteSchema = scopedSchema.extend({
 
 export type BillingAccountDeleteInput = z.infer<typeof billingAccountDeleteSchema>
 
+/** Funding state of a prepaid account in `reserve` mode (`billing_account_funding.state`). */
+export const FUNDING_STATES = ['not_started', 'funded', 'grace', 'lapsed'] as const
+
+/**
+ * `fundingState` list filter: one or more states, as a comma-separated query
+ * string (`grace,lapsed`) or an array. Empty → no filter.
+ */
+const fundingStateListFilter = z.preprocess((value) => {
+  const parts = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : value
+  if (!Array.isArray(parts)) return parts
+  const cleaned = Array.from(new Set(parts.map((part) => String(part).trim()).filter((part) => part.length > 0)))
+  return cleaned.length > 0 ? cleaned : undefined
+}, z.array(z.enum(FUNDING_STATES)).optional())
+
 export const billingAccountListQuerySchema = z
   .object({
     ...listPaginationBase,
@@ -466,6 +480,15 @@ export const billingAccountListQuerySchema = z
       .union([z.boolean(), z.enum(['true', 'false'])])
       .transform((value) => value === true || value === 'true')
       .optional(),
+    // Spec 2026-12-15 B1: the "accounts that need attention" filters.
+    fundingState: fundingStateListFilter.describe(
+      'Funding state of a prepaid account in `reserve` mode, one or more of `not_started`, `funded`, `grace`, `lapsed` (comma-separated).',
+    ),
+    hasShortfall: queryBoolean.describe('`true`: only accounts whose open reservation holds less than its requirement.'),
+    suspended: queryBoolean.describe('`true`: only accounts with a live item in a `suspended` status period covering today.'),
+    needsAttention: queryBoolean.describe(
+      '`true`: only accounts with a shortfall, funding `grace` or `lapsed`, a suspended item, or an overdue receivable.',
+    ),
   })
   .passthrough()
 

@@ -37,6 +37,7 @@ connector only sets dates and prices.
 | Subscribers (all `persistent: true`) | `CN/subscribers/cpq-subscription-{activated,amended,renewed,cancelled,merged,superseded,terminated,item-status-changed}.ts` |
 | Route | `CN/api/order-setups/[orderId]/route.ts` (GET, PUT) |
 | Billing tab widget | `CN/widgets/injection-table.ts`, `CN/widgets/injection/order-billing-setup/`, `CN/components/orderSetup/` |
+| Subscription "Billing account" card (`cpq.subscription.detail:cards`, needs `@dainamite/cpq` 1.10.0+; a header button up to 6.3.0): items read for the accounts, then per account the list row and `/summary` loaded independently | `CN/widgets/injection/subscription-billing-account/`, `CN/lib/subscriptionBillingAccounts.ts`, `CN/lib/billingAccountCard.ts` (pure display model) |
 | AI tool and agent extension | `CN/ai-tools.ts` (`cpq_billing_connector.get_order_setup`), `CN/ai-agents.ts` |
 | ACL | `CN/acl.ts`: `cpq_billing_connector.order_setup.view`, `.manage` |
 
@@ -70,8 +71,9 @@ connector only sets dates and prices.
 ## Traps
 
 - Proration is billing's, never the connector's (there is no `cycleContaining` call; an old README said so until 2026-12-09).
+- The subscription card reads billing's account list row (`funding_state`, `grace_until`, `shortfall`, spec 2026-12-15 B1) and `/summary`; with an older billing those fields are absent and the card hides them (`lib/billingAccountCard.ts`). It shows only when the role has `billing.item.view` and `billing.account.view`, and needs `@dainamite/cpq` 1.10.0+ for its spot (peer range `^1.10.0`; with an older cpq neither the card nor the old button would show).
 - Rebuild with `yarn build:packages` after changing billing exports. The connector compiles against billing's `dist`.
-- `cpq-subscription-merged.ts` has no unit test. The only Playwright spec is `CN/__integration__/TC-CONN-001.spec.ts` (phases, own annual period, line status, terminate, Bill Run); the order billing setup flow has none.
+- `cpq-subscription-merged.ts` has no unit test. Playwright specs: `CN/__integration__/TC-CONN-001.spec.ts` (phases, own annual period, line status, terminate, Bill Run), `TC-CONN-002.spec.ts` (activation guard), `TC-CONN-003.spec.ts` (subscription billing account card); the order billing setup flow has none.
 - A billing major moves the connector's `@dainamite/billing` peer range, so changesets releases a connector major with it even without connector changes (6.0.0 with billing 2.0.0; lessons, "Packaging").
 
 ## Tests to run
@@ -81,7 +83,7 @@ yarn test packages/cpq-billing-connector
 ```
 
 Main files: `CN/__tests__/subscribers/{activated,amended,accountSeed,arcBillStart,arcEndDates,renewedRemovals,itemStatusAndTerminate,terminatedScope}.test.ts`,
-`CN/__tests__/lib/{chargeMapper,chargeMapperPeriodPhases,arcEndDate,arcRerate,billingSyncProblems,earliestActivation,orderSetupForm,orderSetupResolution,subscriptionItemTargets}.test.ts`,
+`CN/__tests__/lib/{chargeMapper,chargeMapperPeriodPhases,arcEndDate,arcRerate,billingAccountCard,billingSyncProblems,earliestActivation,orderSetupForm,orderSetupResolution,subscriptionBillingAccounts,subscriptionItemTargets}.test.ts`,
 `CN/__tests__/e2e/cpqToInvoiceChain.test.ts` (pure CPQ payload to billing lines chain, no DB), `CN/__tests__/data/validators.test.ts`,
 `CN/__tests__/services/`, `CN/__tests__/data/guards.test.ts`, `CN/__tests__/ai-tools/order-setup-ai-tool.test.ts`,
 `CN/__tests__/package-isolation.test.ts`.

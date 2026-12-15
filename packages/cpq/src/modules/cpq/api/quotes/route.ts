@@ -62,6 +62,9 @@ export async function GET(req: Request) {
     if (currencyCode) filters.currencyCode = currencyCode
     const customerId = url.searchParams.get('customerId')
     if (customerId) filters.customerId = customerId
+    // Internal quotes (spec 2026-12-15, C1) belong to an order-entry flow and
+    // stay out of the list unless the caller asks for them.
+    if (url.searchParams.get('includeInternal') !== 'true') filters.isInternal = false
 
     // Search by quote number (case-insensitive substring, e.g. "00003" or
     // "QUOTE-20261123-00003") or by an exact id (quote configuration id,
@@ -125,6 +128,7 @@ export async function GET(req: Request) {
       items: items.map((item) => ({
         ...item,
         quoteNumber: quoteNumberById.get(item.quoteId) ?? null,
+        internal: item.isInternal === true,
         customerName: customers.get(item.customerId)?.name ?? null,
         customerKind: customers.get(item.customerId)?.kind ?? null,
       })),
@@ -158,7 +162,7 @@ export const openApi: OpenApiRouteDoc = {
     POST: {
       summary: 'Create a CPQ quote for a customer',
       description:
-        'Creates the CPQ quote configuration and its sales quote header (or links an existing sales quote via `quoteId`). Lines are added afterwards via `POST /api/cpq/quotes/{quoteId}/items`.',
+        'Creates the CPQ quote configuration and its sales quote header (or links an existing sales quote via `quoteId`). Lines are added afterwards via `POST /api/cpq/quotes/{quoteId}/items`. `internal: true` marks a quote created in the background by an order-entry flow: it is left out of `GET /api/cpq/quotes` unless `includeInternal=true`, mirrored into the sales quote `metadata.cpqInternal`, returned as `internal`, and cannot change after create. A clone of an internal quote is a standard quote.',
       requestBody: { schema: cpqCreateQuoteSchema },
       responses: [{ status: 201, description: 'Created quote' }],
       errors: [
@@ -169,12 +173,13 @@ export const openApi: OpenApiRouteDoc = {
     },
     GET: {
       summary: 'List CPQ quotes',
-      description: 'Paged list of CPQ quote configurations, each enriched with the sales `quoteNumber`. `search` matches the quote number (case-insensitive substring) or an exact quote, sales quote or customer id.',
+      description: 'Paged list of CPQ quote configurations, each enriched with the sales `quoteNumber`, `internal`, `customerName` and `customerKind`. `search` matches the quote number (case-insensitive substring) or an exact quote, sales quote or customer id. Internal quotes (created with `internal: true`) are left out unless `includeInternal=true`.',
       query: cpqPaginationQuery.extend({
         cpqStatus: z.string().optional(),
         currencyCode: z.string().optional(),
         customerId: z.string().uuid().optional(),
         search: z.string().optional(),
+        includeInternal: z.enum(['true', 'false']).optional().describe('`true` includes internal quotes created by an order-entry flow; default leaves them out'),
         sortField: z.enum(['createdAt', 'updatedAt', 'cpqStatus', 'version', 'currencyCode']).optional(),
         sortDir: cpqSortDirQuery,
       }),

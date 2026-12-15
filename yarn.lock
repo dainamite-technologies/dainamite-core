@@ -1359,7 +1359,7 @@ __metadata:
     chokidar: "npm:^4.0.3"
   peerDependencies:
     "@dainamite/billing": ^2.0.0
-    "@dainamite/cpq": ^1.1.0
+    "@dainamite/cpq": ^1.10.0
     "@mikro-orm/core": ^7.1.14
     "@mikro-orm/decorators": ^7.1.14
     "@mikro-orm/postgresql": ^7.1.14

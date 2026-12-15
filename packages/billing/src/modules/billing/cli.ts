@@ -185,7 +185,7 @@ const fundingCheck: ModuleCli = {
     const { runFundingCheck } = await import('./lib/fundingState')
     for (const scope of scopes) {
       try {
-        const result = await runFundingCheck(em.fork(), scope, { asOfDate: asOf })
+        const result = await runFundingCheck(em.fork(), scope, { asOfDate: asOf, cache: container })
         console.log(
           `[billing funding-check] org=${scope.organizationId} mode=${result.mode} as-of=${result.asOfDate} ` +
             `checked=${result.checked} lapsed=${result.lapsed} restored=${result.restored} ` +

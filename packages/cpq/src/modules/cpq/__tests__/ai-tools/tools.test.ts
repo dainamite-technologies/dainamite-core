@@ -632,6 +632,28 @@ const cases: ToolCase[] = [
   },
 ]
 
+describe('cpq.list_quotes internal quotes (spec 2026-12-15, C1)', () => {
+  const tool = getTool('cpq.list_quotes')
+
+  it('leaves internal quotes out by default', async () => {
+    api.on('GET', '/cpq/quotes', PAGED)
+    await tool.handler(tool.inputSchema.parse({}), makeCtx())
+    expect(api.calls[0].query ?? {}).not.toHaveProperty('includeInternal')
+  })
+
+  it('asks the route for internal quotes with includeInternal: true', async () => {
+    api.on('GET', '/cpq/quotes', PAGED)
+    await tool.handler(tool.inputSchema.parse({ includeInternal: true }), makeCtx())
+    expect(api.calls[0].query).toEqual({ includeInternal: 'true' })
+  })
+
+  it('sends nothing for includeInternal: false', async () => {
+    api.on('GET', '/cpq/quotes', PAGED)
+    await tool.handler(tool.inputSchema.parse({ includeInternal: false }), makeCtx())
+    expect(api.calls[0].query ?? {}).toEqual({})
+  })
+})
+
 describe('CPQ AI tool registry', () => {
   it('registers every tool exactly once and covers every case in this file', () => {
     const names = aiTools.map((tool) => tool.name)

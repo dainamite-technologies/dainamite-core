@@ -24,9 +24,10 @@ import type { CustomerSummary } from '../../../lib/customerLookup'
 /**
  * Billing Accounts admin list.
  *
- * Search + filter by bill cycle / currency / active state. The
- * "New account" CTA opens the create page; rows link into the detail
- * page for inspect + edit + soft-delete.
+ * Search + filter by bill cycle / currency / active state, and the
+ * accounts that need attention (spec 2026-12-15 B1: funding state,
+ * shortfall, suspended lines, overdue). The "New account" CTA opens the
+ * create page; rows link into the detail page for inspect + edit + soft-delete.
  */
 
 // API list rows are snake_case — the billing list endpoints project
@@ -47,8 +48,30 @@ type BillingAccountRow = {
   // Spec F (F8): open receivables and the overdue subset.
   balance_due?: string
   overdue_amount?: string
+  // Spec 2026-12-15 B1: funding (prepaid `reserve` mode) and suspended lines.
+  funding_state?: FundingState | null
+  grace_until?: string | null
+  unfunded_from?: string | null
+  shortfall?: string | null
+  suspended_items?: number
   is_active: boolean
   created_at: string
+}
+
+type FundingState = 'not_started' | 'funded' | 'grace' | 'lapsed'
+
+const FUNDING_TAG_VARIANT: Record<FundingState, 'success' | 'warning' | 'error' | 'neutral'> = {
+  not_started: 'neutral',
+  funded: 'success',
+  grace: 'warning',
+  lapsed: 'error',
+}
+
+/** The comma-separated `fundingState` query value of the multi-select filter. */
+function fundingStateParam(value: unknown): string | null {
+  const values = Array.isArray(value) ? value : typeof value === 'string' && value ? [value] : []
+  const cleaned = values.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+  return cleaned.length > 0 ? cleaned.join(',') : null
 }
 
 type ListResponse = {
@@ -111,8 +134,38 @@ export default function BillingAccountsListPage() {
         ],
       },
       {
+        id: 'needsAttention',
+        label: t('billing.accounts.filters.needs_attention', 'Needs attention'),
+        type: 'select',
+        options: [{ value: 'true', label: t('billing.common.yes', 'Yes') }],
+      },
+      {
         id: 'hasOverdue',
         label: t('billing.accounts.filters.has_overdue', 'Has overdue'),
+        type: 'select',
+        options: [{ value: 'true', label: t('billing.common.yes', 'Yes') }],
+      },
+      {
+        id: 'fundingState',
+        label: t('billing.accounts.filters.funding_state', 'Funding state'),
+        type: 'select',
+        multiple: true,
+        options: [
+          { value: 'not_started', label: t('billing.funding.state.not_started', 'Not started') },
+          { value: 'funded', label: t('billing.funding.state.funded', 'Funded') },
+          { value: 'grace', label: t('billing.funding.state.grace', 'Grace') },
+          { value: 'lapsed', label: t('billing.funding.state.lapsed', 'Lapsed') },
+        ],
+      },
+      {
+        id: 'hasShortfall',
+        label: t('billing.accounts.filters.has_shortfall', 'Has shortfall'),
+        type: 'select',
+        options: [{ value: 'true', label: t('billing.common.yes', 'Yes') }],
+      },
+      {
+        id: 'suspended',
+        label: t('billing.accounts.filters.suspended', 'Suspended lines'),
         type: 'select',
         options: [{ value: 'true', label: t('billing.common.yes', 'Yes') }],
       },
@@ -152,6 +205,11 @@ export default function BillingAccountsListPage() {
         params.set('customerKind', filters.customerKind)
       }
       if (filters.hasOverdue === 'true') params.set('hasOverdue', 'true')
+      if (filters.needsAttention === 'true') params.set('needsAttention', 'true')
+      if (filters.hasShortfall === 'true') params.set('hasShortfall', 'true')
+      if (filters.suspended === 'true') params.set('suspended', 'true')
+      const fundingState = fundingStateParam(filters.fundingState)
+      if (fundingState) params.set('fundingState', fundingState)
       if (filters.isActive === 'true') params.set('isActive', 'true')
       if (filters.isActive === 'false') params.set('isActive', 'false')
       const result = await readApiResultOrThrow<ListResponse>(
@@ -181,6 +239,10 @@ export default function BillingAccountsListPage() {
     filters.customerKind,
     filters.isActive,
     filters.hasOverdue,
+    filters.needsAttention,
+    filters.hasShortfall,
+    filters.suspended,
+    filters.fundingState,
     page,
     pageSize,
     search,
@@ -266,6 +328,56 @@ export default function BillingAccountsListPage() {
             </span>
           )
         },
+      },
+      {
+        id: 'funding_state',
+        accessorKey: 'funding_state',
+        header: t('billing.accounts.columns.funding', 'Funding'),
+        cell: ({ row }) => {
+          const state = row.original.funding_state
+          if (!state) return <span className="text-muted-foreground">—</span>
+          return <Tag variant={FUNDING_TAG_VARIANT[state] ?? 'neutral'}>{t(`billing.funding.state.${state}`, state)}</Tag>
+        },
+      },
+      {
+        id: 'shortfall',
+        accessorKey: 'shortfall',
+        header: t('billing.accounts.columns.shortfall', 'Shortfall'),
+        cell: ({ row }) => {
+          const shortfall = Number(row.original.shortfall ?? 0)
+          if (row.original.shortfall == null || !(shortfall > 0)) {
+            return <span className="text-muted-foreground">—</span>
+          }
+          return (
+            <span className="font-medium tabular-nums text-status-error-text">
+              {shortfall.toFixed(2)} {row.original.currency_code}
+            </span>
+          )
+        },
+      },
+      {
+        id: 'grace_until',
+        accessorKey: 'grace_until',
+        header: t('billing.accounts.columns.grace_until', 'Grace until'),
+        cell: ({ row }) =>
+          row.original.grace_until ? (
+            formatBillingDay(row.original.grace_until, locale)
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
+      },
+      {
+        id: 'suspended_items',
+        accessorKey: 'suspended_items',
+        header: t('billing.accounts.columns.suspended_items', 'Suspended lines'),
+        // Off by default (column chooser): the Suspended lines filter finds them.
+        meta: { hidden: true },
+        cell: ({ row }) =>
+          row.original.suspended_items ? (
+            <span className="tabular-nums">{row.original.suspended_items}</span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
       },
       {
         accessorKey: 'is_active',

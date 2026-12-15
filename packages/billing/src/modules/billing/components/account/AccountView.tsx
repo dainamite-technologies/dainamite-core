@@ -76,9 +76,6 @@ export function AccountView({ row }: { row: AccountRow }) {
       <DetailField label={t('billing.accounts.form.auto_send', 'Email invoices automatically')}>
         {row.auto_send_invoice ? t('billing.common.yes', 'Yes') : t('billing.common.no', 'No')}
       </DetailField>
-      <DetailField label={t('billing.common.id', 'ID')}>
-        <span className="font-mono text-xs">{row.id}</span>
-      </DetailField>
       <DetailField label={t('billing.accounts.columns.cycle', 'Cycle')}>
         {summarizeCycle(accountCycleSpec(rowCycle(row)))}
       </DetailField>

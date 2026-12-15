@@ -101,6 +101,8 @@ type OrderResult = {
   customerKind?: 'person' | 'company' | null
   cpqStatus: string
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no Source Quote link. */
+  sourceQuoteInternal?: boolean
   quoteType: string
   currencyCode: string
   pricingSummary: PricingSummaryView & { currencyCode: string }
@@ -370,7 +372,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
               {
                 id: CPQ_ORDER_HEADER_ACTIONS.actionIds.sourceQuote,
                 priority: CPQ_ORDER_HEADER_ACTIONS.priorities.sourceQuote,
-                node: order.sourceQuoteId ? (
+                node: order.sourceQuoteId && !order.sourceQuoteInternal ? (
                   <Button
                     type="button"
                     variant="outline"

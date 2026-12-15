@@ -30,6 +30,7 @@ import {
   isStatusWriteAllowed,
 } from '../lib/itemStatusPeriods'
 import { toIsoDate, toUtcMidnight } from '../lib/dateOnly'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 
 /**
  * Line status periods (line-period-and-status spec §4.3, contract C1):
@@ -184,6 +185,25 @@ async function emit(ctx: CommandRuntimeContext, action: 'created' | 'updated' | 
   else await emitCrudSideEffects({ ...base, action: 'deleted', events: statusEvents })
 }
 
+/**
+ * Spec 2026-12-15 B1: the account list filters and counts suspended lines,
+ * and the bus clears only `billing.item_status_period` after these commands.
+ * After the flush; never throws (`invalidateBillingListCache`).
+ */
+async function clearAccountList(
+  ctx: CommandRuntimeContext,
+  scope: { tenantId: string; organizationId: string },
+  accountId: string | null,
+  reason: string,
+): Promise<void> {
+  await invalidateBillingListCache(
+    ctx.container,
+    BILLING_CACHE_RESOURCES.account,
+    [{ id: accountId, tenantId: scope.tenantId, organizationId: scope.organizationId }],
+    reason,
+  )
+}
+
 async function loadRow(em: EntityManager, id: string, scope: { tenantId: string; organizationId: string }, withDeleted = false) {
   return em.findOne(BillingItemStatusPeriod, {
     id,
@@ -203,13 +223,16 @@ async function restore(ctx: CommandRuntimeContext, snap: StatusSnapshot): Promis
   const em = getEm(ctx)
   const row = await loadRow(em, snap.id, snap, true)
   if (!row) return
+  let accountId: string | null = null
   if (snap.deletedAt) {
     // Soft-delete (undo of a create): the item may be gone already: then nothing to guard.
     const item = await em.findOne(BillingItem, { id: row.billingItemId, tenantId: snap.tenantId, organizationId: snap.organizationId, deletedAt: null })
     if (item) assertWritable(item, ctx)
+    accountId = item?.billAccountId ?? null
   } else {
     const item = await loadItem(em, snap, row.billingItemId)
     assertWritable(item, ctx)
+    accountId = item.billAccountId
     assertRange(snap.fromDate, snap.toDate)
     assertNoOverlap(await siblings(em, item), snap, row.id)
   }
@@ -230,6 +253,7 @@ async function restore(ctx: CommandRuntimeContext, snap: StatusSnapshot): Promis
     indexer: statusIndexer,
     events: statusEvents,
   })
+  await clearAccountList(ctx, snap, accountId, 'items.status_periods.undo')
 }
 
 // ─── Create ──────────────────────────────────────────────────────
@@ -257,6 +281,7 @@ const createStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodCreateInp
     const row = newRow(em, item, parsed, new Date())
     await em.flush()
     await emit(ctx, 'created', row)
+    await clearAccountList(ctx, item, item.billAccountId, 'items.status_periods.create')
     return { id: row.id }
   },
 
@@ -322,6 +347,7 @@ const updateStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodUpdateInp
     row.updatedAt = new Date()
     await em.flush()
     await emit(ctx, 'updated', row)
+    await clearAccountList(ctx, item, item.billAccountId, 'items.status_periods.update')
     return { id: row.id }
   },
 
@@ -378,6 +404,7 @@ const deleteStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodDeleteInp
     row.updatedAt = row.deletedAt
     await em.flush()
     await emit(ctx, 'deleted', row)
+    await clearAccountList(ctx, item, item.billAccountId, 'items.status_periods.delete')
     return { id: row.id }
   },
 
@@ -473,6 +500,7 @@ const bulkStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodBulkInput, 
     }
     if (rows.length > 0) await em.flush()
     for (const row of rows) await emit(ctx, 'created', row)
+    if (rows.length > 0) await clearAccountList(ctx, parsed, parsed.billAccountId, 'items.status_periods.bulk_create')
     return result
   },
 
@@ -513,6 +541,14 @@ const bulkStatusPeriodCommand: CommandHandler<BillingItemStatusPeriodBulkInput, 
         indexer: statusIndexer,
         events: statusEvents,
       })
+    }
+    if (logEntry.tenantId && logEntry.organizationId) {
+      await clearAccountList(
+        ctx,
+        { tenantId: logEntry.tenantId, organizationId: logEntry.organizationId },
+        typeof logEntry.resourceId === 'string' ? logEntry.resourceId : null,
+        'items.status_periods.bulk_undo',
+      )
     }
   },
 }

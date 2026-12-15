@@ -696,6 +696,7 @@ export class CpqPriceRule {
 @Entity({ tableName: 'cpq_quote_configurations' })
 @Unique({ name: 'cpq_quote_configurations_quote_unique', properties: ['organizationId', 'tenantId', 'quoteId'] })
 @Index({ name: 'cpq_quote_configurations_quote_type_idx', properties: ['organizationId', 'tenantId', 'quoteType'] })
+@Index({ name: 'cpq_quote_configurations_internal_idx', properties: ['organizationId', 'tenantId', 'isInternal'] })
 export class CpqQuoteConfiguration {
   [OptionalProps]?:
     | 'cpqStatus'
@@ -703,6 +704,7 @@ export class CpqQuoteConfiguration {
     | 'version'
     | 'currencyCode'
     | 'quoteType'
+    | 'isInternal'
     | 'createdAt'
     | 'updatedAt'
     | 'deletedAt'
@@ -784,6 +786,13 @@ export class CpqQuoteConfiguration {
   // the activation moment, as before. Only set on quoteType='amend'.
   @Property({ name: 'arc_effective_date', type: 'date', nullable: true })
   arcEffectiveDate?: string | null
+
+  // Internal quote (spec 2026-12-15 Walix iteration 2, C1): created by an
+  // order-entry flow in the background. Left out of `GET /api/cpq/quotes`
+  // unless `includeInternal=true`, and its source-quote links are hidden on
+  // orders, subscriptions and assets. Set on create only, never changed.
+  @Property({ name: 'is_internal', type: 'boolean', default: false })
+  isInternal: boolean = false
 
   @Property({ name: 'created_at', type: Date, onCreate: () => new Date() })
   createdAt: Date = new Date()

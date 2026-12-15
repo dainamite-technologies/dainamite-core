@@ -163,13 +163,19 @@ read-only and keeps a re-fired event on the same account.
 Without the connector, CPQ's spot stays empty and the order page looks as it
 always did — CPQ never references billing.
 
-## Billing account link on the subscription page
+## Billing account card on the subscription page
 
-The CPQ subscription header (`cpq.subscription.detail:header-actions`) gets a
-"Billing account" button that opens the billing account(s) the subscription's
-billing items belong to (`cpq_billing_connector.injection.subscription-billing-account`,
-features `billing.item.view` and `billing.account.view`). With several accounts
-each button carries the account name.
+The CPQ subscription page gets a "Billing account" card under its detail cards
+(`cpq.subscription.detail:cards`, rendered by `@dainamite/cpq` 1.10.0 and later;
+widget `cpq_billing_connector.injection.subscription-billing-account`, features
+`billing.item.view` and `billing.account.view`). It lists the billing account(s)
+the subscription's billing items belong to: the name (link to the account),
+mode, active state, funding state, balance (prepaid) or balance due (postpaid),
+overdue amount and count, shortfall and grace end when billing sends them, next
+bill date and the last invoice. The account row and summary load independently:
+a failed read hides only what it would have shown. No billing items yet (a
+pending subscription) means no card. Up to connector 6.3.0 this was a
+"Billing account" button in the subscription header (`cpq.subscription.detail:header-actions`).
 
 ## Status
 

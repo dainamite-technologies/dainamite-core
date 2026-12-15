@@ -1048,6 +1048,7 @@
   "billing.runs.wipe.error": "Nie udało się usunąć faktur testowych",
   "billing.runs.wipe.in_progress": "Usuwanie…",
   "billing.runs.wipe.success": "Usunięto faktury testowe",
+  "billing.saved_views.unsupported_filters": "Ten zapisany widok ma filtry, których ta lista nie może zastosować. Jest wyświetlany bez filtrów.",
   "billing.settings.document.footer": "Stopka faktury",
   "billing.settings.document.footer.help": "Sąd rejestrowy, kapitał zakładowy i podobne informacje prawne.",
   "billing.settings.document.logo": "Logo (PNG lub JPEG)",

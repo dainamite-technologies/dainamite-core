@@ -1048,6 +1048,7 @@
   "billing.runs.wipe.error": "Error al borrar",
   "billing.runs.wipe.in_progress": "Borrando…",
   "billing.runs.wipe.success": "Facturas de prueba eliminadas",
+  "billing.saved_views.unsupported_filters": "Esta vista guardada tiene filtros que esta lista no puede aplicar. Se muestra sin filtros.",
   "billing.settings.document.footer": "Pie de factura",
   "billing.settings.document.footer.help": "Datos registrales, capital social y otras menciones legales similares.",
   "billing.settings.document.logo": "Logotipo (PNG o JPEG)",

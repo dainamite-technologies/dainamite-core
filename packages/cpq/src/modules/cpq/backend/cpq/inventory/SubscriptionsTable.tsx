@@ -4,7 +4,7 @@ import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n
 import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { DataTable } from '@open-mercato/ui/backend/DataTable'
+import { CpqDataTable } from '../../../components/CpqDataTable'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import {
@@ -230,7 +230,7 @@ export function SubscriptionsTable() {
   return (
     <>
       {rowActionsApi.ConfirmDialogElement}
-      <DataTable<Subscription>
+      <CpqDataTable<Subscription>
       title={t('cpq.inventory.subscriptions', 'Subscriptions')}
       actions={expiringPicker}
       refreshButton={{

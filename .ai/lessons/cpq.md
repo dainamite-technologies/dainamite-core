@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A saved view (Perspective) keeps a CPQ list's filters only through `CpqDataTable`: core drops flat `filterValues` on read and keeps only a v2 advanced-filter tree.** (2026-12-15, fix/billing-cpq-saved-view-filters, `components/CpqDataTable.tsx`, `lib/savedViewFilters.ts`)
+  `CpqListView` and the inventory tables passed the FilterBar's flat values; DataTable saved them, but `perspectiveService.maybeMigrateLegacyFilterValues` (core 0.9.0 to 0.10.x) drops them whenever the view is read, so e.g. a saved "Expiring 30d" view came back unfiltered. `CpqDataTable` stores them as a tree and maps it back (same helper as billing, see `.ai/lessons/billing.md`). A list with `perspective` and `filters` must render `CpqDataTable`, not the framework `DataTable`, and must not pass its own `advancedFilter` unless it maps the tree itself.
+
 - **A stored field that a validation rule reads is a contract: fix a display gap on screen, not by writing the field.** (2026-12-15, fix/walix-iteration-2-ui-findings)
   To stop the Start Date showing "-", the first activation set a missing `startDate` from `activatedAt`. The ARC rule `before_subscription_start` reads `startDate`, so amend quotes were refused at creation and integration TC-CONN-002 failed. The fix is display only: `subscriptionStartDay` (`startDate ?? activatedAt`, day) on the list, page and widget. Before writing a field to fix how it looks, grep the rules and services that read it.
 - **CPQ creates core sales documents with `em.create`, so anything the core sales commands derive is missing unless CPQ writes it.** (2026-12-15, fix/walix-iteration-2-ui-findings)

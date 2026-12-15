@@ -2,6 +2,11 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **CPQ creates core sales documents with `em.create`, so anything the core sales commands derive is missing unless CPQ writes it.** (2026-12-15, fix/walix-iteration-2-ui-findings)
+  The quote to order conversion set only `customerEntityId`; the core Sales order page and the "New orders" widget read the customer's name and person / company kind from `customerSnapshot` alone, so they showed the raw id with a company icon and "No customer". `lib/salesCustomerSnapshot.ts` now writes the snapshot core would (`resolveCustomerSnapshot` in core `sales/commands/documents.ts` is not exported) and copies contact and addresses from the quote like the core conversion. When CPQ adds a field to a `SalesQuote` / `SalesOrder` it creates, check what the core command fills for that document.
+- **Labels for status reason codes come from the module that writes the code: key `cpq.statusReasonCodes.<reasonCode>`.** (2026-12-15, fix/walix-iteration-2-ui-findings)
+  CPQ cannot ship labels for codes like `walix.funding.grace`, and its i18n guard demands en.json entries for any template-literal key prefix, so `statusReasonCodeKey` builds the key by concatenation. Module dictionaries are merged into one, so the app ships the key in its own `i18n/*.json`; without it the stored free text shows.
+
 - **A refusal the backoffice must translate has to be a `CpqCatalogRuleError` with `code` and `params`; a plain `throw new Error(...)` reaches the operator in English.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)
   The slot delete answered `Cannot delete slot with active offering components` through a `message.includes(...)` branch in the route, so the Polish UI showed English (UI test). `catalogErrorText` can only translate a known `code`; give every new refusal a code, its `params` and a `cpq.catalogErrors.*` key. The translation is the plain sentence: the code stays in the API `error` only.
 - **A rule that counts rows pointing at another row must check that the target is live.** (2026-12-02, fix/cpq-catalog-i18n-locks-dialogs)

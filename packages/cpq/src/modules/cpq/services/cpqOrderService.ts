@@ -35,6 +35,7 @@ import { emitCpqEvent } from '../events'
 import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
 import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
+import { resolveOrderCustomerReference } from '../lib/salesCustomerSnapshot'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
 import { summarizeOrderPricing, type OrderWaterfallSummary } from './orderPricingSummary'
@@ -238,6 +239,15 @@ export class DefaultCpqOrderService {
       tenantId: scope.tenantId,
     })
 
+    // Customer snapshot, contact and addresses copied from the sales quote,
+    // as the core quote -> order conversion does: the sales order page and
+    // the "New orders" widget read the customer's name and kind from them.
+    const customerReference = await resolveOrderCustomerReference(
+      em,
+      { salesQuoteId: cpqConfig.quoteId, customerId: cpqConfig.customerId },
+      scope,
+    )
+
     const salesOrderId = crypto.randomUUID()
     const pricingSummary = cpqConfig.pricingSummary as Record<string, unknown> | null
     const nrcTotal = Number(pricingSummary?.nrcTotal ?? 0)
@@ -250,6 +260,7 @@ export class DefaultCpqOrderService {
       tenantId: scope.tenantId,
       orderNumber,
       customerEntityId: cpqConfig.customerId,
+      ...customerReference,
       currencyCode: cpqConfig.currencyCode,
       status: 'draft',
       subtotalNetAmount: String(grandTotal),

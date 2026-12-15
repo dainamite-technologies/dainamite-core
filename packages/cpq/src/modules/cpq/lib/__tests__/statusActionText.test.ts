@@ -10,7 +10,10 @@ import {
   scheduledStatusText,
   statusActionErrorText,
   statusActionSuccessText,
+  changeLogStatusReasonCode,
+  statusReasonCodeKey,
   statusReasonCodeLabel,
+  statusReasonText,
   stopPeriodText,
   visibleMetadataEntries,
 } from '../statusActionText'
@@ -124,5 +127,39 @@ describe('subscription detail labels (UI review round 2)', () => {
     const metadata = { scheduledStatuses: [{ action: 'pause', fromDate: '2026-12-20' }], nextScheduledStatusDate: '2026-12-20', site: 'Warsaw' }
     expect(visibleMetadataEntries(metadata)).toEqual([['site', 'Warsaw']])
     expect(visibleMetadataEntries(null)).toEqual([])
+  })
+})
+
+describe('structured status reason codes (B6: Walix funding reasons in Spanish)', () => {
+  // An app module ships the label of its own code in its dictionaries.
+  const appEs = translator({ ...(es as Record<string, string>), 'cpq.statusReasonCodes.walix.funding.insufficient_funds': 'Fondos insuficientes' })
+
+  it('uses the key cpq.statusReasonCodes.<code> (dots in the code kept)', () => {
+    expect(statusReasonCodeKey('walix.funding.grace')).toBe('cpq.statusReasonCodes.walix.funding.grace')
+  })
+
+  it('shows the translated label of a known code instead of the stored text', () => {
+    expect(statusReasonText(appEs as never, 'walix.funding.insufficient_funds', 'Insufficient funds')).toBe('Fondos insuficientes')
+  })
+
+  it('falls back to the stored text for a code without a label, and for rows without a code', () => {
+    expect(statusReasonText(appEs as never, 'walix.funding.grace', 'Funding grace')).toBe('Funding grace')
+    expect(statusReasonText(appEs as never, null, '  Customer travel ')).toBe('Customer travel')
+    expect(statusReasonText(appEs as never, null, null)).toBeNull()
+    expect(statusReasonText(appEs as never, 'walix.funding.grace', '')).toBeNull()
+  })
+
+  it('never shows the raw key when the translator answers the key itself', () => {
+    const keyEcho = (key: string) => key
+    expect(statusReasonText(keyEcho as never, 'walix.funding.grace', 'Funding grace')).toBe('Funding grace')
+  })
+
+  it('reads the code of a change-log row from its status lines', () => {
+    expect(changeLogStatusReasonCode([
+      { action: 'status' },
+      { action: 'status', statusReasonCode: 'walix.funding.grace' },
+    ])).toBe('walix.funding.grace')
+    expect(changeLogStatusReasonCode([{ action: 'add', statusReasonCode: 'x' }])).toBeNull()
+    expect(changeLogStatusReasonCode(null)).toBeNull()
   })
 })

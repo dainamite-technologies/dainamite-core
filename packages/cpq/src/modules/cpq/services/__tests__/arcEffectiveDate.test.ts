@@ -165,6 +165,18 @@ describe('quote side: from-subscription and amend-meta (rule 10)', () => {
     expect(em.create).toHaveBeenCalledWith(CpqQuoteConfiguration, expect.objectContaining({ quoteType: 'amend', arcEffectiveDate: '2026-12-20' }))
   })
 
+  it('the ARC sales quote carries the customer snapshot core sales reads (B4)', async () => {
+    const { em, service } = quotingService()
+    const person = { id: 'cust', kind: 'person', displayName: 'Ana Gómez', primaryEmail: null, personProfile: null, companyProfile: null }
+    const lookup = em.findOne.getMockImplementation()!
+    em.findOne.mockImplementation(async (entity: unknown) => ((entity as { name?: string })?.name === 'CustomerEntity' ? person : lookup(entity)))
+    await service.createQuoteFromSubscription({ subscriptionId: 'sub-1', type: 'renew' }, SCOPE)
+    expect(em.create).toHaveBeenCalledWith(SalesQuote, expect.objectContaining({
+      customerEntityId: 'cust',
+      customerSnapshot: expect.objectContaining({ customer: expect.objectContaining({ id: 'cust', kind: 'person', displayName: 'Ana Gómez' }) }),
+    }))
+  })
+
   it('without a date the amend quote stores null (unchanged behaviour)', async () => {
     const { em, service } = quotingService()
     await service.createQuoteFromSubscription({ subscriptionId: 'sub-1', type: 'amend' }, SCOPE)

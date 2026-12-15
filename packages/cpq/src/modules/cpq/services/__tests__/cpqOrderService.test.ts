@@ -1570,3 +1570,26 @@ describe('conversion carries the amend effective date to the order (UC-C5)', () 
     expect(em.create).toHaveBeenCalledWith(CpqOrderConfiguration, expect.objectContaining({ arcEffectiveDate: expected }))
   })
 })
+
+describe('conversion writes the customer snapshot on the sales order (B4)', () => {
+  it('copies the sales quote snapshot so the sales order page and the New orders widget name the person', async () => {
+    const { em, service } = createService()
+    const customerSnapshot = { customer: { id: 'customer', kind: 'person', displayName: 'Ana Gómez' }, contact: null }
+    em.findOne.mockResolvedValueOnce({
+      id: 'quote', quoteId: 'sales', cpqStatus: 'accepted', currencyCode: 'USD', customerId: 'customer',
+      pricingSummary: { nrcTotal: 0, mrcTotal: 0 }, validationResult: { valid: true, errors: [] },
+    }).mockResolvedValueOnce(null) // no existing order
+    em.find.mockResolvedValueOnce([{ quoteLineId: 'L1', quantity: 1, action: 'add', nrcTotal: '0', mrcTotal: '0', charges: [], configuration: {}, offeringId: null }])
+      .mockResolvedValueOnce([])
+    em.findOne.mockImplementation(async (entity: unknown) =>
+      (entity as { name?: string })?.name === 'SalesQuote' ? { id: 'sales', customerEntityId: 'customer', customerSnapshot } : null)
+    em.create.mockImplementation((_entity, values: Record<string, unknown>) => ({ createdAt: new Date(), ...values }))
+
+    await service.convertQuoteToOrder('quote', SCOPE)
+
+    expect(em.create).toHaveBeenCalledWith(SalesOrder, expect.objectContaining({
+      customerEntityId: 'customer',
+      customerSnapshot,
+    }))
+  })
+})

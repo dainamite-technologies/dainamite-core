@@ -287,7 +287,7 @@
   "billing.funding.state.funded": "Gedeckt",
   "billing.funding.state.unfunded": "Nicht gedeckt",
   "billing.funding.state.grace": "Kulanzfrist",
-  "billing.funding.state.lapsed": "Abgelaufen",
+  "billing.funding.state.lapsed": "Unterbrochen",
   "billing.funding.state.not_started": "Nicht begonnen",
   "billing.funding.window.charged_line": "Ungedeckte Tage, berechnet",
   "billing.funding.window.waived": "Nicht berechnet: ungedeckt, erlassen",

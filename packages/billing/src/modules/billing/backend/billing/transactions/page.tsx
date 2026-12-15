@@ -11,6 +11,7 @@ import { BillingDataTable as DataTable } from '../../../components/BillingDataTa
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { TransactionDescription } from '../../../components/TransactionDescription'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { useLatestRequest } from '../../../components/useLatestRequest'
 import { fetchAccountNames } from '../../../components/accountNames'
 
 /**
@@ -74,7 +75,9 @@ export default function BillingTransactionsListPage() {
     [t],
   )
 
+  const requests = useLatestRequest()
   const loadRows = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     try {
       const params = new URLSearchParams({
@@ -84,9 +87,10 @@ export default function BillingTransactionsListPage() {
         sortDir: 'desc',
       })
       if (typeof filters.type === 'string' && filters.type) params.set('type', filters.type)
-      const result = await readApiResultOrThrow<ListResponse>(
-        `/api/billing/transactions?${params.toString()}`,
-      )
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/transactions?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       const items = result.items ?? []
       setRows(items)
       setTotal(result.total ?? 0)
@@ -97,10 +101,14 @@ export default function BillingTransactionsListPage() {
       } catch {
         // Name resolution is best-effort — fall back to the id in the cell.
       }
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (!request.isCurrent()) return
+      throw err
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [filters.type, page, pageSize])
+  }, [requests, filters.type, page, pageSize])
 
   React.useEffect(() => {
     void loadRows()

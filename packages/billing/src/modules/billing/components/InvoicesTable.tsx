@@ -10,6 +10,7 @@ import { BillingDataTable as DataTable } from './BillingDataTable'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { useLatestRequest } from './useLatestRequest'
 import { invoiceDetailHref, invoicePdfHref } from '../lib/navigation'
 import { displaySign } from '../lib/documentTypes'
 import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
@@ -148,7 +149,9 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
     [statusLabel, t],
   )
 
+  const requests = useLatestRequest()
   const loadRows = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     setError(null)
     try {
@@ -163,16 +166,20 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
         const value = filters[key]
         if (value === 'true' || value === 'false') params.set(key, value)
       }
-      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/invoices?${params.toString()}`)
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/invoices?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
     } catch (err) {
+      if (!request.isCurrent()) return
       setError(err instanceof Error ? err.message : t('billing.invoices.error.load', 'Could not load invoices'))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [billAccountId, filters, page, pageSize, search, t])
+  }, [requests, billAccountId, filters, page, pageSize, search, t])
 
   React.useEffect(() => {
     void loadRows()
@@ -246,12 +253,13 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
           formatMoney(
             String(displaySign(row.original.document_type) * Number.parseFloat(row.original.total_gross)),
             row.original.currency_code,
+            locale,
           ),
       },
       {
         accessorKey: 'outstanding',
         header: t('billing.invoices.columns.outstanding', 'Outstanding'),
-        cell: ({ row }) => formatMoney(row.original.outstanding, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.outstanding, row.original.currency_code, locale),
       },
       {
         accessorKey: 'issue_date',

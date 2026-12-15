@@ -6,6 +6,7 @@ import { Plus } from 'lucide-react'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../../../lib/displayDate'
+import { formatBillingMoney } from '../../../lib/displayMoney'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { BillingDataTable as DataTable } from '../../../components/BillingDataTable'
@@ -19,6 +20,7 @@ import { accountCycleSpec, rowCycle } from '../../../lib/accountCycle'
 import type { BillCycle } from '../../../lib/billCycle'
 import { useBillCycleSummary } from '../../../components/account/useBillCycleSummary'
 import { fetchCustomerNames } from '../../../components/customerNames'
+import { useLatestRequest } from '../../../components/useLatestRequest'
 import type { CustomerSummary } from '../../../lib/customerLookup'
 
 /**
@@ -182,7 +184,11 @@ export default function BillingAccountsListPage() {
     [t],
   )
 
+  // Last-issued request wins: a saved Perspective applies its filters after
+  // the first load, and the unfiltered answer must not replace the filtered one.
+  const requests = useLatestRequest()
   const loadRows = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     try {
       const params = new URLSearchParams({
@@ -214,7 +220,9 @@ export default function BillingAccountsListPage() {
       if (filters.isActive === 'false') params.set('isActive', 'false')
       const result = await readApiResultOrThrow<ListResponse>(
         `/api/billing/accounts?${params.toString()}`,
+        { signal: request.signal },
       )
+      if (!request.isCurrent()) return
       const items = result.items ?? []
       setRows(items)
       setTotal(result.total ?? 0)
@@ -226,13 +234,19 @@ export default function BillingAccountsListPage() {
       void fetchCustomerNames(
         items.map((row) => ({ customerId: row.customer_id, customerKind: row.customer_kind })),
       ).then((names) => {
+        if (!request.isCurrent()) return
         setCustomerNames(names)
         setCustomerNamesPending(false)
       })
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (!request.isCurrent()) return
+      throw err
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
   }, [
+    requests,
     filters.billCycle,
     filters.currencyCode,
     filters.billingMode,
@@ -310,7 +324,7 @@ export default function BillingAccountsListPage() {
             <span className="text-muted-foreground">—</span>
           ) : (
             <span className="tabular-nums">
-              {Number(row.original.balance_due ?? 0).toFixed(2)} {row.original.currency_code}
+              {formatBillingMoney(row.original.balance_due ?? 0, row.original.currency_code, locale)}
             </span>
           ),
       },
@@ -324,7 +338,7 @@ export default function BillingAccountsListPage() {
           }
           return (
             <span className="font-medium tabular-nums text-status-error-text">
-              {overdue.toFixed(2)} {row.original.currency_code}
+              {formatBillingMoney(overdue, row.original.currency_code, locale)}
             </span>
           )
         },
@@ -350,7 +364,7 @@ export default function BillingAccountsListPage() {
           }
           return (
             <span className="font-medium tabular-nums text-status-error-text">
-              {shortfall.toFixed(2)} {row.original.currency_code}
+              {formatBillingMoney(shortfall, row.original.currency_code, locale)}
             </span>
           )
         },

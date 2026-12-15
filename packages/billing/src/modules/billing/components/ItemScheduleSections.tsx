@@ -26,6 +26,8 @@ import { formatBillingMoney } from '../lib/displayMoney'
 import { dayRangeLabel } from '../lib/itemLabels'
 import { cpqSubscriptionHref } from '../lib/navigation'
 import { localTodayIso } from '../lib/dateOnly'
+import { mayCall, QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
+import { useFeatureAccess } from './useFeatureAccess'
 import type { ItemStatus } from '../lib/itemStatusPeriods'
 import {
   currentStatusPill,
@@ -58,9 +60,14 @@ export function AccountWindowsNote({ accountId }: { accountId: string }) {
   const t = useT()
   const locale = useLocale()
   const [windows, setWindows] = React.useState<AccountWindowRow[]>([])
+  // Not called without `billing.funding.view` (the framework toasts on a 403).
+  const access = useFeatureAccess('billing.funding.view')
   React.useEffect(() => {
+    if (!mayCall(access)) return
     let cancelled = false
-    apiCall<{ unfundedWindows?: AccountWindowRow[] }>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`)
+    apiCall<{ unfundedWindows?: AccountWindowRow[] }>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`, {
+      headers: { ...QUIET_FORBIDDEN_HEADERS },
+    })
       .then((call) => {
         if (!cancelled && call.ok) setWindows(call.result?.unfundedWindows ?? [])
       })
@@ -68,7 +75,7 @@ export function AccountWindowsNote({ accountId }: { accountId: string }) {
     return () => {
       cancelled = true
     }
-  }, [accountId])
+  }, [access, accountId])
   return <AccountWindowsList windows={windows} t={t} locale={locale} />
 }
 

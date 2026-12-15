@@ -17,7 +17,6 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import {
-  apiCall,
   apiCallOrThrow,
   readApiResultOrThrow,
 } from '@open-mercato/ui/backend/utils/apiCall'
@@ -36,6 +35,7 @@ import { isStatusReadOnly, type PhaseRow, type StatusPeriodRow } from '../../../
 import { phaseRowsFromApi } from '../../../../lib/phaseEditorRows'
 import { localTodayIso } from '../../../../lib/dateOnly'
 import { formatBillingMoney } from '../../../../lib/displayMoney'
+import { useOptionalBillingSettings } from '../../../../components/useOptionalBillingSettings'
 import { itemTypeLabel } from '../../../../lib/itemLabels'
 import { itemWriteErrorMessage } from '../../../../lib/itemErrorMessages'
 import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../../../../lib/taxCategories'
@@ -155,17 +155,12 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
  * Best effort: without settings access the code is shown.
  */
 function TaxCategoryValue({ code, locale }: { code: string; locale: string }) {
-  const [categories, setCategories] = React.useState<TaxCategory[]>([])
-  React.useEffect(() => {
-    let cancelled = false
-    void apiCall<{ settings?: { taxCategories?: unknown } }>('/api/billing/settings').then((call) => {
-      if (cancelled || !call.ok) return
-      setCategories(normalizeTaxCategories(call.result?.settings?.taxCategories))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  // Not called without `billing.settings.view` (no 403 toast); the code is shown then.
+  const settings = useOptionalBillingSettings<{ settings?: { taxCategories?: unknown } }>()
+  const categories = React.useMemo<TaxCategory[]>(
+    () => normalizeTaxCategories(settings?.settings?.taxCategories),
+    [settings],
+  )
   return <>{taxCategoryLabel(categories, code, locale)}</>
 }
 

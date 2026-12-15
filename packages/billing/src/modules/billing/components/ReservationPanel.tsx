@@ -7,6 +7,8 @@ import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { Stat, StatCard } from './DetailFields'
 import { formatBillingMoney } from '../lib/displayMoney'
 import { formatBillingDay } from '../lib/displayDate'
+import { QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
+import { useFeatureAccess } from './useFeatureAccess'
 
 /**
  * Wallet reservation of a prepaid account (spec 2026-12-10, UC-B2), read
@@ -73,10 +75,17 @@ export function panelStateOf(call: { ok: boolean; status: number; result?: Fundi
 export function ReservationPanel({ accountId, currencyCode }: { accountId: string; currencyCode: string }) {
   const [state, setState] = React.useState<PanelState>({ kind: 'loading' })
   const [reloadToken, setReloadToken] = React.useState(0)
+  // Without `billing.funding.view` the route is not called (the framework
+  // toasts on every 403); unknown access reads quietly, so a 403 reaches
+  // `panelStateOf` as "hidden" instead of a toast and a thrown error.
+  const access = useFeatureAccess('billing.funding.view')
 
   React.useEffect(() => {
+    if (access === 'pending' || access === 'denied') return
     let cancelled = false
-    apiCall<FundingView>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`)
+    apiCall<FundingView>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`, {
+      headers: { ...QUIET_FORBIDDEN_HEADERS },
+    })
       .then((call) => {
         if (!cancelled) setState(panelStateOf(call))
       })
@@ -86,15 +95,19 @@ export function ReservationPanel({ accountId, currencyCode }: { accountId: strin
     return () => {
       cancelled = true
     }
-  }, [accountId, reloadToken])
+  }, [access, accountId, reloadToken])
 
   const retry = React.useCallback(() => {
     setState({ kind: 'loading' })
     setReloadToken((token) => token + 1)
   }, [])
 
-  return <ReservationPanelView state={state} currencyCode={currencyCode} onRetry={retry} />
+  return (
+    <ReservationPanelView state={access === 'denied' ? HIDDEN : state} currencyCode={currencyCode} onRetry={retry} />
+  )
 }
+
+const HIDDEN: PanelState = { kind: 'hidden' }
 
 /** The panel for one state (loading, hidden, error, ready); no data loading. */
 export function ReservationPanelView({

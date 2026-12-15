@@ -287,7 +287,7 @@
   "billing.funding.state.funded": "Con fondos",
   "billing.funding.state.unfunded": "Sin fondos",
   "billing.funding.state.grace": "En gracia",
-  "billing.funding.state.lapsed": "Vencida",
+  "billing.funding.state.lapsed": "Sin servicio",
   "billing.funding.state.not_started": "Sin iniciar",
   "billing.funding.window.charged_line": "Días sin fondos, cobrados",
   "billing.funding.window.waived": "No cobrado: sin fondos, condonado",

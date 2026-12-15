@@ -23,6 +23,12 @@ describe('loadPrepaidStatus', () => {
     await expect(loadPrepaidStatus(forbidden, forbidden)).resolves.toEqual({ balance: null, credit: null })
   })
 
+  it('never calls the credit read for a role without billing.credit.view (null loader)', async () => {
+    // Walix iteration 2, B3: catching the 403 was not enough, the framework
+    // had already toasted "Access denied"; the read must not go out at all.
+    await expect(loadPrepaidStatus(async () => balance, null)).resolves.toEqual({ balance, credit: null })
+  })
+
   it('starts both reads at once', async () => {
     const order: string[] = []
     let release: () => void = () => undefined

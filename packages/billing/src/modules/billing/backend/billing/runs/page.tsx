@@ -32,6 +32,7 @@ import {
 import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { useLatestRequest } from '../../../components/useLatestRequest'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { billRunName } from '../../../lib/billRunLabel'
 import { billRunStatusLabel } from '../../../lib/runStatusLabel'
@@ -162,7 +163,9 @@ export default function BillRunsListPage() {
     [t],
   )
 
+  const requests = useLatestRequest()
   const loadRows = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     try {
       const params = new URLSearchParams({
@@ -181,16 +184,21 @@ export default function BillRunsListPage() {
       if (typeof filters.mode === 'string' && filters.mode) {
         params.set('mode', filters.mode)
       }
-      const result = await readApiResultOrThrow<ListResponse>(
-        `/api/billing/runs?${params.toString()}`,
-      )
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/runs?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (!request.isCurrent()) return
+      throw err
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [filters.mode, filters.status, filters.triggeredBy, page, pageSize, search])
+  }, [requests, filters.mode, filters.status, filters.triggeredBy, page, pageSize, search])
 
   React.useEffect(() => {
     void loadRows()

@@ -71,6 +71,7 @@ connector only sets dates and prices.
 ## Traps
 
 - Proration is billing's, never the connector's (there is no `cycleContaining` call; an old README said so until 2026-12-09).
+- The subscription card reads billing's account list row (`funding_state`, `grace_until`, `shortfall`, spec 2026-12-15 B1) and `/summary`; with an older billing those fields are absent and the card hides them (`lib/billingAccountCard.ts`). It shows only when the role has `billing.item.view` and `billing.account.view`, and needs `@dainamite/cpq` 1.10.0+ for its spot (peer range `^1.10.0`; with an older cpq neither the card nor the old button would show).
 - Rebuild with `yarn build:packages` after changing billing exports. The connector compiles against billing's `dist`.
 - `cpq-subscription-merged.ts` has no unit test. Playwright specs: `CN/__integration__/TC-CONN-001.spec.ts` (phases, own annual period, line status, terminate, Bill Run), `TC-CONN-002.spec.ts` (activation guard), `TC-CONN-003.spec.ts` (subscription billing account card); the order billing setup flow has none.
 - A billing major moves the connector's `@dainamite/billing` peer range, so changesets releases a connector major with it even without connector changes (6.0.0 with billing 2.0.0; lessons, "Packaging").

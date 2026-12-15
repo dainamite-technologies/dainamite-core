@@ -17,7 +17,7 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 | Line completeness (`isConfigured`) | `lib/lineCompleteness.ts` |
 | Quote permissions in UI | `lib/quotePermissions.ts` |
 | Coded errors in the UI (V-LINE-1 / V-LINE-2 / V-QBUN-3 / `OFFERING_DELETED` with `params.offeringName`, 422 `PRICING_UNAVAILABLE` + `hint`) | `lib/quoteErrorText.ts`: `validationErrorText`, `apiErrorText` map a code to a dictionary key and fall back to the server's English `message`. Show every quote error through them, never `error.message` directly. Wizard Review submit: `workflows/steps/reviewSubmit.ts` |
-| Entities | `data/entities.ts`: `CpqQuoteConfiguration` (`quoteId` = sales quote id, `cpqStatus`, `pricingRevision`, `pricingSummary`, `quoteType`), `CpqQuoteLineConfiguration` (`quoteLineId` = sales line id, `configuration`, `charges`, `nrcTotal`, `mrcTotal`, `isConfigured`, `parentLineId`), `CpqWizardDefinition` (`steps`, `applicability`) |
+| Entities | `data/entities.ts`: `CpqQuoteConfiguration` (`quoteId` = sales quote id, `cpqStatus`, `pricingRevision`, `pricingSummary`, `quoteType`, `isInternal`), `CpqQuoteLineConfiguration` (`quoteLineId` = sales line id, `configuration`, `charges`, `nrcTotal`, `mrcTotal`, `isConfigured`, `parentLineId`), `CpqWizardDefinition` (`steps`, `applicability`) |
 | Quote APIs | `api/quotes/` (list, create), `api/quotes/[quoteId]/` (get, patch, delete), `items/`, `items/[lineId]/`, `items/[lineId]/restore/`, `recalculate/`, `status/`, `clone/`, `api/quotes/attributes/`, `api/quotes/validate-relationships/`, `api/quotes/price/` |
 | Route helpers | `api/_helpers/quoteMutationGuard.ts`, `quoteRouteOpenApi.ts`, `handleArcError.ts` |
 | Delete coupling | `commands/interceptors.ts` (hooks on `sales.quotes.delete`) |
@@ -26,6 +26,7 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 | Wizard runner | `workflows/WizardRunner.tsx`, `workflows/engine.tsx` (transitions), `workflows/registry.ts` (`registerStepType`), `workflows/steps/` |
 | Configurator widget on the sales quote | `widgets/injection/quote-configurator/` |
 | AI tools | `ai-tools/quotes-pack.ts` |
+| Internal quotes: which source quotes are internal (one batched read) | `services/sourceQuoteInternal.ts` (`findInternalQuoteIds`, `withSourceQuoteInternal`) |
 | Service types | `services/types.ts`: `CreateQuoteInput`, `QuoteItemInput`, `QuoteLineResult`, `QuoteResult`, `ValidationError`, `CPQ_STATUSES`, `ALLOWED_TRANSITIONS` |
 
 ## Mandatory reading
@@ -56,6 +57,18 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
   `withQuotePricingWrite`, which locks the quote, checks and bumps
   `pricingRevision`, and emits the quote events after commit (see
   [`../price-adjustments/SKILL.md`](../price-adjustments/SKILL.md)).
+- **Internal quotes** (spec 2026-12-15 Walix iteration 2, C1). `POST /api/cpq/quotes
+  { internal: true }` marks a quote an order-entry flow creates in the
+  background: stored on `CpqQuoteConfiguration.isInternal`, mirrored into
+  `SalesQuote.metadata.cpqInternal`, returned as `internal`. Set on create only
+  (the update schema has no field). `GET /api/cpq/quotes` and
+  `cpq.list_quotes` leave them out unless `includeInternal=true`, also for an
+  exact id `search`; `GET /api/cpq/quotes/{id}` still returns them. Orders,
+  subscriptions, assets and change-log rows answer `sourceQuoteInternal`
+  (`services/sourceQuoteInternal.ts`; a soft-deleted quote keeps its flag) and
+  the pages hide the source-quote link. Clone and ARC quotes are always
+  standard. The core Sales quote pages cannot filter on metadata: an app using
+  internal quotes revokes `sales.quotes.view` from its operators.
 - **`validate-relationships`** checks `CpqProductRelationship` requires /
   excludes before save.
 - **Wizards are data-driven.** `CpqWizardDefinition.steps` declares steps
@@ -94,7 +107,8 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 creates a new `SalesQuote` + lines directly, copies all CPQ rows and the
 price adjustments (`cloneQuoteAdjustments`), and emits
 `cpq.quote.pricing_changed` with cause `clone`. A new quote-side entity must
-be added to this path.
+be added to this path. The clone of an internal quote is a standard quote
+(`isInternal: false`).
 
 ## Anti-patterns to flag in review
 
@@ -118,6 +132,7 @@ be added to this path.
 | `services/__tests__/cpqQuotingService.test.ts` | create guards, status state machine, get, remove item, recalculate |
 | `services/__tests__/cpqQuotingService.arc.test.ts` | ARC quote paths |
 | `services/__tests__/quoteLineCompleteness.test.ts`, `quoteBundleExpansion.test.ts`, `quoteCloneAdjustments.test.ts` | completeness, bundles, clone |
+| `services/__tests__/sourceQuoteInternal.test.ts`, `api/__tests__/internalQuoteRoutes.test.ts`, `api/quotes/__tests__/list-search.test.ts`, `__integration__/TC-CPQ-028.spec.ts` | internal quotes: flag, list filter, `sourceQuoteInternal` |
 | `services/__tests__/cpqWizardService.test.ts` | definition CRUD, `resolveWizard` |
 | `services/__tests__/cpqValidationService.test.ts` | relationships, configuration validation |
 | `services/__tests__/types.test.ts` | `CPQ_STATUSES` / `ALLOWED_TRANSITIONS` |
@@ -140,6 +155,7 @@ Shared mock-EM helpers live in `services/__tests__/_helpers/`.
 - [ ] Sales header / line writes stay inside `cpqQuotingService`, same flush as CPQ rows
 - [ ] `withAtomicFlush` where the same EM is queried after a mutation
 - [ ] Clone path copies every new CPQ-side row
+- [ ] A new quote list or quote lookup decides whether internal quotes belong in it
 - [ ] New step types registered; labels through `useT()`
 - [ ] Validation errors use `ValidationError` from `services/types.ts`
 - [ ] Generic CPQ Definition of Done in [`../SKILL.md`](../SKILL.md)

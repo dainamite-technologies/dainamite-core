@@ -1,8 +1,8 @@
 # Walix Iteration #2 feedback: internal quotes, account issues list, billing account card, list and history polish
 
 **Date**: 2026-12-15
-**Status**: In progress
-**Last synced with code**: 2026-12-15, branch feat/walix-iteration-2-feedback
+**Status**: Implemented
+**Last synced with code**: 2026-12-15, branch feat/walix-iteration-2-feedback (bcfb0c1d)
 **Approval**: scope set by the product owner (Kamil) on 2026-12-15 ("do all package fixes") from the Walix "Iteration #2" review of 2026-12-14; this spec records it and is reviewed with the PR.
 
 **Packages**:
@@ -33,7 +33,7 @@ callers that do not opt in.
 | C3 | cpq | Change history groups device values by asset: the asset name once, then one `{attribute}: {value}` (or `{attribute}: {from} → {to}`) line per attribute, for `created` and `fulfillment` rows | 9 |
 | C4 | cpq | New injection spot `cpq.subscription.detail:cards` (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT`, exported from `@dainamite/cpq/header-actions` next to the header action contracts) rendered after the Subscription details / Pricing cards, context `{ recordId, record, reload }` | 2 |
 | B1 | billing | Accounts list: filters `fundingState` (multi: `not_started`, `funded`, `grace`, `lapsed`), `hasShortfall` (open reservation with `requirement > reserved`), `suspended` (a live item with a `suspended` status period covering today) and `needsAttention` (shortfall OR grace OR lapsed OR suspended OR overdue). Row fields `funding_state`, `grace_until`, `unfunded_from`, `shortfall`, `suspended_items`, filled per page in `afterList`. Columns Funding, Shortfall, Grace until. Same filters on the `billing.list_accounts` AI tool. Writes that change these values clear the account list cache | 4 |
-| B2 | billing | The account Overview no longer shows the record ID. A "Copy ID" header action (`BILLING_ACCOUNT_HEADER_ACTIONS` id `copyId`, priority 600) copies it | 6 |
+| B2 | billing | The account Overview no longer shows the record ID. A "Copy ID" header action (action id `copy-id`, priority `BILLING_ACCOUNT_HEADER_ACTIONS.priorities.copyId` = 600) copies it | 6 |
 | K1 | connector | The subscription "Billing account" header button is replaced by a "Billing account" card in `cpq.subscription.detail:cards`: per account the name (link), mode, active state, funding state, balance (prepaid) or balance due, overdue amount and count, shortfall and grace end when present, next bill date. Same features as before (`billing.item.view`, `billing.account.view`); each read loads on its own so one failing read never blanks the card | 2 |
 
 Out of scope: an order API without a quote (the quote remains the pricing and
@@ -76,7 +76,7 @@ an account-level suspended state in billing.
 - `GET /api/cpq/inventory/subscriptions` list rows: additive `customerName`, `customerKind`.
 - `GET /api/billing/accounts`: four new optional query params, five additive row fields.
 - New public spot id `cpq.subscription.detail:cards`; new header action id
-  `copyId` on billing accounts. The connector widget id
+  `copy-id` (priority key `BILLING_ACCOUNT_HEADER_ACTIONS.priorities.copyId`) on billing accounts. The connector widget id
   `cpq_billing_connector.injection.subscription-billing-account` moves from the
   subscription header actions spot to the cards spot (no known consumer hides or
   replaces it).
@@ -101,6 +101,19 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 | Date | Change |
 |---|---|
 | 2026-12-15 | Created with the implementation |
+| 2026-12-15 | Synced with code: all scope items implemented on `feat/walix-iteration-2-feedback`; status Implemented, Implementation Status table added, header action id corrected to `copy-id` |
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| C1 internal quotes | Implemented | 42c2a8a5 | 2026-12-15 | Migration `Migration20261215100000_cpq_quote_internal`; unit `cpqQuotingService.test.ts`, `quoteCloneAdjustments.test.ts`, `sourceQuoteInternal.test.ts`, `cpqOrderService.test.ts`, `api/__tests__/internalQuoteRoutes.test.ts`, `api/quotes/__tests__/list-search.test.ts`, `__tests__/ai-tools/tools.test.ts`; integration `TC-CPQ-028` (written, not run) |
+| C2 subscription list customer | Implemented | 42c2a8a5 | 2026-12-15 | Unit `subscriptionListCustomers.test.ts`, `api/__tests__/customerNameRoutes.test.ts` |
+| C3 grouped device history | Implemented | 42c2a8a5 | 2026-12-15 | `lib/changeLogFulfillment.ts`; unit `lib/__tests__/changeLogFulfillment.test.ts` |
+| C4 subscription cards spot | Implemented | 42c2a8a5 | 2026-12-15 | `lib/detailCards.ts`, re-exported by `public/headerActions.ts`; unit `public/__tests__/wizardAndHeaderEntries.test.ts` |
+| B1 accounts list issue filters | Implemented | 64cb382f | 2026-12-15 | `lib/accountIssues.ts`; unit `__tests__/lib/accountIssues.test.ts`, `commands/itemStatusPeriods.test.ts`, `commands/listCache.test.ts`, `commands/walletPayments.test.ts`, `commands/transactions.test.ts`, `lib/fundingState.test.ts`, `lib/fundingReactivation.test.ts`, `ai-tools/billing-ai-tools.test.ts`; no integration spec |
+| B2 Copy ID | Implemented | 64cb382f | 2026-12-15 | Unit `components/__tests__/CustomerDisplay.test.tsx` (Overview without the ID) |
+| K1 billing account card | Implemented | bcfb0c1d | 2026-12-15 | `lib/billingAccountCard.ts`; unit `__tests__/lib/billingAccountCard.test.ts`; integration `TC-CONN-003` (changed) |
 
 ## As-built notes
 
@@ -120,7 +133,7 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 - Overdue shows on postpaid accounts always (red above zero) and on prepaid accounts only when above zero (billing's account summary shows it for postpaid only).
 - The card also links the last invoice number (`/backend/billing/invoices/<id>`).
 - States: no card while the billing items load, when there are none or when that read fails; per account a skeleton while its two reads run, and "Could not load the account details." when both fail.
-- The `@dainamite/cpq` peer range stays `^1.1.0`: with cpq below 1.10.0 the page shows neither the old button nor the card (changeset says to upgrade together). The display model is `lib/billingAccountCard.ts`.
+- The connector's `@dainamite/cpq` peer range moves from `^1.1.0` to `^1.10.0` (the first cpq that renders `cpq.subscription.detail:cards`; with an older cpq the page would show neither the old button nor the card). The display model is `lib/billingAccountCard.ts`.
 
 ### Billing
 
@@ -130,4 +143,4 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 - Columns: Funding and Shortfall and Grace until visible; Suspended lines (`suspended_items`) only in the column chooser. Shortfall shows a dash for null and for zero (like Overdue).
 - Row enrichment is scoped by the tenant and every organization of the page's rows (the existing balance query still uses the first row's organization).
 - Cache: the account list pages are cleared after the funding check (`runFundingCheck` option `cache`, passed by the command, the scheduled Bill Run and the CLI), the wallet payment, a top-up capture and a balance adjustment in `reserve` mode, the line status period commands (and their undo), and every item write (once per organization). Not added: `billing.reservations.increase` / `release_increase` (an increase is accepted only when covered, so the shortfall does not change) and the payment allocation paths (they change only `hasOverdue` / `needsAttention` membership, which already went stale there before this change, and overdue also changes with the date alone); those pages refresh at the cache TTL. The row fields themselves are recomputed on every cache hit (`afterList`).
-- B2: the copy action reuses the items page pattern (icon button with tooltip, `copy-id`), keys `billing.accounts.detail.copy_id*`.
+- B2: the copy action reuses the items page pattern (icon button with tooltip), keys `billing.accounts.detail.copy_id*`. The spec first named the action id `copyId`; the code uses action id `copy-id` (as on the item page) and `copyId` only as the priority key (2026-12-15, spec corrected).

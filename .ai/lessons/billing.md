@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A list filter computed from other tables goes stale on a CRUD cache hit even though its `afterList` columns stay current: every write that changes the filter's inputs must clear the list.** (2026-12-15, feat/walix-iteration-2-feedback, `lib/accountIssues.ts`)
+  `GET /api/billing/accounts?needsAttention=true` (also `suspended`, `hasShortfall`, `fundingState`, `hasOverdue`) resolves its accounts in `buildFilters` from reservations, funding, status periods and invoices. On a cache hit the factory replays the cached page and re-runs only `afterList` (`node_modules/@open-mercato/shared/dist/lib/crud/factory.js`, cache-hit branch; `buildFilters` runs only on a miss), so the row's `funding_state` shows `funded` while the page still lists it under `fundingState=grace`. The writers of those inputs clear `billing.account` (`invalidateBillingListCache`: funding check, wallet payment, `reserve` top-up capture and adjustment, status-period and item commands); paths that do not (allocations, reservation increase / release, the date alone) refresh at the TTL. A new filter of this kind needs the same list of clears; test it with the cache on (`yarn mercato test:ephemeral`, check `x-om-cache`).
+
 - **A panel that reads routes behind different ACL features must load them independently, never with one `Promise.all`.** (2026-12-11, Walix item 12, `components/PrepaidPanel.tsx`, `lib/prepaidStatus.ts`)
   The prepaid wallet card read `/accounts/{id}/balance` (`billing.balance.view`) and `/accounts/{id}/credit-status` (`billing.credit.view`) in one `Promise.all`. The Walix operator role had the first feature only: the credit read answered 403, the whole load rejected, the error was swallowed, and the card showed "- COP" while the account header showed 79,900 COP. No error anywhere. Read each value on its own (`Promise.allSettled`, `loadPrepaidStatus`) and hide only the part the role may not see.
 

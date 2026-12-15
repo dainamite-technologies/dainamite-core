@@ -48,11 +48,14 @@ export const getAccountFundingTool = defineAiTool<GetAccountFundingInput, GetAcc
   name: GET_FUNDING.name,
   displayName: 'Get prepaid funding',
   description:
-    'Funding of a prepaid account: { mode, state, graceUntil, unfundedFrom, lastDecisionDate, reservation, amountNeeded }. ' +
+    'Funding of a prepaid account: { mode, state, graceUntil, graceDaysLeft, expectedGraceUntil, unfundedFrom, ' +
+    'lastDecisionDate, reservation, amountNeeded }. ' +
     'With mode off the rest is null. reservation = { periodStart, periodEnd, total (balance), requirement (what the ' +
     'next close debits), reserved, available (balance - reserved), shortfall, status (open | projected) }. ' +
     'state: not_started, funded, grace (unfunded, service on through graceUntil), lapsed (unfunded since the day after ' +
     'graceUntil; unfundedFrom = first unfunded day), or null while an unfunded account waits for its first decision. ' +
+    'graceDaysLeft (grace only) = days until graceUntil, 0 = last day, negative = ended, waiting for the funding check. ' +
+    'expectedGraceUntil = last day of the installation grace it would get, only before the first decision. ' +
     'amountNeeded = money still to pay in. For a lapsed account, reactivation = { reactivationDate, policy (charge | ' +
     'waive), billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, requirement, funds, amountNeeded }: ' +
     'a payment of amountNeeded reactivates it, the new period starts on the payment day and the cycle day moves there; ' +

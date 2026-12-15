@@ -12,6 +12,35 @@ billing data.
 
 ---
 
+## Grace visibility, customer Billing tab (2026-12-15, Walix iteration 3)
+
+**No migration.** Additive, with one label change on the customer page.
+
+- **Customer tab renamed.** The tab injected into the person and company pages
+  is now "Billing" (it was "Billing accounts") and has the sub-tabs Billing
+  accounts, Invoices and Payments. The widget id
+  (`billing.injection.customer-billing-accounts`), the group id used in
+  `?tab=billing-accounts`, the label key (`billing.customerAccounts.tab`) and the
+  priority are unchanged. If your app overrides that key, update the text; if a
+  test finds the tab by its name, match "Billing" exactly.
+- `GET /api/billing/invoices` and `GET /api/billing/payments`: new optional
+  filters `customerId` (every billing account of one CRM person or company that
+  is not deleted) and `customerKind` (`person`, `company`). `customerKind`
+  without `customerId` now answers 400; before, both parameters were ignored and
+  the list came back unfiltered.
+- New `GET /api/billing/customers/{id}/summary?customerKind=`
+  (`billing.account.view`): account counts, one `totals` row per currency, and
+  `invoice_count` / `payment_count` (null without `billing.invoice.view` /
+  `billing.payment.view`). New AI tool `billing.get_customer_summary`.
+- `GET /api/billing/accounts/{id}/summary`: `prepaid.grace` with the grace days
+  in force and their source; null unless `prepaidFundingMode` is `reserve`.
+- `GET /api/billing/accounts/{id}/funding`: `graceDaysLeft` (0 = last day,
+  negative = ended, waiting for the funding check) and `expectedGraceUntil`
+  (before the first funding decision only). A consumer that validates these
+  responses strictly must accept the new fields.
+
+---
+
 ## Accounts that need attention, Copy ID (2026-12-15, Walix iteration 2)
 
 **No migration.** Additive only; nothing to do unless you consume the new fields.

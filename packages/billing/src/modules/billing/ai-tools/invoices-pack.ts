@@ -9,7 +9,7 @@
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import { defineApiBackedAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/api-backed-tool'
-import { DOCUMENT_TYPES, INVOICE_STATUSES } from '../data/validators'
+import { CUSTOMER_KINDS, DOCUMENT_TYPES, INVOICE_STATUSES } from '../data/validators'
 import {
   asRecordArray,
   assertTenantScope,
@@ -31,6 +31,14 @@ export const listInvoicesInput = z.object({
   status: z.enum(INVOICE_STATUSES).optional().describe('Document status. draft = not posted yet (editable).'),
   documentType: z.enum(DOCUMENT_TYPES).optional().describe('invoice, credit_memo, debit_memo or receipt (prepaid top-up).'),
   billAccountId: z.string().uuid().optional().describe('Restrict to the documents of one billing account.'),
+  customerId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .optional()
+    .describe('Restrict to all billing accounts of this customer (CRM person or company id).'),
+  customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Only together with customerId: company or person.'),
   billRunId: z.string().uuid().optional().describe('Restrict to the drafts produced by one Bill Run.'),
   testRun: z
     .boolean()
@@ -63,6 +71,8 @@ export const listInvoicesTool = defineApiBackedAiTool<ListInvoicesInput, unknown
         status: input.status,
         documentType: input.documentType,
         billAccountId: input.billAccountId,
+        customerId: input.customerId,
+        customerKind: input.customerKind,
         billRunId: input.billRunId,
         // The invoices route parses only the literal strings "true" / "false".
         testRun: input.testRun === undefined ? undefined : String(input.testRun),

@@ -852,6 +852,30 @@ faktur korygujących są pokazywane ze znakiem minus.
    testowego ma *Wipe test invoices* i *Delete run*.
 6. Lista kont: kolumny **Balance due** i **Overdue** (na czerwono) oraz
    filtr **Has overdue**.
+7. Konto prepaid przy `prepaidFundingMode = reserve`: *Overview* pokazuje
+   **Installation grace** i **Renewal grace** w dniach, z dopiskiem
+   *(organization default)*, gdy konto nie ma własnej wartości. Przy trybie
+   `off` tych pól nie ma.
+8. Karta **Reservation** (zakładka *Balance & top-ups*): w karencji *Grace
+   until* ma liczbę dni (*6 days left*, w ostatnim dniu *last day*, później
+   *grace ended* do czasu funding check). Przed pierwszą decyzją, gdy portfel
+   nie pokrywa okresu: data z dopiskiem *(expected)*. Dni liczone są w UTC.
+9. Nagłówek konta: w karencji znacznik **Grace until …**, po jej upływie (po
+   funding check) **Lapsed since …**. Po doładowaniu lub korekcie salda kafelki,
+   znacznik i karta *Reservation* odświeżają się bez przeładowania strony.
+
+### 10b-1. Zakładka Billing na karcie klienta
+1. Otwórz osobę lub firmę z kontami rozliczeniowymi → zakładka **Billing**
+   (wcześniej *Billing accounts*).
+2. Kafelki: *Active accounts*, *Prepaid balance* (tylko gdy jest konto
+   prepaid), *Balance due* z częścią przeterminowaną na czerwono, *Needs
+   attention*. Każda waluta ma własny wiersz, kwoty w różnych walutach nie są
+   sumowane.
+3. Podzakładki **Billing accounts**, **Invoices**, **Payments** z liczbą
+   rekordów; faktury i płatności są ze wszystkich kont klienta, z kolumną
+   *Account*. Faktur z przebiegów testowych tu nie ma.
+4. Rola bez `billing.invoice.view` / `billing.payment.view` nie widzi danej
+   podzakładki i nie dostaje komunikatu *Access denied*.
 
 ### 10c. Prepaid — z góry / z dołu, wiele cykli naraz
 1. Konto prepaid z *Next bill date* `2026-11-14`, pozycje: jednorazowa 99 i

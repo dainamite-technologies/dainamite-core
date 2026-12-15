@@ -41,6 +41,7 @@ Every tool calls an existing billing REST route in-process. So the tool needs th
 |---|---|---|
 | `billing.list_accounts` | `GET /api/billing/accounts` | `billing.account.view` |
 | `billing.get_account` | `GET /api/billing/accounts?id=` + `GET /api/billing/accounts/:id/summary` | `billing.account.view` |
+| `billing.get_customer_summary` | `GET /api/billing/customers/:id/summary` (totals over all billing accounts of one customer, one row per currency) | `billing.account.view` |
 | `billing.list_items` | `GET /api/billing/items` | `billing.item.view` |
 | `billing.list_usage` | `GET /api/billing/usage` | `billing.usage.view` |
 | `billing.list_invoices` | `GET /api/billing/invoices` | `billing.invoice.view` |
@@ -56,13 +57,14 @@ Every tool calls an existing billing REST route in-process. So the tool needs th
 | `billing.list_run_outcomes` | `GET /api/billing/run-outcomes` | `billing.run.view` |
 | `billing.list_item_status_periods` | `GET /api/billing/items/status-periods` (rows with the line name and status / charging / dates labels) | `billing.item.view` |
 | `billing.get_item_schedule` | `GET /api/billing/items?id=` (one line: regular price, own period, billed-through day, phases with dates, names and prices, status periods, all with labels) | `billing.item.view` |
-| `billing.get_account_funding` | `GET /api/billing/accounts/:id/funding` (funding state `not_started` / `funded` / `grace` / `lapsed`, `graceUntil`, `unfundedFrom`, reservation: period, requirement, reserved, available, shortfall, and `amountNeeded`; for a `lapsed` account `amountNeeded` is the payment that reactivates it, with the `reactivation` quote; `unfundedWindows` lists waived or charged unfunded days) | `billing.funding.view` |
+| `billing.get_account_funding` | `GET /api/billing/accounts/:id/funding` (funding state `not_started` / `funded` / `grace` / `lapsed`, `graceUntil`, `graceDaysLeft`, `expectedGraceUntil`, `unfundedFrom`, reservation: period, requirement, reserved, available, shortfall, and `amountNeeded`; for a `lapsed` account `amountNeeded` is the payment that reactivates it, with the `reactivation` quote; `unfundedWindows` lists waived or charged unfunded days) | `billing.funding.view` |
 | `billing.preview_reservation` | `POST /api/billing/accounts/:id/reservation/preview` (saves nothing: the requirement, reserved, available and `amountNeeded` if items were added or ended) | `billing.funding.view` |
 | `cpq_billing_connector.get_order_setup` (connector) | `GET /api/cpq_billing_connector/order-setups/:orderId` | `cpq_billing_connector.order_setup.view` |
 
 Notes:
 
-- `billing.get_account` includes the receivables summary and, for prepaid accounts, the balance, balance status, credit limit and last statement.
+- `billing.get_account` includes the receivables summary and, for prepaid accounts, the balance, balance status, credit limit, last statement and, in funded prepaid, the installation and renewal grace days with their source (account or organization default).
+- For a question about a customer as a whole ("what does Acme owe?"), the agent reads `billing.get_customer_summary`. `billing.list_invoices` and `billing.list_payments` take the same `customerId` (and `customerKind`) to list the records of all its accounts. The invoice and payment counts are null when the user may not read invoices or payments.
 - `billing.get_invoice` drops the buyer / seller snapshots (names, addresses, tax ids) unless the call asks for them with `includeParties: true`.
 - A Bill Run commits its accounts in chunks, so `billing.get_bill_run` on a `running` run shows `summary.progress` (accounts done of total) and the outcomes written so far; a run stopped by an error is `failed` with `summary.error` and keeps those outcomes.
 - A bank CSV import runs in the background, so `billing.get_payment_import` is how the agent learns the result: the counts are final only when `status` is `completed`. `billing.list_payments` with `importId` lists the payments of one import.

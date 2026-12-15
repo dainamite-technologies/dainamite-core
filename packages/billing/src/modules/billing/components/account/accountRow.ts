@@ -34,6 +34,9 @@ export type AccountRow = {
   installation_grace_days?: number | null
   auto_send_invoice: boolean
   is_active: boolean
+  /** Stored funding state (funded prepaid) and the last day of its grace. */
+  funding_state?: string | null
+  grace_until?: string | null
   created_at: string
   updated_at: string
 }

@@ -5,19 +5,19 @@ import { createCompanyFixture } from '@open-mercato/core/helpers/integration/crm
 import { call, deleteAccount, uniq } from './prepaidFixtures'
 
 /**
- * TC-BILL-024: Billing accounts tab on the customer page (UI)
+ * TC-BILL-024: Billing tab on the customer page (UI)
  * Category: BILL - UI
  * Priority: Medium
  * Spec: .ai/specs/2026-12-14-walix-initial-build-feedback.md (B4)
  *
- *   1. A company with one billing account shows a "Billing accounts" tab on
- *      its page (companies-v2), listing that account.
+ *   1. A company with one billing account shows a "Billing" tab on its page
+ *      (companies-v2), listing that account on its first sub-tab.
  *   2. Clicking the account row opens the account page.
  *
  * Self-contained: own company and account, deleted after.
  */
 
-test.describe('TC-BILL-024: billing accounts tab on the customer page', () => {
+test.describe('TC-BILL-024: billing tab on the customer page', () => {
   let token = ''
   const accounts: string[] = []
   const cleanup: Array<() => Promise<unknown>> = []
@@ -54,7 +54,7 @@ test.describe('TC-BILL-024: billing accounts tab on the customer page', () => {
 
     await login(page, 'admin')
     await page.goto(`/backend/customers/companies-v2/${companyId}`, { waitUntil: 'domcontentloaded' })
-    const tab = page.getByRole('tab', { name: 'Billing accounts' })
+    const tab = page.getByRole('tab', { name: 'Billing', exact: true })
     await expect(tab).toBeVisible({ timeout: 15_000 })
     await tab.click()
     const list = page.getByTestId('billing-customer-accounts')

@@ -57,7 +57,8 @@ export const openApi = {
       summary: 'Get the funding and wallet reservation of a prepaid account',
       parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
       description:
-        'Returns `{ mode, state, graceUntil, unfundedFrom, lastDecisionDate, reservation, amountNeeded }`. With ' +
+        'Returns `{ mode, state, graceUntil, unfundedFrom, lastDecisionDate, graceDaysLeft, expectedGraceUntil, reservation, ' +
+        'amountNeeded }`. With ' +
         '`mode: off` everything else is null. With `mode: reserve`, `reservation` is `{ periodStart, periodEnd, total, ' +
         'requirement, reserved, available, shortfall, status }` (4-decimal strings): `status: open` is the stored ' +
         'reservation, `projected` means none is open yet and shows what the next credit would reserve. `requirement` is ' +
@@ -66,7 +67,10 @@ export const openApi = {
         '`state` is `not_started` (no billable item), `funded`, `grace` (unfunded, service on through `graceUntil`), ' +
         '`lapsed` (unfunded since the day after `graceUntil`), or null while an unfunded account waits for its first ' +
         'funding decision. `unfundedFrom` is the first unfunded day (grace and lapsed). `lastDecisionDate` is the day ' +
-        'of the latest decision: payments and funding checks dated before it are refused (rule 17). For a `lapsed` ' +
+        'of the latest decision: payments and funding checks dated before it are refused (rule 17). `graceDaysLeft` ' +
+        '(`grace` only) is the number of days until `graceUntil`, from today (UTC) or the latest decision day when that ' +
+        'is later: 0 = the last day, negative = ended, waiting for the next funding check. `expectedGraceUntil` is the ' +
+        'last day of installation grace an unfunded account would get, while it waits for its first decision. For a `lapsed` ' +
         'account `reactivation` quotes what a payment must bring to reactivate it (rule 18): `{ reactivationDate, policy, ' +
         'billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, requirement, funds, amountNeeded }`, ' +
         'dated today or the latest decision day when that is later; `amountNeeded` then equals it. `unfundedWindows` lists ' +

@@ -174,6 +174,8 @@ On the same page, click the **Assets** tab.
 - Default sub-tab showing subscriptions for this customer
 - Table with: Code, Name, Status, MRC, Billing Cycle, Start Date, Term End
 - Our subscription is listed with green "active" badge and MRC $950.00
+- When some of its items are in grace, suspended or paused and the subscription is not, a tag next to
+  the status says how many, for example "1 of 3 items in grace period"
 - "View full inventory →" link at the bottom
 
 **Expected — Subscription Items sub-tab:**
@@ -790,6 +792,12 @@ terminated from the inventory. Each action is dated and billing follows it throu
 | `suspended` | `active` (resume), `terminated`, `superseded` |
 | `grace` | `active` (resume), `suspended`, `terminated`, `superseded` |
 | `terminated`, `expired`, `superseded` |: (terminal) |
+
+**Item status on the subscription.** An item action does not change the subscription's status: a subscription
+with one item in grace stays `active`. Its header (and the customer's Inventory tab) then shows one tag per
+stop status, for example "1 of 3 items in grace period". A bundle stopped as a whole counts as one item, a
+child stopped on its own counts separately, and ended items are not counted. Keep the subscription `active`
+in that case: amend, renew and cancel work only on an `active` or `suspended` subscription.
 
 **Statuses and their billing effect (defaults):**
 

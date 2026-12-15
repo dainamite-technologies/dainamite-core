@@ -3,6 +3,7 @@ import {
   BALANCE_SQL,
   LAST_INVOICE_SQL,
   LAST_STATEMENT_SQL,
+  accountGraceDays,
   getAccountArSummary,
   getAccountWorkspaceSummary,
 } from '../../lib/accountSummary'
@@ -91,7 +92,36 @@ describe('getAccountWorkspaceSummary (Spec F, F8)', () => {
       balance_status: 'low', // 8.50 ≤ the 10.00 org default threshold
       credit_limit: '100.0000',
       last_statement: { id: 'st-1', period_start: '2026-10-14', period_end: '2026-11-13', closing_balance: '8.5000' },
+      grace: null, // prepaidFundingMode is not `reserve`
     })
+    // Settings are read once for the threshold and the grace defaults.
+    expect(em.findOne).toHaveBeenCalledTimes(1)
     expect(result.last_invoice).toBeNull()
+  })
+})
+
+describe('accountGraceDays (Walix iteration 3, B1)', () => {
+  const settings = { prepaidFundingMode: 'reserve', defaultInstallationGraceDays: 2, defaultRenewalGraceDays: 4 } as never
+
+  it('uses the organization default for a value the account does not set', () => {
+    expect(accountGraceDays({ installationGraceDays: null, renewalGraceDays: 6 }, settings)).toEqual({
+      installation_days: 2,
+      installation_source: 'organization',
+      renewal_days: 6,
+      renewal_source: 'account',
+    })
+  })
+
+  it('keeps an own value of 0 apart from "not set"', () => {
+    expect(accountGraceDays({ installationGraceDays: 0 }, settings)).toEqual({
+      installation_days: 0,
+      installation_source: 'account',
+      renewal_days: 4,
+      renewal_source: 'organization',
+    })
+  })
+
+  it('is null outside funded prepaid', () => {
+    expect(accountGraceDays({ installationGraceDays: 2 }, { prepaidFundingMode: 'off' } as never)).toBeNull()
   })
 })

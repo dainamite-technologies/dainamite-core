@@ -9,13 +9,15 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useLatestRequest } from './useLatestRequest'
 import { formatMoney } from './InvoicesTable'
+import type { CustomerKind } from '../data/validators'
 import { paymentDetailHref } from '../lib/navigation'
 import { formatBillingDay } from '../lib/displayDate'
 
 /**
  * Billing payments table (Spec C) — shared by the Payments list page and the
- * Payments section of a billing account. `billAccountId` / `importId` pin
- * the list; row click opens the payment.
+ * Payments section of a billing account. `billAccountId` / `importId` /
+ * `customerId` (every billing account of one customer) pin the list; row
+ * click opens the payment.
  */
 
 export type PaymentRow = {
@@ -77,6 +79,9 @@ export type PaymentsTableProps = {
   title: string
   tableId: string
   billAccountId?: string
+  /** Pin the list to every billing account of one customer (customer Billing tab). */
+  customerId?: string
+  customerKind?: CustomerKind
   importId?: string
   pageSize?: number
   /** Bumped by the host to force a reload (e.g. after an upload). */
@@ -84,7 +89,17 @@ export type PaymentsTableProps = {
   actions?: React.ReactNode
 }
 
-export function PaymentsTable({ title, tableId, billAccountId, importId, pageSize = 25, reloadKey = 0, actions }: PaymentsTableProps) {
+export function PaymentsTable({
+  title,
+  tableId,
+  billAccountId,
+  customerId,
+  customerKind,
+  importId,
+  pageSize = 25,
+  reloadKey = 0,
+  actions,
+}: PaymentsTableProps) {
   const t = useT()
   const locale = useLocale()
   const router = useRouter()
@@ -121,6 +136,10 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
     try {
       const params = new URLSearchParams({ page: String(page), pageSize: String(Math.min(pageSize, 100)) })
       if (billAccountId) params.set('billAccountId', billAccountId)
+      if (customerId) {
+        params.set('customerId', customerId)
+        if (customerKind) params.set('customerKind', customerKind)
+      }
       if (importId) params.set('importId', importId)
       if (search.trim()) params.set('search', search.trim())
       if (typeof filters.status === 'string' && filters.status) params.set('status', filters.status)
@@ -138,7 +157,7 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
       if (request.isCurrent()) setLoading(false)
     }
     // reloadKey forces a refetch from the host.
-  }, [requests, billAccountId, filters.status, importId, page, pageSize, search, t, reloadKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [requests, billAccountId, customerId, customerKind, filters.status, importId, page, pageSize, search, t, reloadKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     void load()

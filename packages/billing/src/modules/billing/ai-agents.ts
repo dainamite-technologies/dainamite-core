@@ -18,6 +18,7 @@ export const BILLING_AGENT_ID = 'billing.operator_assistant'
 export const BILLING_AGENT_READ_TOOLS: readonly string[] = [
   'billing.list_accounts',
   'billing.get_account',
+  'billing.get_customer_summary',
   'billing.list_items',
   'billing.list_usage',
   'billing.list_invoices',
@@ -123,7 +124,8 @@ const SYSTEM_PROMPT = [
   'TOOLS',
   'Use only the billing.* tools and the general search / attachments / meta tools you are given. List tools page with',
   'limit (max 100) and page; when total exceeds what you fetched, say so instead of guessing. Resolve names to ids with',
-  'billing.list_accounts before calling a get tool.',
+  'billing.list_accounts before calling a get tool. For a question about a customer as a whole, use',
+  'billing.get_customer_summary, then the list tools with customerId.',
   '',
   'RULES',
   '1. Never state an amount, balance, count, date or status that did not come from a tool result in this conversation.',

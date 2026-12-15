@@ -30,7 +30,7 @@ automatically on open receivables.
 | Commands | `BL/commands/payments.ts`: `billing.payments.{import,import_retry,import_process,create,assign,unassign,allocate,unallocate,ignore,restore,convert_to_topup}` |
 | Routes | `BL/api/payments/route.ts`, `BL/api/payments/[id]/route.ts`, `BL/api/payments/{import,assign,unassign,allocate,unallocate,ignore,restore,convert-to-topup}/route.ts`, `BL/api/payment-imports/route.ts`, `BL/api/payment-imports/[id]/route.ts`, `BL/api/payment-imports/[id]/retry/route.ts` |
 | Subscribers | `BL/subscribers/payment-captured-to-paid.ts`, `invoice-apply-credit.ts`, `debit-memo-apply-credit.ts` |
-| UI | `BL/backend/billing/payments/` (list, `[id]`, `imports/[id]`), `BL/components/PaymentsTable.tsx`, `AllocatePaymentDialog.tsx`, `ManualPaymentDialog.tsx`, `PaymentUploadDialog.tsx`, `AccountPaymentsSection.tsx` |
+| UI | `BL/backend/billing/payments/` (list, `[id]`, `imports/[id]`), `BL/components/PaymentsTable.tsx` (pinned by `billAccountId`, `importId`, or `customerId` + `customerKind`), `AllocatePaymentDialog.tsx`, `ManualPaymentDialog.tsx`, `PaymentUploadDialog.tsx`, `AccountPaymentsSection.tsx` |
 | Sample data CLI | `yarn mercato billing payments-sample` (`BL/cli.ts`, `BL/lib/seeds/paymentsSample.ts`), built from real posted invoices |
 | AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_payments`, `billing.get_payment`, `billing.get_payment_import`), `BL/ai-tools/mutation-pack.ts` (`billing.record_payment`, `billing.import_payments`, `billing.retry_payment_import`) |
 

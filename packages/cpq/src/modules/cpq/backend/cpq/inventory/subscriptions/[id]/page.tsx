@@ -9,6 +9,7 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { CustomerLink } from '../../../../../components/CustomerLink'
 import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { SubscriptionItemStopTags } from '../../../../../components/SubscriptionItemStopTags'
 import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT } from '../../../../../lib/detailCards'
 import { groupFulfillmentEntries } from '../../../../../lib/changeLogFulfillment'
@@ -654,6 +655,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             <Tag variant={subscriptionStatusMap[sub.status as SubscriptionStatus] ?? 'neutral'} dot>
               {inventoryStatusLabel(t, sub.status)}
             </Tag>
+            <SubscriptionItemStopTags subscriptionStatus={sub.status} items={sub.items} />
             <Tag variant="neutral">{billingCycleText(t, sub.billingCycle)}</Tag>
             {transitioning && <Spinner />}
           </div>

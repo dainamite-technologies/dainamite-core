@@ -1,10 +1,12 @@
 /**
- * `billing.list_accounts` + `billing.get_account`.
+ * `billing.list_accounts` + `billing.get_account` + `billing.get_customer_summary`.
  *
  * Read-only wrappers over `GET /api/billing/accounts` (CRUD list, also used
  * with `?id=` by the account detail page) and
  * `GET /api/billing/accounts/:id/summary` (receivables + prepaid balance
- * summary shown on the account workspace).
+ * summary shown on the account workspace), and over
+ * `GET /api/billing/customers/:id/summary` (totals of all accounts of one
+ * customer, shown on the customer's Billing tab).
  */
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
@@ -123,7 +125,8 @@ export const getAccountTool = defineAiTool<GetAccountInput, GetAccountOutput>({
   description:
     'Fetch one billing account with its receivables summary: open / overdue amounts, last invoice, bill cycle and ' +
     'next bill date, and for prepaid accounts the current balance, balance status (ok / low / exhausted), credit ' +
-    'limit and last statement. Returns { found: false } when the account is missing or outside the caller scope.',
+    'limit, last statement and, in funded prepaid, the grace days in force (grace: installation_days / renewal_days, ' +
+    'each with its source: account or organization default). Returns { found: false } when the account is missing or outside the caller scope.',
   inputSchema: getAccountInput,
   requiredFeatures: [ACCOUNT_VIEW_FEATURE],
   tags: ['read', 'billing'],
@@ -157,9 +160,40 @@ export const getAccountTool = defineAiTool<GetAccountInput, GetAccountOutput>({
   },
 })
 
+export const getCustomerSummaryInput = z.object({
+  customerId: z.string().trim().min(1).max(255).describe('CRM person or company id.'),
+  customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Customer type: company or person. Omit for either.'),
+})
+
+export type GetCustomerSummaryInput = z.infer<typeof getCustomerSummaryInput>
+
+export const getCustomerSummaryTool = defineApiBackedAiTool<GetCustomerSummaryInput, unknown, unknown>({
+  name: 'billing.get_customer_summary',
+  displayName: 'Get customer billing summary',
+  description:
+    'Billing totals of one customer over all its billing accounts: accounts { total, active, needs_attention ' +
+    '(shortfall, grace, lapsed, suspended or overdue) }; totals, one row per currency { currency_code, prepaid_balance ' +
+    '(null without prepaid accounts), balance_due, overdue_amount }, never to be added across currencies; invoice_count ' +
+    'and payment_count (null when the user may not read invoices or payments). A customer without billing accounts, or ' +
+    'an unknown id, returns zeros and empty totals. For the records use billing.list_accounts, billing.list_invoices ' +
+    'and billing.list_payments with the same customerId.',
+  inputSchema: getCustomerSummaryInput,
+  requiredFeatures: [ACCOUNT_VIEW_FEATURE],
+  toOperation: (input, ctx) => {
+    assertTenantScope(ctx)
+    return {
+      method: 'GET',
+      path: `/billing/customers/${encodeURIComponent(input.customerId)}/summary`,
+      query: input.customerKind ? { customerKind: input.customerKind } : {},
+    }
+  },
+  mapResponse: (response) => response.data,
+})
+
 export const accountsAiTools: BillingAiToolDefinition[] = [
   asBillingTool(listAccountsTool),
   asBillingTool(getAccountTool),
+  asBillingTool(getCustomerSummaryTool),
 ]
 
 export default accountsAiTools

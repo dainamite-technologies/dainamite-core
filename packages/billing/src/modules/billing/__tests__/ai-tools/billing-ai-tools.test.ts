@@ -62,6 +62,7 @@ beforeEach(() => {
 const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.list_accounts', [['GET', 'api/accounts/route.ts']]],
   ['billing.get_account', [['GET', 'api/accounts/route.ts'], ['GET', 'api/accounts/[id]/summary/route.ts']]],
+  ['billing.get_customer_summary', [['GET', 'api/customers/[id]/summary/route.ts']]],
   ['billing.list_items', [['GET', 'api/items/route.ts']]],
   ['billing.list_usage', [['GET', 'api/usage/route.ts']]],
   ['billing.list_invoices', [['GET', 'api/invoices/route.ts']]],
@@ -260,6 +261,26 @@ describe('billing list tools', () => {
         dueTo: '2026-11-30',
       },
     })
+  })
+
+  it.each(['billing.list_invoices', 'billing.list_payments'])('%s passes the customer filter on', async (name) => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool(name).inputSchema.parse({ customerId: 'cust-1', customerKind: 'person' })
+    await tool(name).handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25, customerId: 'cust-1', customerKind: 'person' })
+  })
+
+  it('billing.get_customer_summary reads the summary route and returns it unchanged', async () => {
+    const summary = { accounts: { total: 1, active: 1, needs_attention: 0 }, totals: [], invoice_count: null, payment_count: 0 }
+    mockRun.mockResolvedValueOnce(ok(summary))
+    const input = tool('billing.get_customer_summary').inputSchema.parse({ customerId: 'a/b', customerKind: 'company' })
+    const result = await tool('billing.get_customer_summary').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0]).toEqual({
+      method: 'GET',
+      path: '/billing/customers/a%2Fb/summary',
+      query: { customerKind: 'company' },
+    })
+    expect(result).toEqual(summary)
   })
 
   it('rejects malformed filters before calling the route', () => {

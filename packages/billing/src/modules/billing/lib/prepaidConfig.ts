@@ -18,9 +18,14 @@ function asNumberString(value: unknown, fallback: string): string {
   return fallback
 }
 
+/** Low-balance threshold default of already loaded settings — numeric string (default '0'). */
+export function lowBalanceThresholdDefaultOf(settings: Pick<BillingSettings, 'lowBalanceThresholdDefault'>): string {
+  return asNumberString(settings.lowBalanceThresholdDefault, '0')
+}
+
 /** Low-balance threshold default — numeric string (default '0'). */
 export async function getLowBalanceThresholdDefault(em: EntityManager, scope: SettingsScope): Promise<string> {
-  return asNumberString((await getBillingSettings(em, scope)).lowBalanceThresholdDefault, '0')
+  return lowBalanceThresholdDefaultOf(await getBillingSettings(em, scope))
 }
 
 /** Near-credit-limit buffer default — numeric string (default '0'). */

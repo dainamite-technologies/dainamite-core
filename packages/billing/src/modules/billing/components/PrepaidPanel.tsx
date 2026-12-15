@@ -7,15 +7,19 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../lib/displayDate'
 import { formatBillingMoney } from '../lib/displayMoney'
 import { loadPrepaidStatus } from '../lib/prepaidStatus'
+import { mayCall, QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
+import { useFeatureAccess } from './useFeatureAccess'
+import { useOptionalBillingSettings } from './useOptionalBillingSettings'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { TransactionDescription } from './TransactionDescription'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
-import { apiCall, apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { StatCard, Stat } from './DetailFields'
 import { ReservationPanel } from './ReservationPanel'
+import { useLatestRequest } from './useLatestRequest'
 import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
 import { BILLING_PREPAID_BALANCE_CARD_HANDLE } from '../lib/componentHandles'
 
@@ -158,31 +162,48 @@ export function PrepaidPanel({
   const [adjAmount, setAdjAmount] = React.useState('')
   const [adjReason, setAdjReason] = React.useState('')
   const [adjSubmitting, setAdjSubmitting] = React.useState(false)
-  // Spec 0 (E-D1): online top-ups need the optional payment gateways module.
-  const [gatewayTopups, setGatewayTopups] = React.useState(false)
-  React.useEffect(() => {
-    let cancelled = false
-    void apiCall<{ capabilities?: { gatewayTopups?: boolean } }>('/api/billing/settings').then((call) => {
-      if (!cancelled) setGatewayTopups(call.ok && call.result?.capabilities?.gatewayTopups === true)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  // Reads and actions behind features the role may lack (Walix iteration 2,
+  // B3). The framework toasts "Access denied" and throws on every 403, so a
+  // route the role cannot use is not called at all (features from the shell
+  // payload); without that payload the read goes out quietly and a 403 hides
+  // only its own part.
+  const creditAccess = useFeatureAccess('billing.credit.view')
+  const topupAccess = useFeatureAccess('billing.topup.create')
+  const adjustAccess = useFeatureAccess('billing.balance.adjust')
+  // Spec 0 (E-D1): online top-ups need the optional payment gateways module,
+  // reported by `GET /api/billing/settings` (`billing.settings.view`). Read
+  // only for a role that may start a top-up; a role that may not read the
+  // settings gets no Top up button (nothing tells it a gateway exists).
+  const settings = useOptionalBillingSettings<{ capabilities?: { gatewayTopups?: boolean } }>(mayCall(topupAccess))
+  const gatewayTopups = settings?.capabilities?.gatewayTopups === true
   const pageSize = 10
 
   // Balance and credit load independently: a role without `billing.credit.view`
-  // (403 on credit-status) still sees the balance; the credit row is hidden.
+  // still sees the balance; the credit row is hidden and credit-status is not
+  // called (no 403, no toast).
+  const canReadCredit = mayCall(creditAccess)
+  // The status loads once while the features are still loading (credit
+  // skipped) and again once access is known; the answers arrive in any
+  // order, so only the latest request writes (the first one could otherwise
+  // clear the credit row last).
+  const statusRequests = useLatestRequest()
   const loadStatus = React.useCallback(async () => {
+    const request = statusRequests.begin()
     const status = await loadPrepaidStatus(
       () => readApiResultOrThrow<BalanceSnapshot>(`/api/billing/accounts/${accountId}/balance`),
-      () => readApiResultOrThrow<CreditSnapshot>(`/api/billing/accounts/${accountId}/credit-status`),
+      canReadCredit
+        ? () =>
+            readApiResultOrThrow<CreditSnapshot>(`/api/billing/accounts/${accountId}/credit-status`, {
+              headers: { ...QUIET_FORBIDDEN_HEADERS },
+            })
+        : null,
     )
+    if (!request.isCurrent()) return
     // A failed refresh keeps the balance shown before; a credit read the role
     // may not do stays hidden.
     setBalance((previous) => status.balance ?? previous)
     setCredit(status.credit)
-  }, [accountId])
+  }, [accountId, canReadCredit, statusRequests])
 
   const loadTransactions = React.useCallback(async () => {
     setLoading(true)
@@ -344,10 +365,12 @@ export function PrepaidPanel({
                 {t('billing.prepaid.topup.action', 'Top up')}
               </Button>
             ) : null}
-            <Button type="button" variant="outline" onClick={() => setAdjustOpen(true)}>
-              <SlidersHorizontal size={16} />
-              {t('billing.prepaid.adjust.action', 'Adjust')}
-            </Button>
+            {mayCall(adjustAccess) ? (
+              <Button type="button" variant="outline" onClick={() => setAdjustOpen(true)}>
+                <SlidersHorizontal size={16} />
+                {t('billing.prepaid.adjust.action', 'Adjust')}
+              </Button>
+            ) : null}
           </>
         ) : null}
 

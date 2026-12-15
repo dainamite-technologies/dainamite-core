@@ -231,7 +231,7 @@
   "cpq.inventory.status.active": "Activo",
   "cpq.inventory.status.cancelled": "Cancelado",
   "cpq.inventory.status.delivered": "Entregado",
-  "cpq.inventory.status.expired": "Vencido",
+  "cpq.inventory.status.expired": "Expirado",
   "cpq.inventory.status.grace": "Periodo de gracia",
   "cpq.inventory.status.other": "Otro estado",
   "cpq.inventory.status.paused": "En pausa",

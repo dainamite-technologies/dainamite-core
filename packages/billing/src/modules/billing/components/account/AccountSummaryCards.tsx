@@ -88,7 +88,7 @@ export function AccountSummaryCards({
             label={t('billing.accounts.summary.balance', 'Balance')}
             value={
               <span className="inline-flex items-center gap-2">
-                {formatMoney(summary.prepaid.balance, currency)}
+                {formatMoney(summary.prepaid.balance, currency, locale)}
                 <Tag variant={balanceVariant(summary.prepaid.balance_status)}>
                   {statusLabel(summary.prepaid.balance_status)}
                 </Tag>
@@ -97,26 +97,26 @@ export function AccountSummaryCards({
           />
           <Stat
             label={t('billing.accounts.columns.credit_limit', 'Credit limit')}
-            value={formatMoney(summary.prepaid.credit_limit, currency)}
+            value={formatMoney(summary.prepaid.credit_limit, currency, locale)}
           />
         </>
       ) : (
         <>
           <Stat
             label={t('billing.accounts.summary.balance_due', 'Balance due')}
-            value={formatMoney(summary.open_amount, currency)}
+            value={formatMoney(summary.open_amount, currency, locale)}
           />
           <Stat
             label={t('billing.accounts.summary.overdue', 'Overdue')}
             value={
               <span className={Number(summary.overdue_amount) > 0 ? 'text-status-error-text' : undefined}>
-                {formatMoney(summary.overdue_amount, currency)} ({summary.overdue_count})
+                {formatMoney(summary.overdue_amount, currency, locale)} ({summary.overdue_count})
               </span>
             }
           />
           <Stat
             label={t('billing.accounts.summary.credit', 'Unapplied credit')}
-            value={formatMoney(summary.credit_amount, currency)}
+            value={formatMoney(summary.credit_amount, currency, locale)}
           />
         </>
       )}
@@ -157,7 +157,7 @@ export function AccountSummaryCards({
           value={
             summary.last_invoice ? (
               <Link href={`/backend/billing/invoices/${summary.last_invoice.id}`} className="text-primary hover:underline">
-                {summary.last_invoice.number} · {formatMoney(summary.last_invoice.total_gross, currency)}
+                {summary.last_invoice.number} · {formatMoney(summary.last_invoice.total_gross, currency, locale)}
               </Link>
             ) : (
               '-'

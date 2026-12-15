@@ -15,6 +15,7 @@ import { withChargeWaterfall } from './priceAdjustments/chargeWaterfall'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
 import { assertAmendEffectiveDateAllowed } from '../lib/arcEffectiveDate'
+import { buildSalesCustomerSnapshot, loadSalesCustomerSnapshot } from '../lib/salesCustomerSnapshot'
 import { buildPricingConfiguration } from '../lib/pricingContext'
 import { emitQuoteWriteEvents, type QuoteWriteEvents } from './priceAdjustments/quotePricingEvents'
 import { computeWaterfallSummary } from './priceAdjustments/pricingSnapshot'
@@ -129,7 +130,7 @@ export class DefaultCpqQuotingService {
     }
 
     // Build customer snapshot
-    const customerSnapshot = buildCustomerSnapshot(customer)
+    const customerSnapshot = buildSalesCustomerSnapshot(customer)
 
     // Build initial quote context from customer
     const quoteContext: Record<string, string | number | boolean> = {
@@ -1724,36 +1725,6 @@ async function resolveQuoteSideData(
   }
 }
 
-function buildCustomerSnapshot(customer: CustomerEntity): Record<string, unknown> {
-  return {
-    customer: {
-      id: customer.id,
-      kind: customer.kind,
-      displayName: customer.displayName,
-      primaryEmail: customer.primaryEmail ?? null,
-      primaryPhone: customer.primaryPhone ?? null,
-      personProfile: customer.personProfile
-        ? {
-            id: customer.personProfile.id,
-            firstName: customer.personProfile.firstName ?? null,
-            lastName: customer.personProfile.lastName ?? null,
-            preferredName: customer.personProfile.preferredName ?? null,
-          }
-        : null,
-      companyProfile: customer.companyProfile
-        ? {
-            id: customer.companyProfile.id,
-            legalName: customer.companyProfile.legalName ?? null,
-            brandName: customer.companyProfile.brandName ?? null,
-            domain: customer.companyProfile.domain ?? null,
-            websiteUrl: customer.companyProfile.websiteUrl ?? null,
-          }
-        : null,
-    },
-    contact: null,
-  }
-}
-
 function computeLineTotals(
   charges: ResolvedCharge[],
   quantity: number,
@@ -2198,6 +2169,9 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     tenantId: scope.tenantId,
     quoteNumber,
     customerEntityId: sub.customerId,
+    // The sales quote page and the "New quotes" widget read the customer
+    // from the snapshot, as on quotes created by `createQuote`.
+    customerSnapshot: await loadSalesCustomerSnapshot(em, sub.customerId, scope),
     currencyCode: sub.currencyCode,
     subtotalNetAmount: '0',
     subtotalGrossAmount: '0',

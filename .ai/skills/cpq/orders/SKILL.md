@@ -15,6 +15,7 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 | Order pricing summary | `services/orderPricingSummary.ts` (quote-style waterfall from stored line charges) |
 | Inventory service (called on activation) | `services/cpqInventoryService.ts` |
 | Event payload helpers | `lib/activatedEventCustomer.ts` |
+| Customer on the core sales order (snapshot, contact, addresses) | `lib/salesCustomerSnapshot.ts` (`resolveOrderCustomerReference`) |
 | Entities | `data/entities.ts`: `CpqOrderConfiguration`, `CpqOrderLineConfiguration` |
 | APIs | `api/orders/` (list, convert), `api/orders/[orderId]/`, `api/orders/[orderId]/status/`, `api/orders/[orderId]/activate/` |
 | Backend pages | `backend/cpq/orders/page.tsx`, `backend/cpq/orders/[id]/page.tsx` (extra tabs via `lib/orderDetailInjection.ts`) |
@@ -34,6 +35,14 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
   creates `SalesOrder` / `SalesOrderLine` with `em.create` (number from
   `salesDocumentNumberGenerator`) and copies the quote's CPQ lines into
   `CpqOrderLineConfiguration`; the quote stays as it was.
+- **Write what core sales would derive.** Because conversion bypasses the
+  core sales commands, CPQ itself copies the sales quote's `customerSnapshot`,
+  contact and billing / shipping address onto the order
+  (`resolveOrderCustomerReference`; only when the quote has the same customer;
+  no quote snapshot = one built from the customer record). The core Sales
+  order page and the "New orders" widget read the customer from it. Orders
+  converted by cpq 1.10.0 or older have none (encrypted, no SQL backfill). A new field
+  on a created `SalesOrder`: check what the core command fills (lessons, "CPQ").
 - **Conversion guards** (`OrderError`): quote status not blocked (409), not
   already converted (409), at least one line (422), no invalid stored price
   adjustment (`422 ADJUSTMENT_INVALID`), complete bundles
@@ -103,6 +112,7 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
 | `services/__tests__/orderPricingSummary.test.ts` | order waterfall summary |
 | `services/__tests__/types.test.ts` | `CPQ_ORDER_TRANSITIONS` |
 | `lib/__tests__/activatedEventCustomer.test.ts` | activation event customer fields |
+| `lib/__tests__/salesCustomerSnapshot.test.ts` | core sales customer snapshot, order customer reference |
 | `__integration__/TC-CPQ-*.spec.ts` | quote to order to activation |
 
 ## Self-review checklist

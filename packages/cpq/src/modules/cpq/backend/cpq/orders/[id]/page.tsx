@@ -21,7 +21,8 @@ import { PricingSummaryCard, type PricingSummaryView } from '../../../../compone
 import { ArcLineDiff, LineActionBadge } from '../../../../components/ArcLineDiff'
 import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
 import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
 import { CustomerLink } from '../../../../components/CustomerLink'
 import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, configurationEntries, orderStatusLabel, quoteTypeLabel, type ConfigurationAttribute } from '../../../../lib/viewText'
@@ -144,6 +145,7 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
 export default function CpqOrderDetailPage(props: { params?: { id?: string } }) {
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
   const orderStatusLabels = React.useMemo(
     () => Object.fromEntries([...ORDER_PATH_STATUSES, ...ORDER_TERMINAL_STATUSES].map((status) => [status, orderStatusLabel(t, status)])),
     [t],
@@ -480,7 +482,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                 </div>
                 {order.activatedAt && (
                   <div className="text-xs text-muted-foreground">
-                    {t('cpq.orders.detail.activatedOn', 'Activated on {date}', { date: new Date(order.activatedAt).toLocaleString() })}
+                    {t('cpq.orders.detail.activatedOn', 'Activated on {date}', { date: formatDisplayDateTime(order.activatedAt, locale) ?? order.activatedAt })}
                   </div>
                 )}
               </div>
@@ -508,7 +510,7 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
           />
         </MetaCard>
         <MetaCard label={t('cpq.orders.detail.meta.created', 'Created')}>
-          <span className="font-medium">{new Date(order.createdAt).toLocaleDateString()}</span>
+          <span className="font-medium">{formatDisplayDate(order.createdAt, locale) ?? order.createdAt}</span>
         </MetaCard>
         <MetaCard label={t('cpq.orders.detail.meta.currency', 'Currency')}>
           <span className="font-medium">{currency}</span>
@@ -682,6 +684,7 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
   onTogglePricingDetail: (lineIdx: number, chargeIdx: number) => void
 }) {
   const t = useT()
+  const locale = useLocale()
   const specAttributes = React.useContext(SpecAttributesContext)
   const paddingLeft = indent > 0 ? `${indent * 2 + 1}rem` : undefined
   // Same presentation as the quote page: an existing item removed on an
@@ -798,9 +801,9 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
 
                 {hasTerm && (
                   <div className="flex gap-4 text-xs text-muted-foreground">
-                    {line.startDate && <span>{t('cpq.lines.term.start', 'Start: {date}', { date: new Date(line.startDate).toLocaleDateString() })}</span>}
+                    {line.startDate && <span>{t('cpq.lines.term.start', 'Start: {date}', { date: formatDisplayDate(line.startDate.slice(0, 10), locale) ?? line.startDate })}</span>}
                     {line.termMonths && <span>{t('cpq.lines.term.months', 'Term: {months}mo', { months: line.termMonths })}</span>}
-                    {line.endDate && <span>{t('cpq.lines.term.end', 'End: {date}', { date: new Date(line.endDate).toLocaleDateString() })}</span>}
+                    {line.endDate && <span>{t('cpq.lines.term.end', 'End: {date}', { date: formatDisplayDate(line.endDate.slice(0, 10), locale) ?? line.endDate })}</span>}
                   </div>
                 )}
 

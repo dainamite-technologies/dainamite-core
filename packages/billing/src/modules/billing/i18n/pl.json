@@ -287,7 +287,7 @@
   "billing.funding.state.funded": "Opłacone",
   "billing.funding.state.unfunded": "Nieopłacone",
   "billing.funding.state.grace": "Karencja",
-  "billing.funding.state.lapsed": "Wygasłe",
+  "billing.funding.state.lapsed": "Przerwane",
   "billing.funding.state.not_started": "Nierozpoczęte",
   "billing.funding.window.charged_line": "Dni bez środków, naliczone",
   "billing.funding.window.waived": "Nienaliczone: brak środków, umorzone",
@@ -1316,5 +1316,8 @@
   "billing.customerAccounts.empty": "Ten klient nie ma jeszcze kont rozliczeniowych.",
   "billing.customerAccounts.loadError": "Nie udało się wczytać kont rozliczeniowych.",
   "billing.customerAccounts.noCustomer": "Brak kontekstu klienta.",
-  "billing.customerAccounts.retry": "Ponów"
+  "billing.customerAccounts.retry": "Ponów",
+  "billing.statements.detail.bill_run_link": "Otwórz przebieg rozliczeniowy",
+  "billing.items.type.receipt": "Doładowanie",
+  "billing.items.type.manual": "Ręczna"
 }

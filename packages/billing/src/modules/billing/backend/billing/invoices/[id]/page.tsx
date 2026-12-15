@@ -5,7 +5,10 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { FileDown, Mail, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { itemTypeTagLabel } from '../../../../lib/itemLabels'
 import { formatBillingDateTime, formatBillingDay } from '../../../../lib/displayDate'
+import { useOptionalBillingSettings } from '../../../../components/useOptionalBillingSettings'
+import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { localizeDescriptionPeriod } from '../../../../lib/linePeriod'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
@@ -19,7 +22,6 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import {
-  apiCall,
   apiCallOrThrow,
   readApiResultOrThrow,
 } from '@open-mercato/ui/backend/utils/apiCall'
@@ -163,14 +165,11 @@ function lineKindVariant(
   }
 }
 
-function formatMoney(value: string, currency: string): string {
-  const n = Number.parseFloat(value)
-  if (!Number.isFinite(n)) return value
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(n)
-  } catch {
-    return `${value} ${currency}`
-  }
+// The billing formatter in the app locale, like every other billing money
+// cell (this page used a fixed 'en-US' and showed "COP 79,900" next to
+// "79.900 COP" in `es`).
+function formatMoney(value: string, currency: string, locale: string | null | undefined): string {
+  return formatBillingMoney(value, currency, locale)
 }
 
 export default function BillingInvoiceDetailPage(props: { params?: { id?: string } }) {
@@ -243,10 +242,11 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           formatMoney(
             String((row.original.document_type === 'credit_memo' ? -1 : 1) * Number.parseFloat(row.original.total_gross)),
             row.original.currency_code,
+            locale,
           ),
       },
     ],
-    [t],
+    [t, locale],
   )
   const handleDeleteDraftMemo = React.useCallback(async () => {
     if (!invoice) return
@@ -297,7 +297,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       {
         accessorKey: 'amount',
         header: t('billing.payments.columns.amount', 'Amount'),
-        cell: ({ row }) => formatMoney(row.original.amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'created_at',
@@ -525,17 +525,12 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
   const canEditLines = invoice?.status === 'draft'
   // UC-B11: VAT categories for the line dialog. Best effort: without access to
   // the billing settings the picker stays hidden.
-  const [taxCategories, setTaxCategories] = React.useState<TaxCategory[]>([])
-  React.useEffect(() => {
-    if (!canEditLines) return
-    let cancelled = false
-    void apiCall<{ settings?: { taxCategories?: unknown } }>('/api/billing/settings').then((call) => {
-      if (!cancelled && call.ok) setTaxCategories(normalizeTaxCategories(call.result?.settings?.taxCategories))
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [canEditLines])
+  // Not called without `billing.settings.view` (no 403 toast).
+  const settingsResponse = useOptionalBillingSettings<{ settings?: { taxCategories?: unknown } }>(canEditLines)
+  const taxCategories = React.useMemo<TaxCategory[]>(
+    () => normalizeTaxCategories(settingsResponse?.settings?.taxCategories),
+    [settingsResponse],
+  )
 
   // Newest first; deliveries are a short, append-only log on the invoice.
   const deliveries = React.useMemo(
@@ -610,20 +605,20 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       {
         accessorKey: 'net',
         header: t('billing.invoices.lines.columns.total', 'Total net'),
-        cell: ({ row }) => formatMoney(String(row.original.net), currency),
+        cell: ({ row }) => formatMoney(String(row.original.net), currency, locale),
       },
       {
         accessorKey: 'tax',
         header: t('billing.invoices.lines.columns.tax_amount', 'VAT'),
-        cell: ({ row }) => formatMoney(String(row.original.tax), currency),
+        cell: ({ row }) => formatMoney(String(row.original.tax), currency, locale),
       },
       {
         accessorKey: 'gross',
         header: t('billing.invoices.lines.columns.gross', 'Gross'),
-        cell: ({ row }) => formatMoney(String(row.original.gross), currency),
+        cell: ({ row }) => formatMoney(String(row.original.gross), currency, locale),
       },
     ]
-  }, [invoice?.currency_code, t])
+  }, [invoice?.currency_code, t, locale])
   const lineColumns = React.useMemo<ColumnDef<InvoiceLine>[]>(
     () => [
       {
@@ -646,7 +641,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
                 metadata={row.original.metadata}
               />
               <div className="flex items-center gap-1 flex-wrap">
-                {type ? <Tag variant={lineKindVariant(type)}>{type}</Tag> : null}
+                {type ? <Tag variant={lineKindVariant(type)}>{itemTypeTagLabel(t, type)}</Tag> : null}
                 {operatorAdded ? (
                   <Tag variant="info">
                     {t('billing.invoices.lines.operator_added', 'Operator-added')}
@@ -671,13 +666,13 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
         accessorKey: 'unit_price_net',
         header: t('billing.invoices.lines.columns.unit_price', 'Unit price'),
         cell: ({ row }) =>
-          formatMoney(row.original.unit_price_net, row.original.currency_code),
+          formatMoney(row.original.unit_price_net, row.original.currency_code, locale),
       },
       {
         accessorKey: 'net_amount',
         header: t('billing.invoices.lines.columns.total', 'Total net'),
         cell: ({ row }) =>
-          formatMoney(row.original.net_amount, row.original.currency_code),
+          formatMoney(row.original.net_amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'tax_rate',
@@ -687,12 +682,12 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       {
         accessorKey: 'tax_amount',
         header: t('billing.invoices.lines.columns.tax_amount', 'VAT'),
-        cell: ({ row }) => formatMoney(row.original.tax_amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.tax_amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'gross_amount',
         header: t('billing.invoices.lines.columns.gross', 'Gross'),
-        cell: ({ row }) => formatMoney(row.original.gross_amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.gross_amount, row.original.currency_code, locale),
       },
       {
         id: 'actions',
@@ -884,8 +879,8 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           ) : null}
           <DetailCard>
             <DetailField label={t('billing.invoices.detail.field.period', 'Bill period')}>
-              {invoice.period_start?.slice(0, 10) ?? '—'} →{' '}
-              {invoice.period_end?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.period_start, locale)} →{' '}
+              {formatBillingDay(invoice.period_end, locale)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.bill_run', 'Bill Run')}>
               {invoice.bill_run_id ? (
@@ -914,10 +909,10 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
               )}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.issued', 'Issued')}>
-              {invoice.issue_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.issue_date, locale)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.due', 'Due')}>
-              {invoice.due_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.due_date, locale)}
             </DetailField>
             {invoice.corrects_invoice_id ? (
               <DetailField label={t('billing.memo.corrects', 'Corrects')}>
@@ -942,19 +937,19 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           <StatCard>
             <Stat
               label={t('billing.invoices.detail.subtotal', 'Subtotal net')}
-              value={formatMoney(invoice.subtotal_net, invoice.currency_code)}
+              value={formatMoney(invoice.subtotal_net, invoice.currency_code, locale)}
             />
             <Stat
               label={t('billing.invoices.detail.total', 'Grand total')}
-              value={formatMoney(invoice.total_gross, invoice.currency_code)}
+              value={formatMoney(invoice.total_gross, invoice.currency_code, locale)}
             />
             <Stat
               label={t('billing.invoices.detail.paid', 'Paid')}
-              value={formatMoney(invoice.paid_total, invoice.currency_code)}
+              value={formatMoney(invoice.paid_total, invoice.currency_code, locale)}
             />
             <Stat
               label={t('billing.invoices.detail.outstanding', 'Outstanding')}
-              value={formatMoney(invoice.outstanding, invoice.currency_code)}
+              value={formatMoney(invoice.outstanding, invoice.currency_code, locale)}
             />
           </StatCard>
 

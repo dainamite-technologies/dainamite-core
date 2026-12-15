@@ -185,14 +185,18 @@ describe('tag variants', () => {
 })
 
 describe('formatAccountMoney', () => {
-  it('formats with the currency in the given locale', () => {
-    expect(formatAccountMoney('1234.5', 'USD', 'en-US')).toBe('$1,234.50')
+  it('formats like the CPQ subscription page (en-US currency format, whatever the UI language)', () => {
+    expect(formatAccountMoney('1234.5', 'USD')).toBe('$1,234.50')
+    // The page shows MRC 79900 COP as `COP 79,900`; the card must not show `115.081 COP` next to it.
+    const hostPage = (amount: number, currency: string) => new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount)
+    expect(formatAccountMoney('115081', 'COP')).toBe(hostPage(115081, 'COP'))
+    expect(formatAccountMoney('115081', 'COP')).toMatch(/^COP\s115,081/)
   })
 
   it('falls back for empty, unparseable or unknown-currency values', () => {
-    expect(formatAccountMoney(null, 'USD', 'en-US')).toBe('-')
-    expect(formatAccountMoney('abc', 'USD', 'en-US')).toBe('abc')
-    expect(formatAccountMoney('10', null, 'en-US')).toBe('10')
-    expect(formatAccountMoney('10', 'NOT-A-CURRENCY', 'en-US')).toBe('10 NOT-A-CURRENCY')
+    expect(formatAccountMoney(null, 'USD')).toBe('-')
+    expect(formatAccountMoney('abc', 'USD')).toBe('abc')
+    expect(formatAccountMoney('10', null)).toBe('10')
+    expect(formatAccountMoney('10', 'NOT-A-CURRENCY')).toBe('10 NOT-A-CURRENCY')
   })
 })

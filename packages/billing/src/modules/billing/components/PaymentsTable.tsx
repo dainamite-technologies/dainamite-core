@@ -2,13 +2,15 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { useLatestRequest } from './useLatestRequest'
 import { formatMoney } from './InvoicesTable'
 import { paymentDetailHref } from '../lib/navigation'
+import { formatBillingDay } from '../lib/displayDate'
 
 /**
  * Billing payments table (Spec C) — shared by the Payments list page and the
@@ -84,6 +86,7 @@ export type PaymentsTableProps = {
 
 export function PaymentsTable({ title, tableId, billAccountId, importId, pageSize = 25, reloadKey = 0, actions }: PaymentsTableProps) {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
   const labels = usePaymentLabels()
   const [rows, setRows] = React.useState<PaymentRow[]>([])
@@ -110,7 +113,9 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
     [labels, t],
   )
 
+  const requests = useLatestRequest()
   const load = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     setError(null)
     try {
@@ -119,17 +124,21 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
       if (importId) params.set('importId', importId)
       if (search.trim()) params.set('search', search.trim())
       if (typeof filters.status === 'string' && filters.status) params.set('status', filters.status)
-      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/payments?${params.toString()}`)
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/payments?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
     } catch (err) {
+      if (!request.isCurrent()) return
       setError(err instanceof Error ? err.message : t('billing.payments.error.load', 'Could not load payments'))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
     // reloadKey forces a refetch from the host.
-  }, [billAccountId, filters.status, importId, page, pageSize, search, t, reloadKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [requests, billAccountId, filters.status, importId, page, pageSize, search, t, reloadKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     void load()
@@ -140,12 +149,12 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
       {
         accessorKey: 'received_at',
         header: t('billing.payments.columns.received', 'Received'),
-        cell: ({ row }) => row.original.received_at?.slice(0, 10) ?? '—',
+        cell: ({ row }) => formatBillingDay(row.original.received_at, locale),
       },
       {
         accessorKey: 'amount',
         header: t('billing.payments.columns.amount', 'Amount'),
-        cell: ({ row }) => formatMoney(row.original.amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'status',
@@ -155,7 +164,7 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
       {
         accessorKey: 'unallocated_amount',
         header: t('billing.payments.columns.unallocated', 'Unallocated'),
-        cell: ({ row }) => formatMoney(row.original.unallocated_amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.unallocated_amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'reference',
@@ -179,7 +188,7 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
       })
     }
     return cols
-  }, [billAccountId, labels, t])
+  }, [billAccountId, labels, t, locale])
 
   return (
     <DataTable

@@ -166,6 +166,43 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-15 - Walix iteration 2 UI findings: customer snapshot, reason code labels, dates
+
+All additive; no migration.
+
+- **Customer snapshot on CPQ sales documents.** The quote to order
+  conversion now writes `customerSnapshot`, `customerContactId`,
+  `billingAddressId` / `shippingAddressId` and their snapshots on the core
+  `SalesOrder`, copied from the sales quote as the core conversion does (a
+  quote without a snapshot gets one built from the customer record). ARC
+  quotes (`POST /api/cpq/quotes/from-subscription`) write the snapshot on
+  their `SalesQuote`. The core Sales order page then names the customer and
+  shows a person as a person, and the "New orders" widget stops saying "No
+  customer". The `cpq.subscription.activated` payload of new orders now also
+  carries `customerKind`, `invoiceEmail` and (when the quote has one)
+  `invoiceAddress`, which before were only sent for orders with a snapshot.
+  **Existing orders keep the gap** (no data migration: the snapshots are
+  encrypted per tenant, so a SQL copy is not safe); edit the customer on the
+  sales order page to write one.
+- **Status reason codes.** The subscription page shows a status reason as
+  the label of `cpq.statusReasonCodes.<reasonCode>` when a module ships that
+  key (README "Status reason codes"), else the stored text. Change-log status
+  entries carry the code in `lineChanges[].statusReasonCode` (unchanged
+  storage, now documented in the change-log `openApi`).
+- **Subscription start date (display only).** A subscription without a
+  `startDate` (no service start on its quote lines) shows its activation day
+  (UTC) as the Start Date on the subscription list, the subscription page and
+  the customer inventory widget (`lib/subscriptionStartDay.ts`). The stored
+  `startDate` is not written on activation: the ARC rule
+  `before_subscription_start` reads it, and a start set from the activation
+  refused amend quotes at creation. Sorting and filtering by start date
+  still use the stored column. No backfill needed.
+- **Dates in the UI language.** Every CPQ screen (lists, detail pages,
+  widgets) renders dates through `formatDisplayDate` /
+  `formatDisplayDateTime` with the UI locale instead of the browser locale;
+  date columns are formatted as their day (no UTC shift to the previous
+  day).
+
 ### 2026-12-15 - Walix iteration 2: internal quotes, subscription list customer, card spot
 
 Spec: `.ai/specs/2026-12-15-walix-iteration-2-feedback.md` (C1 to C4). All

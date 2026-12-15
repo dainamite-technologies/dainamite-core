@@ -102,6 +102,7 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 |---|---|
 | 2026-12-15 | Created with the implementation |
 | 2026-12-15 | Synced with code: all scope items implemented on `feat/walix-iteration-2-feedback`; status Implemented, Implementation Status table added, header action id corrected to `copy-id` |
+| 2026-12-15 | Follow-up: fixes for the operator UI test findings (U1-U5) on `fix/walix-iteration-2-ui-findings` |
 
 ## Implementation Status
 
@@ -114,6 +115,7 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 | B1 accounts list issue filters | Implemented | 64cb382f | 2026-12-15 | `lib/accountIssues.ts`; unit `__tests__/lib/accountIssues.test.ts`, `commands/itemStatusPeriods.test.ts`, `commands/listCache.test.ts`, `commands/walletPayments.test.ts`, `commands/transactions.test.ts`, `lib/fundingState.test.ts`, `lib/fundingReactivation.test.ts`, `ai-tools/billing-ai-tools.test.ts`; no integration spec |
 | B2 Copy ID | Implemented | 64cb382f | 2026-12-15 | Unit `components/__tests__/CustomerDisplay.test.tsx` (Overview without the ID) |
 | K1 billing account card | Implemented | bcfb0c1d | 2026-12-15 | `lib/billingAccountCard.ts`; unit `__tests__/lib/billingAccountCard.test.ts`; integration `TC-CONN-003` (changed) |
+| U1-U5 UI test follow-up | Implemented | ea185aaa, 80f7fda1, 24760a2a | 2026-12-15 | See "UI test follow-up" below |
 
 ## As-built notes
 
@@ -144,3 +146,19 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 - Row enrichment is scoped by the tenant and every organization of the page's rows (the existing balance query still uses the first row's organization).
 - Cache: the account list pages are cleared after the funding check (`runFundingCheck` option `cache`, passed by the command, the scheduled Bill Run and the CLI), the wallet payment, a top-up capture and a balance adjustment in `reserve` mode, the line status period commands (and their undo), and every item write (once per organization). Not added: `billing.reservations.increase` / `release_increase` (an increase is accepted only when covered, so the shortfall does not change) and the payment allocation paths (they change only `hasOverdue` / `needsAttention` membership, which already went stale there before this change, and overdue also changes with the date alone); those pages refresh at the cache TTL. The row fields themselves are recomputed on every cache hit (`afterList`).
 - B2: the copy action reuses the items page pattern (icon button with tooltip), keys `billing.accounts.detail.copy_id*`. The spec first named the action id `copyId`; the code uses action id `copy-id` (as on the item page) and `copyId` only as the priority key (2026-12-15, spec corrected).
+
+## UI test follow-up (operator role, Walix)
+
+An operator UI test of the released packages (Walix employee role, fresh scope) found these bugs. Bug fixes only: no new route, schema, ACL feature or event.
+
+| ID | Package | Finding | Fix |
+|---|---|---|---|
+| U1 | billing | Balance & top-ups tab for a role without `billing.credit.view` / `billing.settings.view`: "Access denied" toast and an uncaught `ForbiddenError` (the framework `apiFetch` toasts before the caller can catch) | Optional reads are skipped when the shell's granted features deny them (`lib/featureAccess.ts`, `useFeatureAccess`); without a feature list they go out with `x-om-forbidden-redirect: 0`. Settings hints only through `useOptionalBillingSettings`. Top up / Adjust buttons need `billing.topup.create` / `billing.balance.adjust`. The item page reads the account's funding for a prepaid account only (a postpaid one answered 409 `billing.reservation.not_prepaid`) |
+| U2 | billing | A saved Perspective filter ("Needs attention") on the accounts list was overwritten by the earlier unfiltered response | Last-request-wins guard (`lib/requestSequence.ts`, `useLatestRequest`) on all 8 billing lists |
+| U3 | billing, connector | Money as `91281.00 COP`; mixed formats on one page; lapsed funding label equal to the overdue word in es | `formatBillingMoney` with the UI locale on billing screens; the connector card on the CPQ page uses the CPQ page's `en-US` format; lapsed reads "Sin servicio" / "Przerwane" / "Unterbrochen". Days on billing screens (invoice header bill period / issued / due, payments, Bill Run cycles, statement breakdown) use `formatBillingDay` in the UI locale; the CPQ expired status reads "Expirado" in es (was "Vencido", the overdue word) |
+| U4 | cpq | The core Sales order page showed the customer UUID (no customer snapshot on converted orders) | Conversion and ARC quotes write the core customer snapshot (`lib/salesCustomerSnapshot.ts`) |
+| U5 | cpq | Raw status reason codes (`walix.funding.grace`); raw ISO dates; missing start date after activation | Labels from `cpq.statusReasonCodes.<reasonCode>` when a module ships the key; dates in the UI language on every CPQ screen; a subscription without a start date shows its activation day as the Start Date (display only, `lib/subscriptionStartDay.ts`; the stored start date stays null because the ARC rule `before_subscription_start` reads it) |
+
+Known limits: a role with `billing.topup.create` but without `billing.settings.view` gets no Top up button (the gateway capability lives in the settings route). Existing orders keep no customer snapshot (encrypted, no SQL backfill). Subscriptions without a start date need no backfill: the Start Date shown falls back to the activation day; sorting and filtering by start date use the stored column (null).
+
+Open (not fixed here): a saved Perspective does not keep the filters of a billing or CPQ list. Those lists use flat `filterValues`; DataTable saves them, but `@open-mercato/core` `perspectiveService.maybeMigrateLegacyFilterValues` (0.9.0, 0.10.1 and develop) drops every flat shape on read and keeps only the v2 advanced-filter tree. U2 (stale response guard) fixes the race on filter changes, not this. Making Walix feedback #4 ("billing accounts in grace or lapsed" as a saved view) work needs the lists moved to the advanced-filter tree (`advancedFilter` + tree to query mapping), a separate change.

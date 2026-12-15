@@ -2,7 +2,7 @@
 import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
-import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
@@ -12,6 +12,7 @@ import { DetailHeaderActions } from '../../../../../components/DetailHeaderActio
 import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import { CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT } from '../../../../../lib/detailCards'
 import { groupFulfillmentEntries } from '../../../../../lib/changeLogFulfillment'
+import { subscriptionStartDay } from '../../../../../lib/subscriptionStartDay'
 import { InjectionSpot } from '@open-mercato/ui/backend/injection/InjectionSpot'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
@@ -47,7 +48,9 @@ import {
   alsoResumedItemNames,
   billingCycleText,
   scheduledStatusText,
+  changeLogStatusReasonCode,
   statusReasonCodeLabel,
+  statusReasonText,
   stopPeriodText,
   type ScheduledStatusView,
   visibleMetadataEntries,
@@ -104,6 +107,8 @@ type LineChangeEntry = {
   applied?: boolean
   /** Resume: the scheduled stops it cancelled on this item. */
   cancelledScheduled?: CancelledScheduledView[]
+  /** Status entries: the action's structured reason code, when the caller gave one. */
+  statusReasonCode?: string
   quoteLineId?: string | null
   mrcDelta?: number
   mrcAmount?: number
@@ -191,6 +196,8 @@ type SubscriptionItem = {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Structured reason code of the stop in force, when one was given (label via `statusReasonText`). */
+  statusReasonCode?: string | null
   /** Status changes waiting for their date, in date order (review #3). */
   scheduledStatuses?: ScheduledStatusView[] | null
   children?: SubscriptionItem[]
@@ -234,6 +241,8 @@ type SubscriptionDetail = {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Structured reason code of the stop in force, when one was given (label via `statusReasonText`). */
+  statusReasonCode?: string | null
   scheduledStatuses?: ScheduledStatusView[] | null
   pricingSummary: Record<string, unknown> | null
   sourceQuoteId: string | null
@@ -294,6 +303,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const t = useT()
   const locale = useLocale()
   const fmtDay = React.useCallback((day: string) => formatDisplayDate(day, locale) ?? day, [locale])
+  // Every date on the page in the UI language, the format injected cards use too (e.g. the billing account card).
+  const fmtTime = React.useCallback((value: string) => formatDisplayDateTime(value, locale) ?? value, [locale])
   const router = useRouter()
   const urlParams = useParams()
   const subId = (props.params?.id ?? urlParams?.id) as string
@@ -602,6 +613,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   }
 
   const currency = sub.currencyCode || 'USD'
+  const startDay = subscriptionStartDay(sub)
   const flatItems = flattenItems(sub.items)
 
   const canArc = sub.status === 'active' || sub.status === 'suspended'
@@ -736,7 +748,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
       {subStopText && (
         <p className="text-xs text-muted-foreground">
           {t('cpq.inventory.statusActions.subscriptionPeriod', '{status} {period}', { status: inventoryStatusLabel(t, sub.status), period: subStopText })}
-          {sub.statusReason ? ` · ${sub.statusReason}` : ''}
+          {statusReasonText(t, sub.statusReasonCode, sub.statusReason) ? ` · ${statusReasonText(t, sub.statusReasonCode, sub.statusReason)}` : ''}
         </p>
       )}
       {subScheduledText && (
@@ -758,11 +770,12 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             <Field label={t('cpq.inventory.subscriptions.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.autoRenew', 'Auto-Renew')} value={sub.autoRenew ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')} />
             {sub.termMonths != null && <Field label={t('cpq.inventory.subscriptions.detail.fields.term', 'Term')} value={t('cpq.inventory.subscriptions.detail.fields.termMonths', '{count} months', { count: sub.termMonths })} />}
-            {sub.startDate && <Field label={t('cpq.inventory.subscriptions.detail.fields.startDate', 'Start Date')} value={new Date(sub.startDate).toLocaleDateString()} />}
-            {sub.currentTermEnd && <Field label={t('cpq.inventory.subscriptions.detail.fields.termEnd', 'Term End')} value={new Date(sub.currentTermEnd).toLocaleDateString()} />}
-            {sub.activatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.activated', 'Activated')} value={new Date(sub.activatedAt).toLocaleString()} />}
-            {sub.suspendedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.suspended', 'Suspended')} value={new Date(sub.suspendedAt).toLocaleString()} />}
-            {sub.terminatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.terminated', 'Terminated')} value={new Date(sub.terminatedAt).toLocaleString()} />}
+            {/* No start date of its own: the activation day (UI test follow-up U5). */}
+            {startDay && <Field label={t('cpq.inventory.subscriptions.detail.fields.startDate', 'Start Date')} value={fmtDay(startDay)} />}
+            {sub.currentTermEnd && <Field label={t('cpq.inventory.subscriptions.detail.fields.termEnd', 'Term End')} value={fmtDay(sub.currentTermEnd.slice(0, 10))} />}
+            {sub.activatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.activated', 'Activated')} value={fmtTime(sub.activatedAt)} />}
+            {sub.suspendedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.suspended', 'Suspended')} value={fmtTime(sub.suspendedAt)} />}
+            {sub.terminatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.terminated', 'Terminated')} value={fmtTime(sub.terminatedAt)} />}
           </div>
           {sub.description && (
             <div className="pt-1">
@@ -786,7 +799,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
             <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={sub.customerId} customerKind={sub.customerKind} name={sub.customerName} />} />
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={new Date(sub.createdAt).toLocaleString()} />
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={fmtTime(sub.createdAt)} />
             {sub.sourceQuoteId && !sub.sourceQuoteInternal && (
               <div>
                 <p className="text-xs text-muted-foreground">{t('cpq.inventory.subscriptions.detail.fields.sourceQuote', 'Source Quote')}</p>
@@ -898,8 +911,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                           ))}
                         </div>
                       )}
-                      {item.statusReason && (
-                        <Field label={t('cpq.inventory.statusActions.fields.reason', 'Reason')} value={item.statusReason} />
+                      {statusReasonText(t, item.statusReasonCode, item.statusReason) && (
+                        <Field label={t('cpq.inventory.statusActions.fields.reason', 'Reason')} value={statusReasonText(t, item.statusReasonCode, item.statusReason)} />
                       )}
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2">
                         {item.offeringId && (
@@ -1018,10 +1031,10 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                       {/* The subscriptions API does not always send item timestamps: show only valid ones (never "Invalid Date"). */}
                       <div className="flex gap-4 text-xs text-muted-foreground">
                         {item.createdAt && !Number.isNaN(Date.parse(String(item.createdAt))) && (
-                          <span>{t('cpq.inventory.subscriptions.detail.items.createdAt', 'Created: {date}', { date: new Date(item.createdAt).toLocaleString() })}</span>
+                          <span>{t('cpq.inventory.subscriptions.detail.items.createdAt', 'Created: {date}', { date: fmtTime(item.createdAt) })}</span>
                         )}
                         {item.updatedAt && !Number.isNaN(Date.parse(String(item.updatedAt))) && (
-                          <span>{t('cpq.inventory.subscriptions.detail.items.updatedAt', 'Updated: {date}', { date: new Date(item.updatedAt).toLocaleString() })}</span>
+                          <span>{t('cpq.inventory.subscriptions.detail.items.updatedAt', 'Updated: {date}', { date: fmtTime(item.updatedAt) })}</span>
                         )}
                       </div>
                     </div>
@@ -1049,7 +1062,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     {changeTypeLabel(t, row.changeType)}
                   </Tag>
                   <span className="text-xs text-muted-foreground">
-                    {new Date(row.performedAt ?? row.effectiveAt).toLocaleString()}
+                    {fmtTime(row.performedAt ?? row.effectiveAt)}
                   </span>
                   {/* UC-C5: an amendment that takes effect on another day than it was performed. */}
                   {row.performedAt && row.effectiveAt.slice(0, 10) !== row.performedAt.slice(0, 10) && (
@@ -1088,13 +1101,15 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     })}
                   </div>
                 )}
-                {row.changeType === 'status' && (statusReasonCodeLabel(t, row.reasonCode) || row.reasonText) && (
+                {row.changeType === 'status' && (statusReasonCodeLabel(t, row.reasonCode) || statusReasonText(t, changeLogStatusReasonCode(row.lineChanges), row.reasonText)) && (
                   <div className="text-xs text-muted-foreground" data-testid="cpq-change-log-status-reason">
                     {[
                       statusReasonCodeLabel(t, row.reasonCode)
                         ? t('cpq.inventory.subscriptions.detail.changeLog.statusAction', 'Action: {action}', { action: statusReasonCodeLabel(t, row.reasonCode) ?? '' })
                         : null,
-                      row.reasonText ? t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: row.reasonText }) : null,
+                      statusReasonText(t, changeLogStatusReasonCode(row.lineChanges), row.reasonText)
+                        ? t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: statusReasonText(t, changeLogStatusReasonCode(row.lineChanges), row.reasonText) ?? '' })
+                        : null,
                     ].filter(Boolean).join(' · ')}
                   </div>
                 )}

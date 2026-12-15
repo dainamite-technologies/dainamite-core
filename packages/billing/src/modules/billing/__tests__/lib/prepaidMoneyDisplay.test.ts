@@ -46,4 +46,13 @@ describe('prepaid screens render money through formatBillingMoney (source scan)'
     expect(source).toContain('loadPrepaidStatus(')
     expect(source).not.toMatch(/Promise\.all\(\[\s*readApiResultOrThrow<BalanceSnapshot>/)
   })
+
+  it('only the latest status request writes balance and credit (the pending-access load could clear credit last)', () => {
+    const source = read('components/PrepaidPanel.tsx')
+    const body = source.slice(source.indexOf('const loadStatus = React.useCallback('))
+    const guard = body.indexOf('if (!request.isCurrent()) return')
+    expect(body).toMatch(/const request = statusRequests\.begin\(\)/)
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(body.indexOf('setCredit(status.credit)'))
+  })
 })

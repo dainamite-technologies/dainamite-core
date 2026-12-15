@@ -2,7 +2,9 @@
 import * as React from 'react'
 import Link from 'next/link'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatBillingMoney } from '../lib/displayMoney'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatBillingDay } from '../lib/displayDate'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 
@@ -80,6 +82,7 @@ function usePagedRows<T>(rows: T[]): { page: number; setPage: (page: number) => 
 
 export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) {
   const t = useT()
+  const locale = useLocale()
 
   const cycleRows = React.useMemo<CycleRow[]>(
     () =>
@@ -161,13 +164,14 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
       {
         accessorKey: 'bill_date',
         header: t('billing.runs.cycles.columns.bill_date', 'Bill date'),
+        cell: ({ row }) => formatBillingDay(row.original.bill_date, locale),
       },
       {
         accessorKey: 'period_start',
         header: t('billing.runs.cycles.columns.service_period', 'Service period'),
         cell: ({ row }) =>
           row.original.period_start && row.original.period_end
-            ? `${row.original.period_start} – ${row.original.period_end}`
+            ? `${formatBillingDay(row.original.period_start, locale)} → ${formatBillingDay(row.original.period_end, locale)}`
             : '—',
       },
       {
@@ -182,7 +186,8 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
       {
         accessorKey: 'total_net',
         header: t('billing.runs.cycles.columns.total_net', 'Net total'),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.total_net}</span>,
+        // The cycle carries no currency: a plain number in the UI language.
+        cell: ({ row }) => <span className="font-mono tabular-nums">{formatBillingMoney(row.original.total_net, null, locale, 2)}</span>,
       },
       ...(hasPrepaid
         ? [
@@ -191,7 +196,7 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
               header: t('billing.runs.cycles.columns.total_debit', 'Charged to balance'),
               cell: ({ row }: { row: { original: CycleRow } }) =>
                 row.original.total_debit !== undefined ? (
-                  <span className="font-mono tabular-nums">{row.original.total_debit}</span>
+                  <span className="font-mono tabular-nums">{formatBillingMoney(row.original.total_debit, null, locale, 2)}</span>
                 ) : (
                   '—'
                 ),
@@ -215,7 +220,7 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
           ),
       },
     ],
-    [hasPrepaid, statusLabel, t],
+    [hasPrepaid, locale, statusLabel, t],
   )
 
   const skippedColumns = React.useMemo<ColumnDef<SkippedRow>[]>(
@@ -242,10 +247,12 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
         accessorKey: 'periodStart',
         header: t('billing.runs.cycles.columns.service_period', 'Service period'),
         cell: ({ row }) =>
-          row.original.periodStart ? `${row.original.periodStart} – ${row.original.periodEnd ?? '…'}` : '—',
+          row.original.periodStart
+            ? `${formatBillingDay(row.original.periodStart, locale)} → ${row.original.periodEnd ? formatBillingDay(row.original.periodEnd, locale) : '…'}`
+            : '—',
       },
     ],
-    [reasonLabel, t],
+    [locale, reasonLabel, t],
   )
 
   const cyclesPaging = usePagedRows(cycleRows)

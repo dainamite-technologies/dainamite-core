@@ -26,6 +26,8 @@ import { formatBillingMoney } from '../lib/displayMoney'
 import { dayRangeLabel } from '../lib/itemLabels'
 import { cpqSubscriptionHref } from '../lib/navigation'
 import { localTodayIso } from '../lib/dateOnly'
+import { mayCall, QUIET_FORBIDDEN_HEADERS, type FeatureAccess } from '../lib/featureAccess'
+import { useFeatureAccess } from './useFeatureAccess'
 import type { ItemStatus } from '../lib/itemStatusPeriods'
 import {
   currentStatusPill,
@@ -48,19 +50,43 @@ import { phaseDisplayName, phasePriceLabel, statusName, statusVariant, ItemStatu
 
 type AccountWindowRow = { from: string; to: string; reason: 'unfunded_waived' | 'unfunded_charged' }
 
+type AccountBillingMode = 'postpaid' | 'prepaid'
+
+/**
+ * Whether the line view reads the account's funding (unfunded windows). Only
+ * a prepaid account has funding: the route answers 409
+ * `billing.reservation.not_prepaid` for any other, so a postpaid (or unknown)
+ * account is never asked. Pure.
+ */
+export function readsAccountWindows(access: FeatureAccess, billingMode: AccountBillingMode | null | undefined): boolean {
+  return billingMode === 'prepaid' && mayCall(access)
+}
+
 /**
  * BD6: the account's unfunded windows apply to every line of the account,
  * so the line view shows them too ("Not charged: unfunded, waived"), and an
  * operator does not read those days as billed. Nothing renders without
  * windows, in `off` mode, on a postpaid account or without `billing.funding.view`.
  */
-export function AccountWindowsNote({ accountId }: { accountId: string }) {
+export function AccountWindowsNote({
+  accountId,
+  billingMode,
+}: {
+  accountId: string
+  /** The account's billing mode: the funding read runs for a prepaid account only. */
+  billingMode: AccountBillingMode | null | undefined
+}) {
   const t = useT()
   const locale = useLocale()
   const [windows, setWindows] = React.useState<AccountWindowRow[]>([])
+  // Not called without `billing.funding.view` (the framework toasts on a 403).
+  const access = useFeatureAccess('billing.funding.view')
   React.useEffect(() => {
+    if (!readsAccountWindows(access, billingMode)) return
     let cancelled = false
-    apiCall<{ unfundedWindows?: AccountWindowRow[] }>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`)
+    apiCall<{ unfundedWindows?: AccountWindowRow[] }>(`/api/billing/accounts/${encodeURIComponent(accountId)}/funding`, {
+      headers: { ...QUIET_FORBIDDEN_HEADERS },
+    })
       .then((call) => {
         if (!cancelled && call.ok) setWindows(call.result?.unfundedWindows ?? [])
       })
@@ -68,7 +94,7 @@ export function AccountWindowsNote({ accountId }: { accountId: string }) {
     return () => {
       cancelled = true
     }
-  }, [accountId])
+  }, [access, accountId, billingMode])
   return <AccountWindowsList windows={windows} t={t} locale={locale} />
 }
 
@@ -290,11 +316,14 @@ export function ItemStatusPeriodsCard({
   canSetStatus,
   onChanged,
   accountId = null,
+  accountBillingMode = null,
 }: {
   itemId: string
   periods: readonly StatusPeriodRow[]
   /** The line's billing account: its unfunded windows (UC-B4, BD6) are listed under the periods. */
   accountId?: string | null
+  /** The account's billing mode; the unfunded windows are read for a prepaid account only. */
+  accountBillingMode?: AccountBillingMode | null
   /** CPQ line (D6): status comes from the CPQ subscription. */
   readOnly: boolean
   /** CPQ subscription of a read-only line, linked from the read-only note. */
@@ -460,7 +489,7 @@ export function ItemStatusPeriodsCard({
           </TableBody>
         </Table>
       )}
-      {accountId ? <AccountWindowsNote accountId={accountId} /> : null}
+      {accountId ? <AccountWindowsNote accountId={accountId} billingMode={accountBillingMode} /> : null}
       {editable && dialogStatus ? (
         <ItemStatusDialog
           open={dialogStatus !== null}

@@ -28,7 +28,8 @@ export async function GET(
     const ctx = await resolveCpqRouteContext(req)
     const contextError = cpqContextError(ctx)
     if (contextError) return contextError
-    const { subscriptionId } = await params
+    // A malformed id is a 400, not a database error (500).
+    const subscriptionId = z.string().uuid().parse((await params).subscriptionId)
     const url = new URL(req.url)
     const query = cpqChangeLogQuerySchema.parse({
       page: url.searchParams.get('page') ?? undefined,
@@ -69,6 +70,8 @@ export const openApi: OpenApiRouteDoc = {
         '`performedByUserId`, `performedByName`, `performedByEmail` (null for system jobs). ' +
         'Device-detail entries (`changeType: fulfillment`, `lineChanges[].action: fulfillment`) carry `valueLabel` / ' +
         '`previousValueLabel` when a select option names the stored value (e.g. `zte` reads "ZTE"). ' +
+        'Status entries (`changeType: status`) carry the free-text reason in `reasonText` and, when the caller gave one, ' +
+        'the structured code in `lineChanges[].statusReasonCode`; the page shows the label of i18n key `cpq.statusReasonCodes.<code>` when a module ships it, else the text. ' +
         '`sourceQuoteInternal` is true when the row\'s source quote is internal (created by an order-entry flow); the page then shows no quote link.',
       query: cpqChangeLogQuerySchema,
       responses: [{ status: 200, description: 'Paginated change-log entries' }],

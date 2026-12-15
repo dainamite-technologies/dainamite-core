@@ -94,7 +94,9 @@ function AccountSection({ account, reads }: { account: SubscriptionBillingAccoun
   const t = useT()
   const locale = useLocale()
   const model = buildBillingAccountCard({ account, row: reads?.row ?? null, summary: reads?.summary ?? null })
-  const money = (value: string) => formatAccountMoney(value, model.currency, locale)
+  // Same formats as the host CPQ subscription page: its money format, and its
+  // dates through `formatDisplayDate` in the UI language.
+  const money = (value: string) => formatAccountMoney(value, model.currency)
   const day = (value: string) => formatDisplayDate(value, locale) ?? value
 
   return (

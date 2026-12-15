@@ -35,6 +35,7 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 | Charge billing period (D5) | `lib/chargeBillingPeriod.ts` |
 | Card spot on the subscription page (public contract) | `lib/detailCards.ts` (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT` = `cpq.subscription.detail:cards`, re-exported by `@dainamite/cpq/header-actions`) |
 | Change history device details grouped by asset | `lib/changeLogFulfillment.ts` (`groupFulfillmentEntries`) |
+| Status texts on the subscription page (labels, reason, scheduled stops, action outcome / errors) | `lib/statusActionText.ts` (`statusReasonText`, `statusReasonCodeKey`, `changeLogStatusReasonCode`) |
 
 ## Mandatory reading
 
@@ -75,6 +76,21 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   send `reasonCode`, change-log entries `statusReasonCode` (the log row's
   `reasonCode` stays the action). New optional keys are added only when set,
   so stored schedules and exact-equality tests stay as they were.
+- **Reason code labels.** The page shows a stop's or a status entry's reason
+  as the label of `cpq.statusReasonCodes.<reasonCode>` (code verbatim, dots
+  included; `statusReasonText`), else the stored free text. The module that
+  writes the code ships the key in its own dictionaries; CPQ ships none.
+  `statusReasonCodeKey` concatenates on purpose: CPQ's i18n guard demands
+  en.json entries for a template-literal key prefix (lessons, "CPQ").
+- **Start Date falls back to the activation day, on screen only.** A
+  subscription without `startDate` shows its activation day (UTC) as the
+  Start Date (`subscriptionStartDay` in `lib/subscriptionStartDay.ts`; list,
+  detail page, customer inventory widget). Do not write `startDate` on
+  activation: the ARC rule `before_subscription_start` reads it and would
+  refuse amend quotes (integration TC-CONN-002). Dates on every CPQ screen use
+  `formatDisplayDate` / `formatDisplayDateTime` with `useLocale()`; a source
+  guard (`__tests__/dateDisplayGuard.test.ts`) bans `toLocaleDateString(` /
+  `toLocaleString(` in CPQ tsx.
 - **Change log labels.** `GET .../change-log` adds `valueLabel` /
   `previousValueLabel` to `fulfillment` entries from the attribute options
   (`services/changeLogFulfillmentLabels.ts`, two batched reads); the page
@@ -173,6 +189,7 @@ import the inventory service from outside CPQ.
 | `services/__tests__/types.test.ts` | inventory transition tables |
 | `services/__tests__/cpqOrderService.test.ts` | creation on activation |
 | `services/__tests__/subscriptionListCustomers.test.ts`, `sourceQuoteInternal.test.ts`, `lib/__tests__/changeLogFulfillment.test.ts` | list customer refs, internal source quote, grouped device history |
+| `lib/__tests__/statusActionText.test.ts` | status texts, reason code labels and fallback |
 | `api/__tests__/inventoryRouteErrors.test.ts` | route error shapes |
 | `__integration__/TC-CPQ-ARC-*.spec.ts` | subscription page, Expiring filter, change history |
 

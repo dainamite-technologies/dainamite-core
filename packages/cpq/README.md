@@ -232,6 +232,30 @@ it is copied with the configuration.
 Customers: order, quote, asset and subscription responses carry `customerName`
 and `customerKind` (`person` or `company`); the pages link the name to the
 customer's detail page.
+The core sales quote and order that CPQ creates (new quote, ARC quote, quote
+to order conversion) carry the same `customerSnapshot` the core sales module
+writes (kind, display name, email, person / company profile); the conversion
+also copies the quote's contact and billing / shipping address, as the core
+conversion does. The core Sales order page and the "New orders" / "New quotes"
+dashboard widgets read the customer from it.
+
+## Status reason codes
+
+A status action (`POST /api/cpq/inventory/subscriptions/actions`, or
+`applyStatusAction`) takes a free-text `reason` and an optional structured
+`reasonCode` (namespace it with your module, e.g. `acme.funding.grace`). The
+subscription page shows the reason of a stopped subscription or item and of a
+status entry in the change history as the label of the i18n key
+`cpq.statusReasonCodes.<reasonCode>` (the code verbatim, dots included), else
+the stored text. CPQ ships no labels for your codes: add the key to your
+module's dictionaries in every language you serve, for example
+
+```json
+{ "cpq.statusReasonCodes.acme.funding.grace": "Periodo de gracia por fondos" }
+```
+
+The stored `reason` text does not change, so rows written without a code keep
+showing their text.
 
 ## Public entry points
 

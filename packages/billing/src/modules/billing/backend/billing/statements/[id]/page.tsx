@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { itemTypeTagLabel } from '../../../../lib/itemLabels'
 import { formatBillingDay } from '../../../../lib/displayDate'
 import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { addDays } from '../../../../lib/billPeriod'
@@ -109,7 +110,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
       {
         accessorKey: 'billing_type',
         header: t('billing.statements.breakdown.type', 'Type'),
-        cell: ({ row }) => <Tag variant="info">{row.original.billing_type}</Tag>,
+        cell: ({ row }) => <Tag variant="info">{itemTypeTagLabel(t, row.original.billing_type)}</Tag>,
       },
       {
         accessorKey: 'billing_item_id',
@@ -125,7 +126,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
         header: t('billing.statements.breakdown.service_period', 'Service period'),
         cell: ({ row }) =>
           row.original.service_period_start
-            ? `${row.original.service_period_start} – ${row.original.service_period_end ?? '…'}`
+            ? `${formatBillingDay(row.original.service_period_start, locale)} → ${row.original.service_period_end ? formatBillingDay(row.original.service_period_end, locale) : '…'}`
             : '—',
       },
       {
@@ -162,7 +163,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
         cell: ({ row }) => <span className="font-mono tabular-nums">{money(row.original.amount)}</span>,
       },
     ],
-    [showVat, t, money],
+    [showVat, t, money, locale],
   )
   const vatColumns = React.useMemo<ColumnDef<VatSummaryEntry>[]>(
     () => [
@@ -268,9 +269,9 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
             {row.bill_run_id ? (
               <Link
                 href={`/backend/billing/runs/${row.bill_run_id}`}
-                className="font-mono text-xs hover:underline"
+                className="text-sm text-primary hover:underline"
               >
-                {row.bill_run_id}
+                {t('billing.statements.detail.bill_run_link', 'Open bill run')}
               </Link>
             ) : (
               '—'

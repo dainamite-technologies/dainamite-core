@@ -287,7 +287,7 @@
   "billing.funding.state.funded": "Gedeckt",
   "billing.funding.state.unfunded": "Nicht gedeckt",
   "billing.funding.state.grace": "Kulanzfrist",
-  "billing.funding.state.lapsed": "Abgelaufen",
+  "billing.funding.state.lapsed": "Unterbrochen",
   "billing.funding.state.not_started": "Nicht begonnen",
   "billing.funding.window.charged_line": "Ungedeckte Tage, berechnet",
   "billing.funding.window.waived": "Nicht berechnet: ungedeckt, erlassen",
@@ -1316,5 +1316,8 @@
   "billing.customerAccounts.empty": "Dieser Kunde hat noch keine Abrechnungskonten.",
   "billing.customerAccounts.loadError": "Die Abrechnungskonten konnten nicht geladen werden.",
   "billing.customerAccounts.noCustomer": "Kein Kundenkontext verfügbar.",
-  "billing.customerAccounts.retry": "Erneut versuchen"
+  "billing.customerAccounts.retry": "Erneut versuchen",
+  "billing.statements.detail.bill_run_link": "Abrechnungslauf öffnen",
+  "billing.items.type.receipt": "Aufladung",
+  "billing.items.type.manual": "Manuell"
 }

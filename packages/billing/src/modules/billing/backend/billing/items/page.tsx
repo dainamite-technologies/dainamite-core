@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Plus } from 'lucide-react'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { itemTypeTagLabel } from '../../../lib/itemLabels'
 import { formatBillingDay } from '../../../lib/displayDate'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
@@ -12,6 +13,7 @@ import { BillingDataTable as DataTable } from '../../../components/BillingDataTa
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { useLatestRequest } from '../../../components/useLatestRequest'
 import { itemDetailHref } from '../../../lib/navigation'
 
 /**
@@ -129,7 +131,9 @@ export default function BillingItemsListPage() {
     [t, accountNames],
   )
 
+  const requests = useLatestRequest()
   const loadRows = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     try {
       const params = new URLSearchParams({
@@ -151,16 +155,21 @@ export default function BillingItemsListPage() {
       if (filters.isActive === 'true' || filters.isActive === 'false') {
         params.set('isActive', String(filters.isActive))
       }
-      const result = await readApiResultOrThrow<ListResponse>(
-        `/api/billing/items?${params.toString()}`,
-      )
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/items?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (!request.isCurrent()) return
+      throw err
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [filters.billAccountId, filters.isActive, filters.subscriptionId, filters.type, page, pageSize, search])
+  }, [requests, filters.billAccountId, filters.isActive, filters.subscriptionId, filters.type, page, pageSize, search])
 
   React.useEffect(() => {
     void loadRows()
@@ -181,7 +190,7 @@ export default function BillingItemsListPage() {
         accessorKey: 'type',
         header: t('billing.items.columns.type', 'Type'),
         cell: ({ row }) => (
-          <Tag variant={typeVariant(row.original.type)}>{row.original.type}</Tag>
+          <Tag variant={typeVariant(row.original.type)}>{itemTypeTagLabel(t, row.original.type)}</Tag>
         ),
       },
       {

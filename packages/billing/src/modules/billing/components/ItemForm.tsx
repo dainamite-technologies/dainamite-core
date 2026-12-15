@@ -15,7 +15,6 @@ import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import Link from 'next/link'
 import { SegmentedControl, SegmentedControlItem } from '@open-mercato/ui/primitives/segmented-control'
-import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { ItemPriceField } from './ItemPriceField'
 import { BILLING_SETTINGS_HREF } from './BillingSettingsLink'
 import { counterpartAmount, type PriceBasis } from '../lib/lineAmounts'
@@ -35,6 +34,7 @@ import { unitWordLabel } from '../lib/itemLabels'
 import { billingPeriodMessage, phaseIssueMessage } from '../lib/itemErrorMessages'
 import { PhaseEditor } from './PhaseEditor'
 import { formatBillingDay } from '../lib/displayDate'
+import { useOptionalBillingSettings } from './useOptionalBillingSettings'
 import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../lib/taxCategories'
 
 /**
@@ -262,24 +262,23 @@ export function ItemForm({
   const [prepaidTaxPoint, setPrepaidTaxPoint] = React.useState<'topup' | 'consumption'>('topup')
   // UC-B11: the organization's VAT categories (empty = the picker is hidden).
   const [taxCategories, setTaxCategories] = React.useState<TaxCategory[]>([])
-  React.useEffect(() => {
-    let cancelled = false
-    void apiCall<{
+  // Not called without `billing.settings.view` (no 403 toast): defaults stay.
+  const applySettings = React.useCallback(
+    (response: {
       settings?: { defaultTaxRate?: number; prepaidTaxPoint?: 'topup' | 'consumption'; taxCategories?: unknown }
-    }>('/api/billing/settings').then((call) => {
-      if (cancelled || !call.ok) return
-      const settings = call.result?.settings
-      setTaxCategories(normalizeTaxCategories(settings?.taxCategories))
-      if (settings?.prepaidTaxPoint === 'consumption') setPrepaidTaxPoint('consumption')
-      const rate = settings?.defaultTaxRate
+    }) => {
+      const settings = response.settings
+      if (!settings) return
+      setTaxCategories(normalizeTaxCategories(settings.taxCategories))
+      if (settings.prepaidTaxPoint === 'consumption') setPrepaidTaxPoint('consumption')
+      const rate = settings.defaultTaxRate
       if (!isEdit && typeof rate === 'number') {
         setValues((prev) => (prev.taxRate === '' ? { ...prev, taxRate: String(rate) } : prev))
       }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [isEdit])
+    },
+    [isEdit],
+  )
+  useOptionalBillingSettings(true, applySettings)
 
   // UC-B11: options are the settings list, plus the item's own code if it is no longer listed.
   const taxCategoryOptions = React.useMemo(() => {

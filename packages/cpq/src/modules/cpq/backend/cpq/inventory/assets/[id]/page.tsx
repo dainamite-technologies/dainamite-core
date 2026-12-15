@@ -1,7 +1,8 @@
 "use client"
 import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
@@ -72,6 +73,7 @@ function fmt(amount: number | string, currency: string): string {
 
 export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
   const urlParams = useParams()
   const assetId = (props.params?.id ?? urlParams?.id) as string
@@ -283,8 +285,8 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <Field label={t('cpq.inventory.assets.detail.fields.assetType', 'Asset Type')} value={assetTypeLabel(t, asset.assetType)} />
             <Field label={t('cpq.inventory.assets.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.assets.detail.fields.quantity', 'Quantity')} value={String(asset.quantity)} />
-            {asset.purchaseDate && <Field label={t('cpq.inventory.assets.detail.fields.purchaseDate', 'Purchase Date')} value={new Date(asset.purchaseDate).toLocaleDateString()} />}
-            {asset.deliveryDate && <Field label={t('cpq.inventory.assets.detail.fields.deliveryDate', 'Delivery Date')} value={new Date(asset.deliveryDate).toLocaleDateString()} />}
+            {asset.purchaseDate && <Field label={t('cpq.inventory.assets.detail.fields.purchaseDate', 'Purchase Date')} value={formatDisplayDate(asset.purchaseDate.slice(0, 10), locale) ?? asset.purchaseDate} />}
+            {asset.deliveryDate && <Field label={t('cpq.inventory.assets.detail.fields.deliveryDate', 'Delivery Date')} value={formatDisplayDate(asset.deliveryDate.slice(0, 10), locale) ?? asset.deliveryDate} />}
           </div>
           {asset.description && (
             <div className="pt-1">
@@ -302,7 +304,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
             <Field label={t('cpq.inventory.assets.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={asset.customerId} customerKind={customerKind} name={customerName} />} />
-            <Field label={t('cpq.inventory.assets.detail.fields.created', 'Created')} value={new Date(asset.createdAt).toLocaleString()} />
+            <Field label={t('cpq.inventory.assets.detail.fields.created', 'Created')} value={formatDisplayDateTime(asset.createdAt, locale) ?? asset.createdAt} />
             {asset.subscriptionId && (
               <RefField
                 label={t('cpq.inventory.assets.detail.fields.linkedSubscription', 'Linked Subscription')}

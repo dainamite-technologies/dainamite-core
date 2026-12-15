@@ -44,6 +44,11 @@ Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the r
   `salesDocumentNumberGenerator`) and writes the header totals after
   recalculation, in the same flush as its own rows. The CPQ status
   (`cpqStatus`, ladder in `ALLOWED_TRANSITIONS`) lives on the configuration.
+  The header carries the `customerSnapshot` core sales would write
+  (`buildSalesCustomerSnapshot` / `loadSalesCustomerSnapshot` in
+  `lib/salesCustomerSnapshot.ts`), on `createQuote` and on ARC quotes
+  (`createQuoteFromSubscription`): the core quote page and the "New quotes"
+  widget read the customer from it.
 - **Delete goes through sales.** `DELETE /api/cpq/quotes/{quoteId}` runs
   `sales.quotes.delete`; `commands/interceptors.ts` blocks terminal quotes
   (accepted / rejected / cancelled may back an order) and soft-deletes or
@@ -139,6 +144,7 @@ be added to this path. The clone of an internal quote is a standard quote
 | `commands/__tests__/interceptors.test.ts`, `api/__tests__/crossModuleCommandRoutes.test.ts` | delete / undo coupling with sales |
 | `api/__tests__/quoteWriteGuards.test.ts`, `contextError.test.ts` | route guards, organization context |
 | `lib/__tests__/lineCompleteness.test.ts`, `quotePermissions.test.ts`, `quoteSummaryView.test.ts` | helpers |
+| `lib/__tests__/salesCustomerSnapshot.test.ts`, `services/__tests__/arcEffectiveDate.test.ts` | customer snapshot on created sales quotes (incl. ARC) |
 | `__integration__/TC-CPQ-*.spec.ts` | end-to-end quote flows |
 
 Shared mock-EM helpers live in `services/__tests__/_helpers/`.

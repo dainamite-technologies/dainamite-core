@@ -45,6 +45,7 @@ events to status actions.
 | Subscribers | `BL/subscribers/prepaid-topup-captured.ts`, `prepaid-topup-failed.ts`, `prepaid-topup-expired.ts`, `prepaid-topup-cancelled.ts` |
 | Worker (scheduled daily at 03:30 UTC, one scheduler row per tenant, xd-249) | `BL/workers/reconcile-prepaid-balances.ts` |
 | UI | `BL/backend/billing/topups/`, `BL/backend/billing/statements/`, `BL/backend/billing/transactions/` (list + `[id]` each), `BL/components/PrepaidPanel.tsx`, `BL/components/TransactionDescription.tsx` |
+| Wallet card reads per role (parent invariant 18) | `BL/lib/prepaidStatus.ts` (`loadPrepaidStatus`: balance and credit read independently; `loadCredit = null` without `billing.credit.view`, so credit-status is never called), `PrepaidPanel.tsx` (Top up needs `billing.topup.create`, Adjust `billing.balance.adjust`), `ReservationPanel.tsx` (hidden without `billing.funding.view`) |
 | AI tools | `BL/ai-tools/payments-ledger-pack.ts` (`billing.list_transactions`, `billing.list_statements`, `billing.get_statement`) |
 | Funded prepaid: reservation (UC-B2) | `BL/lib/reservation.ts` (`refreshReservation`, increase / release / preview, `readFunding`), `BL/lib/reservationStore.ts` (row lock order, settle at close), `forecastPrepaidRequirement` in `BL/lib/prepaidPeriodClose.ts`, `BL/components/ReservationPanel.tsx` |
 | Funded prepaid: funding state and reactivation (UC-B3, UC-B4) | `BL/lib/fundingState.ts` (activation, renewal at close, payment hooks, `reactivateOnPayment`, `quoteReactivation`, funding check, `readFundingState`), `BL/lib/accountWindows.ts` (unfunded windows), `BL/commands/fundingCheck.ts`, routes `BL/api/accounts/[id]/funding/route.ts`, `BL/api/funding-check/route.ts`, AI tools `BL/ai-tools/funding-pack.ts` |
@@ -73,6 +74,7 @@ events to status actions.
 ## Traps
 
 - Do not compute a historical balance from the cache row. Sum the ledger by bill date.
+- The Top up button also needs `billing.settings.view`: the gateway capability comes from the settings route (`useOptionalBillingSettings`), so a role with `billing.topup.create` alone sees no button (known limit, spec 2026-12-15 "UI test follow-up").
 - The reconciliation worker only logs drift, never fixes it. It checks every balance in scope (no row cap since perf spec 2026-12-08, Phase 8): a keyset scan on `id` in pages of 1,000, each page read on a fresh fork and each account reconciled on its own fork, so memory stays flat at 100k balances. It runs daily per tenant (one tenant-scoped scheduler row, `BL/lib/billingSchedules.ts`) once the rows are registered (`mercato billing schedule` for existing tenants; setup and the `directory.*.created` subscribers for new ones); unit tests stay the real guard.
 - `prepaidConfig.ts`, `balanceEvents.ts`, `commands/statements.ts`, the single `billing.usage.create` in `commands/usage.ts` (only its list-cache clearing is tested, `usageListCache.test.ts`; `billing.usage.bulk_create` has `usageBulk.test.ts`) and the four `prepaid-topup-*` subscribers (only their cache wiring, `prepaidTopupListCache.test.ts`) have no unit tests (`topupTransition.ts` is covered through `topupCapture.test.ts`). There is no Playwright coverage for top-ups or statements (only `TC-BILL-011` for period close).
 
@@ -93,6 +95,7 @@ yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidTaxPoint.tes
 yarn test packages/billing/src/modules/billing/__tests__/lib/topupCapture.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/topupReceipt.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/lib/creditStatus.test.ts
+yarn test packages/billing/src/modules/billing/__tests__/lib/prepaidStatus.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/topups.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/transactions.test.ts
 yarn test packages/billing/src/modules/billing/__tests__/commands/usageBulk.test.ts

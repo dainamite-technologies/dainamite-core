@@ -35,6 +35,7 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 | Charge billing period (D5) | `lib/chargeBillingPeriod.ts` |
 | Card spot on the subscription page (public contract) | `lib/detailCards.ts` (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT` = `cpq.subscription.detail:cards`, re-exported by `@dainamite/cpq/header-actions`) |
 | Change history device details grouped by asset | `lib/changeLogFulfillment.ts` (`groupFulfillmentEntries`) |
+| Status texts on the subscription page (labels, reason, scheduled stops, action outcome / errors) | `lib/statusActionText.ts` (`statusReasonText`, `statusReasonCodeKey`, `changeLogStatusReasonCode`) |
 
 ## Mandatory reading
 
@@ -75,6 +76,16 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   send `reasonCode`, change-log entries `statusReasonCode` (the log row's
   `reasonCode` stays the action). New optional keys are added only when set,
   so stored schedules and exact-equality tests stay as they were.
+- **Reason code labels.** The page shows a stop's or a status entry's reason
+  as the label of `cpq.statusReasonCodes.<reasonCode>` (code verbatim, dots
+  included; `statusReasonText`), else the stored free text. The module that
+  writes the code ships the key in its own dictionaries; CPQ ships none.
+  `statusReasonCodeKey` concatenates on purpose: CPQ's i18n guard demands
+  en.json entries for a template-literal key prefix (lessons, "CPQ").
+- **First activation sets a missing start date.** `transitionSubscriptionStatus`
+  to `active` gives a subscription without `startDate` its activation day; a
+  start taken from the order is kept. Existing rows stay null unless
+  backfilled. Dates on the page are in the UI language (`formatDisplayDate`).
 - **Change log labels.** `GET .../change-log` adds `valueLabel` /
   `previousValueLabel` to `fulfillment` entries from the attribute options
   (`services/changeLogFulfillmentLabels.ts`, two batched reads); the page
@@ -173,6 +184,7 @@ import the inventory service from outside CPQ.
 | `services/__tests__/types.test.ts` | inventory transition tables |
 | `services/__tests__/cpqOrderService.test.ts` | creation on activation |
 | `services/__tests__/subscriptionListCustomers.test.ts`, `sourceQuoteInternal.test.ts`, `lib/__tests__/changeLogFulfillment.test.ts` | list customer refs, internal source quote, grouped device history |
+| `lib/__tests__/statusActionText.test.ts` | status texts, reason code labels and fallback |
 | `api/__tests__/inventoryRouteErrors.test.ts` | route error shapes |
 | `__integration__/TC-CPQ-ARC-*.spec.ts` | subscription page, Expiring filter, change history |
 

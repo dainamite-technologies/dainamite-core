@@ -119,6 +119,13 @@ Look at the folder for current counts; do not trust numbers in docs.
   and status changes). A new direct `SalesQuote` / `SalesOrder` write must do
   the same, or `/api/sales/quotes` / `/api/sales/orders` serve the old page
   while `ENABLE_CRUD_API_CACHE` is on (lessons, "framework").
+  These writes must also fill what the core commands derive: the
+  `customerSnapshot` (and on conversion contact and addresses) from
+  `lib/salesCustomerSnapshot.ts`, or the core pages show the raw customer id
+  (lessons, "CPQ").
+- **Status reason code labels** are i18n keys `cpq.statusReasonCodes.<reasonCode>`
+  shipped by the module that writes the code, never by CPQ
+  (`lib/statusActionText.ts`, [`inventory/SKILL.md`](inventory/SKILL.md)).
 - **Routes**: CPQ uses `api/<resource>/route.ts` (Next.js style). Every
   route calls `cpqContextError(ctx)` (from `api/context.ts`) for the
   organization context and exports `openApi` (checked by

@@ -72,6 +72,7 @@ export type ScheduledRunDeps = {
  */
 async function fundingCheckAfterRun(
   em: EntityManager,
+  container: AwilixContainer,
   scope: ScheduledRunScope,
   asOfDate: Date,
   deps: ScheduledRunDeps,
@@ -80,7 +81,8 @@ async function fundingCheckAfterRun(
     deps.fundingCheck ??
     ((checkEm: EntityManager, checkScope: ScheduledRunScope, day: string) =>
       // The run's own as-of day: the scheduler picked it, so no future-date check applies.
-      runFundingCheck(checkEm, checkScope, { asOfDate: day, now: toUtcMidnight(day) }))
+      // `cache`: a changed funding state clears the cached account list pages.
+      runFundingCheck(checkEm, checkScope, { asOfDate: day, now: toUtcMidnight(day), cache: container }))
   try {
     const funding = await check(em.fork(), scope, toIsoDate(asOfDate))
     return funding.mode === 'reserve' ? { funding } : {}
@@ -168,11 +170,11 @@ export async function runScheduledBillRun(
         mode: 'real',
         precheck,
       })
-      const funding = await fundingCheckAfterRun(em, scope, asOfDate, deps)
+      const funding = await fundingCheckAfterRun(em, container, scope, asOfDate, deps)
       return { status: 'ran', billRunId: billRun.id, runStatus: billRun.status, outcomesCount: outcomes.length, ...funding }
     } catch (err) {
       if (err instanceof BillRunSkippedError && err.reason === 'already_ran') {
-        const funding = await fundingCheckAfterRun(em, scope, asOfDate, deps)
+        const funding = await fundingCheckAfterRun(em, container, scope, asOfDate, deps)
         return { status: 'already_ran', billRunId: err.existingRunId ?? '', ...funding }
       }
       if (!(err instanceof TenantLockBusyError)) throw err

@@ -24,6 +24,7 @@ import {
 import { processPrepaidAccount } from '../../lib/prepaidPeriodClose'
 import { computeRecurringLines } from '../../lib/servicePeriods'
 import { captureTopup } from '../../lib/topupCapture'
+import * as listCache from '../../lib/crudListCache'
 import { createPrepaidMockEm, type MockEm } from '../helpers/prepaidMockEm'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
@@ -505,6 +506,42 @@ describe('every payment path decides (top-up capture, Phase 5 gap)', () => {
     expect(result.status).toBe('captured')
     expect(result.fundingEvents).toBeUndefined()
     expect(w.row).toMatchObject({ state: 'lapsed' })
+  })
+})
+
+describe('account list cache (spec 2026-12-15 B1)', () => {
+  it('a reserve-mode capture clears the cached account list pages; off mode does not', async () => {
+    const spy = jest.spyOn(listCache, 'invalidateBillingListCache').mockImplementation(async () => undefined)
+    try {
+      const container = { resolve: jest.fn() }
+      const account = { id: ACCT, organizationId: ORG, tenantId: TENANT, currencyCode: 'COP' }
+      const topup = (): Row => ({
+        id: 'topup-1',
+        status: 'pending',
+        amount: '59900.0000',
+        paymentId: 'pay-1',
+        providerKey: 'stripe',
+        billAccountId: ACCT,
+        tenantId: TENANT,
+        organizationId: ORG,
+      })
+      const reserve = world({ policy: 'waive' })
+      await captureTopup(reserve.em as never, { topup: topup() as never, account, taxRate: 0, funding: false }, container)
+      expect(spy).toHaveBeenCalledWith(
+        container,
+        'billing.account',
+        [{ id: ACCT, tenantId: TENANT, organizationId: ORG }],
+        'topup.captured',
+      )
+
+      spy.mockClear()
+      const off = world({ mode: 'off' })
+      await captureTopup(off.em as never, { topup: topup() as never, account, taxRate: 0 }, container)
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).not.toHaveBeenCalledWith(container, 'billing.account', expect.anything(), expect.anything())
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 

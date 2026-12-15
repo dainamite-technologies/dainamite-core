@@ -1,7 +1,7 @@
 "use client"
 import * as React from 'react'
 import Link from 'next/link'
-import { Pencil, Play, Plus } from 'lucide-react'
+import { Copy, Pencil, Play, Plus } from 'lucide-react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
@@ -10,6 +10,8 @@ import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
 import { BILLING_ACCOUNT_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { IconButton } from '@open-mercato/ui/primitives/icon-button'
+import { SimpleTooltip } from '@open-mercato/ui/primitives/tooltip'
 import { Tabs, TabsList, TabsTrigger } from '@open-mercato/ui/primitives/tabs'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
@@ -182,6 +184,17 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
     [load, row, t],
   )
 
+  // Spec 2026-12-15 B2: the record ID is not on the Overview; this copies it.
+  const copyId = React.useCallback(async () => {
+    if (!row) return
+    try {
+      await navigator.clipboard.writeText(row.id)
+      flash(t('billing.accounts.detail.copy_id.done', 'Record ID copied'), 'success')
+    } catch {
+      flash(t('billing.accounts.detail.copy_id.failed', 'Could not copy the record ID'), 'error')
+    }
+  }, [row, t])
+
   const handleDelete = React.useCallback(async () => {
     if (!row) return
     const ok = await confirm({
@@ -310,6 +323,22 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
             spotId={BILLING_ACCOUNT_HEADER_ACTIONS.spotId}
             context={{ recordId: accountId, record: row, reload: () => load({ silent: true }) }}
             actions={[
+              {
+                id: 'copy-id',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.copyId,
+                node: (
+                  <SimpleTooltip content={t('billing.accounts.detail.copy_id', 'Copy record ID')}>
+                    <IconButton
+                      type="button"
+                      variant="outline"
+                      aria-label={t('billing.accounts.detail.copy_id', 'Copy record ID')}
+                      onClick={() => void copyId()}
+                    >
+                      <Copy />
+                    </IconButton>
+                  </SimpleTooltip>
+                ),
+              },
               {
                 id: 'run-billing',
                 priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.runBilling,

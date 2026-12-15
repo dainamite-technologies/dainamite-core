@@ -133,7 +133,7 @@ describe('billing item commands clear the cached item lists', () => {
       { tenantId: TENANT, organizationId: ORG, items: [entry, { ...entry, description: 'Add-on' }] },
       ctx as never,
     )
-    expect(clear).toHaveBeenCalledTimes(1)
+    expect(clear).toHaveBeenCalledTimes(2)
     expect(clear).toHaveBeenCalledWith(
       container,
       'billing.item',
@@ -143,6 +143,14 @@ describe('billing item commands clear the cached item lists', () => {
       ],
       'items.bulk_create',
     )
+    // Spec 2026-12-15 B1: the account list pages too, once per organization.
+    expect(clear).toHaveBeenCalledWith(container, 'billing.account', [{ tenantId: TENANT, organizationId: ORG }], 'items.bulk_create')
+  })
+
+  it('delete also clears the account list pages of its organization (suspended items, spec 2026-12-15 B1)', async () => {
+    const { ctx, container } = env(() => item())
+    await deleteItemCommand.execute({ tenantId: TENANT, organizationId: ORG, id: ITEM }, ctx as never)
+    expect(clear).toHaveBeenCalledWith(container, 'billing.account', [{ tenantId: TENANT, organizationId: ORG }], 'items.delete')
   })
 })
 

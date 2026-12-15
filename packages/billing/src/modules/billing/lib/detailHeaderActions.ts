@@ -127,6 +127,7 @@ export type DetailHeaderActionsContext<TRecord = unknown> = {
 export const BILLING_ACCOUNT_HEADER_ACTIONS = {
   spotId: 'billing.account.detail:header-actions',
   priorities: {
+    copyId: 600,
     runBilling: 500,
     addItem: 400,
     addUsage: 300,

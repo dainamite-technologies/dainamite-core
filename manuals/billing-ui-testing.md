@@ -51,6 +51,15 @@ cache'owane).
    Zostają 2 konta (Initech, Contoso). Wyczyść filtr.
 6. Kliknij ikonę odświeżania (↻, prawy górny róg karty) — lista się
    przeładowuje.
+7. Konta wymagające uwagi (spec 2026-12-15, B1): **Filters** →
+   *Needs attention* = `Yes` zostawia konta z brakiem środków w rezerwacji,
+   finansowaniem w stanie *Grace* albo *Lapsed*, zawieszoną pozycją albo
+   zaległą fakturą. Węższe filtry: *Funding state* (kilka stanów naraz),
+   *Has shortfall*, *Suspended lines*, *Has overdue*; łączą się ze sobą (AND).
+   Kolumny *Funding* (stan), *Shortfall* (kwota brakująca w otwartej
+   rezerwacji, kreska gdy brak) i *Grace until* są wypełnione dla kont prepaid
+   w trybie `reserve`; dla pozostałych pokazują kreskę. *Suspended lines* jest
+   w wyborze kolumn.
 
 ### 1b. Tworzenie konta
 1. Kliknij **New account** (prawy górny róg).
@@ -79,7 +88,9 @@ cache'owane).
 ### 1c. Szczegóły, edycja, usuwanie
 1. Kliknij wiersz konta **Acme Telecom** (albo link **Open** po prawej).
 2. Otwiera się strona szczegółów — w nagłówku nazwa konta, niżej
-   formularz wypełniony danymi konta.
+   formularz wypełniony danymi konta. Zakładka *Overview* nie pokazuje ID
+   rekordu: kopiuje je ikona **Copy record ID** w nagłówku (komunikat
+   „Record ID copied").
 3. Zmień np. *Invoice email* i kliknij **Save changes** — u dołu
    pojawia się zielony komunikat o zapisie.
 4. Kliknij **View items** — przejdziesz do listy pozycji odfiltrowanej

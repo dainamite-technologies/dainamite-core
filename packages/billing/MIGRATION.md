@@ -12,6 +12,37 @@ billing data.
 
 ---
 
+## Accounts that need attention, Copy ID (2026-12-15, Walix iteration 2)
+
+**No migration.** Additive only; nothing to do unless you consume the new fields.
+
+- `GET /api/billing/accounts`: new optional query parameters `fundingState`
+  (comma-separated `not_started`, `funded`, `grace`, `lapsed`), `hasShortfall`,
+  `suspended` and `needsAttention` (`true` to filter; anything else = no
+  filter). `fundingState` filters through an EXISTS on
+  `billing_account_funding` (the route declares a `funding` list join); the
+  other three, like `hasOverdue`, resolve to account ids and are intersected
+  with each other and with `?id=`.
+- New row fields: `funding_state`, `grace_until`, `unfunded_from`, `shortfall`
+  (money string like `balance_due`, null without an open reservation) and
+  `suspended_items` (integer). They are computed per page in `afterList`, also
+  on a CRUD cache hit. A consumer that validates the list rows strictly must
+  accept them.
+- `billing.list_accounts` (AI tool): new inputs `fundingState` (array),
+  `hasShortfall`, `suspended`, `needsAttention`.
+- Cache: the funding check (`billing.funding.check`, the scheduled Bill Run,
+  `mercato billing funding-check`), the wallet payment, a top-up capture and a
+  balance adjustment in `reserve` mode, line status period commands and item
+  writes now clear the cached `/api/billing/accounts` pages. `runFundingCheck`
+  takes an optional `cache` container for that; a caller that passes none
+  keeps today's behavior (the list refreshes at the cache TTL).
+- Header actions: `BILLING_ACCOUNT_HEADER_ACTIONS.priorities.copyId = 600`
+  (action id `copy-id`), left of Run billing. The account Overview no longer
+  has the ID field; an app that read the id from that field should use the
+  action or the URL.
+
+---
+
 ## Performance at 100k accounts (2026-12-08, 2.0.0)
 
 **Migration:** `Migration20261208000000_billing_performance`. Run

@@ -8,6 +8,7 @@ import {
   type BillingSettings,
 } from '../data/entities'
 import { emitBillingEvent, type BillingEventId } from '../events'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContainer } from './crudListCache'
 import { lockAccountInTransaction } from './accountLock'
 import { accountCycleSpec } from './accountCycle'
 import { getPostpaidOutstanding } from './accountStatus'
@@ -707,6 +708,11 @@ export type FundingCheckOptions = {
   chunkSize?: number
   /** Emits the events of a committed chunk (default: `emitBillingEvent`, persistent). */
   emit?: (events: DomainEvent[]) => Promise<void>
+  /**
+   * Clears the cached account list pages after a chunk that changed a
+   * funding state (spec 2026-12-15 B1: the list filters and shows it).
+   */
+  cache?: CacheContainer | null
 }
 
 const DEFAULT_CHUNK_SIZE = 100
@@ -809,8 +815,19 @@ export async function runFundingCheck(
     // After the chunk commit: a consumer never sees an uncommitted decision.
     for (const one of chunkResults) tally(result, one)
     await emit(chunkEvents)
+    if (chunkResults.some(changedFunding)) {
+      await invalidateBillingListCache(options.cache, BILLING_CACHE_RESOURCES.account, [scope], 'funding.check')
+    }
   }
   return result
+}
+
+/**
+ * An account the check judged may have a new funding row or state, or a
+ * refreshed reservation (shortfall), even when the outcome reads `unchanged`.
+ */
+function changedFunding(one: FundingCheckAccountResult): boolean {
+  return one.outcome !== 'skipped' && one.outcome !== 'failed'
 }
 
 function tally(result: FundingCheckResult, one: FundingCheckAccountResult): void {

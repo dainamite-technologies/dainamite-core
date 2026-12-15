@@ -125,6 +125,17 @@ export async function captureTopup(
       [{ id: topup.id, tenantId: account.tenantId, organizationId: account.organizationId }],
       'topup.captured',
     )
+    // `reserve` mode: the credit refreshed the reservation and may have
+    // restored or reactivated the account; the account list shows and
+    // filters both (spec 2026-12-15 B1).
+    if (fundingMode === 'reserve') {
+      await invalidateBillingListCache(
+        container,
+        BILLING_CACHE_RESOURCES.account,
+        [{ id: account.id, tenantId: account.tenantId, organizationId: account.organizationId }],
+        'topup.captured',
+      )
+    }
   }
   return result
 }

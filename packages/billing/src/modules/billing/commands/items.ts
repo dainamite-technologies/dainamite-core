@@ -143,6 +143,12 @@ const itemEvents = { module: 'billing', entity: 'item', persistent: true } as co
  */
 async function clearItemListCache(ctx: CommandRuntimeContext, rows: CachedRowRef[], reason: string): Promise<void> {
   await invalidateBillingListCache(ctx.container, BILLING_CACHE_RESOURCES.item, rows, reason)
+  // Spec 2026-12-15 B1: the account list counts and filters suspended live
+  // items, so an item write (active flag, end date, delete) clears its pages
+  // too: once per organization, not per item.
+  const scopes = new Map<string, CachedRowRef>()
+  for (const row of rows) scopes.set(`${row.tenantId}|${row.organizationId ?? ''}`, { tenantId: row.tenantId, organizationId: row.organizationId })
+  await invalidateBillingListCache(ctx.container, BILLING_CACHE_RESOURCES.account, Array.from(scopes.values()), reason)
 }
 
 function rowRef(item: Pick<BillingItem, 'id' | 'tenantId' | 'organizationId'>): CachedRowRef {

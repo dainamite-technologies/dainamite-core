@@ -27,7 +27,7 @@ const fundingCheckCommand: CommandHandler<BillingFundingCheckInput, FundingCheck
     return runFundingCheck(
       getEm(ctx),
       { tenantId: parsed.tenantId, organizationId: parsed.organizationId },
-      { asOfDate: parsed.asOfDate, accountIds: parsed.accountIds },
+      { asOfDate: parsed.asOfDate, accountIds: parsed.accountIds, cache: ctx.container },
     )
   },
 }

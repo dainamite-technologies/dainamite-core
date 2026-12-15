@@ -5,14 +5,13 @@ import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import type { AwilixContainer } from 'awilix'
 import { BillingAccount } from '../../data/entities'
-import { fetchAccountFinancials, fetchOverdueAccountIds, financialsOrZero } from '../../lib/accountFinancials'
-
-/** A uuid no row has — narrows an `$in` filter to nothing. */
-const NO_MATCH_ID = '00000000-0000-4000-8000-000000000000'
+import { fetchAccountFinancials, financialsOrZero } from '../../lib/accountFinancials'
+import { ACCOUNT_LIST_JOINS, buildAccountListFilters, enrichAccountListRows } from '../../lib/accountIssues'
 import { billingEntityIds } from '../../data/entityIds'
 import { DEFAULT_INVOICE_LANGUAGE, INVOICE_LANGUAGE_CODES } from '../../lib/invoiceLanguages'
 import {
   BILL_CYCLES,
+  FUNDING_STATES,
   billingAccountCreateSchema,
   billingAccountListQuerySchema,
   billingAccountUpdateSchema,
@@ -63,6 +62,17 @@ const billingAccountListItemSchema = z.object({
   /** Spec F (F8): Σ outstanding of open receivables and its overdue subset (batched per page). */
   balance_due: z.string(),
   overdue_amount: z.string(),
+  /**
+   * Spec 2026-12-15 B1 (batched per page): funding state of a prepaid account
+   * in `reserve` mode (null without a funding row), its grace end and first
+   * unfunded day, the open reservation's shortfall (null without one) and the
+   * live items suspended today.
+   */
+  funding_state: z.enum(FUNDING_STATES).nullable(),
+  grace_until: z.string().nullable(),
+  unfunded_from: z.string().nullable(),
+  shortfall: z.string().nullable(),
+  suspended_items: z.number().int(),
   is_active: z.boolean(),
   organization_id: z.string().uuid(),
   tenant_id: z.string().uuid(),
@@ -119,49 +129,21 @@ const crud = makeCrudRoute({
       updatedAt: 'updated_at',
       nextBillDate: 'next_bill_date',
     },
+    // Spec 2026-12-15 B1: `fundingState` filters through a correlated EXISTS
+    // on `billing_account_funding` (`lib/accountIssues.ts`).
+    joins: ACCOUNT_LIST_JOINS,
     buildFilters: async (query, ctx) => {
-      const filters: Record<string, unknown> = {}
-      // Spec F (F8): accounts with an overdue receivable — one indexed
-      // DISTINCT over billing_invoices, intersected with any `id` filter.
-      if (query.hasOverdue === true && ctx.auth?.tenantId) {
-        const organizationIds = ctx.organizationIds ?? (ctx.selectedOrganizationId ? [ctx.selectedOrganizationId] : [])
-        const em = ctx.container.resolve<EntityManager>('em')
-        const overdueIds = await fetchOverdueAccountIds(em, { tenantId: ctx.auth.tenantId, organizationIds })
-        filters.id = { $in: overdueIds.length > 0 ? overdueIds : [NO_MATCH_ID] }
-      }
-      // `?id=<uuid>` narrows the list to one row — the detail page
-      // reads a single account through this filter.
-      if (typeof query.id === 'string' && query.id) {
-        const current = filters.id as { $in?: string[] } | undefined
-        filters.id = current?.$in ? { $in: current.$in.includes(query.id) ? [query.id] : [NO_MATCH_ID] } : { $eq: query.id }
-      }
-      if (typeof query.customerId === 'string' && query.customerId) {
-        filters.customer_id = { $eq: query.customerId }
-      }
-      if (typeof query.customerKind === 'string' && query.customerKind) {
-        filters.customer_kind = { $eq: query.customerKind }
-      }
-      if (typeof query.currencyCode === 'string' && query.currencyCode) {
-        filters.currency_code = { $eq: query.currencyCode.toUpperCase() }
-      }
-      if (typeof query.billCycle === 'string' && query.billCycle) {
-        filters.bill_cycle = { $eq: query.billCycle }
-      }
-      if (typeof query.billingMode === 'string' && query.billingMode) {
-        filters.billing_mode = { $eq: query.billingMode }
-      }
-      if (typeof query.isActive === 'boolean') {
-        filters.is_active = { $eq: query.isActive }
-      }
-      if (typeof query.search === 'string' && query.search.trim()) {
-        const pattern = `%${query.search.trim().replace(/[%_]/g, (m) => `\\${m}`)}%`
-        filters.name = { $ilike: pattern }
-      }
-      return filters
+      const organizationIds = ctx.organizationIds ?? (ctx.selectedOrganizationId ? [ctx.selectedOrganizationId] : [])
+      return buildAccountListFilters(query, {
+        em: ctx.container.resolve<EntityManager>('em'),
+        tenantId: ctx.auth?.tenantId ?? null,
+        organizationIds,
+      })
     },
   },
   hooks: {
     // Spec F (F8): balance due / overdue per row — one GROUP BY for the page.
+    // Runs on a cache hit too, so these columns are always current.
     afterList: async (payload: unknown, ctx: unknown) => {
       const items = ((payload as { items?: unknown[] } | null)?.items ?? []) as Array<Record<string, unknown>>
       if (items.length === 0) return
@@ -182,6 +164,8 @@ const crud = makeCrudRoute({
         row.balance_due = values.balance_due
         row.overdue_amount = values.overdue_amount
       }
+      // Spec 2026-12-15 B1: funding state, shortfall, suspended items (one query per page).
+      await enrichAccountListRows(items, (ctx as { container: AwilixContainer }).container.resolve<EntityManager>('em'))
     },
   },
   actions: {

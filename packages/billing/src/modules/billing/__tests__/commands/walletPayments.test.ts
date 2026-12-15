@@ -7,6 +7,10 @@ jest.mock('../../lib/allocation', () => {
 })
 jest.mock('../../lib/topupCapture', () => ({ captureTopup: jest.fn(async () => ({ status: 'captured' })) }))
 jest.mock('../../events', () => ({ emitBillingEvent: jest.fn(async () => undefined) }))
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
 
 import { UniqueConstraintViolationException } from '@mikro-orm/core'
 import { BillingAccount, BillingPayment, BillingSettings } from '../../data/entities'
@@ -14,6 +18,7 @@ import { recordWalletPaymentCommand } from '../../commands/walletPayments'
 import { captureTopup } from '../../lib/topupCapture'
 import { emitBillingEvent } from '../../events'
 import { withAccountLock } from '../../lib/accountLock'
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
 const ORG = '22222222-2222-4222-8222-222222222222'
@@ -108,6 +113,20 @@ describe('billing.wallet_payments.record', () => {
     expect(emitBillingEvent).toHaveBeenCalledWith('billing.payment.converted_to_topup', expect.objectContaining({ topupId: 'new-2' }))
   })
 
+  it('clears the cached account list pages after the commit, not on a replay (spec 2026-12-15 B1)', async () => {
+    const e = env()
+    await recordWalletPaymentCommand.execute(input(), e.ctx as never)
+    expect(invalidateBillingListCache).toHaveBeenCalledWith(
+      e.ctx.container,
+      'billing.account',
+      [{ id: ACC, tenantId: TENANT, organizationId: ORG }],
+      'wallet_payments.record',
+    )
+    expect((withAccountLock as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(
+      (invalidateBillingListCache as jest.Mock).mock.invocationCallOrder[0],
+    )
+  })
+
   it('settles open invoices first and tops up nothing when they take the whole amount', async () => {
     const e = env({ unallocated: '0.0000' })
     const result = await recordWalletPaymentCommand.execute(input(), e.ctx as never)
@@ -133,6 +152,7 @@ describe('billing.wallet_payments.record', () => {
     expect(e.created).toHaveLength(0)
     expect(captureTopup).not.toHaveBeenCalled()
     expect(emitBillingEvent).not.toHaveBeenCalled()
+    expect(invalidateBillingListCache).not.toHaveBeenCalled()
     expect(result).toEqual({
       paymentId: 'pay-1',
       status: 'converted_to_topup',

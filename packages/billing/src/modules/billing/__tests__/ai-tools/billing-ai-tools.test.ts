@@ -210,6 +210,33 @@ describe('billing list tools', () => {
     expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25 })
   })
 
+  it('billing.list_accounts maps the attention filters (spec 2026-12-15 B1)', async () => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool('billing.list_accounts').inputSchema.parse({
+      fundingState: ['grace', 'lapsed'],
+      hasShortfall: true,
+      suspended: true,
+      needsAttention: true,
+    })
+    await tool('billing.list_accounts').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({
+      page: 1,
+      pageSize: 25,
+      fundingState: 'grace,lapsed',
+      hasShortfall: 'true',
+      suspended: 'true',
+      needsAttention: 'true',
+    })
+  })
+
+  it('billing.list_accounts sends no attention filter for false and rejects an unknown funding state', async () => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool('billing.list_accounts').inputSchema.parse({ hasShortfall: false, suspended: false, needsAttention: false })
+    await tool('billing.list_accounts').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25 })
+    expect(() => tool('billing.list_accounts').inputSchema.parse({ fundingState: ['unfunded'] })).toThrow()
+  })
+
   it('billing.list_invoices sends testRun / overdue as literal booleans', async () => {
     mockRun.mockResolvedValueOnce(ok(pagedEmpty))
     const input = tool('billing.list_invoices').inputSchema.parse({

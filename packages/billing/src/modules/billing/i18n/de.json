@@ -1316,5 +1316,6 @@
   "billing.customerAccounts.empty": "Dieser Kunde hat noch keine Abrechnungskonten.",
   "billing.customerAccounts.loadError": "Die Abrechnungskonten konnten nicht geladen werden.",
   "billing.customerAccounts.noCustomer": "Kein Kundenkontext verfügbar.",
-  "billing.customerAccounts.retry": "Erneut versuchen"
+  "billing.customerAccounts.retry": "Erneut versuchen",
+  "billing.statements.detail.bill_run_link": "Abrechnungslauf öffnen"
 }

@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { FileDown, Mail, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { itemTypeTagLabel } from '../../../../lib/itemLabels'
 import { formatBillingDateTime, formatBillingDay } from '../../../../lib/displayDate'
 import { useOptionalBillingSettings } from '../../../../components/useOptionalBillingSettings'
 import { formatBillingMoney } from '../../../../lib/displayMoney'
@@ -640,7 +641,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
                 metadata={row.original.metadata}
               />
               <div className="flex items-center gap-1 flex-wrap">
-                {type ? <Tag variant={lineKindVariant(type)}>{type}</Tag> : null}
+                {type ? <Tag variant={lineKindVariant(type)}>{itemTypeTagLabel(t, type)}</Tag> : null}
                 {operatorAdded ? (
                   <Tag variant="info">
                     {t('billing.invoices.lines.operator_added', 'Operator-added')}

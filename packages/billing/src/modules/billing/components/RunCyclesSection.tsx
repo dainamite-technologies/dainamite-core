@@ -2,6 +2,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
+import { formatBillingMoney } from '../lib/displayMoney'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../lib/displayDate'
 import { BillingDataTable as DataTable } from './BillingDataTable'
@@ -185,7 +186,8 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
       {
         accessorKey: 'total_net',
         header: t('billing.runs.cycles.columns.total_net', 'Net total'),
-        cell: ({ row }) => <span className="font-mono tabular-nums">{row.original.total_net}</span>,
+        // The cycle carries no currency: a plain number in the UI language.
+        cell: ({ row }) => <span className="font-mono tabular-nums">{formatBillingMoney(row.original.total_net, null, locale, 2)}</span>,
       },
       ...(hasPrepaid
         ? [
@@ -194,7 +196,7 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
               header: t('billing.runs.cycles.columns.total_debit', 'Charged to balance'),
               cell: ({ row }: { row: { original: CycleRow } }) =>
                 row.original.total_debit !== undefined ? (
-                  <span className="font-mono tabular-nums">{row.original.total_debit}</span>
+                  <span className="font-mono tabular-nums">{formatBillingMoney(row.original.total_debit, null, locale, 2)}</span>
                 ) : (
                   '—'
                 ),

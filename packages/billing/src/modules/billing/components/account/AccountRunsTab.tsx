@@ -127,7 +127,7 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
         cell: ({ row }) => {
           const cycles = row.original.cycles ?? []
           if (cycles.length === 0) return '—'
-          return cycles.map((cycle) => cycle.bill_date).join(', ')
+          return cycles.map((cycle) => formatBillingDay(cycle.bill_date, locale)).join(', ')
         },
       },
       {

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { Plus } from 'lucide-react'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { itemTypeTagLabel } from '../../../lib/itemLabels'
 import { formatBillingDay } from '../../../lib/displayDate'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
@@ -189,7 +190,7 @@ export default function BillingItemsListPage() {
         accessorKey: 'type',
         header: t('billing.items.columns.type', 'Type'),
         cell: ({ row }) => (
-          <Tag variant={typeVariant(row.original.type)}>{row.original.type}</Tag>
+          <Tag variant={typeVariant(row.original.type)}>{itemTypeTagLabel(t, row.original.type)}</Tag>
         ),
       },
       {

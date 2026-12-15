@@ -1316,5 +1316,6 @@
   "billing.customerAccounts.empty": "Este cliente aún no tiene cuentas de facturación.",
   "billing.customerAccounts.loadError": "No se pudieron cargar las cuentas de facturación.",
   "billing.customerAccounts.noCustomer": "No hay un cliente disponible.",
-  "billing.customerAccounts.retry": "Reintentar"
+  "billing.customerAccounts.retry": "Reintentar",
+  "billing.statements.detail.bill_run_link": "Abrir ejecución de facturación"
 }

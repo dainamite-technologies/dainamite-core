@@ -2,6 +2,7 @@ import {
   bulkSkipReasonLabel,
   chargeBehaviorLabel,
   itemTypeLabel,
+  itemTypeTagLabel,
   ownPeriodLabel,
   phaseDurationLabel,
   phaseName,
@@ -224,5 +225,15 @@ describe('pill helpers', () => {
     ]
     expect(upcomingStatusPeriod(periods, '2026-12-01')?.id).toBe('b')
     expect(upcomingStatusPeriod(periods, '2027-03-05')).toBeNull()
+  })
+})
+
+describe('itemTypeTagLabel (short line type tag, Walix UI findings)', () => {
+  const t = (key: string, fallback?: string) => `${key}|${fallback}`
+  it('names known types with the short type keys and never prints the raw code', () => {
+    expect(itemTypeTagLabel(t, 'recurring')).toBe('billing.items.type.recurring|Recurring')
+    expect(itemTypeTagLabel(t, 'one_time')).toBe('billing.items.type.one_time|One-time')
+    expect(itemTypeTagLabel(t, 'usage')).toBe('billing.items.type.usage|Usage')
+    expect(itemTypeTagLabel(t, 'weird')).toBe('billing.items.type.unknown|Unknown type')
   })
 })

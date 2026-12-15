@@ -9,6 +9,7 @@ import { apiCall, apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { formatMoney } from './InvoicesTable'
+import { formatBillingDay } from '../lib/displayDate'
 
 /**
  * Manual allocation (Spec C): lists the open invoices / debit memos of the
@@ -128,7 +129,7 @@ export function AllocatePaymentDialog({
                 <div>
                   <div className="font-medium">{inv.number}</div>
                   <div className="text-xs text-muted-foreground">
-                    {t('billing.invoices.columns.due', 'Due')}: {inv.due_date?.slice(0, 10) ?? '—'}
+                    {t('billing.invoices.columns.due', 'Due')}: {formatBillingDay(inv.due_date, locale)}
                   </div>
                 </div>
                 <span className="tabular-nums text-muted-foreground">{formatMoney(inv.outstanding, inv.currency_code, locale)}</span>

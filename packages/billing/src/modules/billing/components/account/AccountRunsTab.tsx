@@ -3,7 +3,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
-import { formatBillingDateTime } from '../../lib/displayDate'
+import { formatBillingDateTime, formatBillingDay } from '../../lib/displayDate'
 import { billRunOutcomeStatusLabel } from '../../lib/runStatusLabel'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
@@ -112,7 +112,7 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
       {
         accessorKey: 'run_as_of_date',
         header: t('billing.runs.columns.as_of_date', 'As-of date'),
-        cell: ({ row }) => row.original.run_as_of_date ?? '—',
+        cell: ({ row }) => formatBillingDay(row.original.run_as_of_date, locale),
       },
       {
         accessorKey: 'status',
@@ -145,7 +145,7 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
               : cycle.statement_id
                 ? [
                     <Link key={cycle.statement_id} href={`/backend/billing/statements/${cycle.statement_id}`} className="text-primary hover:underline">
-                      {t('billing.runs.cycles.statement', 'Statement')} {cycle.bill_date}
+                      {t('billing.runs.cycles.statement', 'Statement')} {formatBillingDay(cycle.bill_date, locale)}
                     </Link>,
                   ]
                 : [],

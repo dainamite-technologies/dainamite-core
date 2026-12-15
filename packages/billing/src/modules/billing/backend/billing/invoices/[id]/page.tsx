@@ -878,8 +878,8 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           ) : null}
           <DetailCard>
             <DetailField label={t('billing.invoices.detail.field.period', 'Bill period')}>
-              {invoice.period_start?.slice(0, 10) ?? '—'} →{' '}
-              {invoice.period_end?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.period_start, locale)} →{' '}
+              {formatBillingDay(invoice.period_end, locale)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.bill_run', 'Bill Run')}>
               {invoice.bill_run_id ? (
@@ -908,10 +908,10 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
               )}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.issued', 'Issued')}>
-              {invoice.issue_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.issue_date, locale)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.due', 'Due')}>
-              {invoice.due_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.due_date, locale)}
             </DetailField>
             {invoice.corrects_invoice_id ? (
               <DetailField label={t('billing.memo.corrects', 'Corrects')}>

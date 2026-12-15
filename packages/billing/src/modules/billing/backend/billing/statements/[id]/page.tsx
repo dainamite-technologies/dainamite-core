@@ -125,7 +125,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
         header: t('billing.statements.breakdown.service_period', 'Service period'),
         cell: ({ row }) =>
           row.original.service_period_start
-            ? `${row.original.service_period_start} – ${row.original.service_period_end ?? '…'}`
+            ? `${formatBillingDay(row.original.service_period_start, locale)} → ${row.original.service_period_end ? formatBillingDay(row.original.service_period_end, locale) : '…'}`
             : '—',
       },
       {

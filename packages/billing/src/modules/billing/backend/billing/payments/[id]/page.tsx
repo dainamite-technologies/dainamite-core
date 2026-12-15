@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useParams, useSearchParams } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
-import { formatBillingDateTime } from '../../../../lib/displayDate'
+import { formatBillingDateTime, formatBillingDay } from '../../../../lib/displayDate'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
@@ -346,7 +346,7 @@ export default function PaymentDetailPage(props: { params?: { id?: string } }) {
       <PageBody>
         <div className="space-y-6">
           <DetailCard>
-            <DetailField label={t('billing.payments.columns.received', 'Received')}>{payment.received_at?.slice(0, 10)}</DetailField>
+            <DetailField label={t('billing.payments.columns.received', 'Received')}>{formatBillingDay(payment.received_at, locale)}</DetailField>
             <DetailField label={t('billing.payments.columns.unallocated', 'Unallocated')}>
               {formatMoney(payment.unallocated_amount, payment.currency_code, locale)}
             </DetailField>

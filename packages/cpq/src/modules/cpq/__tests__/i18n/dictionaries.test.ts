@@ -59,4 +59,15 @@ describe('cpq i18n dictionaries', () => {
       expect(enKeys.filter((k) => typeof dict[k] !== 'string' || !dict[k].trim())).toEqual([])
     })
   })
+
+  // Walix iteration 2 UI test: the CPQ subscription page shows the status
+  // next to the Billing account card, whose "Overdue" reads "Vencido" in es.
+  // An expired subscription must not read like an overdue balance.
+  it('es expired status labels do not reuse the overdue word', () => {
+    const es = load('es')
+    const expiredKeys = enKeys.filter((k) => /\.expired$/.test(k))
+    expect(expiredKeys).toContain('cpq.inventory.status.expired')
+    expect(expiredKeys.filter((k) => /^vencid[oa]s?$/i.test(es[k].trim()))).toEqual([])
+    expect(es['cpq.inventory.status.expired']).toBe('Expirado')
+  })
 })

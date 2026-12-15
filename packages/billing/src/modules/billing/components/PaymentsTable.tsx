@@ -10,6 +10,7 @@ import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useLatestRequest } from './useLatestRequest'
 import { formatMoney } from './InvoicesTable'
 import { paymentDetailHref } from '../lib/navigation'
+import { formatBillingDay } from '../lib/displayDate'
 
 /**
  * Billing payments table (Spec C) — shared by the Payments list page and the
@@ -148,7 +149,7 @@ export function PaymentsTable({ title, tableId, billAccountId, importId, pageSiz
       {
         accessorKey: 'received_at',
         header: t('billing.payments.columns.received', 'Received'),
-        cell: ({ row }) => row.original.received_at?.slice(0, 10) ?? '—',
+        cell: ({ row }) => formatBillingDay(row.original.received_at, locale),
       },
       {
         accessorKey: 'amount',

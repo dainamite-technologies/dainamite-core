@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { useAppEvent } from '@open-mercato/ui/backend/injection/useAppEvent'
-import { formatBillingDateTime } from '../../../../lib/displayDate'
+import { formatBillingDateTime, formatBillingDay } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
@@ -409,7 +409,7 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
               </div>
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.as_of_date', 'As-of date')}>
-              {run.as_of_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(run.as_of_date, locale)}
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.started_at', 'Started')}>
               {formatBillingDateTime(run.started_at, locale)}

@@ -1,5 +1,11 @@
 # @dainamite/cpq
 
+## 1.11.0
+
+### Minor Changes
+
+- 16cb205: A subscription says how many of its items are in grace, suspended or paused when the subscription itself is not ("1 of 3 items in grace period"): next to the status on the subscription page and on the customer's Inventory tab. No API change.
+
 ## 1.10.2
 
 ### Patch Changes

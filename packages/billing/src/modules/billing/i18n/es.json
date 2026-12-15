@@ -1317,5 +1317,7 @@
   "billing.customerAccounts.loadError": "No se pudieron cargar las cuentas de facturación.",
   "billing.customerAccounts.noCustomer": "No hay un cliente disponible.",
   "billing.customerAccounts.retry": "Reintentar",
-  "billing.statements.detail.bill_run_link": "Abrir ejecución de facturación"
+  "billing.statements.detail.bill_run_link": "Abrir ejecución de facturación",
+  "billing.items.type.receipt": "Recarga",
+  "billing.items.type.manual": "Manual"
 }

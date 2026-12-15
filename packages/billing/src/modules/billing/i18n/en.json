@@ -1317,5 +1317,7 @@
   "billing.customerAccounts.loadError": "Could not load the billing accounts.",
   "billing.customerAccounts.noCustomer": "No customer context available.",
   "billing.customerAccounts.retry": "Retry",
-  "billing.statements.detail.bill_run_link": "Open bill run"
+  "billing.statements.detail.bill_run_link": "Open bill run",
+  "billing.items.type.receipt": "Top-up",
+  "billing.items.type.manual": "Manual"
 }

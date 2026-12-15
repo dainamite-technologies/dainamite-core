@@ -234,6 +234,8 @@ describe('itemTypeTagLabel (short line type tag, Walix UI findings)', () => {
     expect(itemTypeTagLabel(t, 'recurring')).toBe('billing.items.type.recurring|Recurring')
     expect(itemTypeTagLabel(t, 'one_time')).toBe('billing.items.type.one_time|One-time')
     expect(itemTypeTagLabel(t, 'usage')).toBe('billing.items.type.usage|Usage')
+    expect(itemTypeTagLabel(t, 'receipt')).toBe('billing.items.type.receipt|Top-up')
+    expect(itemTypeTagLabel(t, 'manual')).toBe('billing.items.type.manual|Manual')
     expect(itemTypeTagLabel(t, 'weird')).toBe('billing.items.type.unknown|Unknown type')
   })
 })

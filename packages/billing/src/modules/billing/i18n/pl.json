@@ -1317,5 +1317,7 @@
   "billing.customerAccounts.loadError": "Nie udało się wczytać kont rozliczeniowych.",
   "billing.customerAccounts.noCustomer": "Brak kontekstu klienta.",
   "billing.customerAccounts.retry": "Ponów",
-  "billing.statements.detail.bill_run_link": "Otwórz przebieg rozliczeniowy"
+  "billing.statements.detail.bill_run_link": "Otwórz przebieg rozliczeniowy",
+  "billing.items.type.receipt": "Doładowanie",
+  "billing.items.type.manual": "Ręczna"
 }

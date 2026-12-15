@@ -154,15 +154,24 @@ export function balanceStatusVariant(status: BillingAccountBalanceStatus): Billi
   return 'success'
 }
 
-/** An amount with its currency in the UI locale (as billing shows it); `-` when empty. */
-export function formatAccountMoney(value: string | null | undefined, currency: string | null | undefined, locale?: string | null): string {
+/**
+ * The number format of the host page: the CPQ subscription page writes every
+ * amount (MRC, NRC, item prices) with `Intl.NumberFormat('en-US', { style:
+ * 'currency', currency })` whatever the UI language, so the card does the
+ * same and the page never mixes `COP 79,900` with `115.081 COP`. Kept here
+ * (not imported from CPQ's internal lib). Change both together.
+ */
+export const HOST_PAGE_MONEY_LOCALE = 'en-US'
+
+/** An amount with its currency as the CPQ subscription page shows money; `-` when empty. */
+export function formatAccountMoney(value: string | null | undefined, currency: string | null | undefined): string {
   if (value === null || value === undefined) return '-'
   const n = Number.parseFloat(value)
   if (!Number.isFinite(n)) return value
   try {
     return currency
-      ? new Intl.NumberFormat(locale ?? undefined, { style: 'currency', currency }).format(n)
-      : new Intl.NumberFormat(locale ?? undefined, { maximumFractionDigits: 6 }).format(n)
+      ? new Intl.NumberFormat(HOST_PAGE_MONEY_LOCALE, { style: 'currency', currency }).format(n)
+      : new Intl.NumberFormat(HOST_PAGE_MONEY_LOCALE, { maximumFractionDigits: 6 }).format(n)
   } catch {
     return currency ? `${value} ${currency}` : value
   }

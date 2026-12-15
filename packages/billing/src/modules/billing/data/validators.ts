@@ -132,6 +132,9 @@ export type TopupStatus = (typeof TOPUP_STATUSES)[number]
 export const CUSTOMER_KINDS = ['company', 'person'] as const
 export type CustomerKind = (typeof CUSTOMER_KINDS)[number]
 
+/** CRM person or company id; stored as text, so it is not required to be a uuid. */
+export const customerIdSchema = z.string().trim().min(1).max(255)
+
 export const STATEMENT_STATUSES = ['generated', 'sent'] as const
 export type StatementStatus = (typeof STATEMENT_STATUSES)[number]
 
@@ -1177,6 +1180,26 @@ export type BillingStatementListQuery = z.infer<typeof billingStatementListQuery
 // ─── Spec 0 — invoice ledger + billing settings ──────────────────
 
 
+/** Customer filter of the invoice and payment lists (all billing accounts of one CRM record). */
+const customerFilterBase = {
+  customerId: customerIdSchema.optional(),
+  customerKind: z.enum(CUSTOMER_KINDS).optional(),
+}
+
+/** A kind alone would read as a filter but select nothing in particular. */
+function requireCustomerIdWithKind(
+  query: { customerId?: string; customerKind?: CustomerKind },
+  ctx: z.RefinementCtx,
+): void {
+  if (query.customerKind && !query.customerId) {
+    ctx.addIssue({ code: 'custom', path: ['customerKind'], message: 'customerKind requires customerId' })
+  }
+}
+
+export const billingCustomerSummaryQuerySchema = z.object({
+  customerKind: z.enum(CUSTOMER_KINDS).optional(),
+})
+
 export const billingInvoiceListQuerySchema = z
   .object({
     ...listPaginationBase,
@@ -1185,6 +1208,7 @@ export const billingInvoiceListQuerySchema = z
     documentType: z.enum(DOCUMENT_TYPES).optional(),
     billRunId: z.string().uuid().optional(),
     billAccountId: z.string().uuid().optional(),
+    ...customerFilterBase,
     testRun: queryBoolean,
     search: z.string().trim().max(100).optional(),
     // Spec B: computed overdue (B-D6) and due-date window.
@@ -1193,6 +1217,7 @@ export const billingInvoiceListQuerySchema = z
     dueTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   })
   .passthrough()
+  .superRefine(requireCustomerIdWithKind)
 
 export type BillingInvoiceListQuery = z.infer<typeof billingInvoiceListQuerySchema>
 
@@ -1481,12 +1506,14 @@ export const billingPaymentListQuerySchema = z
     id: z.string().uuid().optional(),
     status: z.enum(PAYMENT_STATUSES).optional(),
     billAccountId: z.string().uuid().optional(),
+    ...customerFilterBase,
     importId: z.string().uuid().optional(),
     receivedFrom: isoDateString.optional(),
     receivedTo: isoDateString.optional(),
     search: z.string().trim().max(100).optional(),
   })
   .passthrough()
+  .superRefine(requireCustomerIdWithKind)
 export type BillingPaymentListQuery = z.infer<typeof billingPaymentListQuerySchema>
 
 export const billingPaymentImportListQuerySchema = z

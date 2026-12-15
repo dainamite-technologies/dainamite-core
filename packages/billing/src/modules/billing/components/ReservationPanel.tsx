@@ -7,6 +7,7 @@ import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { Stat, StatCard } from './DetailFields'
 import { formatBillingMoney } from '../lib/displayMoney'
 import { formatBillingDay } from '../lib/displayDate'
+import { countText } from '../lib/plurals'
 import { QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
 import { useFeatureAccess } from './useFeatureAccess'
 
@@ -14,7 +15,8 @@ import { useFeatureAccess } from './useFeatureAccess'
  * Wallet reservation of a prepaid account (spec 2026-12-10, UC-B2), read
  * only: Total, Reserved, Available and Shortfall from
  * `GET /api/billing/accounts/{id}/funding`, plus the funding state (UC-B3):
- * grace with its last day of service, lapsed with the first unfunded day,
+ * grace with its last day of service and the days left, the expected end of
+ * grace while the first funding decision is pending, lapsed with the first unfunded day,
  * and the amount still to pay in. A lapsed account shows what a payment
  * must bring to reactivate it and the period it would start (UC-B4, rule
  * 18); a reactivated one lists its unfunded windows with their label (BD6).
@@ -49,6 +51,10 @@ type FundingView = {
   state: 'not_started' | 'funded' | 'grace' | 'lapsed' | null
   graceUntil?: string | null
   unfundedFrom?: string | null
+  /** `grace`: days left until `graceUntil` (0 = last day, negative = ended). */
+  graceDaysLeft?: number | null
+  /** Before the first funding decision: the last day of the grace it would get. */
+  expectedGraceUntil?: string | null
   amountNeeded?: string | null
   reservation: ReservationView | null
   reactivation?: ReactivationView | null
@@ -72,7 +78,16 @@ export function panelStateOf(call: { ok: boolean; status: number; result?: Fundi
   return { kind: 'ready', funding: { ...funding, reservation: funding.reservation } }
 }
 
-export function ReservationPanel({ accountId, currencyCode }: { accountId: string; currencyCode: string }) {
+export function ReservationPanel({
+  accountId,
+  currencyCode,
+  refreshKey = 0,
+}: {
+  accountId: string
+  currencyCode: string
+  /** Bump after the balance changed: the panel reads the funding again. */
+  refreshKey?: number
+}) {
   const [state, setState] = React.useState<PanelState>({ kind: 'loading' })
   const [reloadToken, setReloadToken] = React.useState(0)
   // Without `billing.funding.view` the route is not called (the framework
@@ -95,7 +110,7 @@ export function ReservationPanel({ accountId, currencyCode }: { accountId: strin
     return () => {
       cancelled = true
     }
-  }, [access, accountId, reloadToken])
+  }, [access, accountId, refreshKey, reloadToken])
 
   const retry = React.useCallback(() => {
     setState({ kind: 'loading' })
@@ -152,6 +167,11 @@ export function ReservationPanelView({
   const shortfall = Number(reservation.shortfall)
   const unfunded = funding.state === 'grace' || funding.state === 'lapsed'
   const money = (value: string) => formatBillingMoney(value, currencyCode, locale)
+  const graceLeft = (days: number) => {
+    if (days < 0) return t('billing.funding.panel.grace_ended', 'grace ended')
+    if (days === 0) return t('billing.funding.panel.last_day', 'last day')
+    return countText(t, 'billing.funding.panel.days_left', { one: '{count} day left', other: '{count} days left' }, days, locale)
+  }
   return (
     <StatCard title={title}>
       {funding.state === 'not_started' ? (
@@ -200,7 +220,24 @@ export function ReservationPanelView({
       {funding.state === 'grace' && funding.graceUntil ? (
         <Stat
           label={t('billing.funding.panel.grace_until', 'Grace until')}
-          value={<span className="text-sm font-normal">{formatBillingDay(funding.graceUntil, locale)}</span>}
+          value={
+            <span className="text-sm font-normal">
+              {formatBillingDay(funding.graceUntil, locale)}
+              {typeof funding.graceDaysLeft === 'number' ? ` · ${graceLeft(funding.graceDaysLeft)}` : null}
+            </span>
+          }
+        />
+      ) : null}
+      {funding.state === null && funding.expectedGraceUntil ? (
+        <Stat
+          label={t('billing.funding.panel.grace_until', 'Grace until')}
+          value={
+            <span className="text-sm font-normal">
+              {t('billing.funding.panel.expected', '{date} (expected)', {
+                date: formatBillingDay(funding.expectedGraceUntil, locale),
+              })}
+            </span>
+          }
         />
       ) : null}
       {funding.state === 'lapsed' && funding.unfundedFrom ? (

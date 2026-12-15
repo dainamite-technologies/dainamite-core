@@ -11,6 +11,7 @@ import {
   type AssetStatus,
   type SubscriptionStatus,
 } from '../../../components/statusMaps'
+import { SubscriptionItemStopTags } from '../../../components/SubscriptionItemStopTags'
 import { inventoryStatusLabel } from '../../../backend/cpq/inventory/shared'
 import { billingCycleText } from '../../../lib/statusActionText'
 import { assetTypeLabel } from '../../../lib/viewText'
@@ -191,7 +192,7 @@ export default function CustomerInventoryWidget({ data, context }: InjectionWidg
       </div>
 
       {/* Tab Content */}
-      {activeTab === 'subscriptions' && <SubscriptionsTable items={inventory.subscriptions} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
+      {activeTab === 'subscriptions' && <SubscriptionsTable items={inventory.subscriptions} subscriptionItems={inventory.subscriptionItems} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
       {activeTab === 'items' && <SubscriptionItemsTable items={inventory.subscriptionItems} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
       {activeTab === 'assets' && <AssetsTable items={inventory.assets} subscriptions={inventory.subscriptions} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/assets/${id}`)} />}
 
@@ -218,9 +219,28 @@ function SummaryCard({ label, value, mono }: { label: string; value: string; mon
 
 // ─── Subscriptions Table ─────────────────────────────────────────
 
-function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]; currency: string; onOpen: (id: string) => void }) {
+function SubscriptionsTable({
+  items,
+  subscriptionItems,
+  currency,
+  onOpen,
+}: {
+  items: Subscription[]
+  subscriptionItems: SubscriptionItem[]
+  currency: string
+  onOpen: (id: string) => void
+}) {
   const t = useT()
   const locale = useLocale()
+  const itemsBySubscription = React.useMemo(() => {
+    const groups = new Map<string, SubscriptionItem[]>()
+    for (const item of subscriptionItems) {
+      const group = groups.get(item.subscriptionId)
+      if (group) group.push(item)
+      else groups.set(item.subscriptionId, [item])
+    }
+    return groups
+  }, [subscriptionItems])
   if (items.length === 0) return <EmptyTab />
   return (
     <div className="rounded-lg border bg-card overflow-hidden">
@@ -243,7 +263,12 @@ function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]
               className="border-b border-border last:border-0 cursor-pointer hover:bg-accent/40 transition-colors"
             >
               <td className="px-4 py-3 font-medium">{s.name}</td>
-              <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
+              <td className="px-4 py-3">
+                <span className="flex flex-wrap items-center gap-1">
+                  <StatusBadge status={s.status} />
+                  <SubscriptionItemStopTags subscriptionStatus={s.status} items={itemsBySubscription.get(s.id) ?? []} />
+                </span>
+              </td>
               <td className="px-4 py-3 text-right font-mono">{fmt(s.mrcAmount, s.currencyCode || currency)}</td>
               <td className="px-4 py-3">{billingCycleText(t, s.billingCycle)}</td>
               <td className="px-4 py-3 text-muted-foreground">{formatDisplayDate(subscriptionStartDay(s), locale) ?? '—'}</td>

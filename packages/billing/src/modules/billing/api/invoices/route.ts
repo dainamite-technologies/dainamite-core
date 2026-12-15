@@ -4,6 +4,7 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { billingInvoiceListQuerySchema } from '../../data/validators'
+import { customerAccountsClause } from '../../lib/customerAccountsFilter'
 import { daysOverdueSql, isoDay, overdueSql } from '../../lib/overdue'
 
 /**
@@ -12,6 +13,7 @@ import { daysOverdueSql, isoDay, overdueSql } from '../../lib/overdue'
  *
  * Filters (all on indexed columns): `status`, `documentType`, `billRunId`,
  * `billAccountId`, `testRun` (`true` / `false`), `id`, `search` (number).
+ * `customerId` (+ `customerKind`): every billing account of one CRM customer.
  * Spec B: `overdue=true` (computed, B-D6 — see `lib/overdue.ts`), `dueFrom` /
  * `dueTo` (due-date window). Each row carries `bill_account_name` (joined)
  * and `days_overdue` (0 when not overdue).
@@ -88,6 +90,11 @@ export async function GET(req: Request) {
       whereClauses.push(clause)
       params.push(value)
     }
+    const customer = customerAccountsClause('i.bill_account_id', { tenantId: auth.tenantId, organizationId }, query)
+    if (customer) {
+      whereClauses.push(customer.sql)
+      params.push(...customer.params)
+    }
     const today = isoDay(new Date())
     if (query.overdue === true) {
       whereClauses.push(overdueSql('i'))
@@ -153,13 +160,14 @@ export const openApi = {
       summary: 'List billing documents',
       description:
         'Paginated billing documents (invoices, credit / debit memos, top-up receipts) from ' +
-        '`billing_invoices`. Filters: status, documentType, billRunId, billAccountId, testRun ' +
-        '(`true`/`false`), id, number search, `overdue` (`true`/`false` — posted or partially paid, ' +
+        '`billing_invoices`. Filters: status, documentType, billRunId, billAccountId, customerId ' +
+        '(all not deleted accounts of one CRM person or company; optional customerKind narrows it), testRun (`true`/`false`), id, number search, `overdue` (`true`/`false` — posted or partially paid, ' +
         'past due, outstanding > 0), `dueFrom` / `dueTo` (YYYY-MM-DD). Each row adds `days_overdue`. ' +
         'Fields use billing names: `number`, `document_type`, ' +
         '`total_gross`, `outstanding`, `bill_date`, `period_start/end`, `bill_account_name`, … ' +
         '(0.21.0 renamed them from the core-sales names — see MIGRATION.md).',
-      errors: [{ status: 400, description: 'Invalid query (for example pageSize over 100)' }],
+      query: billingInvoiceListQuerySchema,
+      errors: [{ status: 400, description: 'Invalid query (for example pageSize over 100, or customerKind without customerId)' }],
     },
   },
 }

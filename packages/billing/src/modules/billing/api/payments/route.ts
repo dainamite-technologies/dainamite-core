@@ -14,11 +14,12 @@ import {
   paymentMethodSchema,
   requireMethodWithReference,
 } from '../../data/validators'
+import { customerAccountsClause } from '../../lib/customerAccountsFilter'
 import { runCommandRoute } from '../../lib/commandRoute'
 
 /**
  * `GET /api/billing/payments` — the payment register (Spec C), newest first.
- * Filters: status, billAccountId, importId, receivedFrom / receivedTo,
+ * Filters: status, billAccountId, customerId (+ customerKind), importId, receivedFrom / receivedTo,
  * search (reference / payer name / payer account). Rows carry the account
  * name (joined). Hand-written SQL like the invoice list.
  *
@@ -73,6 +74,11 @@ export async function GET(req: Request) {
       if (value === undefined || value === null || value === '') continue
       where.push(clause)
       params.push(value)
+    }
+    const customer = customerAccountsClause('p.bill_account_id', { tenantId: auth.tenantId, organizationId }, query)
+    if (customer) {
+      where.push(customer.sql)
+      params.push(...customer.params)
     }
     if (query.search) {
       const like = `%${query.search.replace(/[%_\\]/g, (m) => `\\${m}`)}%`
@@ -137,8 +143,10 @@ export const openApi = {
       description:
         'Payment register (bank CSV lines, manual entries, gateway captures). Filters: status ' +
         '(`unmatched | matched | partially_allocated | allocated | ignored | converted_to_topup`), billAccountId, ' +
-        'importId, receivedFrom / receivedTo (YYYY-MM-DD), search (reference, payer). pageSize ≤ 100.',
+        'customerId (all not deleted accounts of one CRM person or company; optional customerKind narrows it; payments ' +
+        'without an account have no customer), importId, receivedFrom / receivedTo (YYYY-MM-DD), search (reference, payer). pageSize ≤ 100.',
       query: billingPaymentListQuerySchema,
+      errors: [{ status: 400, description: 'Invalid query (for example customerKind without customerId)' }],
     },
     POST: {
       tags: ['Billing'],

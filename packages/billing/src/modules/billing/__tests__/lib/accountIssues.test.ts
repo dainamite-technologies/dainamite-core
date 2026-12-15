@@ -9,6 +9,7 @@ import {
   enrichAccountListRows,
   fetchAccountFunding,
   fetchNeedsAttentionAccountIds,
+  fetchNeedsAttentionAmong,
   fetchShortfallAccountIds,
   fetchSuspendedAccountIds,
   intersectIds,
@@ -56,6 +57,18 @@ describe('account issue id queries (spec 2026-12-15 B1)', () => {
     expect(NEEDS_ATTENTION_ACCOUNT_IDS_SQL).toContain('i.test_run = false')
     // Every `?` has a bound value.
     expect(NEEDS_ATTENTION_ACCOUNT_IDS_SQL.match(/\?/g)).toHaveLength(12)
+  })
+
+  it('needs attention among given accounts: the same rule, narrowed in SQL (iteration 3, B4)', async () => {
+    const { em, execute } = emReturning([{ bill_account_id: 'a-1' }])
+    expect(await fetchNeedsAttentionAmong(em, scope, ['a-1', 'a-2'], TODAY)).toEqual(['a-1'])
+    const [sql, params] = execute.mock.calls[0] as unknown as [string, unknown[]]
+    expect(sql).toContain(NEEDS_ATTENTION_ACCOUNT_IDS_SQL)
+    expect(params).toHaveLength(13)
+    expect(sql.match(/\?/g)).toHaveLength(13)
+    expect(params[12]).toBe('{a-1,a-2}')
+    expect(await fetchNeedsAttentionAmong(em, scope, [], TODAY)).toEqual([])
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 
   it('reads nothing without an organization scope (fail closed)', async () => {

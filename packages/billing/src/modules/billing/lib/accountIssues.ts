@@ -137,6 +137,23 @@ export async function fetchNeedsAttentionAccountIds(
   return runIdQuery(em, NEEDS_ATTENTION_ACCOUNT_IDS_SQL, params)
 }
 
+/** The same rule narrowed to the given accounts, so one customer never reads the whole organization. */
+export const NEEDS_ATTENTION_AMONG_SQL = `SELECT q.bill_account_id FROM (${NEEDS_ATTENTION_ACCOUNT_IDS_SQL}) q
+  WHERE q.bill_account_id = ANY(?::uuid[])`
+
+/** Which of `accountIds` need attention (same rule as `fetchNeedsAttentionAccountIds`). */
+export async function fetchNeedsAttentionAmong(
+  em: EntityManager,
+  scope: IssueScope,
+  accountIds: readonly string[],
+  today: Date = new Date(),
+): Promise<string[]> {
+  if (scope.organizationIds.length === 0 || accountIds.length === 0) return []
+  const day = isoDay(today)
+  const params = NEEDS_ATTENTION_PARTS.flatMap((part) => part.params(scope, day))
+  return runIdQuery(em, NEEDS_ATTENTION_AMONG_SQL, [...params, uuidArray(accountIds)])
+}
+
 /**
  * Intersection of id lists, in the order of the first list. `null` entries
  * (a filter that is not set) are ignored; `null` back when none is set.

@@ -13,7 +13,7 @@
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import { defineApiBackedAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/api-backed-tool'
-import { PAYMENT_STATUSES, STATEMENT_STATUSES, TRANSACTION_TYPES } from '../data/validators'
+import { CUSTOMER_KINDS, PAYMENT_STATUSES, STATEMENT_STATUSES, TRANSACTION_TYPES } from '../data/validators'
 import {
   asRecordArray,
   assertTenantScope,
@@ -43,6 +43,14 @@ export const listPaymentsInput = z.object({
     .optional()
     .describe('unmatched, matched, partially_allocated, allocated, ignored or converted_to_topup.'),
   billAccountId: z.string().uuid().optional().describe('Restrict to the payments of one billing account.'),
+  customerId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .optional()
+    .describe('Restrict to all billing accounts of this customer (CRM person or company id).'),
+  customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Only together with customerId: company or person.'),
   importId: z.string().uuid().optional().describe('Restrict to the lines of one bank CSV import.'),
   receivedFrom: isoDateInput.optional().describe('YYYY-MM-DD: received on or after.'),
   receivedTo: isoDateInput.optional().describe('YYYY-MM-DD: received on or before.'),
@@ -69,6 +77,8 @@ export const listPaymentsTool = defineApiBackedAiTool<ListPaymentsInput, unknown
       query: buildListQuery(input, {
         status: input.status,
         billAccountId: input.billAccountId,
+        customerId: input.customerId,
+        customerKind: input.customerKind,
         importId: input.importId,
         receivedFrom: input.receivedFrom,
         receivedTo: input.receivedTo,

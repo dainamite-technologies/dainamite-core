@@ -31,6 +31,9 @@ import { AccountUsageTab } from '../../../../components/account/AccountUsageTab'
 import { AccountRunsTab } from '../../../../components/account/AccountRunsTab'
 import { AccountStatementsTab } from '../../../../components/account/AccountStatementsTab'
 import { AccountSummaryCards } from '../../../../components/account/AccountSummaryCards'
+import { useAccountSummary } from '../../../../components/account/useAccountSummary'
+import { AccountFundingTag } from '../../../../components/account/AccountFundingTag'
+import { useLatestRequest } from '../../../../components/useLatestRequest'
 import { AccountRunBillingDialog } from '../../../../components/account/AccountRunBillingDialog'
 import { accountFieldErrorsText, graceDaysPayload, toFormValues, type AccountRow } from '../../../../components/account/accountRow'
 import { accountHref, isAccountTab, type AccountTab } from '../../../../lib/navigation'
@@ -44,7 +47,8 @@ import { accountCycleSpec, rowCycle } from '../../../../lib/accountCycle'
  * (Spec E §4, delivered by Spec F, F8).
  *
  * Header actions (Run billing, Add item / usage, Edit, Soft delete), summary
- * cards from `GET /api/billing/accounts/{id}/summary`, and deep-linkable
+ * cards from `GET /api/billing/accounts/{id}/summary` (read once, shared with
+ * the Overview and the header funding tag), and deep-linkable
  * tabs (`?tab=`). A tab mounts on first open and stays mounted, so switching
  * back keeps its page and filters; prepaid-only tabs are hidden for postpaid
  * accounts and vice versa. Loads via `GET /api/billing/accounts?id=<id>`,
@@ -72,9 +76,13 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
   const [saving, setSaving] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
   const [runDialogOpen, setRunDialogOpen] = React.useState(false)
-  // Bumped after a run / cleanup so the summary and run-driven tabs reload.
+  // Bumped after a run / cleanup so the run-driven tabs reload (remounts some).
   const [refreshKey, setRefreshKey] = React.useState(0)
   const refresh = React.useCallback(() => setRefreshKey((key) => key + 1), [])
+  // Separate from `refreshKey`: a balance change re-reads the summary without
+  // remounting the tab it was made on.
+  const [summaryKey, setSummaryKey] = React.useState(0)
+  const summary = useAccountSummary(accountId, summaryKey)
 
   // Deep-linkable tab (`?tab=`); router.replace keeps history clean.
   const searchParams = useSearchParams()
@@ -95,15 +103,21 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
   const { confirm, ConfirmDialogElement } = useConfirmDialog()
 
   // `silent` refreshes the row in place (after a run / save) without the
-  // full-page loading state, which would unmount the workspace and its dialogs.
+  // full-page loading state, which would unmount the workspace and its dialogs;
+  // when it fails the page keeps the row it has.
+  const rowRequests = useLatestRequest()
   const load = React.useCallback(async (options: { silent?: boolean } = {}) => {
     if (!accountId) return
-    if (!options.silent) setLoading(true)
-    setError(null)
+    const request = rowRequests.begin()
+    if (!options.silent) {
+      setLoading(true)
+      setError(null)
+    }
     try {
       const result = await readApiResultOrThrow<ListResponse>(
         `/api/billing/accounts?id=${accountId}&pageSize=1`,
       )
+      if (!request.isCurrent()) return
       const found = result.items?.[0]
       if (!found) {
         setError(t('billing.accounts.detail.error.not_found', 'Account not found'))
@@ -111,15 +125,22 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
       }
       setRow(found)
     } catch (err) {
+      if (options.silent || !request.isCurrent()) return
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.accounts.detail.error.load', 'Failed to load account'))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [accountId, t])
+  }, [accountId, rowRequests, t])
 
   React.useEffect(() => {
     void load()
+  }, [load])
+
+  /** The account and its summary changed (save, run, top-up, adjustment): read both again in place. */
+  const reloadAccount = React.useCallback(() => {
+    setSummaryKey((key) => key + 1)
+    return load({ silent: true })
   }, [load])
 
   const handleSubmit = React.useCallback(
@@ -168,7 +189,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         })
         flash(t('billing.accounts.detail.save.success', 'Account updated'), 'success')
         setEditing(false)
-        void load({ silent: true })
+        void reloadAccount()
       } catch (err) {
         const { message, fieldErrors } = normalizeCrudServerError(err)
         const fieldDetail = accountFieldErrorsText(fieldErrors, t)
@@ -181,7 +202,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         setSaving(false)
       }
     },
-    [load, row, t],
+    [reloadAccount, row, t],
   )
 
   // Spec 2026-12-15 B2: the record ID is not on the Overview; this copies it.
@@ -253,7 +274,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
             onCancel={() => setEditing(false)}
           />
         ) : (
-          <AccountView row={row} />
+          <AccountView row={row} grace={summary?.prepaid?.grace ?? null} />
         )
       case 'items':
         return <AccountItemsTab key={refreshKey} accountId={row.id} currencyCode={row.currency_code} />
@@ -264,7 +285,14 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
       case 'payments':
         return <AccountPaymentsSection accountId={row.id} currencyCode={row.currency_code} />
       case 'balance':
-        return <PrepaidPanel key={refreshKey} accountId={row.id} currencyCode={row.currency_code} />
+        return (
+          <PrepaidPanel
+            key={refreshKey}
+            accountId={row.id}
+            currencyCode={row.currency_code}
+            onChanged={reloadAccount}
+          />
+        )
       case 'statements':
         return <AccountStatementsTab accountId={row.id} refreshKey={refreshKey} />
       case 'runs':
@@ -315,13 +343,14 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
             ) : (
               <Tag variant="neutral">{t('billing.mode.postpaid', 'Postpaid')}</Tag>
             )}
+            <AccountFundingTag account={row} fundedPrepaid={summary?.prepaid?.grace != null} />
             {row.is_active ? <AccountBillingPill account={row} today={localTodayIso()} /> : null}
           </span>
         }
         actionsContent={
           <DetailHeaderActions
             spotId={BILLING_ACCOUNT_HEADER_ACTIONS.spotId}
-            context={{ recordId: accountId, record: row, reload: () => load({ silent: true }) }}
+            context={{ recordId: accountId, record: row, reload: reloadAccount }}
             actions={[
               {
                 id: 'copy-id',
@@ -411,7 +440,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
       />
       <PageBody>
         <div className="space-y-6">
-          <AccountSummaryCards accountId={row.id} refreshKey={refreshKey} cycle={accountCycleSpec(rowCycle(row))} />
+          <AccountSummaryCards summary={summary} cycle={accountCycleSpec(rowCycle(row))} />
           <Tabs value={currentTab} onValueChange={selectTab} variant="underline">
             <TabsList aria-label={t('billing.accounts.tabs.label', 'Account sections')}>
               {visibleTabs.map((tab) => (
@@ -436,7 +465,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
           onCompleted={() => {
             setRunDialogOpen(false)
             refresh()
-            void load({ silent: true })
+            void reloadAccount()
             selectTab('runs')
           }}
         />

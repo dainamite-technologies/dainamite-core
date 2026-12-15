@@ -11,6 +11,7 @@ import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useLatestRequest } from './useLatestRequest'
+import type { CustomerKind } from '../data/validators'
 import { invoiceDetailHref, invoicePdfHref } from '../lib/navigation'
 import { displaySign } from '../lib/documentTypes'
 import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
@@ -21,6 +22,9 @@ import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
  *
  *   - `billAccountId` pins the list to one account (no account column; rows
  *     open the invoice with a return link to the account).
+ *   - `customerId` + `customerKind` pin it to all accounts of one customer
+ *     (customer Billing tab); the Account column stays. Test-run documents
+ *     are left out there, so the rows match the customer summary's count.
  *   - Filters: status, overdue (computed server-side, B-D6), document type,
  *     test runs. Columns include due date, outstanding and days overdue.
  *   - Row action: download the PDF (frozen when posted, preview for drafts).
@@ -62,6 +66,9 @@ export type InvoicesTableProps = {
   title: string
   /** Pin the table to one account (account Invoices section). */
   billAccountId?: string
+  /** Pin the table to every billing account of one customer (customer Billing tab). */
+  customerId?: string
+  customerKind?: CustomerKind
   /** Stable perspective / extension id. */
   tableId: string
   pageSize?: number
@@ -87,7 +94,15 @@ export function invoiceStatusVariant(status: BillingInvoiceRow['status']): 'defa
   }
 }
 
-export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, actions }: InvoicesTableProps) {
+export function InvoicesTable({
+  title,
+  billAccountId,
+  customerId,
+  customerKind,
+  tableId,
+  pageSize = 25,
+  actions,
+}: InvoicesTableProps) {
   const t = useT()
   const locale = useLocale()
   const router = useRouter()
@@ -136,17 +151,21 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
           { value: 'receipt', label: t('billing.invoices.document_type.receipt', 'Top-up receipt') },
         ],
       },
-      {
-        id: 'testRun',
-        label: t('billing.invoices.filters.test_run', 'Test runs'),
-        type: 'select',
-        options: [
-          { value: 'true', label: t('billing.invoices.filters.test_run.only', 'Only test') },
-          { value: 'false', label: t('billing.invoices.filters.test_run.exclude', 'Exclude test') },
-        ],
-      },
+      ...(customerId
+        ? []
+        : [
+            {
+              id: 'testRun',
+              label: t('billing.invoices.filters.test_run', 'Test runs'),
+              type: 'select' as const,
+              options: [
+                { value: 'true', label: t('billing.invoices.filters.test_run.only', 'Only test') },
+                { value: 'false', label: t('billing.invoices.filters.test_run.exclude', 'Exclude test') },
+              ],
+            },
+          ]),
     ],
-    [statusLabel, t],
+    [customerId, statusLabel, t],
   )
 
   const requests = useLatestRequest()
@@ -166,6 +185,11 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
         const value = filters[key]
         if (value === 'true' || value === 'false') params.set(key, value)
       }
+      if (customerId) {
+        params.set('customerId', customerId)
+        if (customerKind) params.set('customerKind', customerKind)
+        params.set('testRun', 'false')
+      }
       const result = await readApiResultOrThrow<ListResponse>(`/api/billing/invoices?${params.toString()}`, {
         signal: request.signal,
       })
@@ -179,7 +203,7 @@ export function InvoicesTable({ title, billAccountId, tableId, pageSize = 25, ac
     } finally {
       if (request.isCurrent()) setLoading(false)
     }
-  }, [requests, billAccountId, filters, page, pageSize, search, t])
+  }, [requests, billAccountId, customerId, customerKind, filters, page, pageSize, search, t])
 
   React.useEffect(() => {
     void loadRows()

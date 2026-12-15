@@ -34,7 +34,7 @@ drafts, operators edit and post them, and corrections are memos.
 | Commands | `BL/commands/invoices.ts` (`billing.invoices.post`, `edit_draft_line`, `add_draft_line`, `remove_draft_line`, `wipe_test`, `send`), `BL/commands/memos.ts` (`create_memo`, `delete_draft`), `BL/commands/settings.ts` |
 | Routes | `BL/api/invoices/route.ts`, `BL/api/invoices/[id]/route.ts`, `BL/api/invoices/[id]/pdf/route.ts`, `BL/api/invoices/[id]/send/route.ts`, `BL/api/invoices/[id]/memos/route.ts`, `BL/api/invoices/{post,add-line,edit-line,remove-line,delete-draft}/route.ts`, `BL/api/settings/route.ts`, `BL/api/settings/number-preview/route.ts`, `BL/api/export/account/[id]/route.ts` |
 | Subscribers | `BL/subscribers/invoice-auto-send.ts`, `credit-memo-auto-send.ts`, `debit-memo-auto-send.ts`, `invoice-apply-credit.ts`, `debit-memo-apply-credit.ts` |
-| UI | `BL/backend/billing/invoices/` (list + `[id]`), `BL/backend/config/billing/`, `BL/components/InvoicesTable.tsx`, `LineFormDialog.tsx`, `CreateMemoDialog.tsx`, `InvoiceLineExtras.tsx`, `AccountInvoicesSection.tsx` |
+| UI | `BL/backend/billing/invoices/` (list + `[id]`), `BL/backend/config/billing/`, `BL/components/InvoicesTable.tsx` (pinned by `billAccountId`, or by `customerId` + `customerKind` on the customer Billing tab, where test runs are always left out), `LineFormDialog.tsx`, `CreateMemoDialog.tsx`, `InvoiceLineExtras.tsx`, `AccountInvoicesSection.tsx` |
 | AI tools | `BL/ai-tools/invoices-pack.ts` (`billing.list_invoices`, `billing.get_invoice`; reads only), `BL/ai-tools/mutation-pack.ts` (`billing.post_bill_run_drafts`, posts a real run's drafts batch by batch) |
 
 ## Invariants

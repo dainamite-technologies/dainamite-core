@@ -1,114 +1,30 @@
 "use client"
 import * as React from 'react'
-import { useRouter } from 'next/navigation'
-import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import type { InjectionWidgetComponentProps } from '@open-mercato/shared/modules/widgets/injection'
-import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
-import { Button } from '@open-mercato/ui/primitives/button'
-import { Tag } from '@open-mercato/ui/primitives/tag'
-import { BillingDataTable as DataTable } from '../../../components/BillingDataTable'
-import { formatBillingDay } from '../../../lib/displayDate'
-import { formatBillingMoney } from '../../../lib/displayMoney'
-import { customerBillingAccountsUrl, customerTabTarget } from '../../../lib/customerTab'
-
-type AccountRow = {
-  id: string
-  name: string
-  currency_code: string
-  billing_mode: 'postpaid' | 'prepaid'
-  next_bill_date: string
-  balance_due: string
-  is_active: boolean
-}
-
-type ListResponse = { items?: AccountRow[] }
+import { Tabs, TabsList, TabsTrigger } from '@open-mercato/ui/primitives/tabs'
+import { CustomerAccountsTable } from '../../../components/customer/CustomerAccountsTable'
+import { CustomerSummaryCards } from '../../../components/customer/CustomerSummaryCards'
+import { InvoicesTable } from '../../../components/InvoicesTable'
+import { PaymentsTable } from '../../../components/PaymentsTable'
+import { useFeatureAccess } from '../../../components/useFeatureAccess'
+import type { CustomerBillingSummary } from '../../../lib/customerSummary'
+import {
+  customerBillingSummaryUrl,
+  customerTabTarget,
+  visibleCustomerTabs,
+  type CustomerBillingTab,
+  type CustomerTabTarget,
+} from '../../../lib/customerTab'
 
 /**
- * "Billing accounts" tab on the customer person and company pages: every
- * billing account of the customer, a row opens the account.
+ * "Billing" tab on the customer person and company pages: summary cards and
+ * the customer's billing accounts, invoices and payments (over all accounts).
  */
-export default function CustomerBillingAccountsWidget({ context }: InjectionWidgetComponentProps<unknown, unknown>) {
+export default function CustomerBillingWidget({ context }: InjectionWidgetComponentProps<unknown, unknown>) {
   const t = useT()
-  const locale = useLocale()
-  const router = useRouter()
   const target = customerTabTarget(context)
-  const url = target ? customerBillingAccountsUrl(target) : null
-  const [rows, setRows] = React.useState<AccountRow[]>([])
-  const [loading, setLoading] = React.useState(Boolean(url))
-  const [error, setError] = React.useState<string | null>(null)
-
-  const [attempt, setAttempt] = React.useState(0)
-
-  React.useEffect(() => {
-    if (!url) return
-    let cancelled = false
-    readApiResultOrThrow<ListResponse>(url)
-      .then((result) => {
-        if (cancelled) return
-        setRows(result.items ?? [])
-        setError(null)
-      })
-      .catch(() => {
-        if (!cancelled) setError(t('billing.customerAccounts.loadError', 'Could not load the billing accounts.'))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [url, attempt, t])
-
-  const retry = React.useCallback(() => {
-    setError(null)
-    setLoading(true)
-    setAttempt((value) => value + 1)
-  }, [])
-
-  const columns = React.useMemo<ColumnDef<AccountRow>[]>(
-    () => [
-      { accessorKey: 'name', header: t('billing.accounts.columns.name', 'Name') },
-      { accessorKey: 'currency_code', header: t('billing.accounts.columns.currency', 'Currency') },
-      {
-        accessorKey: 'billing_mode',
-        header: t('billing.accounts.columns.mode', 'Mode'),
-        cell: ({ row }) =>
-          row.original.billing_mode === 'prepaid' ? (
-            <Tag variant="brand">{t('billing.mode.prepaid', 'Prepaid')}</Tag>
-          ) : (
-            <Tag variant="neutral">{t('billing.mode.postpaid', 'Postpaid')}</Tag>
-          ),
-      },
-      {
-        accessorKey: 'next_bill_date',
-        header: t('billing.accounts.columns.next_bill', 'Next bill'),
-        cell: ({ row }) => formatBillingDay(row.original.next_bill_date, locale),
-      },
-      {
-        accessorKey: 'balance_due',
-        header: t('billing.accounts.columns.balance_due', 'Balance due'),
-        cell: ({ row }) =>
-          row.original.billing_mode === 'prepaid' ? (
-            <span className="text-muted-foreground">-</span>
-          ) : (
-            <span className="tabular-nums">{formatBillingMoney(row.original.balance_due ?? 0, row.original.currency_code, locale)}</span>
-          ),
-      },
-      {
-        accessorKey: 'is_active',
-        header: t('billing.accounts.columns.status', 'Status'),
-        cell: ({ row }) =>
-          row.original.is_active ? (
-            <Tag variant="success">{t('billing.common.active', 'Active')}</Tag>
-          ) : (
-            <Tag variant="default">{t('billing.common.inactive', 'Inactive')}</Tag>
-          ),
-      },
-    ],
-    [t, locale],
-  )
-
   if (!target) {
     return (
       <p className="p-4 text-sm text-muted-foreground">
@@ -116,32 +32,86 @@ export default function CustomerBillingAccountsWidget({ context }: InjectionWidg
       </p>
     )
   }
+  // A new customer starts over: sub-tab, pages and filters belong to one record.
+  return <CustomerBilling key={`${target.kind}:${target.id}`} id={target.id} kind={target.kind} />
+}
 
-  if (error) {
-    return (
-      <div role="alert" className="flex flex-wrap items-center gap-2 p-4 text-sm text-status-error-text">
-        <span>{error}</span>
-        <Button type="button" variant="outline" size="sm" onClick={retry}>
-          {t('billing.customerAccounts.retry', 'Retry')}
-        </Button>
-      </div>
-    )
+function CustomerBilling({ id, kind }: CustomerTabTarget) {
+  const t = useT()
+  const summary = useCustomerSummary(id, kind)
+  // A sub-tab whose route the role may not call is not shown, and nothing is
+  // requested for it (every 403 raises an "Access denied" toast).
+  const invoices = useFeatureAccess('billing.invoice.view')
+  const payments = useFeatureAccess('billing.payment.view')
+  const tabs = visibleCustomerTabs({ invoices, payments }, summary)
+
+  const [selected, setSelected] = React.useState<CustomerBillingTab>('accounts')
+  const [visited, setVisited] = React.useState<ReadonlySet<CustomerBillingTab>>(() => new Set(['accounts'] as const))
+  const current = tabs.includes(selected) ? selected : 'accounts'
+  const select = React.useCallback((next: string) => {
+    setSelected(next as CustomerBillingTab)
+    setVisited((previous) => new Set(previous).add(next as CustomerBillingTab))
+  }, [])
+
+  const labels: Record<CustomerBillingTab, string> = {
+    accounts: t('billing.customerAccounts.tabs.accounts', 'Billing accounts'),
+    invoices: t('billing.accounts.tabs.invoices', 'Invoices'),
+    payments: t('billing.accounts.tabs.payments', 'Payments'),
+  }
+  const counts: Record<CustomerBillingTab, number | null | undefined> = {
+    accounts: summary?.accounts.total,
+    invoices: summary?.invoice_count,
+    payments: summary?.payment_count,
+  }
+  const content: Record<CustomerBillingTab, () => React.ReactNode> = {
+    accounts: () => <CustomerAccountsTable customerId={id} customerKind={kind} />,
+    invoices: () => (
+      <InvoicesTable title={labels.invoices} tableId="billing-customer-invoices" customerId={id} customerKind={kind} pageSize={10} />
+    ),
+    payments: () => (
+      <PaymentsTable title={labels.payments} tableId="billing-customer-payments" customerId={id} customerKind={kind} pageSize={10} />
+    ),
   }
 
   return (
-    <div data-testid="billing-customer-accounts">
-      <DataTable<AccountRow>
-        embedded
-        columns={columns}
-        data={rows}
-        isLoading={loading}
-        onRowClick={(row) => router.push(`/backend/billing/accounts/${encodeURIComponent(row.id)}`)}
-        emptyState={
-          <p className="p-4 text-sm text-muted-foreground">
-            {t('billing.customerAccounts.empty', 'This customer has no billing accounts yet.')}
-          </p>
-        }
-      />
+    <div data-testid="billing-customer-accounts" className="space-y-4">
+      <CustomerSummaryCards summary={summary} />
+      <Tabs value={current} onValueChange={select} variant="underline">
+        <TabsList aria-label={t('billing.customerAccounts.tabs.label', 'Customer billing sections')}>
+          {tabs.map((tab) => (
+            <TabsTrigger key={tab} value={tab} count={counts[tab] ?? undefined}>
+              {labels[tab]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      {/* A table loads when its sub-tab is first opened and then keeps its page and filters. */}
+      {tabs.map((tab) =>
+        visited.has(tab) ? (
+          <div key={tab} role="tabpanel" aria-label={labels[tab]} hidden={tab !== current}>
+            {content[tab]()}
+          </div>
+        ) : null,
+      )}
     </div>
   )
+}
+
+/** Informational: without it the cards and counts are hidden and the sub-tabs still work. */
+function useCustomerSummary(id: string, kind: CustomerTabTarget['kind']): CustomerBillingSummary | null {
+  const [summary, setSummary] = React.useState<CustomerBillingSummary | null>(null)
+  React.useEffect(() => {
+    let cancelled = false
+    readApiResultOrThrow<CustomerBillingSummary>(customerBillingSummaryUrl({ id, kind }))
+      .then((result) => {
+        if (!cancelled) setSummary(result)
+      })
+      .catch(() => {
+        if (!cancelled) setSummary(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, kind])
+  return summary
 }

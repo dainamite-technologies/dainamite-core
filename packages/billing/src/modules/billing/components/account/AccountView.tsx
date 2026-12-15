@@ -7,12 +7,17 @@ import { CustomerLabel } from '../CustomerLabel'
 import { fetchCustomerNames } from '../customerNames'
 import { SUPPORTED_INVOICE_LANGUAGES } from '../../lib/invoiceLanguages'
 import { formatBillingMoney } from '../../lib/displayMoney'
+import { countText } from '../../lib/plurals'
+import type { AccountGraceDays, GraceDaysSource } from '../../lib/accountSummary'
 import { formatDate, type AccountRow } from './accountRow'
 import { useBillCycleSummary } from './useBillCycleSummary'
 import { accountCycleSpec, rowCycle } from '../../lib/accountCycle'
 
-/** Read-only account fields (workspace Overview tab). */
-export function AccountView({ row }: { row: AccountRow }) {
+/**
+ * Read-only account fields (workspace Overview tab). `grace` comes from the
+ * account summary: the grace days in force, null outside funded prepaid.
+ */
+export function AccountView({ row, grace = null }: { row: AccountRow; grace?: AccountGraceDays | null }) {
   const t = useT()
   const locale = useLocale()
   const summarizeCycle = useBillCycleSummary()
@@ -32,6 +37,12 @@ export function AccountView({ row }: { row: AccountRow }) {
   const languageLabel =
     SUPPORTED_INVOICE_LANGUAGES.find((language) => language.code === row.invoice_language)?.label ??
     row.invoice_language
+  const graceText = (days: number, source: GraceDaysSource) => {
+    const text = countText(t, 'billing.items.phases.duration.day', { one: '{count} day', other: '{count} days' }, days, locale)
+    return source === 'organization'
+      ? t('billing.accounts.grace.organization_default', '{days} (organization default)', { days: text })
+      : text
+  }
   const addr = row.invoice_address
   const addressText = addr
     ? [
@@ -73,6 +84,16 @@ export function AccountView({ row }: { row: AccountRow }) {
           ? String(row.payment_terms_days)
           : t('billing.accounts.form.payment_terms.default', 'Organization default')}
       </DetailField>
+      {grace ? (
+        <>
+          <DetailField label={t('billing.accounts.grace.installation', 'Installation grace')}>
+            {graceText(grace.installation_days, grace.installation_source)}
+          </DetailField>
+          <DetailField label={t('billing.accounts.grace.renewal', 'Renewal grace')}>
+            {graceText(grace.renewal_days, grace.renewal_source)}
+          </DetailField>
+        </>
+      ) : null}
       <DetailField label={t('billing.accounts.form.auto_send', 'Email invoices automatically')}>
         {row.auto_send_invoice ? t('billing.common.yes', 'Yes') : t('billing.common.no', 'No')}
       </DetailField>

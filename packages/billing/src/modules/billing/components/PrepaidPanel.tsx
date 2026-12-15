@@ -139,9 +139,12 @@ function txnVariant(type: string): 'success' | 'info' | 'neutral' {
 export function PrepaidPanel({
   accountId,
   currencyCode,
+  onChanged,
 }: {
   accountId: string
   currencyCode: string
+  /** After a top-up or adjustment, so the page can refresh what it shows about the account. */
+  onChanged?: () => void
 }) {
   const t = useT()
   const locale = useLocale()
@@ -177,6 +180,12 @@ export function PrepaidPanel({
   const settings = useOptionalBillingSettings<{ capabilities?: { gatewayTopups?: boolean } }>(mayCall(topupAccess))
   const gatewayTopups = settings?.capabilities?.gatewayTopups === true
   const pageSize = 10
+  // The reservation and the page follow the balance: both reload after a change.
+  const [fundingKey, setFundingKey] = React.useState(0)
+  const balanceChanged = React.useCallback(() => {
+    setFundingKey((key) => key + 1)
+    onChanged?.()
+  }, [onChanged])
 
   // Balance and credit load independently: a role without `billing.credit.view`
   // still sees the balance; the credit row is hidden and credit-status is not
@@ -261,13 +270,14 @@ export function PrepaidPanel({
       setAmount('')
       void loadStatus().catch(() => undefined)
       void loadTransactions()
+      balanceChanged()
     } catch (err) {
       const { message } = normalizeCrudServerError(err)
       flash(message || t('billing.prepaid.topup.error', 'Top-up failed'), 'error')
     } finally {
       setSubmitting(false)
     }
-  }, [accountId, amount, loadStatus, loadTransactions, t])
+  }, [accountId, amount, balanceChanged, loadStatus, loadTransactions, t])
 
   const handleAdjust = React.useCallback(async () => {
     const value = Number.parseFloat(adjAmount)
@@ -296,13 +306,14 @@ export function PrepaidPanel({
       setAdjReason('')
       void loadStatus().catch(() => undefined)
       void loadTransactions()
+      balanceChanged()
     } catch (err) {
       const { message } = normalizeCrudServerError(err)
       flash(message || t('billing.prepaid.adjust.error', 'Adjustment failed'), 'error')
     } finally {
       setAdjSubmitting(false)
     }
-  }, [accountId, adjAmount, adjReason, loadStatus, loadTransactions, t])
+  }, [accountId, adjAmount, adjReason, balanceChanged, loadStatus, loadTransactions, t])
 
   const columns = React.useMemo<ColumnDef<TransactionRow>[]>(
     () => [
@@ -354,7 +365,7 @@ export function PrepaidPanel({
       {/* eslint-disable-next-line react-hooks/static-components -- stable per handle, like DetailHeaderActions */}
       <BalanceCard balance={balance} credit={credit} currencyCode={currencyCode} />
 
-      <ReservationPanel accountId={accountId} currencyCode={currencyCode} />
+      <ReservationPanel accountId={accountId} currencyCode={currencyCode} refreshKey={fundingKey} />
 
       <div className="flex flex-wrap items-center gap-2">
         {!topupOpen && !adjustOpen ? (

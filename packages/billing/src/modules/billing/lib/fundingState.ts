@@ -851,6 +851,20 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
   /** Rule 17: payments and funding checks must not be dated before this day. */
   lastDecisionDate: string | null
   /**
+   * `grace` only: whole days left until `graceUntil`, counted from today
+   * (UTC) or from the latest decision day when that is later (demo
+   * processing dates). 0 = today is the last day; negative = the grace ended
+   * and the account waits for the next funding check.
+   */
+  graceDaysLeft: number | null
+  /**
+   * Last day of the installation grace the account would get, while it waits
+   * for its first funding decision: start of its first billable item plus the
+   * installation grace days. Null once decided, when nothing is billable, and
+   * while the wallet covers the period.
+   */
+  expectedGraceUntil: string | null
+  /**
    * Rule 18 (UC-B4), `lapsed` only: what a payment must bring to reactivate
    * the account, quoted for `reactivationDate` = today, or the latest
    * decision day when that is later (demo processing dates). Null otherwise.
@@ -858,6 +872,28 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
   reactivation?: ReactivationQuote | null
   /** BD6 (UC-B4): the account's unfunded windows, waived or charged, oldest first. */
   unfundedWindows?: AccountWindowView[]
+}
+
+/** Whole days from `fromIso` to `toIso` (both `YYYY-MM-DD`); negative when `toIso` is earlier. */
+function daysBetween(fromIso: string, toIso: string): number {
+  return Math.round((toUtcMidnight(toIso).getTime() - toUtcMidnight(fromIso).getTime()) / 86_400_000)
+}
+
+/**
+ * The installation grace `decideActivation` would give (same inputs: never
+ * closed, first billable item, account or default grace days), for an
+ * account whose wallet does not cover its first period yet.
+ */
+async function expectedGraceUntilOf(
+  em: EntityManager,
+  account: BillingAccount,
+  settings: Partial<GraceSettings>,
+  state: FundingView['state'],
+): Promise<string | null> {
+  if (state !== null || account.lastBillDate) return null
+  const activatesOn = await activationDateOf(em, account)
+  if (!activatesOn) return null
+  return isoPlusDays(activatesOn, resolveGraceDays(account.installationGraceDays, settings.defaultInstallationGraceDays))
 }
 
 /**
@@ -869,29 +905,39 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
 export async function readFundingState(
   em: EntityManager,
   account: BillingAccount,
-  settings: Pick<BillingSettings, 'prepaidFundingMode'> & Partial<PolicySettings>,
+  settings: Pick<BillingSettings, 'prepaidFundingMode'> & Partial<PolicySettings> & Partial<GraceSettings>,
   options: { now?: Date } = {},
 ): Promise<FundingStateView> {
   const base = await readFunding(em, account, settings)
-  if (base.mode === 'off') return { ...base, lastDecisionDate: null }
+  if (base.mode === 'off') return { ...base, lastDecisionDate: null, graceDaysLeft: null, expectedGraceUntil: null }
   const row = await findFunding(em, { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id })
   const unfundedWindows = (await loadAccountWindowRows(em, account)).map(windowView)
   if (!row || row.state === 'not_started') {
-    return { ...base, lastDecisionDate: isoOrNull(row?.lastDecisionDate), reactivation: null, unfundedWindows }
+    return {
+      ...base,
+      lastDecisionDate: isoOrNull(row?.lastDecisionDate),
+      graceDaysLeft: null,
+      expectedGraceUntil: await expectedGraceUntilOf(em, account, settings, base.state),
+      reactivation: null,
+      unfundedWindows,
+    }
   }
   const lastDecisionDate = isoOrNull(row.lastDecisionDate)
+  const graceUntil = isoOrNull(row.graceUntil)
+  const today = todayIsoUtc(options.now)
+  const asOf = lastDecisionDate && lastDecisionDate > today ? lastDecisionDate : today
   let reactivation: ReactivationQuote | null = null
   if (row.state === 'lapsed') {
-    const today = todayIsoUtc(options.now)
-    const asOf = lastDecisionDate && lastDecisionDate > today ? lastDecisionDate : today
     reactivation = await quoteReactivation(em, account, row, asOf, policyOf(settings as PolicySettings), { locked: false })
   }
   return {
     ...base,
     state: row.state,
-    graceUntil: isoOrNull(row.graceUntil),
+    graceUntil,
     unfundedFrom: isoOrNull(row.unfundedFrom),
     lastDecisionDate,
+    graceDaysLeft: row.state === 'grace' && graceUntil ? daysBetween(asOf, graceUntil) : null,
+    expectedGraceUntil: null,
     amountNeeded: reactivation ? reactivation.amountNeeded : base.reservation ? base.reservation.shortfall : fromUnits(0),
     reactivation,
     unfundedWindows,

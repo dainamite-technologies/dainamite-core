@@ -32,7 +32,9 @@ import { openPage } from './uiHelpers'
  *   1. 250 in the wallet: Total 250, Reserved 100, Available 150, Shortfall 0,
  *      tag Funded, no amount needed.
  *   2. A short close (100 in the wallet, renewal grace 3 days, run as of
- *      5 Jan): tag Grace, Shortfall and Amount needed 100, grace until 8 Jan.
+ *      5 Jan): tag Grace, Shortfall and Amount needed 100, grace until 8 Jan
+ *      with the days left; the header tag and the Overview grace days
+ *      (spec 2026-12-15 iteration 3, B1 to B3).
  *   3. A first activation put in grace by the funding check as of 3 Jan
  *      (installation grace 2 days): tag Grace, Amount needed 100.
  *   4. The account form refuses a renewal grace override of 30 with the
@@ -120,7 +122,14 @@ test.describe.serial('TC-BILL-021: account page in reserve mode (UI)', () => {
     await expect(stat(panel, 'Shortfall')).toContainText(money(100))
     await expect(stat(panel, 'Shortfall')).toContainText('Grace')
     await expect(stat(panel, 'Amount needed')).toHaveText(money(100))
+    // Counted from the latest decision (5 Jan), which is after today here.
     await expect(stat(panel, 'Grace until')).toContainText('2027')
+    await expect(stat(panel, 'Grace until')).toContainText('3 days left')
+    // Iteration 3: the header says it too, and the Overview shows the grace days in force.
+    await expect(page.getByText(/^Grace until .*2027$/)).toBeVisible()
+    await page.getByRole('tab', { name: 'Overview', exact: true }).click()
+    await expect(page.getByText('3 days', { exact: true })).toBeVisible()
+    await expect(page.getByText('0 days (organization default)', { exact: true })).toBeVisible()
   })
 
   test('the funding check as of a date puts a first activation in grace', async ({ page, request }) => {

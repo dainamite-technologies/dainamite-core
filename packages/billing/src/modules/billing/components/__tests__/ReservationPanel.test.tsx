@@ -108,6 +108,30 @@ describe('ReservationPanelView', () => {
     expect(html).not.toContain('Not funded')
   })
 
+  it.each([
+    [6, '6 days left'],
+    [1, '1 day left'],
+    [0, 'last day'],
+    [-1, 'grace ended'],
+  ])('shows the days of grace left: %s (iteration 3, B2)', (graceDaysLeft, text) => {
+    const html = render({
+      kind: 'ready',
+      funding: { mode: 'reserve', state: 'grace', graceUntil: '2027-01-08', graceDaysLeft, reservation },
+    })
+    expect(html).toContain(` · ${text}`)
+    expect(html).not.toContain('(expected)')
+  })
+
+  it('shows the expected end of grace before the first funding decision (iteration 3, D1)', () => {
+    const html = render({
+      kind: 'ready',
+      funding: { mode: 'reserve', state: null, expectedGraceUntil: '2026-12-17', reservation: { ...reservation, shortfall: '40.0000', status: 'projected' } },
+    })
+    expect(html).toContain('Grace until')
+    expect(html).toContain('(expected)')
+    expect(html).not.toContain('left')
+  })
+
   it('shows a lapsed account with its first unfunded day', () => {
     const html = render({
       kind: 'ready',

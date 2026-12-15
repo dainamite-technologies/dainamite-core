@@ -151,6 +151,17 @@ const close = (em: MockEm, acc: Row, asOf: string) =>
     triggeredBy: 'schedule',
   })
 
+/** Never closed, first item starting 20 Dec 2026, nothing reserved yet. */
+function newAccount(opts: { balance?: string; installationGraceDays?: number; ownInstallationGraceDays?: number } = {}) {
+  return world({
+    balance: opts.balance ?? '0.0000',
+    installationGraceDays: opts.installationGraceDays ?? 0,
+    acc: account({ lastBillDate: null, installationGraceDays: opts.ownInstallationGraceDays ?? null }),
+    items: [serviceItem({ billStartDate: new Date('2026-12-20'), billedToDate: null })],
+    reservations: [],
+  })
+}
+
 const openReservations = (em: MockEm) => em.reservations.filter((row) => row.status === 'open')
 const credit = (em: MockEm, amount: number) => {
   const row = em.balances.get(`${TENANT}:${ACCT}`)!
@@ -486,16 +497,6 @@ describe('funding check (rule 15, BD9)', () => {
 
 describe('first activation (rule 13, BD4)', () => {
   /** Never closed; first item from 20 Dec; first close 5 Jan. */
-  function newAccount(opts: { balance?: string; installationGraceDays?: number } = {}) {
-    return world({
-      balance: opts.balance ?? '0.0000',
-      installationGraceDays: opts.installationGraceDays ?? 0,
-      acc: account({ lastBillDate: null }),
-      items: [serviceItem({ billStartDate: new Date('2026-12-20'), billedToDate: null })],
-      reservations: [],
-    })
-  }
-
   it('unfunded: installation grace from the activation date, trigger activation', async () => {
     const { em } = newAccount({ installationGraceDays: 10 })
     const result = await checkAccountFunding(em as never, scope, graceSettings(0, 10), ACCT, '2026-12-21')
@@ -572,6 +573,57 @@ describe('GET funding read model', () => {
       unfundedFrom: '2027-01-05',
       lastDecisionDate: '2027-01-05',
       amountNeeded: '100.0000',
+    })
+  })
+
+  describe('grace days left (Walix iteration 3, B2)', () => {
+    const inGrace = (overrides: Row = {}) =>
+      world({
+        balance: '0.0000',
+        fundings: [fundingRow({ state: 'grace', graceUntil: '2027-01-08', unfundedFrom: '2027-01-05', lastDecisionDate: '2027-01-05', ...overrides })],
+      })
+    const read = (w: ReturnType<typeof world>, now: string) =>
+      readFundingState(w.em as never, w.acc as never, { prepaidFundingMode: 'reserve' }, { now: new Date(now) })
+
+    it.each([
+      ['two days before', '2027-01-06T12:00:00Z', 2],
+      ['the last second before the last day (UTC)', '2027-01-07T23:59:59Z', 1],
+      ['the last day', '2027-01-08T00:00:00Z', 0],
+      ['the day after, before the funding check', '2027-01-09T00:00:00Z', -1],
+    ])('%s', async (_label, now, days) => {
+      await expect(read(inGrace(), now)).resolves.toMatchObject({ state: 'grace', graceDaysLeft: days, expectedGraceUntil: null })
+    })
+
+    it('counts from the latest decision day when that is after today (demo processing dates)', async () => {
+      await expect(read(inGrace({ lastDecisionDate: '2027-01-07' }), '2026-12-15T10:00:00Z')).resolves.toMatchObject({ graceDaysLeft: 1 })
+    })
+
+    it('is null outside grace', async () => {
+      const w = world({ fundings: [fundingRow({ state: 'funded' })] })
+      await expect(read(w, '2027-01-06T12:00:00Z')).resolves.toMatchObject({ state: 'funded', graceDaysLeft: null, expectedGraceUntil: null })
+    })
+  })
+
+  describe('expected end of grace (Walix iteration 3, D1)', () => {
+    const read = (w: { em: MockEm; acc: Row }, installation = 0) =>
+      readFundingState(w.em as never, w.acc as never, { prepaidFundingMode: 'reserve', ...graceSettings(0, installation) }, { now: new Date('2026-12-15T10:00:00Z') })
+
+    it('is the first billable item start plus the installation grace: own value, else the default', async () => {
+      await expect(read(newAccount({ ownInstallationGraceDays: 2 }), 5)).resolves.toMatchObject({ state: null, expectedGraceUntil: '2026-12-22', graceDaysLeft: null })
+      await expect(read(newAccount(), 5)).resolves.toMatchObject({ expectedGraceUntil: '2026-12-25' })
+    })
+
+    it('matches the date the activation decision then stores', async () => {
+      const w = newAccount({ ownInstallationGraceDays: 3 })
+      const { expectedGraceUntil } = await read(w)
+      await checkAccountFunding(w.em as never, scope, graceSettings(), ACCT, '2026-12-20')
+      expect(w.em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: expectedGraceUntil })
+    })
+
+    it('is null for an account closed before, and without a billable item', async () => {
+      await expect(read(world({ balance: '0.0000', reservations: [] }), 5)).resolves.toMatchObject({ expectedGraceUntil: null })
+      const empty = world({ balance: '0.0000', acc: account({ lastBillDate: null }), items: [], reservations: [] })
+      await expect(read(empty, 5)).resolves.toMatchObject({ state: 'not_started', expectedGraceUntil: null })
     })
   })
 

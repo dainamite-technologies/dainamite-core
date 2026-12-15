@@ -147,9 +147,11 @@ renders as before.
 - **Wallet payment reference**: `externalReference` of
   `POST /api/billing/wallet-payments` is optional. Without it the payment is not
   deduplicated by reference; with it a repeat stays idempotent.
-- **Customer tab**: the person and company detail pages get a "Billing accounts"
-  tab (`billing.injection.customer-billing-accounts`, feature
-  `billing.account.view`).
+- **Customer tab**: the person and company detail pages get a "Billing" tab
+  (`billing.injection.customer-billing-accounts`, feature
+  `billing.account.view`) with summary cards and the customer's billing
+  accounts, invoices (`billing.invoice.view`) and payments
+  (`billing.payment.view`).
 
 ## Distribution rules (per SPEC-001)
 

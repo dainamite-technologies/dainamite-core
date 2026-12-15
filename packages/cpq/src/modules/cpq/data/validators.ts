@@ -468,6 +468,10 @@ export const cpqCreateQuoteSchema = z.object({
   dealId: z.string().uuid().optional(),
   currencyCode: z.string().min(1).optional(),
   quoteType: cpqQuoteTypeEnum.optional().default('new'),
+  // Internal quote (spec 2026-12-15, C1): set by an order-entry flow that
+  // prices through a quote the operator never sees. Create only: the update
+  // schema does not accept it.
+  internal: z.boolean().optional(),
 })
 
 // Server enforces the one-way rule (new → amend|renew|cancel only) in the

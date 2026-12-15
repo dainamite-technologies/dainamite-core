@@ -614,6 +614,38 @@ describe('DefaultCpqOrderService.getOrder', () => {
     })
   })
 
+  it.each([
+    [{ id: 'q1', quoteType: 'new', isInternal: true }, true],
+    [{ id: 'q1', quoteType: 'new', isInternal: false }, false],
+    [null, false],
+  ])('returns sourceQuoteInternal from the source quote (spec 2026-12-15, C1): %j -> %s', async (sourceQuote, expected) => {
+    const { em, service } = createService()
+    em.findOne.mockImplementation(async (entity: unknown) => {
+      if (entity === CpqOrderConfiguration) {
+        return { id: 'oc1', orderId: 'o1', cpqStatus: 'draft', customerId: 'cust', currencyCode: 'USD', sourceQuoteId: 'q1', pricingSummary: null, activatedAt: null, createdAt: new Date() }
+      }
+      if (entity === SalesOrder) return { id: 'o1', orderNumber: 'ORD-0001' }
+      if (entity === CpqQuoteConfiguration) return sourceQuote
+      return null
+    })
+
+    const result = await service.getOrder('oc1', SCOPE)
+
+    expect(result.sourceQuoteId).toBe('q1')
+    expect(result.sourceQuoteInternal).toBe(expected)
+  })
+
+  it('reports sourceQuoteInternal false for an order without a source quote', async () => {
+    const { em, service } = createService()
+    em.findOne
+      .mockResolvedValueOnce({ id: 'oc1', orderId: 'o1', cpqStatus: 'draft', customerId: 'cust', currencyCode: 'USD', sourceQuoteId: null, pricingSummary: null, activatedAt: null, createdAt: new Date() })
+      .mockResolvedValueOnce({ id: 'o1', orderNumber: 'ORD-0001' })
+
+    const result = await service.getOrder('oc1', SCOPE)
+
+    expect(result.sourceQuoteInternal).toBe(false)
+  })
+
   it('falls back to "Configured Item" when offering is null on a line', async () => {
     const { em, service } = createService()
     em.findOne

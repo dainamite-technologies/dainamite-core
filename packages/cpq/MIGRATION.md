@@ -166,6 +166,52 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-15 - Walix iteration 2: internal quotes, subscription list customer, card spot
+
+Spec: `.ai/specs/2026-12-15-walix-iteration-2-feedback.md` (C1 to C4). All
+additive; nothing changes for callers that do not opt in.
+
+- **Migration.** `Migration20261215100000_cpq_quote_internal` adds
+  `cpq_quote_configurations.is_internal` (boolean, not null, default false)
+  and the index `cpq_quote_configurations_internal_idx`
+  (`organization_id, tenant_id, is_internal`). Existing quotes read as not
+  internal. Run `yarn mercato db migrate` after the upgrade.
+- **Internal quotes (order entry).** `POST /api/cpq/quotes` accepts
+  `internal: true` for a quote an order-entry flow creates in the background
+  (then items, target prices, `accepted`, `POST /api/cpq/orders { quoteId }`,
+  activation, as before). The flag is stored on the quote configuration,
+  mirrored into `SalesQuote.metadata.cpqInternal`, returned as `internal` on
+  the quote and on list rows, and cannot change after create (the update
+  schema does not accept it). A clone is a standard quote.
+  `GET /api/cpq/quotes` and the `cpq.list_quotes` AI tool leave internal
+  quotes out unless `includeInternal=true` (tool: `includeInternal: true`).
+  The `cpq.create_quote` AI tool always creates standard quotes.
+- **`sourceQuoteInternal`.** `GET /api/cpq/orders/{id}`,
+  `GET /api/cpq/inventory/subscriptions?id=`,
+  `GET /api/cpq/inventory/assets?id=` and every change-log row answer
+  `sourceQuoteInternal: boolean`; the order, subscription and asset pages
+  hide their Source Quote link when it is true.
+- **Act if you use internal quotes:** the core Sales quotes list
+  (`/backend/sales/quotes`, `GET /api/sales/quotes`) cannot filter on the
+  metadata, so it still lists them. Revoke `sales.quotes.view` from the
+  roles of your operators (Walix does).
+- **Subscription list.** `GET /api/cpq/inventory/subscriptions` (list) and
+  `GET /api/cpq/inventory/subscriptions/expiring` rows add `customerName`
+  and `customerKind`; the inventory Subscriptions table shows a Customer
+  column. The AI tools that read these routes get the fields too.
+- **Change history.** Device details (`fulfillment` entries) are grouped by
+  asset: the device name once, then `{attribute}: {value}` or
+  `{attribute}: {from} → {to}` per attribute. The i18n keys
+  `cpq.inventory.subscriptions.detail.changeLog.fulfillmentInitialValue` and
+  `...fulfillmentValue` are replaced by `...fulfillmentAttributeValue` and
+  `...fulfillmentAttributeChange`; update app overrides of the old keys.
+- **New public spot.** `cpq.subscription.detail:cards`
+  (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT`, exported from
+  `@dainamite/cpq/header-actions`): full-width cards after the Subscription
+  Details / Pricing & References cards, `context`
+  `{ recordId, record, reload }` (as for the header actions), `data` = the
+  subscription. The spot id is a public contract.
+
 ### 2026-12-11 - Walix manual-test findings (wizard step types, status reason codes, plan change)
 
 No migration, no schema change. Additive API changes, one tightened rule.

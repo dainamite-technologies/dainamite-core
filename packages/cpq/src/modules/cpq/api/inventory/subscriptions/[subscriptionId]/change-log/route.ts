@@ -4,6 +4,7 @@ import { cpqChangeLogQuerySchema } from '../../../../../data/validators'
 import type { DefaultCpqInventoryService } from '../../../../../services/cpqInventoryService'
 import { withPerformers } from '../../../../../services/changeLogPerformers'
 import { withFulfillmentLabels } from '../../../../../services/changeLogFulfillmentLabels'
+import { withSourceQuoteInternal } from '../../../../../services/sourceQuoteInternal'
 import { handleArcError } from '../../../../_helpers/handleArcError'
 import { z } from 'zod'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
@@ -42,7 +43,12 @@ export async function GET(
     )
     // UC-C5 rule 12: the performer's name, not only the id. Device details
     // read with their option labels (Walix item 6).
-    const items = await withFulfillmentLabels(ctx.em, await withPerformers(ctx.em, result.items, scope), scope)
+    // Internal source quotes (spec 2026-12-15, C1): the page hides their link.
+    const items = await withSourceQuoteInternal(
+      ctx.em,
+      await withFulfillmentLabels(ctx.em, await withPerformers(ctx.em, result.items, scope), scope),
+      scope,
+    )
     return NextResponse.json({ ...result, items })
   } catch (err) {
     return handleArcError(err, 'cpq/inventory/subscriptions/[subscriptionId]/change-log.GET')
@@ -62,7 +68,8 @@ export const openApi: OpenApiRouteDoc = {
         '`performedAt` (when it was performed; null on rows written before 2026-12-10) and the performer: ' +
         '`performedByUserId`, `performedByName`, `performedByEmail` (null for system jobs). ' +
         'Device-detail entries (`changeType: fulfillment`, `lineChanges[].action: fulfillment`) carry `valueLabel` / ' +
-        '`previousValueLabel` when a select option names the stored value (e.g. `zte` reads "ZTE").',
+        '`previousValueLabel` when a select option names the stored value (e.g. `zte` reads "ZTE"). ' +
+        '`sourceQuoteInternal` is true when the row\'s source quote is internal (created by an order-entry flow); the page then shows no quote link.',
       query: cpqChangeLogQuerySchema,
       responses: [{ status: 200, description: 'Paginated change-log entries' }],
       errors: [cpqErrorDoc(400, 'Validation error'), cpqErrorDoc(500, 'Internal error')],

@@ -70,6 +70,7 @@ describe('public entries @dainamite/cpq/wizard and @dainamite/cpq/header-actions
       'CPQ_PRICING_TABLE_HEADER_ACTIONS',
       'CPQ_QUOTE_HEADER_ACTIONS',
       'CPQ_SPECIFICATION_HEADER_ACTIONS',
+      'CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT',
       'CPQ_SUBSCRIPTION_HEADER_ACTIONS',
       'CPQ_WIZARD_DEFINITION_HEADER_ACTIONS',
       'detailHeaderActionsComponentId',
@@ -83,10 +84,16 @@ describe('public entries @dainamite/cpq/wizard and @dainamite/cpq/header-actions
     expect(headerActions.hideHeaderActions('activate')(props)).toEqual(hideHeaderActions('activate')(props))
   })
 
+  it('header-actions entry exports the subscription card spot id (spec 2026-12-15, C4)', () => {
+    expect(headerActions.CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT).toBe('cpq.subscription.detail:cards')
+  })
+
   it('header-actions entry has no React runtime import (safe in widgets/components.ts and server code)', () => {
-    const source = readFileSync(path.join(PACKAGE_ROOT, 'src/modules/cpq/lib/detailHeaderActions.ts'), 'utf8')
-    for (const line of source.split('\n').filter((l) => /^import\b/.test(l))) {
-      expect(line).toMatch(/^import type\b/)
+    for (const file of ['src/modules/cpq/lib/detailHeaderActions.ts', 'src/modules/cpq/lib/detailCards.ts']) {
+      const source = readFileSync(path.join(PACKAGE_ROOT, file), 'utf8')
+      for (const line of source.split('\n').filter((l) => /^import\b/.test(l))) {
+        expect(line).toMatch(/^import type\b/)
+      }
     }
   })
 })

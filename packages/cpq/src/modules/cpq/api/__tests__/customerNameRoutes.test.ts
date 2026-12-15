@@ -54,8 +54,9 @@ describe('GET /api/cpq/inventory/assets?id=', () => {
   it('adds the customer display name to a single asset', async () => {
     service.getAsset = jest.fn().mockResolvedValue({ id: 'a1', customerId: PERSON_ID, name: 'ONT' })
     service.resolveCustomer = jest.fn().mockResolvedValue({ name: 'Ana Gómez', kind: 'person' })
+    service.isInternalQuote = jest.fn().mockResolvedValue(false)
     const response = await getAssets(new Request(`http://localhost/api/cpq/inventory/assets?id=${ORDER_ID}`))
-    expect(await response.json()).toEqual({ id: 'a1', customerId: PERSON_ID, name: 'ONT', customerName: 'Ana Gómez', customerKind: 'person' })
+    expect(await response.json()).toEqual({ id: 'a1', customerId: PERSON_ID, name: 'ONT', customerName: 'Ana Gómez', customerKind: 'person', sourceQuoteInternal: false })
     expect(service.resolveCustomer).toHaveBeenCalledWith(PERSON_ID, scope)
   })
 })

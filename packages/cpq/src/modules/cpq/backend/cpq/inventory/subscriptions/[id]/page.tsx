@@ -10,6 +10,9 @@ import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { CustomerLink } from '../../../../../components/CustomerLink'
 import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
 import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
+import { CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT } from '../../../../../lib/detailCards'
+import { groupFulfillmentEntries } from '../../../../../lib/changeLogFulfillment'
+import { InjectionSpot } from '@open-mercato/ui/backend/injection/InjectionSpot'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import {
@@ -112,6 +115,8 @@ type ChangeLogRow = {
   id: string
   changeType: string
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no quote link. */
+  sourceQuoteInternal?: boolean
   sourceOrderId: string | null
   performedByUserId: string | null
   /** UC-C5 rule 12: the performer's name and email (null for system jobs). */
@@ -232,6 +237,8 @@ type SubscriptionDetail = {
   scheduledStatuses?: ScheduledStatusView[] | null
   pricingSummary: Record<string, unknown> | null
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no Source Quote field. */
+  sourceQuoteInternal?: boolean
   sourceOrderId: string | null
   metadata: Record<string, unknown> | null
   createdAt: string
@@ -442,7 +449,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           // Resolve the quote / order numbers referenced by each row so
           // the history list shows "Quote QUOTE-…-00005" instead of
           // "Quote 270b8e08…".
-          const qIds = new Set(rows.map((r2) => r2.sourceQuoteId).filter((x): x is string => !!x))
+          // Internal quotes (spec 2026-12-15, C1) get no link, so no number either.
+          const qIds = new Set(rows.filter((r2) => !r2.sourceQuoteInternal).map((r2) => r2.sourceQuoteId).filter((x): x is string => !!x))
           const oIds = new Set(rows.map((r2) => r2.sourceOrderId).filter((x): x is string => !!x))
           const mergedIds = new Set(rows.map((r2) => r2.mergedIntoSubscriptionId).filter((x): x is string => !!x))
           for (const mergedId of mergedIds) {
@@ -502,7 +510,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           // Resolve display names for the ID references shown in the
           // header and on every item row. Each lookup is fire-and-forget;
           // the UI falls back to a short UUID until the name lands.
-          if (data.sourceQuoteId) {
+          if (data.sourceQuoteId && !data.sourceQuoteInternal) {
             fetch(`/api/cpq/quotes/${data.sourceQuoteId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((q) => {
@@ -779,7 +787,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
             <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={sub.customerId} customerKind={sub.customerKind} name={sub.customerName} />} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={new Date(sub.createdAt).toLocaleString()} />
-            {sub.sourceQuoteId && (
+            {sub.sourceQuoteId && !sub.sourceQuoteInternal && (
               <div>
                 <p className="text-xs text-muted-foreground">{t('cpq.inventory.subscriptions.detail.fields.sourceQuote', 'Source Quote')}</p>
                 <button
@@ -804,6 +812,14 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           </div>
         </div>
       </div>
+
+      {/* Injected full-width cards (spec 2026-12-15 C4), e.g. the connector's
+          billing account card. Renders nothing without a widget. */}
+      <InjectionSpot
+        spotId={CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT}
+        context={{ recordId: subId, record: sub, reload: reloadAfterStatusChange }}
+        data={sub}
+      />
 
       {/* Metadata */}
       {visibleMetadataEntries(sub.metadata).length > 0 && (
@@ -1046,7 +1062,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                       {t('cpq.inventory.subscriptions.detail.changeLog.performedBy', 'by {name}', { name: row.performedByName ?? row.performedByEmail ?? '' })}
                     </span>
                   )}
-                  {row.sourceQuoteId && (
+                  {row.sourceQuoteId && !row.sourceQuoteInternal && (
                     <button
                       onClick={() => router.push(`/backend/cpq/quotes/${row.sourceQuoteId}`)}
                       className="text-xs text-primary hover:underline"
@@ -1248,31 +1264,38 @@ function fulfillmentValueText(t: TranslateFn, value: unknown): string {
 }
 
 /**
- * Spec 2026-12-10 UC-C2: the device details a `fulfillment` entry captured,
- * one line per value. `initial`: the values the activation captured, shown
- * on the `created` entry as part of the subscription's definition (no "from").
+ * Spec 2026-12-10 UC-C2: the device details a `fulfillment` entry captured.
+ * Grouped by asset (spec 2026-12-15 C3): the device name once, then one line
+ * per attribute. `initial`: the values the activation captured, shown on the
+ * `created` entry as part of the subscription's definition (no "from").
  */
 function FulfillmentChangeDetails({ entries, initial = false }: { entries: LineChangeEntry[]; initial?: boolean }) {
   const t = useT()
+  const groups = groupFulfillmentEntries(entries)
   return (
-    <div className="mt-1.5 rounded border bg-muted/20 px-3 py-2 space-y-1" data-testid="cpq-change-log-fulfillment">
-      {entries.map((entry, index) => {
-        const asset = entry.assetName ?? entry.assetCode ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device')
-        const attribute = entry.attributeName ?? entry.attributeKey ?? ''
-        const to = entry.valueLabel ?? fulfillmentValueText(t, entry.value)
-        return (
-          <div key={`${entry.assetId ?? ''}-${entry.attributeKey ?? ''}-${index}`} className="text-xs">
-            {initial
-              ? t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentInitialValue', '{asset}: {attribute}: {value}', { asset, attribute, value: to })
-              : t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentValue', '{asset}: {attribute} {from} → {to}', {
-                  asset,
-                  attribute,
-                  from: entry.previousValueLabel ?? fulfillmentValueText(t, entry.previousValue),
-                  to,
-                })}
+    <div className="mt-1.5 rounded border bg-muted/20 px-3 py-2 space-y-2" data-testid="cpq-change-log-fulfillment">
+      {groups.map((group) => (
+        <div key={group.key} className="space-y-0.5 text-xs">
+          <div className="font-medium">
+            {group.assetLabel ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device')}
           </div>
-        )
-      })}
+          {group.entries.map((entry, index) => {
+            const attribute = entry.attributeName ?? entry.attributeKey ?? ''
+            const to = entry.valueLabel ?? fulfillmentValueText(t, entry.value)
+            return (
+              <div key={`${entry.attributeKey ?? ''}-${index}`} className="pl-3">
+                {initial
+                  ? t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentAttributeValue', '{attribute}: {value}', { attribute, value: to })
+                  : t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentAttributeChange', '{attribute}: {from} → {to}', {
+                      attribute,
+                      from: entry.previousValueLabel ?? fulfillmentValueText(t, entry.previousValue),
+                      to,
+                    })}
+              </div>
+            )
+          })}
+        </div>
+      ))}
     </div>
   )
 }

@@ -60,7 +60,7 @@ const listSubscriptionsTool = defineCpqApiTool<ListSubscriptionsInput, CpqPagedA
   name: 'cpq.list_subscriptions',
   displayName: 'List customer subscriptions',
   description:
-    'List customer subscriptions (the commercial wrapper created when a CPQ order is activated: contract term, billing cycle, status). Returns { items, total, page, pageSize, totalPages }.',
+    'List customer subscriptions (the commercial wrapper created when a CPQ order is activated: contract term, billing cycle, status). Each row names its customer (customerName, customerKind). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listSubscriptionsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({
@@ -224,7 +224,7 @@ const listExpiringSubscriptionsTool = defineCpqApiTool<
   name: 'cpq.list_expiring_subscriptions',
   displayName: 'List expiring subscriptions',
   description:
-    'Renewal triage: list subscriptions whose current term ends within the next N days (default 30, active only). Returns { items, total, page, pageSize, totalPages }.',
+    'Renewal triage: list subscriptions whose current term ends within the next N days (default 30, active only). Each row names its customer (customerName, customerKind). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listExpiringSubscriptionsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({

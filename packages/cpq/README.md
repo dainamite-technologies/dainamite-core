@@ -109,6 +109,15 @@ The widget renders one `Button` (no wrapper, no helper text) and gets
 `context = { recordId, record, reload? }` and `data = record`. Source of truth:
 `src/modules/cpq/lib/detailHeaderActions.ts`.
 
+### Subscription cards
+
+The subscription page also renders the spot `cpq.subscription.detail:cards`
+(`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT`, from `@dainamite/cpq/header-actions`)
+after its Subscription Details and Pricing & References cards. Each widget
+renders one full-width card (`rounded-lg border bg-card p-4`) and gets the same
+`context = { recordId, record, reload }` and `data = record`. Without a widget
+the spot renders nothing. Source of truth: `src/modules/cpq/lib/detailCards.ts`.
+
 ### Hide or replace a built-in button
 
 Each header row is also a UMES component handle:

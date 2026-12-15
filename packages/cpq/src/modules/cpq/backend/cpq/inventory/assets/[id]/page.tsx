@@ -47,6 +47,8 @@ type AssetDetail = {
   configuration: Record<string, unknown>
   charges: Array<Record<string, unknown>> | null
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no Source Quote field. */
+  sourceQuoteInternal?: boolean
   sourceOrderId: string | null
   sourceQuoteLineId: string | null
   metadata: Record<string, unknown> | null
@@ -168,7 +170,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
               })
               .catch(() => {})
           }
-          if (data.sourceQuoteId) {
+          if (data.sourceQuoteId && !data.sourceQuoteInternal) {
             fetch(`/api/cpq/quotes/${data.sourceQuoteId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((q) => {
@@ -333,7 +335,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
                 onClick={() => router.push(`/backend/catalog/products/${asset.productId}`)}
               />
             )}
-            {asset.sourceQuoteId && (
+            {asset.sourceQuoteId && !asset.sourceQuoteInternal && (
               <RefField
                 label={t('cpq.inventory.assets.detail.fields.sourceQuote', 'Source Quote')}
                 name={sourceQuoteNumber ?? undefined}

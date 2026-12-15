@@ -139,6 +139,10 @@ export class DefaultCpqQuotingService {
     if (customer.companyProfile?.domain) quoteContext.customer_domain = customer.companyProfile.domain
 
     const currencyCode = input.currencyCode ?? await getBaseCurrencyCode(em, scope)
+    // Internal quote (spec 2026-12-15, C1): stored on the configuration and
+    // mirrored into the sales quote metadata, so a core filter or interceptor
+    // can find it later. Never changed after create.
+    const isInternal = input.internal === true
 
     let salesQuote: SalesQuote
     let salesQuoteId: string
@@ -167,6 +171,7 @@ export class DefaultCpqQuotingService {
 
       salesQuote = existing
       salesQuoteId = existing.id
+      if (isInternal) salesQuote.metadata = { ...(salesQuote.metadata ?? {}), cpqInternal: true }
     } else {
       // Create new SalesQuote — assign UUID upfront so CpqQuoteConfiguration can reference it before flush
       salesQuoteId = crypto.randomUUID()
@@ -192,6 +197,7 @@ export class DefaultCpqQuotingService {
         grandTotalNetAmount: '0',
         grandTotalGrossAmount: '0',
         lineItemCount: 0,
+        ...(isInternal ? { metadata: { cpqInternal: true } } : {}),
         createdAt: new Date(),
         updatedAt: new Date(),
       })
@@ -210,6 +216,7 @@ export class DefaultCpqQuotingService {
       quoteContext,
       validationResult: { valid: true, errors: [] },
       pricingSummary: emptyPricingSummary(currencyCode),
+      isInternal,
     })
     em.persist(cpqConfig)
 
@@ -926,6 +933,9 @@ export class DefaultCpqQuotingService {
       quoteContext: original.quoteContext ? { ...original.quoteContext } : null,
       validationResult: { valid: true, errors: [] },
       pricingSummary: emptyPricingSummary(original.currencyCode),
+      // A clone is a standard quote even when the original is internal
+      // (spec 2026-12-15, C1): the operator cloned it to work on it.
+      isInternal: false,
     })
     em.persist(newCpqConfig)
     created.quote = newCpqConfig
@@ -1576,6 +1586,7 @@ export class DefaultCpqQuotingService {
       currencyCode: cpqConfig.currencyCode,
       convertedOrderId,
       arcEffectiveDate: toDateColumn(cpqConfig.arcEffectiveDate),
+      internal: cpqConfig.isInternal === true,
       validationResult: finalValidation,
       pricingSummary: finalPricing,
       lines,
@@ -1673,6 +1684,7 @@ export class DefaultCpqQuotingService {
       currencyCode: cpqConfig.currencyCode,
       convertedOrderId,
       arcEffectiveDate: toDateColumn(cpqConfig.arcEffectiveDate),
+      internal: cpqConfig.isInternal === true,
       validationResult,
       pricingSummary,
       lines,

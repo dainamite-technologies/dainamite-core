@@ -13,6 +13,10 @@
  *   (`hideHeaderActions`, `replaceHeaderAction`,
  *   `CPQ_ORDER_HEADER_ACTIONS.actionIds`,
  *   `CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds` / `.statusActionIds`).
+ * - The card spot of the subscription page
+ *   (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT`, `cpq.subscription.detail:cards`):
+ *   full-width cards under the Subscription Details / Pricing cards, with the
+ *   same `DetailHeaderActionsContext`.
  *
  * Pure (no server code and no React runtime import): safe in
  * `widgets/components.ts`, `widgets/injection-table.ts`, server code and
@@ -36,3 +40,4 @@ export {
   type DetailHeaderActionsRowProps,
   type DetailHeaderActionsContext,
 } from '../lib/detailHeaderActions'
+export { CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT } from '../lib/detailCards'

@@ -17,6 +17,7 @@ import { useCpqListData } from '../../../components/CpqListView'
 import { useCpqRowActions } from '../../../components/useCpqRowActions'
 import { StatusBadge, buildInventoryStatusOptions, formatCurrency } from './shared'
 import { billingCycleText } from '../../../lib/statusActionText'
+import { CustomerLink } from '../../../components/CustomerLink'
 
 // `all` is a sentinel value because Radix Select disallows empty strings
 // as option values. We map it back to "no filter" before writing to the
@@ -36,6 +37,10 @@ type Subscription = {
   id: string
   code: string
   name: string
+  customerId: string | null
+  /** The customer's display name and kind (spec 2026-12-15 C2); null when it cannot be read. */
+  customerName?: string | null
+  customerKind?: string | null
   status: string
   mrcAmount: number
   nrcAmount: number
@@ -130,6 +135,18 @@ export function SubscriptionsTable() {
         accessorKey: 'name',
         header: t('cpq.inventory.subscriptions.table.name', 'Name'),
         cell: ({ row }) => <span className="font-medium text-primary">{row.original.name}</span>,
+      },
+      {
+        id: 'customer',
+        header: t('cpq.inventory.subscriptions.table.customer', 'Customer'),
+        cell: ({ row }) => (
+          <CustomerLink
+            className="text-sm"
+            customerId={row.original.customerId}
+            customerKind={row.original.customerKind}
+            name={row.original.customerName}
+          />
+        ),
       },
       {
         accessorKey: 'status',

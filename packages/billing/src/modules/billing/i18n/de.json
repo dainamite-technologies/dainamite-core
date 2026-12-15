@@ -1048,6 +1048,7 @@
   "billing.runs.wipe.error": "Löschen fehlgeschlagen",
   "billing.runs.wipe.in_progress": "Wird gelöscht…",
   "billing.runs.wipe.success": "Testrechnungen entfernt",
+  "billing.saved_views.unsupported_filters": "Diese gespeicherte Ansicht enthält Filter, die diese Liste nicht anwenden kann. Sie wird ohne Filter angezeigt.",
   "billing.settings.document.footer": "Rechnungsfußzeile",
   "billing.settings.document.footer.help": "Registergericht, Stammkapital und ähnliche Pflichtangaben.",
   "billing.settings.document.logo": "Logo (PNG oder JPEG)",

@@ -1289,6 +1289,7 @@
   "cpq.rowActions.deleteOne.error": "Das Element konnte nicht gelöscht werden",
   "cpq.rowActions.deleteOne.success": "Element gelöscht",
   "cpq.rowActions.edit": "Bearbeiten",
+  "cpq.savedViews.unsupportedFilters": "Diese gespeicherte Ansicht enthält Filter, die diese Liste nicht anwenden kann. Sie wird ohne Filter angezeigt.",
   "cpq.settings.activationBeforeOrder.help": "Für Aufträge, die nach der Installation erfasst werden: Das Aktivierungsdatum (Installationsdatum) darf dann vor dem Erfassungstag des Auftrags liegen.",
   "cpq.settings.activationBeforeOrder.label": "Aktivierungsdaten vor dem Auftragsdatum erlauben",
   "cpq.settings.errors.load": "Die CPQ-Einstellungen konnten nicht geladen werden",

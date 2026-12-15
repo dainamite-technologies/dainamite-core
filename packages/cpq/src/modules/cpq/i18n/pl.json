@@ -1289,6 +1289,7 @@
   "cpq.rowActions.deleteOne.error": "Nie udało się usunąć elementu",
   "cpq.rowActions.deleteOne.success": "Element usunięty",
   "cpq.rowActions.edit": "Edytuj",
+  "cpq.savedViews.unsupportedFilters": "Ten zapisany widok ma filtry, których ta lista nie może zastosować. Jest wyświetlany bez filtrów.",
   "cpq.settings.activationBeforeOrder.help": "Dla zamówień wprowadzonych po instalacji: data aktywacji (instalacji) może być wtedy wcześniejsza niż dzień wprowadzenia zamówienia.",
   "cpq.settings.activationBeforeOrder.label": "Zezwalaj na daty aktywacji wcześniejsze niż data zamówienia",
   "cpq.settings.errors.load": "Nie udało się wczytać ustawień CPQ",

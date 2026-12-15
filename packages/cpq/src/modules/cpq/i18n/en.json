@@ -1289,6 +1289,7 @@
   "cpq.rowActions.deleteOne.error": "Failed to delete the item",
   "cpq.rowActions.deleteOne.success": "Item deleted",
   "cpq.rowActions.edit": "Edit",
+  "cpq.savedViews.unsupportedFilters": "This saved view has filters this list cannot apply. It is shown without filters.",
   "cpq.settings.activationBeforeOrder.help": "For orders entered after the installation: the activation (installation) date may then be before the day the order was entered.",
   "cpq.settings.activationBeforeOrder.label": "Allow activation dates before the order date",
   "cpq.settings.errors.load": "Could not load the CPQ settings",

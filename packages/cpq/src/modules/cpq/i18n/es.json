@@ -1289,6 +1289,7 @@
   "cpq.rowActions.deleteOne.error": "No se pudo eliminar el elemento",
   "cpq.rowActions.deleteOne.success": "Elemento eliminado",
   "cpq.rowActions.edit": "Editar",
+  "cpq.savedViews.unsupportedFilters": "Esta vista guardada tiene filtros que esta lista no puede aplicar. Se muestra sin filtros.",
   "cpq.settings.activationBeforeOrder.help": "Para pedidos registrados después de la instalación: la fecha de activación (instalación) puede ser anterior al día en que se registró el pedido.",
   "cpq.settings.activationBeforeOrder.label": "Permitir fechas de activación anteriores a la fecha del pedido",
   "cpq.settings.errors.load": "No se pudo cargar la configuración de CPQ",

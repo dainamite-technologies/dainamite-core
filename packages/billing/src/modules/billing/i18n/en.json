@@ -1048,6 +1048,7 @@
   "billing.runs.wipe.error": "Wipe failed",
   "billing.runs.wipe.in_progress": "Wiping…",
   "billing.runs.wipe.success": "Test invoices removed",
+  "billing.saved_views.unsupported_filters": "This saved view has filters this list cannot apply. It is shown without filters.",
   "billing.settings.document.footer": "Invoice footer",
   "billing.settings.document.footer.help": "Registration court, share capital and similar legal notes.",
   "billing.settings.document.logo": "Logo (PNG or JPEG)",

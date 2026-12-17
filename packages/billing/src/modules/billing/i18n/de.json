@@ -1312,6 +1312,8 @@
   "billing.notifications.invoiceSendFailed.label": "Dokument-E-Mail fehlgeschlagen",
   "billing.notifications.invoiceSendFailed.title": "Dokument {number} wurde nicht gesendet",
   "billing.notifications.invoiceSendFailed.body": "Der automatische Versand des Dokuments {number} an {to} ist fehlgeschlagen: {error}. Korrigieren Sie die Adresse oder die E-Mail-Einrichtung und senden Sie es erneut aus dem Dokument.",
+  "billing.notifications.emailSetupFailed.title": "Rechnungs-E-Mails werden nicht gesendet",
+  "billing.notifications.emailSetupFailed.body": "Der automatische Versand von Dokumenten schlägt fehl, weil der E-Mail-Versand nicht eingerichtet ist: {error}. Zuletzt: {number} an {to}. Richten Sie den E-Mail-Kanal ein und senden Sie dann die Dokumente mit E-Mail-Versand „Fehlgeschlagen“ in der Rechnungsliste erneut.",
   "billing.runs.outcomes.status.success": "Erfolgreich",
   "billing.runs.outcomes.status.success_with_warnings": "Erfolgreich mit Warnungen",
   "billing.runs.outcomes.status.skipped_existing_draft": "Übersprungen: Entwurf vorhanden",

@@ -46,6 +46,25 @@ describe('invoice send failed notification', () => {
     expect(invoiceSendFailedNotification({ ...payload, invoiceId: undefined })).toBeNull()
   })
 
+  it('collapses "email is not set up" errors into one notification per organization', () => {
+    for (const error of [
+      'EMAIL_TRANSPORT_NOT_CONFIGURED: enable an outbound email provider module',
+      'EMAIL_FROM_NOT_CONFIGURED: set NOTIFICATIONS_EMAIL_FROM, EMAIL_FROM, or ADMIN_EMAIL',
+      'SYSTEM_EMAIL_CHANNEL_NOT_CONFIGURED: configure a tenant-wide email channel',
+      'SYSTEM_EMAIL_CHANNEL_UNAVAILABLE: channel is disconnected',
+    ]) {
+      expect(invoiceSendFailedNotification({ ...payload, error })).toMatchObject({
+        titleKey: 'billing.notifications.emailSetupFailed.title',
+        groupKey: 'billing:invoice_email_setup:o-1',
+        sourceEntityType: 'billing:invoice_email_setup',
+        sourceEntityId: 'o-1',
+        linkHref: '/backend/billing/invoices',
+      })
+    }
+    // A provider rejecting one document stays per document.
+    expect(invoiceSendFailedNotification(payload)).toMatchObject({ groupKey: `billing:invoice_send_failed:${INVOICE_ID}` })
+  })
+
   it('shortens a long provider error', () => {
     const n = invoiceSendFailedNotification({ ...payload, error: 'x'.repeat(1000) })!
     expect((n.bodyVariables as { error: string }).error).toHaveLength(303)
@@ -89,14 +108,16 @@ describe('invoice send failed subscriber handle', () => {
 })
 
 describe('invoice sent clears the send-failed notification', () => {
-  it('deletes only the delivery notifications of that document, in its scope', async () => {
+  it('deletes the delivery notification of that document and the organization setup one, in scope', async () => {
     const { clearInvoiceSendFailedNotification, metadata: sentMetadata } = await import(
       '../../subscribers/invoice-sent-clear-notify'
     )
     expect(sentMetadata.event).toBe('billing.invoice.sent')
-    const deleteBySource = jest.fn(async () => 2)
+    const deleteBySource = jest.fn(async () => 1)
     await expect(clearInvoiceSendFailedNotification(payload, { deleteBySource })).resolves.toBe(2)
     expect(deleteBySource).toHaveBeenCalledWith('billing:invoice_delivery', INVOICE_ID, { tenantId: 't-1', organizationId: 'o-1' })
+    // A send went through: the organization's "email is not set up" notification goes too.
+    expect(deleteBySource).toHaveBeenCalledWith('billing:invoice_email_setup', 'o-1', { tenantId: 't-1', organizationId: 'o-1' })
     deleteBySource.mockClear()
     await expect(clearInvoiceSendFailedNotification({ ...payload, invoiceId: undefined }, { deleteBySource })).resolves.toBe(0)
     expect(deleteBySource).not.toHaveBeenCalled()

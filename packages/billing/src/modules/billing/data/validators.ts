@@ -1216,7 +1216,7 @@ export const billingInvoiceListQuerySchema = z
     overdue: queryBoolean,
     dueFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     dueTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-    // Email delivery state from `metadata.deliveries` (lib/invoiceDeliveryStatus.ts).
+    // Email delivery state from the `delivery_status` column (lib/invoiceDeliveryStatus.ts).
     delivery: z.enum(INVOICE_DELIVERY_STATES).optional(),
   })
   .passthrough()

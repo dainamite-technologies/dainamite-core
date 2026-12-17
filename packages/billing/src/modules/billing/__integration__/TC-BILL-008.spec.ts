@@ -17,12 +17,24 @@ import { ensureSellerSettings } from './sellerSettings'
  *      `OM_TEST_MODE` the message is captured (recipient + subject) and the
  *      attempt is logged in `metadata.deliveries`.
  *   3. A placeholder address (`@invalid.local`) is refused with 422.
+ *   4. The invoice list shows the email delivery state (2026-12-17):
+ *      `delivery_status` null for the draft, `not_sent` once posted, then
+ *      the send result; the `delivery=` filter finds the invoice under that
+ *      state only, and an unknown state answers 400.
  *
  * Delivery status may be `sent` or `failed` depending on whether the test
  * instance has an outbound transport; either way exactly one attempt is
  * logged. The capture-file assertion runs only when the server shares this
  * machine's temp dir (local runs).
  */
+
+type ListRow = { id: string; delivery_status: string | null }
+
+async function listRow(request: APIRequestContext, token: string, accountId: string, query = '') {
+  const res = await apiRequest(request, 'GET', `/api/billing/invoices?billAccountId=${accountId}&testRun=false${query}`, { token })
+  expect(res.ok(), `GET invoices${query} status was ${res.status()}`).toBeTruthy()
+  return ((await res.json()) as { items: ListRow[] }).items
+}
 
 const uniq = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 const capturePath = process.env.OM_TEST_EMAIL_CAPTURE_PATH?.trim() || join(tmpdir(), 'open-mercato-email-capture.jsonl')
@@ -68,7 +80,9 @@ test.describe('TC-BILL-008: send invoice by email', () => {
 
   test('draft refused; posted invoice sent and logged', async ({ request }) => {
     const email = `send-${uniq()}@example.com`
-    const { invoiceId } = await postedInvoiceFor(request, token, email)
+    const { accountId, invoiceId } = await postedInvoiceFor(request, token, email)
+    expect((await listRow(request, token, accountId)).find((r) => r.id === invoiceId)?.delivery_status).toBeNull()
+    expect(await listRow(request, token, accountId, '&delivery=not_sent')).toEqual([])
 
     const early = await apiRequest(request, 'POST', `/api/billing/invoices/${invoiceId}/send`, { token, data: {} })
     expect(early.status()).toBe(409)
@@ -76,6 +90,8 @@ test.describe('TC-BILL-008: send invoice by email', () => {
     const post = await apiRequest(request, 'POST', '/api/billing/invoices/post', { token, data: { invoiceId } })
     expect(post.ok()).toBeTruthy()
     const { invoiceNumber } = (await post.json()) as { invoiceNumber: string }
+    expect((await listRow(request, token, accountId)).find((r) => r.id === invoiceId)?.delivery_status).toBe('not_sent')
+    expect((await listRow(request, token, accountId, '&delivery=not_sent')).map((r) => r.id)).toEqual([invoiceId])
 
     const send = await apiRequest(request, 'POST', `/api/billing/invoices/${invoiceId}/send`, { token, data: {} })
     expect(send.status()).toBe(200)
@@ -88,6 +104,13 @@ test.describe('TC-BILL-008: send invoice by email', () => {
       invoice: { metadata: { deliveries?: Array<{ to: string; status: string; trigger: string }> } }
     }
     expect(invoice.metadata.deliveries).toEqual([expect.objectContaining({ to: email, trigger: 'manual', status: result.status })])
+
+    // The list's delivery state follows the send result; the filter finds it under that state only.
+    expect((await listRow(request, token, accountId)).find((r) => r.id === invoiceId)?.delivery_status).toBe(result.status)
+    expect((await listRow(request, token, accountId, `&delivery=${result.status}`)).map((r) => r.id)).toEqual([invoiceId])
+    expect(await listRow(request, token, accountId, '&delivery=not_sent')).toEqual([])
+    const bogus = await apiRequest(request, 'GET', `/api/billing/invoices?billAccountId=${accountId}&delivery=bounced`, { token })
+    expect(bogus.status()).toBe(400)
 
     if (existsSync(capturePath)) {
       const captured = readFileSync(capturePath, 'utf8')

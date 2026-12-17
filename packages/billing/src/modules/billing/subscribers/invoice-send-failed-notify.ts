@@ -1,5 +1,5 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
-import { invoiceDetailHref } from '../lib/navigation'
+import { INVOICES_LIST_HREF, invoiceDetailHref } from '../lib/navigation'
 
 /**
  * `billing.invoice.send_failed` -> in-app notification when an AUTOMATIC
@@ -10,6 +10,9 @@ import { invoiceDetailHref } from '../lib/navigation'
  * Recipients: users with `billing.invoice.send` (they can fix the address
  * and resend) of the invoice's organization. One active notification per
  * invoice (`groupKey`): a repeated failure updates it instead of stacking.
+ * Errors that mean email is not set up at all (`isEmailSetupError`) collapse
+ * into one notification per organization, so a Bill Run on an instance
+ * without email raises one notification, not one per document.
  * A later successful send removes it (`invoice-sent-clear-notify.ts`).
  */
 
@@ -23,6 +26,20 @@ export const INVOICE_SEND_FAILED_NOTIFICATION = 'billing.invoice.send_failed'
 export const INVOICE_SEND_FAILED_NOTIFY_FEATURE = 'billing.invoice.send'
 /** Source of these notifications only, so clearing them never touches others about the invoice. */
 export const INVOICE_DELIVERY_NOTIFICATION_SOURCE = 'billing:invoice_delivery'
+/** Source of the organization-level "email sending is not configured" notification (source id = organization id). */
+export const EMAIL_SETUP_NOTIFICATION_SOURCE = 'billing:invoice_email_setup'
+
+/**
+ * Errors that say the instance cannot send email at all (Open Mercato
+ * `sendEmail` / system email channel). They fail every document the same way,
+ * so a Bill Run with auto-send would otherwise raise one notification per
+ * document: they collapse into ONE notification per organization instead.
+ */
+const EMAIL_SETUP_ERROR = /^(EMAIL_TRANSPORT_NOT_CONFIGURED|EMAIL_FROM_NOT_CONFIGURED|SYSTEM_EMAIL_CHANNEL_NOT_CONFIGURED|SYSTEM_EMAIL_CHANNEL_UNAVAILABLE)\b/
+
+export function isEmailSetupError(error: string | null | undefined): boolean {
+  return EMAIL_SETUP_ERROR.test((error ?? '').trim())
+}
 
 const MAX_ERROR_LENGTH = 300
 
@@ -46,10 +63,11 @@ type NotificationService = InvoiceDeliveryNotificationService
 export function invoiceSendFailedNotification(payload: InvoiceSendFailedPayload): Record<string, unknown> | null {
   if (payload?.trigger !== 'auto') return null
   if (!payload.invoiceId || !payload.tenantId || !payload.organizationId) return null
-  const titleKey = 'billing.notifications.invoiceSendFailed.title'
-  const bodyKey = 'billing.notifications.invoiceSendFailed.body'
-  const linkHref = invoiceDetailHref(payload.invoiceId)
   const error = (payload.error ?? '').trim()
+  const setup = isEmailSetupError(error)
+  const titleKey = setup ? 'billing.notifications.emailSetupFailed.title' : 'billing.notifications.invoiceSendFailed.title'
+  const bodyKey = setup ? 'billing.notifications.emailSetupFailed.body' : 'billing.notifications.invoiceSendFailed.body'
+  const linkHref = setup ? INVOICES_LIST_HREF : invoiceDetailHref(payload.invoiceId)
   return {
     requiredFeature: INVOICE_SEND_FAILED_NOTIFY_FEATURE,
     // Core fans out to the whole tenant unless this is set.
@@ -68,11 +86,14 @@ export function invoiceSendFailedNotification(payload: InvoiceSendFailedPayload)
     icon: 'mail',
     severity: 'error',
     sourceModule: 'billing',
-    sourceEntityType: INVOICE_DELIVERY_NOTIFICATION_SOURCE,
-    sourceEntityId: payload.invoiceId,
+    sourceEntityType: setup ? EMAIL_SETUP_NOTIFICATION_SOURCE : INVOICE_DELIVERY_NOTIFICATION_SOURCE,
+    sourceEntityId: setup ? payload.organizationId : payload.invoiceId,
     linkHref,
     actions: [{ id: 'view', label: 'common.view', labelKey: 'common.view', variant: 'outline', href: linkHref, icon: 'external-link' }],
-    groupKey: `billing:invoice_send_failed:${payload.invoiceId}`,
+    // Setup errors: one active notification per organization, updated with the latest document.
+    groupKey: setup
+      ? `billing:invoice_email_setup:${payload.organizationId}`
+      : `billing:invoice_send_failed:${payload.invoiceId}`,
   }
 }
 

@@ -1312,6 +1312,8 @@
   "billing.notifications.invoiceSendFailed.label": "Error al enviar el documento",
   "billing.notifications.invoiceSendFailed.title": "El documento {number} no se envió",
   "billing.notifications.invoiceSendFailed.body": "El envío automático del documento {number} a {to} falló: {error}. Corrija la dirección o la configuración del correo y vuelva a enviarlo desde el documento.",
+  "billing.notifications.emailSetupFailed.title": "Los correos de facturas no se están enviando",
+  "billing.notifications.emailSetupFailed.body": "El envío automático de documentos falla porque el envío de correo no está configurado: {error}. Último: {number} a {to}. Configure el canal de correo y vuelva a enviar los documentos con Envío por correo «Fallido» en la lista de facturas.",
   "billing.runs.outcomes.status.success": "Correcto",
   "billing.runs.outcomes.status.success_with_warnings": "Correcto con avisos",
   "billing.runs.outcomes.status.skipped_existing_draft": "Omitido: ya existe un borrador",

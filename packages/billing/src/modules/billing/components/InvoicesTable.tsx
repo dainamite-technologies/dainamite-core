@@ -28,7 +28,8 @@ import { INVOICE_DELIVERY_STATES, type InvoiceDeliveryState } from '../lib/invoi
  *     are left out there, so the rows match the customer summary's count.
  *   - Filters: status, overdue (computed server-side, B-D6), email delivery,
  *     document type, test runs. Columns include due date, outstanding, days
- *     overdue and the email delivery state (from `metadata.deliveries`).
+ *     overdue and the email delivery state (`delivery_status`, the rollup
+ *     column of the delivery log).
  *   - Row action: download the PDF (frozen when posted, preview for drafts).
  *
  * Server-paginated via `GET /api/billing/invoices` (pageSize ≤ 100).

@@ -1312,6 +1312,8 @@
   "billing.notifications.invoiceSendFailed.label": "Document email failed",
   "billing.notifications.invoiceSendFailed.title": "Document {number} was not emailed",
   "billing.notifications.invoiceSendFailed.body": "The automatic email of document {number} to {to} failed: {error}. Fix the address or the email setup and send it again from the document.",
+  "billing.notifications.emailSetupFailed.title": "Invoice emails are not being sent",
+  "billing.notifications.emailSetupFailed.body": "Automatic document emails fail because email sending is not set up: {error}. Latest: {number} to {to}. Set up the email channel, then resend the documents with Email delivery \"Failed\" on the invoice list.",
   "billing.runs.outcomes.status.success": "Success",
   "billing.runs.outcomes.status.success_with_warnings": "Success with warnings",
   "billing.runs.outcomes.status.skipped_existing_draft": "Skipped: draft exists",

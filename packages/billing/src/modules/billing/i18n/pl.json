@@ -1312,6 +1312,8 @@
   "billing.notifications.invoiceSendFailed.label": "Nieudana wysyłka dokumentu",
   "billing.notifications.invoiceSendFailed.title": "Dokument {number} nie został wysłany",
   "billing.notifications.invoiceSendFailed.body": "Automatyczna wysyłka dokumentu {number} na adres {to} nie powiodła się: {error}. Popraw adres lub konfigurację poczty i wyślij go ponownie z poziomu dokumentu.",
+  "billing.notifications.emailSetupFailed.title": "Faktury nie są wysyłane mailem",
+  "billing.notifications.emailSetupFailed.body": "Automatyczna wysyłka dokumentów nie działa, bo wysyłka poczty nie jest skonfigurowana: {error}. Ostatni: {number} na adres {to}. Skonfiguruj kanał poczty, a potem wyślij ponownie dokumenty z filtrem Wysyłka e-mail „Błąd” na liście faktur.",
   "billing.runs.outcomes.status.success": "Sukces",
   "billing.runs.outcomes.status.success_with_warnings": "Sukces z ostrzeżeniami",
   "billing.runs.outcomes.status.skipped_existing_draft": "Pominięto: istnieje szkic",

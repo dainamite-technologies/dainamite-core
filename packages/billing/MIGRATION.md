@@ -18,7 +18,9 @@ billing data.
 `yarn mercato db migrate`. It adds the nullable column
 `billing_invoices.delivery_status` (`sent` / `failed` / null), backfills it from
 the existing `metadata.deliveries` log and creates the index
-`billing_invoices_delivery_idx`. Additive and idempotent.
+`billing_invoices_delivery_idx`. Additive and idempotent. **Run it before the
+new version serves traffic:** the entity maps the column, so every read of a
+billing document (list, detail, post, send) fails until it exists.
 
 - `delivery_status` is written only by `sendInvoice` (`appendDelivery`), in the
   same UPDATE as the log entry. Code outside the package that appends to
@@ -30,7 +32,10 @@ the existing `metadata.deliveries` log and creates the index
   answers 400). Same filter on the AI tool `billing.list_invoices`.
 - New in-app notification type `billing.invoice.send_failed` (users with
   `billing.invoice.send` of the organization) when an automatic document email
-  fails; a later successful send removes it. Two new persistent subscribers
+  fails; a later successful send removes it. Errors meaning email is not set up
+at all (`EMAIL_TRANSPORT_NOT_CONFIGURED`, `EMAIL_FROM_NOT_CONFIGURED`,
+`SYSTEM_EMAIL_CHANNEL_NOT_CONFIGURED`, `SYSTEM_EMAIL_CHANNEL_UNAVAILABLE`)
+collapse into one notification per organization instead of one per document. Two new persistent subscribers
   (`billing-invoice-send-failed-notify`, `billing-invoice-sent-clear-notify`):
   deployments with separate event workers pick them up after the upgrade.
 

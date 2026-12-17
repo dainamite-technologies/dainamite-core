@@ -2,6 +2,10 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Never run `next build` on the host that serves the app; skipping its type check does not make it small.** (2026-12-16, `.github/workflows/docker-image.yml`)
+  A Coolify build on the VPS (about 6.5 GB already in use) stalled at `Running TypeScript` and hung the server. Peak physical footprint of the build on a 10-core Mac: 7.1 GB as is, 9.4 GB with `ignoreBuildErrors` (9 page-data workers start while Turbopack's ~5 GB is still held), 7.0 GB with that plus `experimental.cpus: 2`. Build the image in GitHub Actions and let the server pull it.
+- **To test the Dockerfile's `runner` stage without a full `next build`, replace the builder stage with a local folder.** (2026-12-16, `Dockerfile`)
+  Put the files the runner copies under `<dir>/app/` and run `docker build --target runner --build-context builder=<dir> .`: a build context named like a stage replaces that stage. Then boot it against a throwaway Postgres.
 - **`yarn lint:changed` takes its line numbers from the COMMITTED diff but ESLint reads the working tree: commit first, then run it.** (2026-12-09, perf/billing-100k, `scripts/lint-changed.mjs`)
   The script maps errors to lines added in `git diff <merge-base>...HEAD` (and lints only files in that diff), while `npx eslint` lints the files on disk. With uncommitted edits the line numbers shift, so it can flag a line you did not change or miss one you did, and a file changed only in the working tree is not linted at all. Commit (or amend) before running it.
 

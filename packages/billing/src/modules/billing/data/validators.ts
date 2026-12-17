@@ -3,6 +3,7 @@ import { DEFAULT_INVOICE_LANGUAGE, INVOICE_LANGUAGE_CODES } from '../lib/invoice
 import { DOCUMENT_SERIES, validateMask } from '../lib/numbering'
 import { isValidBic, isValidIban, normalizeIban } from '../lib/iban'
 import { creditReasonInputFields, refineCreditReasonInput } from '../lib/creditReason'
+import { INVOICE_DELIVERY_STATES } from '../lib/invoiceDeliveryStatus'
 import {
   MAX_PHASES_PER_ITEM,
   PHASE_DURATION_UNITS,
@@ -1215,6 +1216,8 @@ export const billingInvoiceListQuerySchema = z
     overdue: queryBoolean,
     dueFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     dueTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    // Email delivery state from `metadata.deliveries` (lib/invoiceDeliveryStatus.ts).
+    delivery: z.enum(INVOICE_DELIVERY_STATES).optional(),
   })
   .passthrough()
   .superRefine(requireCustomerIdWithKind)

@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import { defineApiBackedAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/api-backed-tool'
 import { CUSTOMER_KINDS, DOCUMENT_TYPES, INVOICE_STATUSES } from '../data/validators'
+import { INVOICE_DELIVERY_STATES } from '../lib/invoiceDeliveryStatus'
 import {
   asRecordArray,
   assertTenantScope,
@@ -47,6 +48,13 @@ export const listInvoicesInput = z.object({
   overdue: z.boolean().optional().describe('true = only overdue receivables; false = only not overdue.'),
   dueFrom: isoDateInput.optional().describe('YYYY-MM-DD: due date on or after.'),
   dueTo: isoDateInput.optional().describe('YYYY-MM-DD: due date on or before.'),
+  delivery: z
+    .enum(INVOICE_DELIVERY_STATES)
+    .optional()
+    .describe(
+      'Email delivery: not_sent (posted, never emailed), sent (accepted by the email provider at least once), ' +
+        'failed (every attempt failed). Drafts and test documents never match.',
+    ),
   search: z.string().trim().max(100).optional().describe('Match on the document number.'),
 })
 
@@ -59,7 +67,8 @@ export const listInvoicesTool = defineApiBackedAiTool<ListInvoicesInput, unknown
     'List billing documents, newest first. Returns { items, total, page, pageSize, totalPages }; each item carries ' +
     'id, number, document_type, status, test_run, bill_account_id, bill_account_name, bill_run_id, bill_date, ' +
     'period_start, period_end, issue_date, due_date, currency_code, subtotal_net, tax_total, total_gross, paid_total, ' +
-    'credited_total, outstanding and days_overdue. Amounts are decimal strings in currency_code.',
+    'credited_total, outstanding, days_overdue and delivery_status (not_sent / sent / failed, null for drafts and ' +
+    'test documents). Amounts are decimal strings in currency_code.',
   inputSchema: listInvoicesInput,
   requiredFeatures: [INVOICE_VIEW_FEATURE],
   toOperation: (input, ctx) => {
@@ -79,6 +88,7 @@ export const listInvoicesTool = defineApiBackedAiTool<ListInvoicesInput, unknown
         overdue: input.overdue === undefined ? undefined : String(input.overdue),
         dueFrom: input.dueFrom,
         dueTo: input.dueTo,
+        delivery: input.delivery,
         search: input.search,
       }),
     }

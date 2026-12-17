@@ -1,0 +1,100 @@
+import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import { invoiceDetailHref } from '../lib/navigation'
+
+/**
+ * `billing.invoice.send_failed` → in-app notification when an AUTOMATIC
+ * invoice email failed (auto-send on post). Nobody watches those sends, so
+ * without it a failed one is visible only on the invoice detail. A manual
+ * send shows its result to the operator who clicked, so it is not notified.
+ *
+ * Recipients: users with `billing.invoice.send` (they can fix the address
+ * and resend) of the invoice's organization. One active notification per
+ * invoice (`groupKey`): a repeated failure updates it instead of stacking.
+ */
+
+export const metadata = {
+  event: 'billing.invoice.send_failed',
+  persistent: true,
+  id: 'billing-invoice-send-failed-notify',
+}
+
+export const INVOICE_SEND_FAILED_NOTIFICATION = 'billing.invoice.send_failed'
+export const INVOICE_SEND_FAILED_NOTIFY_FEATURE = 'billing.invoice.send'
+
+const MAX_ERROR_LENGTH = 300
+
+export type InvoiceSendFailedPayload = {
+  invoiceId?: string
+  invoiceNumber?: string
+  to?: string
+  error?: string | null
+  trigger?: 'manual' | 'auto'
+  tenantId?: string
+  organizationId?: string
+}
+
+type NotificationService = {
+  createForFeature(input: Record<string, unknown>, ctx: { tenantId: string; organizationId?: string | null }): Promise<unknown>
+}
+
+/** The notification for a failed automatic invoice email, or null when none is due (pure). */
+export function invoiceSendFailedNotification(payload: InvoiceSendFailedPayload): Record<string, unknown> | null {
+  if (payload?.trigger !== 'auto') return null
+  if (!payload.invoiceId || !payload.tenantId || !payload.organizationId) return null
+  const titleKey = 'billing.notifications.invoiceSendFailed.title'
+  const bodyKey = 'billing.notifications.invoiceSendFailed.body'
+  const linkHref = invoiceDetailHref(payload.invoiceId)
+  const error = (payload.error ?? '').trim()
+  return {
+    requiredFeature: INVOICE_SEND_FAILED_NOTIFY_FEATURE,
+    // Core fans out to the whole tenant unless this is set.
+    restrictRecipientsToOrganization: true,
+    type: INVOICE_SEND_FAILED_NOTIFICATION,
+    titleKey,
+    bodyKey,
+    title: titleKey,
+    body: bodyKey,
+    titleVariables: { number: payload.invoiceNumber ?? '' },
+    bodyVariables: {
+      number: payload.invoiceNumber ?? '',
+      to: payload.to ?? '',
+      error: error.length > MAX_ERROR_LENGTH ? `${error.slice(0, MAX_ERROR_LENGTH)}...` : error,
+    },
+    icon: 'mail',
+    severity: 'error',
+    sourceModule: 'billing',
+    sourceEntityType: 'billing:invoice',
+    sourceEntityId: payload.invoiceId,
+    linkHref,
+    actions: [{ id: 'view', label: 'common.view', labelKey: 'common.view', variant: 'outline', href: linkHref, icon: 'external-link' }],
+    groupKey: `billing:invoice_send_failed:${payload.invoiceId}`,
+  }
+}
+
+export async function notifyInvoiceSendFailed(
+  payload: InvoiceSendFailedPayload,
+  notifications: NotificationService | null,
+): Promise<boolean> {
+  const notification = invoiceSendFailedNotification(payload)
+  if (!notification || !notifications) return false
+  await notifications.createForFeature(notification, {
+    tenantId: payload.tenantId as string,
+    organizationId: payload.organizationId,
+  })
+  return true
+}
+
+export default async function handle(payload: InvoiceSendFailedPayload): Promise<void> {
+  if (!invoiceSendFailedNotification(payload)) return
+  let notifications: NotificationService | null = null
+  try {
+    const container = await createRequestContainer()
+    const { resolveNotificationService } = await import('@open-mercato/core/modules/notifications/lib/notificationService')
+    notifications = resolveNotificationService(container as never) as unknown as NotificationService
+  } catch (err) {
+    // The notifications module is optional: the failure stays on the invoice's delivery log.
+    console.warn('[billing.invoice.send_failed] notification service unavailable', err instanceof Error ? err.message : err)
+    return
+  }
+  await notifyInvoiceSendFailed(payload, notifications)
+}

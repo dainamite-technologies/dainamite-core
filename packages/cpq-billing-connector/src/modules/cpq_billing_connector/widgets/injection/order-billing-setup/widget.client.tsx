@@ -164,9 +164,10 @@ export default function OrderBillingSetupWidget({ context }: InjectionWidgetComp
   const { view } = loaded
   const applied = view.setup?.appliedAt ? view.setup : null
   // Amend / cancel orders: activation is blocked until billing of the target
-  // subscription starts — say so before the operator clicks Activate.
+  // subscription starts: say so before the operator clicks Activate. A dated
+  // amendment is compared on its effective date, as the guard does (CA2).
   const hintDate = activationHintDate(view, todayIsoDate())
-  const notice = hintDate ? <EarliestActivationNotice date={hintDate} /> : null
+  const notice = hintDate ? <EarliestActivationNotice date={hintDate} effectiveDate={view.effectiveDate ?? null} /> : null
 
   const arc = isArcQuoteType(view.quoteType)
   if (view.quoteType !== 'new' && !arc) {

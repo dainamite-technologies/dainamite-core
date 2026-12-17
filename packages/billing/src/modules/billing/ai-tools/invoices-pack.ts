@@ -9,7 +9,7 @@
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import { defineApiBackedAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/api-backed-tool'
-import { DOCUMENT_TYPES, INVOICE_STATUSES } from '../data/validators'
+import { CUSTOMER_KINDS, DOCUMENT_TYPES, INVOICE_STATUSES } from '../data/validators'
 import {
   asRecordArray,
   assertTenantScope,
@@ -31,6 +31,14 @@ export const listInvoicesInput = z.object({
   status: z.enum(INVOICE_STATUSES).optional().describe('Document status. draft = not posted yet (editable).'),
   documentType: z.enum(DOCUMENT_TYPES).optional().describe('invoice, credit_memo, debit_memo or receipt (prepaid top-up).'),
   billAccountId: z.string().uuid().optional().describe('Restrict to the documents of one billing account.'),
+  customerId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .optional()
+    .describe('Restrict to all billing accounts of this customer (CRM person or company id).'),
+  customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Only together with customerId: company or person.'),
   billRunId: z.string().uuid().optional().describe('Restrict to the drafts produced by one Bill Run.'),
   testRun: z
     .boolean()
@@ -63,6 +71,8 @@ export const listInvoicesTool = defineApiBackedAiTool<ListInvoicesInput, unknown
         status: input.status,
         documentType: input.documentType,
         billAccountId: input.billAccountId,
+        customerId: input.customerId,
+        customerKind: input.customerKind,
         billRunId: input.billRunId,
         // The invoices route parses only the literal strings "true" / "false".
         testRun: input.testRun === undefined ? undefined : String(input.testRun),
@@ -94,6 +104,8 @@ export type GetInvoiceOutput =
       lines: Array<Record<string, unknown>>
       allocations: Array<Record<string, unknown>>
       corrections: Array<Record<string, unknown>>
+      /** UC-B11: `{ rate, net, tax, gross, category?, categoryLabel? }` per rate and VAT category. */
+      vatSummary: Array<Record<string, unknown>>
     }
 
 const PARTY_FIELDS = ['buyer_snapshot', 'seller_snapshot'] as const
@@ -104,9 +116,11 @@ export const getInvoiceTool = defineAiTool<GetInvoiceInput, GetInvoiceOutput>({
   name: GET_INVOICE.name,
   displayName: 'Get billing invoice',
   description:
-    'Fetch one billing document with its lines (description, quantity, unit_price_net, tax_rate, net / tax / gross ' +
-    'amounts, service period, billing_type), allocations (payments and credit memos that settled it) and corrections ' +
-    '(memos correcting it). Returns { found: false } when the document is missing or outside the caller scope.',
+    'Fetch one billing document with its lines (description, quantity, unit_price_net, tax_rate, tax_category_code / ' +
+    'tax_category_label (VAT category snapshot, null without one), net / tax / gross amounts, service period, ' +
+    'billing_type), vatSummary (net / tax / gross per VAT rate and category: { rate, net, tax, gross, category?, ' +
+    'categoryLabel? }), allocations (payments and credit memos that settled it) and corrections (memos correcting it). ' +
+    'Returns { found: false } when the document is missing or outside the caller scope.',
   inputSchema: getInvoiceInput,
   requiredFeatures: [...GET_INVOICE.requiredFeatures],
   tags: ['read', 'billing'],
@@ -135,6 +149,7 @@ export const getInvoiceTool = defineAiTool<GetInvoiceInput, GetInvoiceOutput>({
       lines: asRecordArray(data.lines).map(({ metadata: _metadata, ...line }) => line),
       allocations: asRecordArray(data.allocations),
       corrections: asRecordArray(data.corrections),
+      vatSummary: asRecordArray(data.vat_summary),
     }
   },
 })

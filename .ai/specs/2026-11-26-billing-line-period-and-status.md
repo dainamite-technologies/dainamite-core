@@ -1,7 +1,11 @@
 # Billing + CPQ — Own Billing Period per Line, and Line Status
 
 **Date**: 2026-11-26
-**Status**: Business spec, internal questions resolved (D1–D6). Waiting for Walix's answers (§6), then the technical design (§8)
+**Status**: Implemented
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
+
+> Status until 2026-12-09 read: "Business spec, internal questions resolved (D1 to D6). Waiting for Walix's answers (§6), then the technical design (§8)". The three phases were built on 2026-11-26/27 with the proposed defaults of §6 and the contracts C1 to C3 of the run plan [`.ai/runs/2026-11-26-billing-cpq-flex/PLAN.md`](../runs/2026-11-26-billing-cpq-flex/PLAN.md), merged to main in PR #153 (2026-12-01). See Implementation Status and As-built notes.
+
 **Owner**: Mac
 **Packages**:
 - `@dainamite/billing`: line period, line status, engine, UI, API, AI tools
@@ -192,6 +196,8 @@
 - **W5.** Does a pause extend a running trial or promotion? Proposal: no, phases follow the calendar.
 - **W8.** Which line periods do you really sell (daily, weekly)? Daily mobile packages are usually a top-up balance, not invoiced lines.
 
+> **As built (2026-11-27):** no answers from Walix are recorded in the repo. The code implements the proposed defaults: a pause does not extend a phase (W5, phases follow the calendar); paused = no charge by default, suspended and grace = charge, `charge_behavior` overrides per period, grace is a flag only (W2 to W4, `defaultChargeBehavior` in `packages/billing/src/modules/billing/lib/itemStatusPeriods.ts`); every line period is offered: `daily`, `weekly`, `monthly`, `annually` (W8). W1 (prepaid / postpaid per line) follows D4: the mode stays on the account (`billing_accounts.billing_mode`), lines carry charge timing (in advance / in arrears). Pause fee, reconnection fee and a maximum pause length are not built.
+
 ## 7. Implementation plan (outline; sized after sign-off)
 
 **Phase 1 — Line period (billing).**
@@ -208,6 +214,8 @@
 3. End-to-end test: an annual add-on, a suspension of one item, and a terminate from inventory, from CPQ to invoices.
 
 ## 8. Technical design *(after business sign-off)*
+
+> **As built:** the contracts are C1 (billing item API and status periods), C2 (CPQ event payloads) and C3 (connector mapping) in [`.ai/runs/2026-11-26-billing-cpq-flex/PLAN.md`](../runs/2026-11-26-billing-cpq-flex/PLAN.md). The event names below were settled as `cpq.subscription_item.status_changed` and `cpq.subscription.terminated` (`packages/cpq/src/modules/cpq/events.ts`).
 
 - `BillingItem` + `billing_period_unit` / `billing_period_interval` (null = follow the account).
 - New `BillingItemStatusPeriod`:
@@ -243,3 +251,23 @@
 |---|---|
 | 2026-11-26 | Split from the first skeleton (`2026-11-26-billing-flexible-items.md`). Q1, Q4 and Q6 resolved into D1–D4. New open questions L-Q1–L-Q2 |
 | 2026-11-26 | L-Q1 → D5 (billing period on CPQ catalog charges, monthly equivalent in MRC). L-Q2 → D6 (status actions come from the CPQ subscription; CPQ emits the events; billing keeps the status) |
+| 2026-12-09 | spec-keeper sync with main `f2607504`: status block (Implemented), §6 and §8 as-built pointers, Implementation Status, As-built notes |
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: Line period (billing) | Done | PR #153 (T2 merge `650a9575`: `1d6bccf0`, `86a38e58`, `0b509747`, `53a89155`; review `5d34439e`) | 2026-11-27 | `billing_items.billing_period_unit` / `billing_period_interval` (`Migration20261126000000_billing_item_period_status_phases`), period math in `lib/servicePeriods.ts`, item form, AI tools `billing.get_item_schedule` / `billing.update_item_schedule` (`ai-tools/item-schedule-pack.ts`). Tests: `__tests__/lib/servicePeriodsFlex.test.ts`, `__tests__/lib/invoiceWriterFlex.test.ts`, `__tests__/commands/itemPhasesPeriod.test.ts` |
+| Phase 2: Line status (billing) | Done | PR #153 (T2: `1d6bccf0`, `32da3a73`, `0b509747`, `53a89155`; review `5d34439e`) | 2026-11-27 | Entity `BillingItemStatusPeriod` (`billing_item_status_periods`), `lib/itemStatusPeriods.ts`, `commands/itemStatusPeriods.ts`, `api/items/status-periods/route.ts`, `api/items/status-periods/bulk/route.ts`, AI tools `billing.list_item_status_periods`, `billing.set_item_status`, `billing.end_item_status`, `billing.set_account_lines_status`. Tests: `__tests__/commands/itemStatusPeriods.test.ts`, `__tests__/lib/servicePeriodsStatusCredits.test.ts`, `__tests__/lib/itemStatusLabel.test.ts` |
+| Phase 3: CPQ + connector | Done | PR #153 (T3 merge `c17ba604`: `75b6a5b2`, `dec01c68`; connector `8be0963c`, `080f506c`, `54f848a6`; review `1d7875ac`, `5b6f3e4a`) | 2026-11-27 | CPQ `Migration20261126100000_cpq_charge_billing_period`, subscription status actions (`api/inventory/subscriptions/actions/route.ts`), events `cpq.subscription_item.status_changed` and `cpq.subscription.terminated`; connector subscribers `cpq-subscription-item-status-changed.ts`, `cpq-subscription-terminated.ts`, mapping in `lib/chargeMapper.ts`. Tests: connector `__tests__/lib/chargeMapperPeriodPhases.test.ts`, `__tests__/subscribers/itemStatusAndTerminate.test.ts`, `__tests__/subscribers/terminatedScope.test.ts`; end-to-end `packages/cpq-billing-connector/src/modules/cpq_billing_connector/__integration__/TC-CONN-001.spec.ts` (annual period, line status, Bill Run, terminate) |
+
+## As-built notes
+
+Verified against main `f2607504` (billing 2.0.0) on 2026-12-09. The deviations recorded at merge time are in the run plan's "As built" section ([`.ai/runs/2026-11-26-billing-cpq-flex/PLAN.md`](../runs/2026-11-26-billing-cpq-flex/PLAN.md)); the main ones:
+
+- **Status writes on CPQ lines.** A billing item with a `subscriptionId` refuses status writes from REST and UI; only the connector (system context, `auth: null`) writes them (D6). Resume sets `toDate` of the open period; an overlap answers 422 `billing.item.status_period_overlap`. A late or replayed resume never deletes a later period (`1d7875ac`).
+- **Terminate** emits only `cpq.subscription.terminated` (never `status_changed`), with `wholeSubscription: boolean` decided at emit time; the connector scopes the end by that flag, not by CPQ's current status (`5b6f3e4a`). CPQ status writes go through `cpqInventoryService.applyStatusAction` (no command bus, so no undo on the CPQ side).
+- **Billing period fixed once billed:** changing an item's own billing period after it was invoiced is refused (`billing.item.billing_period_change_billed`, `lib/pricePhases.ts`).
+- **Weekly line on a monthly account billed in advance** bills 5 weeks on 1 Dec (D3 read literally); the "4 weeks, 1 to 28 Dec" example of §4.2 holds in arrears.
+- **Connector `sourceRef`:** `cpq-<sub>-<item>-recurring` for the one-month charge; other periods append `-<interval><m|y>` (for example `-1y`), on `addedItems` and `changedItems`.
+- **2.0.0 (PR #172):** the Bill Run reads a chunk's items and status periods in one query each (`preloadBillRunChunk`, `lib/billRunPreload.ts`; `loadRecurringSchedules` in `lib/itemSchedules.ts` takes them preloaded). The rules of this spec are unchanged.

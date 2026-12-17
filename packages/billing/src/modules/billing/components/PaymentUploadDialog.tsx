@@ -1,5 +1,6 @@
 "use client"
 import * as React from 'react'
+import { useRouter } from 'next/navigation'
 import {
   Dialog,
   DialogContent,
@@ -16,20 +17,20 @@ import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 
 /**
- * Bank CSV upload (Spec C). Posts the file to `/api/billing/payments/import`
- * and shows the batch summary (counts per outcome + first row errors).
- * Cmd/Ctrl+Enter uploads, Escape closes.
+ * Bank CSV upload (Spec C). Posts the file to `/api/billing/payments/import`.
+ * The server checks and stores the file and processes it in the background
+ * (perf spec 2026-12-08, Phase 3b): the dialog confirms the queued batch and
+ * links to its page; the progress shows in the shared top bar.
+ * Cmd/Ctrl+Enter uploads (then opens the import), Escape closes.
  */
 
-export type ImportSummary = {
+export type QueuedImport = {
   importId: string
+  progressJobId: string | null
   fileName: string
   rowCount: number
-  counts: Record<string, number>
-  errors: Array<{ row: number; message: string }>
+  status: string
 }
-
-const COUNT_KEYS = ['allocated', 'partially_allocated', 'matched', 'unmatched', 'duplicate', 'rejected'] as const
 
 export function PaymentUploadDialog({
   open,
@@ -38,12 +39,13 @@ export function PaymentUploadDialog({
 }: {
   open: boolean
   onClose: () => void
-  onImported: (summary: ImportSummary) => void
+  onImported?: (queued: QueuedImport) => void
 }) {
   const t = useT()
+  const router = useRouter()
   const [file, setFile] = React.useState<File | null>(null)
   const [uploading, setUploading] = React.useState(false)
-  const [summary, setSummary] = React.useState<ImportSummary | null>(null)
+  const [summary, setSummary] = React.useState<QueuedImport | null>(null)
 
   React.useEffect(() => {
     if (open) {
@@ -52,14 +54,11 @@ export function PaymentUploadDialog({
     }
   }, [open])
 
-  const countLabel: Record<(typeof COUNT_KEYS)[number], string> = {
-    allocated: t('billing.payments.import.counts.allocated', 'Allocated'),
-    partially_allocated: t('billing.payments.import.counts.partially_allocated', 'Partially allocated'),
-    matched: t('billing.payments.import.counts.matched', 'Matched (credit)'),
-    unmatched: t('billing.payments.import.counts.unmatched', 'Unmatched'),
-    duplicate: t('billing.payments.import.counts.duplicate', 'Duplicates'),
-    rejected: t('billing.payments.import.counts.rejected', 'Rejected rows'),
-  }
+  const openImport = React.useCallback(() => {
+    if (!summary) return
+    onClose()
+    router.push(`/backend/billing/payments/imports/${encodeURIComponent(summary.importId)}`)
+  }, [onClose, router, summary])
 
   const upload = React.useCallback(async () => {
     if (!file || uploading) return
@@ -67,13 +66,13 @@ export function PaymentUploadDialog({
     try {
       const form = new FormData()
       form.set('file', file)
-      const call = await apiCall<ImportSummary & { error?: string }>('/api/billing/payments/import', { method: 'POST', body: form })
+      const call = await apiCall<QueuedImport & { error?: string }>('/api/billing/payments/import', { method: 'POST', body: form })
       if (!call.ok || !call.result?.importId) {
         flash(call.result?.error ?? t('billing.payments.import.failed', 'Import failed'), 'error')
         return
       }
       setSummary(call.result)
-      onImported(call.result)
+      onImported?.(call.result)
     } finally {
       setUploading(false)
     }
@@ -86,7 +85,7 @@ export function PaymentUploadDialog({
           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
             event.preventDefault()
             if (!summary) void upload()
-            else onClose()
+            else openImport()
           }
         }}
       >
@@ -104,23 +103,12 @@ export function PaymentUploadDialog({
             <div className="text-muted-foreground">
               {summary.fileName} · {t('billing.payments.import.rows', 'rows')}: {summary.rowCount}
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {COUNT_KEYS.map((key) => (
-                <div key={key} className="flex items-center justify-between rounded-md border px-3 py-2">
-                  <span className="text-muted-foreground">{countLabel[key]}</span>
-                  <span className="font-medium tabular-nums">{summary.counts[key] ?? 0}</span>
-                </div>
-              ))}
+            <div className="rounded-md border px-3 py-2">
+              {t(
+                'billing.payments.import.queued',
+                'The file is queued. Payments are matched and allocated in the background; the progress shows in the top bar.',
+              )}
             </div>
-            {summary.errors.length > 0 ? (
-              <div className="max-h-40 overflow-auto rounded-md border p-2 text-xs">
-                {summary.errors.slice(0, 20).map((error) => (
-                  <div key={`${error.row}-${error.message}`}>
-                    {t('billing.payments.import.line', 'Line')} {error.row}: {error.message}
-                  </div>
-                ))}
-              </div>
-            ) : null}
           </div>
         ) : (
           <Input type="file" accept=".csv,text/csv" onChange={(event) => setFile(event.currentTarget.files?.[0] ?? null)} />
@@ -138,7 +126,11 @@ export function PaymentUploadDialog({
                 <Button type="button" onClick={() => void upload()} disabled={!file || uploading}>
                   {uploading ? t('billing.payments.import.uploading', 'Uploading…') : t('billing.payments.import.action', 'Upload')}
                 </Button>
-              ) : null}
+              ) : (
+                <Button type="button" onClick={openImport}>
+                  {t('billing.payments.import.open_import', 'Open import')}
+                </Button>
+              )}
             </div>
           </div>
         </DialogFooter>

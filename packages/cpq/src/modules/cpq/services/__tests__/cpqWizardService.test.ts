@@ -227,10 +227,39 @@ describe('DefaultCpqWizardService.updateDefinition', () => {
     const entity = makeWizardEntity({ version: 5 })
     em.findOne.mockResolvedValueOnce(entity)
 
-    await service.updateDefinition('wiz-1', { steps: [{ stepId: 's-new' }] }, SCOPE)
+    await service.updateDefinition('wiz-1', { steps: [{ stepId: 's-new', type: 'review' }] }, SCOPE)
 
     const [, updates] = em.assign.mock.calls[0]
     expect(updates).toMatchObject({ version: 6 })
+  })
+
+  // L17: the validator and defineWizardStepType accept the same step types.
+  it('refuses a new step type defineWizardStepType cannot register, naming it', async () => {
+    const entity = makeWizardEntity({ steps: [{ stepId: 's1', type: 'customer_select' }] } as never)
+    em.findOne.mockResolvedValueOnce(entity)
+
+    const call = service.updateDefinition(
+      'wiz-1',
+      { steps: [{ stepId: 's1', type: 'customer_select' }, { stepId: 's2', type: 'acme.site_survey' }] },
+      SCOPE,
+    )
+    await expect(call).rejects.toMatchObject({
+      issues: [expect.objectContaining({ path: ['steps', 1, 'type'], message: expect.stringContaining('"acme.site_survey"') })],
+    })
+    expect(em.assign).not.toHaveBeenCalled()
+    expect(em.flush).not.toHaveBeenCalled()
+  })
+
+  it('lets a stored definition keep the legacy step types it already has', async () => {
+    const entity = makeWizardEntity({ steps: [{ stepId: 's1', type: 'walix.customer' }] } as never)
+    em.findOne.mockResolvedValueOnce(entity)
+
+    await service.updateDefinition(
+      'wiz-1',
+      { name: 'Renamed', steps: [{ stepId: 's1', type: 'walix.customer' }, { stepId: 's2', type: 'review' }] },
+      SCOPE,
+    )
+    expect(em.flush).toHaveBeenCalled()
   })
 
   it('bumps version when applicability changes', async () => {

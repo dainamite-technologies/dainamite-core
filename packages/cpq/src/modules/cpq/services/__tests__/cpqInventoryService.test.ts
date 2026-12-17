@@ -57,6 +57,31 @@ describe('DefaultCpqInventoryService.transitionSubscriptionStatus', () => {
     expect(item2.status).toBe('active')
   })
 
+  it('pending -> active stamps the given activatedAt (order activation with an installation date, UC-C1)', async () => {
+    const { em, service } = makeService()
+    const sub = { id: 's1', status: 'pending', activatedAt: null, suspendedAt: null, terminatedAt: null }
+    em.findOne.mockResolvedValueOnce(sub)
+    const item = { id: 'i1', status: 'pending' }
+    const asset = { id: 'a1', status: 'pending' }
+    em.find.mockResolvedValueOnce([item]) // items
+    em.find.mockResolvedValueOnce([asset]) // assets
+
+    const installedAt = new Date('2026-12-05T00:00:00.000Z')
+    await service.transitionSubscriptionStatus('s1', 'active', SCOPE, { activatedAt: installedAt })
+
+    expect(sub.status).toBe('active')
+    expect(sub.activatedAt).toEqual(installedAt)
+    expect(item.status).toBe('active')
+    expect(asset.status).toBe('active')
+  })
+
+  it('withEntityManager returns the service on another EntityManager', () => {
+    const { service } = makeService()
+    const bound = service.withEntityManager(createMockEm() as unknown as never)
+    expect(bound).not.toBe(service)
+    expect(bound).toBeInstanceOf(DefaultCpqInventoryService)
+  })
+
   it('active → suspended sets suspendedAt and does NOT cascade to assets', async () => {
     const { em, service } = makeService()
     const sub = { id: 's1', status: 'active', activatedAt: new Date('2026-01-01'), suspendedAt: null, terminatedAt: null }

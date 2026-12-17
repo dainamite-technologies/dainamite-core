@@ -21,6 +21,9 @@ export const features = [
   { id: 'cpq.arc.renew.manage', title: 'Manage Renew Quotes', module: 'cpq' },
   { id: 'cpq.arc.cancel.manage', title: 'Manage Cancel Quotes', module: 'cpq' },
   { id: 'cpq.arc.changelog.view', title: 'View Subscription Change History', module: 'cpq' },
+  // Spec 2026-12-10 dated fulfillment operations (CD1): per-organization CPQ settings
+  { id: 'cpq.settings.view', title: 'View CPQ Settings', module: 'cpq' },
+  { id: 'cpq.settings.manage', title: 'Manage CPQ Settings', module: 'cpq' },
   // Expiring-subscriptions feature retired — the dedicated /expiring page
   // was replaced by an "Expiring within (days)" filter + saved perspective
   // on the main subscriptions list, which uses `cpq.inventory.view`.

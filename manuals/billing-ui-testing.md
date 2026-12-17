@@ -51,6 +51,15 @@ cache'owane).
    Zostają 2 konta (Initech, Contoso). Wyczyść filtr.
 6. Kliknij ikonę odświeżania (↻, prawy górny róg karty) — lista się
    przeładowuje.
+7. Konta wymagające uwagi (spec 2026-12-15, B1): **Filters** →
+   *Needs attention* = `Yes` zostawia konta z brakiem środków w rezerwacji,
+   finansowaniem w stanie *Grace* albo *Lapsed*, zawieszoną pozycją albo
+   zaległą fakturą. Węższe filtry: *Funding state* (kilka stanów naraz),
+   *Has shortfall*, *Suspended lines*, *Has overdue*; łączą się ze sobą (AND).
+   Kolumny *Funding* (stan), *Shortfall* (kwota brakująca w otwartej
+   rezerwacji, kreska gdy brak) i *Grace until* są wypełnione dla kont prepaid
+   w trybie `reserve`; dla pozostałych pokazują kreskę. *Suspended lines* jest
+   w wyborze kolumn.
 
 ### 1b. Tworzenie konta
 1. Kliknij **New account** (prawy górny róg).
@@ -79,7 +88,9 @@ cache'owane).
 ### 1c. Szczegóły, edycja, usuwanie
 1. Kliknij wiersz konta **Acme Telecom** (albo link **Open** po prawej).
 2. Otwiera się strona szczegółów — w nagłówku nazwa konta, niżej
-   formularz wypełniony danymi konta.
+   formularz wypełniony danymi konta. Zakładka *Overview* nie pokazuje ID
+   rekordu: kopiuje je ikona **Copy record ID** w nagłówku (komunikat
+   „Record ID copied").
 3. Zmień np. *Invoice email* i kliknij **Save changes** — u dołu
    pojawia się zielony komunikat o zapisie.
 4. Kliknij **View items** — przejdziesz do listy pozycji odfiltrowanej
@@ -192,7 +203,8 @@ przebieg rozliczeniowy) — zwykłe faktury sprzedaży się tu nie pokazują.
 3. *Prepaid defaults* — próg niskiego salda, bufor limitu, **kiedy naliczać
    VAT** (*At top-up* / *At billing*, sekcja 10d), VAT na paragonach
    doładowań (tylko przy *At top-up*), dostawca płatności, generowanie
-   zestawień.
+   zestawień, dokument przy zamknięciu okresu (*Statement* albo faktura
+   opłacana z portfela, sekcja 7k).
 4. **Save** (albo `Ctrl/Cmd + Enter`; `Esc` cofa zmiany).
 
 ### 3e. Dane sprzedawcy, płatności i logo (Spec B)
@@ -220,8 +232,12 @@ przebieg rozliczeniowy) — zwykłe faktury sprzedaży się tu nie pokazują.
 ### 3g. PDF i wysyłka e-mail
 1. Na fakturze roboczej kliknij **Preview PDF** — PDF z ukośnym napisem
    *DRAFT*, w języku konta (*Invoice language*: en / es / de / pl, znaki diakrytyczne).
-2. Zaksięguj fakturę → **Download PDF** pobiera PDF zamrożony przy
-   księgowaniu (zmiana ustawień sprzedawcy go już nie zmienia).
+2. Zaksięguj fakturę → **Download PDF** pobiera PDF zbudowany z danych
+   zamrożonych przy księgowaniu (zmiana ustawień sprzedawcy go już nie
+   zmienia). Plik zapisuje w tle worker kolejki `billing-freeze-invoice-pdf`
+   zaraz po księgowaniu; jeśli jeszcze nie zdążył, zapisuje go pierwsze
+   pobranie albo automatyczna wysyłka. Każde kolejne pobranie daje ten sam
+   plik.
 3. Kliknij **Send** → potwierdź adres → komunikat *Invoice sent* (albo
    *Sending failed* z powodem, np. brak skonfigurowanego dostawcy e-mail).
    Sekcja **Email deliveries** pokazuje każdą próbę; przycisk zmienia się
@@ -247,6 +263,26 @@ należnych pozycji faktury robocze.
 5. Gdyby któreś konto miało status **failed**, w nagłówku pojawia się
    przycisk **Retry failed accounts** — uruchamia nowy przebieg tylko
    dla nieudanych kont.
+6. Przebieg zapisuje konta partiami po 500, więc jest widoczny już w
+   trakcie: ma status **Running**, a strona szczegółów pokazuje
+   *Processing accounts: X of Y* z przyciskiem **Refresh** (wyniki
+   zapisanych partii są już w tabeli). Dopóki przebieg ma status
+   **Running**, strona sama odświeża postęp i tabelę wyników co 5 sekund
+   (bez migania ekranu ładowania) i przestaje, gdy przebieg się skończy.
+7. Przebieg przerwany błędem ma status **Failed** i komunikat *The run
+   stopped: <powód>*. Partie zapisane przed błędem zostają (ich faktury
+   robocze istnieją), a pozostałe konta rozliczy następny przebieg
+   (catch-up). Przebieg, którego proces padł, zostaje w **Running**; po
+   godzinie sprzątanie zawieszonych przebiegów oznacza go jako **Failed**.
+8. Zakończony przebieg **Real** z fakturami roboczymi ma w nagłówku przycisk
+   **Post invoices (N)** (N = liczba szkiców). Po potwierdzeniu księguje
+   wszystkie szkice przebiegu partiami (na przycisku postęp *Posting… X/Y*):
+   każda faktura dostaje numer, datę wystawienia i termin płatności, a PDF
+   zapisuje w tle worker. Numery idą po dacie rozliczenia, więc faktury jednego
+   konta z kilku zaległych cykli mają numery w kolejności tych dat. Przy
+   niepełnych danych sprzedawcy księgowanie staje z komunikatem; faktury,
+   których nie dało się zaksięgować, są wymienione w komunikacie (numer i
+   powód).
 
 ### 4b. Nowy przebieg
 1. Na liście **Bill Runs** kliknij **New run** (prawy górny róg).
@@ -303,9 +339,10 @@ Organizacja może włączyć codzienny przebieg w trybie `real`. Domyślnie jest
 
 Skąd biorą się wpisy w harmonogramie zadań (**Scheduled jobs**):
 
-- Są dwa zadania techniczne, po jednym na tenanta (obejmują wszystkie jego
-  organizacje): sprzątanie zawieszonych przebiegów co 15 minut i codzienne
-  uzgadnianie sald prepaid. Zaplanowany Bill Run to jeden wpis na
+- Są trzy zadania techniczne, po jednym na tenanta (obejmują wszystkie jego
+  organizacje): sprzątanie zawieszonych przebiegów co 15 minut, codzienne
+  uzgadnianie sald prepaid (03:30 UTC) i codzienne czyszczenie plików
+  nieudanych importów płatności (04:00 UTC, patrz 8b). Zaplanowany Bill Run to jeden wpis na
   organizację, tylko gdy włączyła go w ustawieniach.
 - `mercato init`, `seed:defaults` i dane demo rejestrują je przy zakładaniu
   tenanta.
@@ -315,9 +352,9 @@ Skąd biorą się wpisy w harmonogramie zadań (**Scheduled jobs**):
   przebieg tam, gdzie jest włączony; `--tenant` / `--org` zawęża zakres).
 - Zapis przełącznika lub godziny w **Billing settings** tworzy albo
   aktualizuje wpis Bill Run organizacji.
-- Tenant albo organizacja założona w panelu (**Directory**) dostaje dwa
+- Tenant albo organizacja założona w panelu (**Directory**) dostaje trzy
   zadania techniczne tenanta od razu, bez komendy.
-- Usunięcie tenanta usuwa jego dwa zadania i wpisy Bill Run wszystkich jego
+- Usunięcie tenanta usuwa jego trzy zadania i wpisy Bill Run wszystkich jego
   organizacji; usunięcie organizacji usuwa jej wpis Bill Run (zadania
   tenanta zostają). Zaplanowany przebieg usuniętej organizacji lub tenanta
   niczego nie rozlicza.
@@ -636,6 +673,53 @@ w bramce płatności.
 **Efekt:** konto Brightside Solar prepaid, saldo 80 zł (Low), 2 transakcje w
 historii, 1 doładowanie Pending, limit kredytu 1000.
 
+### 7k. Faktura przy zamknięciu okresu, opłacana z portfela (UC-B1)
+
+Opcja dla kont prepaid, które płacą z góry za okres usługi (np. internet).
+Zamiast zestawienia każde zamknięcie wystawia **jedną fakturę na konto i
+datę rozliczenia**, opłaconą z salda (portfela). Domyślnie wyłączona: przy
+ustawieniu *Statement* wszystko działa jak w sekcjach 7a do 7j.
+
+**Ustawienie.** **Settings → Billing → Prepaid defaults**:
+1. *When is VAT charged on prepaid accounts?* → **At billing** (bez tego
+   opcja faktury jest nieaktywna, a zapis zwraca błąd
+   *An invoice at close needs VAT charged at billing*).
+2. *Document at period close* → **Invoice settled from the wallet** → **Save**.
+
+**Co robi zamknięcie (Bill Run, tryb Real).**
+- Jedna faktura na konto i datę rozliczenia, z dokładnie tymi pozycjami, które
+  zamknięcie nalicza (okres usługi, proporcja, VAT i kategoria VAT na linii).
+- Data wystawienia = **data rozliczenia** (także przy nadrabianiu zaległych
+  okresów), numer z serii faktur nadawany po zatwierdzeniu partii kont.
+- Z portfela schodzi jedna transakcja typu **Invoice** (filtr *Type → Invoice*
+  na **Billing → Transactions**), połączona z fakturą. Na fakturze w sekcji
+  *Payments* widać źródło **Wallet**.
+- Saldo wystarcza: faktura **Paid**, portfel maleje o kwotę brutto.
+- Saldo nie wystarcza: portfel schodzi do **0** (nigdy poniżej), faktura
+  zostaje **Partially paid** z resztą do zapłaty. Konto bez środków dostaje
+  fakturę **Posted** bez wpłaty.
+- Nie powstaje zestawienie (*Statements*), a doładowania nie dostają paragonu.
+
+**Spłata reszty.** Wpłata do portfela (`POST /api/billing/wallet-payments`,
+narzędzie AI `billing.record_wallet_payment`) najpierw spłaca najstarszą otwartą
+fakturę, a dopiero nadwyżka trafia do portfela. Import CSV nadal nie
+przypisuje wpłat do kont prepaid (zostają *Unmatched*), a przypisania
+**Wallet** nie da się usunąć.
+
+**Szybki test.** Konto prepaid, saldo `79 900`, pozycje: usługa
+cykliczna `59 900` brutto (VAT 0 %, kategoria *exempt*) i instalacja
+jednorazowa `20 000` brutto (VAT 19 %). Bill Run Real na datę rozliczenia:
+✅ jedna faktura `79 900,00` (VAT `3 193,28`), status **Paid**, data
+wystawienia = data rozliczenia, jedna transakcja *Invoice* `-79 900`, saldo
+`0`. Powtórny Bill Run na tę samą datę nie tworzy nic nowego. Z saldem
+`50 000`: faktura **Partially paid**, otwarte `29 900`, saldo `0`; wpłata
+`40 000` do portfela spłaca `29 900` (faktura **Paid**) i dodaje `10 100` do
+salda.
+
+> Jeśli w ustawieniach brakuje danych sprzedawcy, faktury zostają szkicami
+> przebiegu. Po uzupełnieniu danych **Post drafts** na przebiegu zatwierdza je
+> z datą rozliczenia i rozlicza z portfela tak samo.
+
 ---
 
 ## 8. Płatności (Spec C)
@@ -654,10 +738,30 @@ faktur po **numerze faktury w tytule przelewu**.
 ### 8b. Import wyciągu
 1. **Billing → Payments → Upload CSV** → wybierz plik → **Upload**
    (`Ctrl/Cmd + Enter`).
-2. Okno podsumowania: *Allocated*, *Partially allocated*, *Matched (credit)*,
-   *Unmatched*, *Duplicates*, *Rejected rows* (z numerem wiersza i powodem).
-3. Lista płatności: status, nierozliczona kwota, konto, tytuł. Filtr *Status*.
-4. Wgraj ten sam plik ponownie → wszystkie wiersze to *Duplicates*.
+2. Plik trafia do kolejki: okno pokazuje nazwę pliku, liczbę wierszy i
+   informację, że płatności są dopasowywane w tle (postęp widać na pasku
+   postępu u góry ekranu). Kliknij **Open import** (albo `Ctrl/Cmd + Enter`).
+   Plik nieczytelny (zły nagłówek, pusty, ponad 5000 wierszy) jest odrzucany
+   od razu; ponad 2 MB to błąd 413.
+3. Strona importu: dopóki import trwa, status **Queued** / **Processing** i
+   opis, że strona odświeży się po zakończeniu. Po zakończeniu: liczniki
+   *Allocated*, *Partially allocated*, *Matched (credit)*, *Unmatched*,
+   *Duplicates*, *Rejected rows* (z numerem wiersza i powodem) oraz
+   płatności z tego importu. Import nieudany ma status **Failed** z powodem;
+   kolejka ponawia go od miejsca przerwania (bez duplikatów).
+   Przy imporcie w statusie **Failed** jest przycisk **Retry import** (z
+   potwierdzeniem; przydaje się, gdy ponowienia kolejki się wyczerpały): plik wraca do kolejki,
+   import rusza od miejsca przerwania, a wiersze już zaimportowane nie
+   liczą się drugi raz. Plik nieudanego importu jest przechowywany 30 dni
+   (zawiera nazwy płatników i numery kont); potem codzienne zadanie go
+   usuwa, przycisku już nie ma, a strona prosi o ponowne wgranie pliku.
+4. Lista płatności (odświeża się sama po zakończeniu importu): status,
+   nierozliczona kwota, konto, tytuł. Filtr *Status*.
+5. Wgraj ten sam plik ponownie → po zakończeniu wszystkie wiersze to
+   *Duplicates*.
+6. Import stoi w **Queued**? Nie działa worker kolejki. `yarn dev` uruchamia
+   go sam (`AUTO_SPAWN_WORKERS`); przy osobnych workerach potrzebny jest
+   `yarn mercato queue worker billing-payment-imports`.
 
 ### 8c. Faktury po imporcie
 1. Faktura opłacona w całości → status `paid`; w połowie → `partially_paid`
@@ -748,6 +852,30 @@ faktur korygujących są pokazywane ze znakiem minus.
    testowego ma *Wipe test invoices* i *Delete run*.
 6. Lista kont: kolumny **Balance due** i **Overdue** (na czerwono) oraz
    filtr **Has overdue**.
+7. Konto prepaid przy `prepaidFundingMode = reserve`: *Overview* pokazuje
+   **Installation grace** i **Renewal grace** w dniach, z dopiskiem
+   *(organization default)*, gdy konto nie ma własnej wartości. Przy trybie
+   `off` tych pól nie ma.
+8. Karta **Reservation** (zakładka *Balance & top-ups*): w karencji *Grace
+   until* ma liczbę dni (*6 days left*, w ostatnim dniu *last day*, później
+   *grace ended* do czasu funding check). Przed pierwszą decyzją, gdy portfel
+   nie pokrywa okresu: data z dopiskiem *(expected)*. Dni liczone są w UTC.
+9. Nagłówek konta: w karencji znacznik **Grace until …**, po jej upływie (po
+   funding check) **Lapsed since …**. Po doładowaniu lub korekcie salda kafelki,
+   znacznik i karta *Reservation* odświeżają się bez przeładowania strony.
+
+### 10b-1. Zakładka Billing na karcie klienta
+1. Otwórz osobę lub firmę z kontami rozliczeniowymi → zakładka **Billing**
+   (wcześniej *Billing accounts*).
+2. Kafelki: *Active accounts*, *Prepaid balance* (tylko gdy jest konto
+   prepaid), *Balance due* z częścią przeterminowaną na czerwono, *Needs
+   attention*. Każda waluta ma własny wiersz, kwoty w różnych walutach nie są
+   sumowane.
+3. Podzakładki **Billing accounts**, **Invoices**, **Payments** z liczbą
+   rekordów; faktury i płatności są ze wszystkich kont klienta, z kolumną
+   *Account*. Faktur z przebiegów testowych tu nie ma.
+4. Rola bez `billing.invoice.view` / `billing.payment.view` nie widzi danej
+   podzakładki i nie dostaje komunikatu *Access denied*.
 
 ### 10c. Prepaid — z góry / z dołu, wiele cykli naraz
 1. Konto prepaid z *Next bill date* `2026-11-14`, pozycje: jednorazowa 99 i

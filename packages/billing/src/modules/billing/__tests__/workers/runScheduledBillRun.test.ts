@@ -4,6 +4,7 @@
 
 import { metadata, handleScheduledBillRun } from '../../workers/run-scheduled-bill-run'
 import { metadata as reconcileMetadata } from '../../workers/reconcile-prepaid-balances'
+import { metadata as purgeMetadata } from '../../workers/purge-payment-import-files'
 import { metadata as reaperMetadata } from '../../workers/reap-stale-bill-runs'
 import {
   billRunScheduleRegistration,
@@ -36,7 +37,7 @@ describe('scheduler entries target billing workers', () => {
       billRunScheduleRegistration(scope, { scheduledRunEnabled: false, scheduledRunTime: '02:00' }).targetQueue,
       ...tenantScheduleRegistrations(TENANT).map((reg) => reg.targetQueue),
     ]
-    const workers = [metadata, reaperMetadata, reconcileMetadata]
+    const workers = [metadata, reaperMetadata, reconcileMetadata, purgeMetadata]
     expect(workers.map((w) => w.queue).sort()).toEqual([...queues].sort())
     // The scheduler trusts a module row only when `sourceModule` owns the
     // queue, i.e. the worker id is prefixed with the module id.

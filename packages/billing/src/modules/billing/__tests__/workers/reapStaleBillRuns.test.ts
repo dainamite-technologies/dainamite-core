@@ -149,4 +149,26 @@ describe('reap-stale-bill-runs worker', () => {
     )
     expect(em.transactional.mock.invocationCallOrder[0]).toBeLessThan(clear.mock.invocationCallOrder[0])
   })
+
+  it('a crashed chunked run (committed as running) is reaped and keeps its progress and the counts of its committed chunks', async () => {
+    const run = staleRun('run-1')
+    run.summary = {
+      accounts_processed: 1000,
+      drafts_created: 480,
+      accounts_failed: 2,
+      progress: { done: 500, total: 1000 },
+    }
+    const { em } = createEm([run])
+    const result = await reapStaleBillRuns(em as never, { tenantId: TENANT_A }, NOW)
+    expect(result.reaped).toBe(1)
+    expect(run.status).toBe('failed')
+    expect(run.summary).toEqual({
+      accounts_processed: 1000,
+      drafts_created: 480,
+      accounts_failed: 2,
+      progress: { done: 500, total: 1000 },
+      reaper_message: REAPER_MESSAGE,
+      reaped_at: NOW.toISOString(),
+    })
+  })
 })

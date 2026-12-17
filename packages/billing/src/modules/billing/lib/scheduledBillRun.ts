@@ -5,6 +5,7 @@ import { BillRunSkippedError, runBillRun, type RunBillRunParams, type RunBillRun
 import { getBillingSettings } from './billingSettings'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
 import { TenantLockBusyError } from './tenantLock'
+import { runFundingCheck, type FundingCheckResult } from './fundingState'
 
 /**
  * Scheduled Bill Run (xd-249 Phase 2, decided 2026-12-01).
@@ -23,15 +24,22 @@ import { TenantLockBusyError } from './tenantLock'
  *   2. Idempotent per day: if a scheduled run with today's as-of date already
  *      exists for the organization (a retried or duplicate job, a CLI
  *      `--run`), nothing runs. Checked as a `precheck` INSIDE the run's lock
- *      transaction, on every attempt: a run in flight elsewhere is invisible
- *      (uncommitted) until it releases the lock, so a check before the lock
- *      would let a duplicate job wait for it and then bill a second time.
+ *      transaction, on every attempt: a check before the lock would let a
+ *      duplicate job wait for a run in flight and then bill a second time.
+ *      A run of the day that ended `failed` (or died while `running`) does
+ *      not count, so the queue retry bills what it left due.
  *   3. Lock busy (a manual run or another organization of the tenant is
  *      running): retry a few times in place; the worker then re-queues the
  *      job every 15 minutes for up to 4 hours after the first attempt
  *      (`handleScheduledRunJob`), and when it still cannot run, notifies the
  *      users who can trigger runs and logs it. The next day's run catches
  *      up whatever was due.
+ *
+ * Funding check (spec 2026-12-10, BD9, UC-B3): after the run's closes, the
+ * same job runs the organization's funding check for the same day (a no-op
+ * in `off` mode), so a close always comes before the lapse it may avoid. It
+ * also runs when the day's run already happened (a retried job), since the
+ * check is idempotent. A failing check is logged and never fails the run.
  */
 
 export type ScheduledRunScope = { tenantId: string; organizationId: string }
@@ -39,9 +47,9 @@ export type ScheduledRunScope = { tenantId: string; organizationId: string }
 export type ScheduledRunOutcome =
   | { status: 'disabled' }
   | { status: 'scope_deleted' }
-  | { status: 'already_ran'; billRunId: string }
+  | { status: 'already_ran'; billRunId: string; funding?: FundingCheckResult }
   | { status: 'lock_busy'; attempts: number }
-  | { status: 'ran'; billRunId: string; runStatus: string; outcomesCount: number }
+  | { status: 'ran'; billRunId: string; runStatus: string; outcomesCount: number; funding?: FundingCheckResult }
 
 export type ScheduledRunDeps = {
   runBillRun?: (em: EntityManager, container: AwilixContainer, params: RunBillRunParams) => Promise<RunBillRunResult>
@@ -53,6 +61,35 @@ export type ScheduledRunDeps = {
   asOfDate?: Date
   /** Whether the organization and its tenant still exist (not soft-deleted). */
   isScopeLive?: (em: EntityManager, scope: ScheduledRunScope) => Promise<boolean>
+  /** BD9: the funding check run after the closes (default `runFundingCheck`). */
+  fundingCheck?: (em: EntityManager, scope: ScheduledRunScope, asOfDate: string) => Promise<FundingCheckResult>
+}
+
+/**
+ * BD9: the last step of the scheduled run. Never throws: the run already
+ * committed. Returns `{ funding }` only when the check ran in `reserve` mode,
+ * so an `off` organization's outcome is exactly as before.
+ */
+async function fundingCheckAfterRun(
+  em: EntityManager,
+  container: AwilixContainer,
+  scope: ScheduledRunScope,
+  asOfDate: Date,
+  deps: ScheduledRunDeps,
+): Promise<{ funding?: FundingCheckResult }> {
+  const check =
+    deps.fundingCheck ??
+    ((checkEm: EntityManager, checkScope: ScheduledRunScope, day: string) =>
+      // The run's own as-of day: the scheduler picked it, so no future-date check applies.
+      // `cache`: a changed funding state clears the cached account list pages.
+      runFundingCheck(checkEm, checkScope, { asOfDate: day, now: toUtcMidnight(day), cache: container }))
+  try {
+    const funding = await check(em.fork(), scope, toIsoDate(asOfDate))
+    return funding.mode === 'reserve' ? { funding } : {}
+  } catch (err) {
+    console.error('[billing] funding check after the scheduled Bill Run failed', scope, err)
+    return {}
+  }
 }
 
 /**
@@ -133,10 +170,12 @@ export async function runScheduledBillRun(
         mode: 'real',
         precheck,
       })
-      return { status: 'ran', billRunId: billRun.id, runStatus: billRun.status, outcomesCount: outcomes.length }
+      const funding = await fundingCheckAfterRun(em, container, scope, asOfDate, deps)
+      return { status: 'ran', billRunId: billRun.id, runStatus: billRun.status, outcomesCount: outcomes.length, ...funding }
     } catch (err) {
       if (err instanceof BillRunSkippedError && err.reason === 'already_ran') {
-        return { status: 'already_ran', billRunId: err.existingRunId ?? '' }
+        const funding = await fundingCheckAfterRun(em, container, scope, asOfDate, deps)
+        return { status: 'already_ran', billRunId: err.existingRunId ?? '', ...funding }
       }
       if (!(err instanceof TenantLockBusyError)) throw err
       if (attempt < maxAttempts) await sleep(retryDelayMs)
@@ -145,7 +184,13 @@ export async function runScheduledBillRun(
   return { status: 'lock_busy', attempts: maxAttempts }
 }
 
-/** A scheduled run of this organization with this as-of day (any mode, not deleted). */
+/**
+ * A scheduled run of this organization with this as-of day that finished
+ * (any mode, not deleted). A `failed` run, and a `running` one seen under the
+ * lock (its process died), do not count: the retry bills what they left due.
+ * That is safe because every chunk they committed already advanced its
+ * accounts' next bill date.
+ */
 export async function findScheduledRunForDay(
   em: EntityManager,
   scope: ScheduledRunScope,
@@ -156,6 +201,7 @@ export async function findScheduledRunForDay(
     organizationId: scope.organizationId,
     triggeredBy: 'schedule',
     asOfDate: toIsoDate(asOfDate),
+    status: { $nin: ['failed', 'running'] },
     deletedAt: null,
   } as never)
 }

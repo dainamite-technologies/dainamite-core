@@ -6,6 +6,8 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_ORDER_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import {
   orderCpqStatusMap,
   type OrderCpqStatus,
@@ -13,12 +15,16 @@ import {
 import { StatusPath } from '../../../../components/StatusPath'
 import { ChargeBreakdownTable, type ChargeRowView } from '../../../../components/ChargeBreakdownTable'
 import { OrderPriceAdjustmentsPanel, type OrderPriceAdjustment } from './_components/OrderPriceAdjustmentsPanel'
+import { ActivateOrderDialog } from './_components/ActivateOrderDialog'
+import { activeFulfillmentAttributes, type FulfillmentAttributeView } from '../../../../lib/fulfillmentAttributes'
 import { PricingSummaryCard, type PricingSummaryView } from '../../../../components/PricingSummaryCard'
 import { ArcLineDiff, LineActionBadge } from '../../../../components/ArcLineDiff'
 import { arcRecurringDelta } from '../../../../lib/quoteSummaryView'
 import { isArcCancelledLine } from '../../../../services/arcLineRemoval'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { InjectedDetailTabs } from '../../../../components/InjectedDetailTabs'
+import { CustomerLink } from '../../../../components/CustomerLink'
 import { ORDER_PATH_STATUSES, ORDER_TERMINAL_STATUSES, configurationEntries, orderStatusLabel, quoteTypeLabel, type ConfigurationAttribute } from '../../../../lib/viewText'
 import { apiErrorText } from '../../../../lib/quoteErrorText'
 import { inventoryStatusLabel } from '../../inventory/shared'
@@ -56,7 +62,10 @@ type ResolvedCharge = {
 
 /** Order lines carry the quote's stored waterfall verbatim (no recalculation at conversion). */
 /** Specification attributes per spec id, so line configurations show attribute names and option labels. */
-const SpecAttributesContext = React.createContext<Record<string, ConfigurationAttribute[]>>({})
+/** A specification attribute as the spec route returns it (fulfillment fields included, UC-C2). */
+type SpecAttribute = ConfigurationAttribute & FulfillmentAttributeView
+
+const SpecAttributesContext = React.createContext<Record<string, SpecAttribute[]>>({})
 
 function toChargeRow(c: ResolvedCharge): ChargeRowView {
   return { ...c, chargeName: c.chargeName ?? '—', chargeType: (c.chargeType ?? 'mrc') as 'nrc' | 'mrc' | 'usage', unitPrice: c.unitPrice ?? 0, totalPrice: c.totalPrice ?? null }
@@ -88,12 +97,19 @@ type OrderResult = {
   orderId: string
   orderNumber: string
   customerId: string
+  /** Customer display name (person or company), resolved by the GET; null when it cannot be read. */
+  customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no Source Quote link. */
+  sourceQuoteInternal?: boolean
   quoteType: string
   currencyCode: string
   pricingSummary: PricingSummaryView & { currencyCode: string }
   activatedAt: string | null
+  /** Amend orders (UC-C5): the chosen effective date, `YYYY-MM-DD`; null = the activation day. */
+  arcEffectiveDate?: string | null
   createdAt: string
   lines: OrderLineResult[]
   /** The source quote's negotiated prices, read-only (D8). */
@@ -129,6 +145,7 @@ async function apiJson<T>(t: TranslateFn, url: string, init?: RequestInit): Prom
 export default function CpqOrderDetailPage(props: { params?: { id?: string } }) {
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
   const orderStatusLabels = React.useMemo(
     () => Object.fromEntries([...ORDER_PATH_STATUSES, ...ORDER_TERMINAL_STATUSES].map((status) => [status, orderStatusLabel(t, status)])),
     [t],
@@ -137,10 +154,10 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
   const cpqOrderId = (props.params?.id ?? urlParams?.id) as string
 
   const [order, setOrder] = React.useState<OrderResult | null>(null)
-  const [specAttributes, setSpecAttributes] = React.useState<Record<string, ConfigurationAttribute[]>>({})
+  const [specAttributes, setSpecAttributes] = React.useState<Record<string, SpecAttribute[]>>({})
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
-  const [activating, setActivating] = React.useState(false)
+  const [activateOpen, setActivateOpen] = React.useState(false)
   const [expandedLines, setExpandedLines] = React.useState<Set<string>>(new Set())
   const [pricingDetail, setPricingDetail] = React.useState<{ lineIdx: number; chargeIdx: number } | null>(null)
   const [customerName, setCustomerName] = React.useState<string | null>(null)
@@ -216,14 +233,8 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
               })
               .catch(() => {})
           }
-          fetch(`/api/customers/companies?id=${result.customerId}&pageSize=1`)
-            .then((r) => r.json())
-            .then((data) => {
-              const items = data.items ?? data ?? []
-              const c = items[0]
-              if (c && !cancelled) setCustomerName(c.display_name || c.displayName || c.name || null)
-            })
-            .catch(() => {})
+          // The GET resolves the name for a person and a company alike.
+          setCustomerName(result.customerName ?? null)
           if (result.cpqStatus === 'active' || result.cpqStatus === 'fulfilled') {
             void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
           }
@@ -238,24 +249,32 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
     return () => { cancelled = true }
   }, [cpqOrderId, fetchLinkedSubscriptions, t])
 
-  const activateOrder = async () => {
-    if (!order) return
+  // Activation goes through a dialog: installation date and, for a new sale,
+  // activating the subscription in the same step (spec 2026-12-10 UC-C1).
+  const onActivated = React.useCallback((result: OrderResult) => {
+    setError(null)
+    setOrder(result)
+    void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
+  }, [fetchLinkedSubscriptions])
+
+  // Lets an injected header button refresh the order after it changed it
+  // (an app's own activation, for example). Refreshes what the page loads
+  // next to the order too: the customer name and the linked subscriptions,
+  // which only exist once the order is active.
+  const reloadOrder = React.useCallback(async () => {
     try {
-      setActivating(true)
-      setError(null)
-      const result = await apiJson<OrderResult>(t, `/api/cpq/orders/${order.id}/activate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      })
+      const result = await apiJson<OrderResult>(t, `/api/cpq/orders/${cpqOrderId}`)
       setOrder(result)
-      void fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
+      setCustomerName(result.customerName ?? null)
+      if (result.cpqStatus === 'active' || result.cpqStatus === 'fulfilled') {
+        await fetchLinkedSubscriptions(result.id, result.sourceQuoteId)
+      } else {
+        setLinkedSubscriptions([])
+      }
     } catch (err) {
       setError((err as Error).message)
-    } finally {
-      setActivating(false)
     }
-  }
+  }, [cpqOrderId, fetchLinkedSubscriptions, t])
 
   const cancelOrder = async () => {
     if (!order) return
@@ -334,37 +353,59 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
           </div>
         }
         actionsContent={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push(`/backend/sales/orders/${order.orderId}`)}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t('cpq.orders.detail.viewSalesOrder', 'View Sales Order')}
-            </Button>
-            {order.sourceQuoteId && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => router.push(`/backend/cpq/quotes/${order.sourceQuoteId}`)}
-              >
-                {t('cpq.orders.detail.sourceQuote', 'Source Quote')}
-              </Button>
-            )}
-            {canActivate && (
-              <Button type="button" onClick={activateOrder} disabled={activating}>
-                {activating ? <Spinner /> : <Play className="h-4 w-4" />}
-                {t('cpq.orders.detail.activate', 'Activate')}
-              </Button>
-            )}
-            {canCancel && (
-              <Button type="button" variant="destructive-outline" onClick={cancelOrder}>
-                <X className="h-4 w-4" />
-                {t('cpq.common.cancel', 'Cancel')}
-              </Button>
-            )}
-          </>
+          <DetailHeaderActions
+            spotId={CPQ_ORDER_HEADER_ACTIONS.spotId}
+            context={{ recordId: cpqOrderId, record: order, reload: reloadOrder }}
+            actions={[
+              {
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.viewSalesOrder,
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.viewSalesOrder,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => router.push(`/backend/sales/orders/${order.orderId}`)}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t('cpq.orders.detail.viewSalesOrder', 'View Sales Order')}
+                  </Button>
+                ),
+              },
+              {
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.sourceQuote,
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.sourceQuote,
+                node: order.sourceQuoteId && !order.sourceQuoteInternal ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => router.push(`/backend/cpq/quotes/${order.sourceQuoteId}`)}
+                  >
+                    {t('cpq.orders.detail.sourceQuote', 'Source Quote')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.activate,
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.activate,
+                node: canActivate ? (
+                  <Button type="button" onClick={() => setActivateOpen(true)} disabled={activateOpen}>
+                    <Play className="h-4 w-4" />
+                    {t('cpq.orders.detail.activate', 'Activate')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: CPQ_ORDER_HEADER_ACTIONS.actionIds.cancel,
+                priority: CPQ_ORDER_HEADER_ACTIONS.priorities.cancel,
+                node: canCancel ? (
+                  <Button type="button" variant="destructive-outline" onClick={cancelOrder}>
+                    <X className="h-4 w-4" />
+                    {t('cpq.common.cancel', 'Cancel')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
 
@@ -386,6 +427,27 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
       </div>
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+
+      {activateOpen && (
+        <ActivateOrderDialog<OrderResult>
+          target={{
+            orderId: order.id,
+            quoteType: order.quoteType ?? 'new',
+            createdAt: order.createdAt,
+            arcEffectiveDate: order.arcEffectiveDate ?? null,
+            // UC-C2: lines whose specification has fulfillment-time attributes (assetizable only).
+            deviceLines: order.lines
+              .map((line) => ({
+                lineId: line.lineId,
+                name: line.offeringName,
+                attributes: activeFulfillmentAttributes(line.specId ? specAttributes[line.specId] ?? [] : []),
+              }))
+              .filter((line) => line.attributes.length > 0),
+          }}
+          onClose={() => setActivateOpen(false)}
+          onActivated={onActivated}
+        />
+      )}
 
       {/* Linked subscriptions — one card per subscription this order
           touches. NEW orders write one fresh subscription; ARC orders
@@ -412,12 +474,15 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
                   </Tag>
                 </div>
                 <div className="text-sm font-medium">
-                  {sub.name}{' '}
-                  <span className="text-muted-foreground font-mono text-xs">({sub.code})</span>
+                  {sub.name}
+                  {/* A subscription named by its code (CPQ settings) shows the code once. */}
+                  {sub.code && sub.code !== sub.name ? (
+                    <> <span className="text-muted-foreground font-mono text-xs">({sub.code})</span></>
+                  ) : null}
                 </div>
                 {order.activatedAt && (
                   <div className="text-xs text-muted-foreground">
-                    {t('cpq.orders.detail.activatedOn', 'Activated on {date}', { date: new Date(order.activatedAt).toLocaleString() })}
+                    {t('cpq.orders.detail.activatedOn', 'Activated on {date}', { date: formatDisplayDateTime(order.activatedAt, locale) ?? order.activatedAt })}
                   </div>
                 )}
               </div>
@@ -437,16 +502,15 @@ export default function CpqOrderDetailPage(props: { params?: { id?: string } }) 
       {/* Meta cards — secondary reference info, matches the quote layout. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <MetaCard label={t('cpq.orders.detail.meta.customer', 'Customer')}>
-          {customerName ? (
-            <span className="font-medium">{customerName}</span>
-          ) : (
-            <span className="font-mono text-xs text-muted-foreground">
-              {order.customerId.slice(0, 8)}…
-            </span>
-          )}
+          <CustomerLink
+            className="font-medium"
+            customerId={order.customerId}
+            customerKind={order.customerKind}
+            name={customerName}
+          />
         </MetaCard>
         <MetaCard label={t('cpq.orders.detail.meta.created', 'Created')}>
-          <span className="font-medium">{new Date(order.createdAt).toLocaleDateString()}</span>
+          <span className="font-medium">{formatDisplayDate(order.createdAt, locale) ?? order.createdAt}</span>
         </MetaCard>
         <MetaCard label={t('cpq.orders.detail.meta.currency', 'Currency')}>
           <span className="font-medium">{currency}</span>
@@ -620,6 +684,7 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
   onTogglePricingDetail: (lineIdx: number, chargeIdx: number) => void
 }) {
   const t = useT()
+  const locale = useLocale()
   const specAttributes = React.useContext(SpecAttributesContext)
   const paddingLeft = indent > 0 ? `${indent * 2 + 1}rem` : undefined
   // Same presentation as the quote page: an existing item removed on an
@@ -736,9 +801,9 @@ function OrderLineRow({ line, lineIdx, quoteType, currency, isExpanded, isBundle
 
                 {hasTerm && (
                   <div className="flex gap-4 text-xs text-muted-foreground">
-                    {line.startDate && <span>{t('cpq.lines.term.start', 'Start: {date}', { date: new Date(line.startDate).toLocaleDateString() })}</span>}
+                    {line.startDate && <span>{t('cpq.lines.term.start', 'Start: {date}', { date: formatDisplayDate(line.startDate.slice(0, 10), locale) ?? line.startDate })}</span>}
                     {line.termMonths && <span>{t('cpq.lines.term.months', 'Term: {months}mo', { months: line.termMonths })}</span>}
-                    {line.endDate && <span>{t('cpq.lines.term.end', 'End: {date}', { date: new Date(line.endDate).toLocaleDateString() })}</span>}
+                    {line.endDate && <span>{t('cpq.lines.term.end', 'End: {date}', { date: formatDisplayDate(line.endDate.slice(0, 10), locale) ?? line.endDate })}</span>}
                   </div>
                 )}
 

@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 import { ensureSellerSettings } from './sellerSettings'
 
 /**
@@ -43,7 +44,7 @@ async function postedInvoice(request: APIRequestContext, token: string): Promise
     data: { billAccountId: accountId, type: 'recurring', billStartDate: '2026-10-01', description: 'Plan', rateJson: { unit_price: 100 }, taxRate: 0 },
   })
   expect(item.ok()).toBeTruthy()
-  const run = await apiRequest(request, 'POST', '/api/billing/runs', { token, data: { mode: 'real', asOfDate: '2026-10-15', scopedAccountIds: [accountId] } })
+  const run = await postBillRun(request, { token, data: { mode: 'real', asOfDate: '2026-10-15', scopedAccountIds: [accountId] } })
   expect(run.ok()).toBeTruthy()
   const list = await apiRequest(request, 'GET', `/api/billing/invoices?billAccountId=${accountId}&testRun=false`, { token })
   const [draft] = ((await list.json()) as { items: Doc[] }).items

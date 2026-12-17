@@ -3,38 +3,21 @@ import * as React from 'react'
 import Link from 'next/link'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { Tag } from '@open-mercato/ui/primitives/tag'
-import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { Stat, StatCard } from '../DetailFields'
 import { formatMoney } from '../InvoicesTable'
 import { formatBillingDay } from '../../lib/displayDate'
 import { dayRangeLabel } from '../../lib/itemLabels'
+import type { AccountWorkspaceSummary } from '../../lib/accountSummary'
 import type { CycleSpec } from '../../lib/billCycle'
 import { useBillCycleSummary } from './useBillCycleSummary'
 
 /**
  * Billing Account workspace header (Spec E §4 / Spec F, F8): what the
- * operator needs at a glance, from ONE call to
- * `GET /api/billing/accounts/{id}/summary`. Postpaid shows receivables;
- * prepaid shows the balance. Informational — a failed load hides the cards.
+ * operator needs at a glance, from the page's ONE call to
+ * `GET /api/billing/accounts/{id}/summary` (`useAccountSummary`). Postpaid
+ * shows receivables; prepaid shows the balance. Informational — without a
+ * summary the cards are hidden.
  */
-
-export type AccountWorkspaceSummary = {
-  currency_code: string
-  open_amount: string
-  overdue_amount: string
-  overdue_count: number
-  credit_amount: string
-  billing_mode: 'postpaid' | 'prepaid'
-  bill_cycle: string
-  next_bill_date: string | null
-  last_invoice: { id: string; number: string; issue_date: string | null; total_gross: string } | null
-  prepaid: {
-    balance: string
-    balance_status: 'ok' | 'low' | 'exhausted'
-    credit_limit: string
-    last_statement: { id: string; period_start: string; period_end: string; closing_balance: string } | null
-  } | null
-}
 
 function balanceVariant(status: 'ok' | 'low' | 'exhausted'): 'success' | 'warning' | 'error' {
   if (status === 'exhausted') return 'error'
@@ -43,33 +26,16 @@ function balanceVariant(status: 'ok' | 'low' | 'exhausted'): 'success' | 'warnin
 }
 
 export function AccountSummaryCards({
-  accountId,
-  refreshKey = 0,
+  summary,
   cycle = null,
 }: {
-  accountId: string
-  refreshKey?: number
+  summary: AccountWorkspaceSummary | null
   /** The account's bill cycle (unit, interval, day), shown in words next to the next bill date. */
   cycle?: CycleSpec | null
 }) {
   const t = useT()
   const locale = useLocale()
   const summarizeCycle = useBillCycleSummary()
-  const [summary, setSummary] = React.useState<AccountWorkspaceSummary | null>(null)
-
-  React.useEffect(() => {
-    let cancelled = false
-    readApiResultOrThrow<AccountWorkspaceSummary>(`/api/billing/accounts/${encodeURIComponent(accountId)}/summary`)
-      .then((result) => {
-        if (!cancelled) setSummary(result)
-      })
-      .catch(() => {
-        if (!cancelled) setSummary(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [accountId, refreshKey])
 
   if (!summary) return null
   const currency = summary.currency_code
@@ -88,7 +54,7 @@ export function AccountSummaryCards({
             label={t('billing.accounts.summary.balance', 'Balance')}
             value={
               <span className="inline-flex items-center gap-2">
-                {formatMoney(summary.prepaid.balance, currency)}
+                {formatMoney(summary.prepaid.balance, currency, locale)}
                 <Tag variant={balanceVariant(summary.prepaid.balance_status)}>
                   {statusLabel(summary.prepaid.balance_status)}
                 </Tag>
@@ -97,26 +63,26 @@ export function AccountSummaryCards({
           />
           <Stat
             label={t('billing.accounts.columns.credit_limit', 'Credit limit')}
-            value={formatMoney(summary.prepaid.credit_limit, currency)}
+            value={formatMoney(summary.prepaid.credit_limit, currency, locale)}
           />
         </>
       ) : (
         <>
           <Stat
             label={t('billing.accounts.summary.balance_due', 'Balance due')}
-            value={formatMoney(summary.open_amount, currency)}
+            value={formatMoney(summary.open_amount, currency, locale)}
           />
           <Stat
             label={t('billing.accounts.summary.overdue', 'Overdue')}
             value={
               <span className={Number(summary.overdue_amount) > 0 ? 'text-status-error-text' : undefined}>
-                {formatMoney(summary.overdue_amount, currency)} ({summary.overdue_count})
+                {formatMoney(summary.overdue_amount, currency, locale)} ({summary.overdue_count})
               </span>
             }
           />
           <Stat
             label={t('billing.accounts.summary.credit', 'Unapplied credit')}
-            value={formatMoney(summary.credit_amount, currency)}
+            value={formatMoney(summary.credit_amount, currency, locale)}
           />
         </>
       )}
@@ -157,7 +123,7 @@ export function AccountSummaryCards({
           value={
             summary.last_invoice ? (
               <Link href={`/backend/billing/invoices/${summary.last_invoice.id}`} className="text-primary hover:underline">
-                {summary.last_invoice.number} · {formatMoney(summary.last_invoice.total_gross, currency)}
+                {summary.last_invoice.number} · {formatMoney(summary.last_invoice.total_gross, currency, locale)}
               </Link>
             ) : (
               '-'

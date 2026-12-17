@@ -1,9 +1,10 @@
 "use client"
 import * as React from 'react'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { DataTable } from '@open-mercato/ui/backend/DataTable'
+import { CpqDataTable } from '../../../components/CpqDataTable'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import {
@@ -17,6 +18,8 @@ import { useCpqListData } from '../../../components/CpqListView'
 import { useCpqRowActions } from '../../../components/useCpqRowActions'
 import { StatusBadge, buildInventoryStatusOptions, formatCurrency } from './shared'
 import { billingCycleText } from '../../../lib/statusActionText'
+import { subscriptionStartDay } from '../../../lib/subscriptionStartDay'
+import { CustomerLink } from '../../../components/CustomerLink'
 
 // `all` is a sentinel value because Radix Select disallows empty strings
 // as option values. We map it back to "no filter" before writing to the
@@ -36,12 +39,18 @@ type Subscription = {
   id: string
   code: string
   name: string
+  customerId: string | null
+  /** The customer's display name and kind (spec 2026-12-15 C2); null when it cannot be read. */
+  customerName?: string | null
+  customerKind?: string | null
   status: string
   mrcAmount: number
   nrcAmount: number
   billingCycle: string
   currencyCode: string
-  startDate: string
+  startDate: string | null
+  /** Shown as the Start Date when the subscription has no start date of its own. */
+  activatedAt?: string | null
   currentTermEnd: string | null
 }
 
@@ -67,6 +76,7 @@ function buildFilterParams(values: FilterValues, params: URLSearchParams) {
 
 export function SubscriptionsTable() {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
 
   const data = useCpqListData<Subscription>({
@@ -132,6 +142,18 @@ export function SubscriptionsTable() {
         cell: ({ row }) => <span className="font-medium text-primary">{row.original.name}</span>,
       },
       {
+        id: 'customer',
+        header: t('cpq.inventory.subscriptions.table.customer', 'Customer'),
+        cell: ({ row }) => (
+          <CustomerLink
+            className="text-sm"
+            customerId={row.original.customerId}
+            customerKind={row.original.customerKind}
+            name={row.original.customerName}
+          />
+        ),
+      },
+      {
         accessorKey: 'status',
         header: t('cpq.inventory.subscriptions.table.status', 'Status'),
         cell: ({ row }) => <StatusBadge status={row.original.status} />,
@@ -153,25 +175,23 @@ export function SubscriptionsTable() {
       {
         accessorKey: 'startDate',
         header: t('cpq.inventory.subscriptions.table.startDate', 'Start Date'),
-        cell: ({ row }) => (
-          <span>
-            {row.original.startDate ? new Date(row.original.startDate).toLocaleDateString() : '—'}
-          </span>
-        ),
+        cell: ({ row }) => {
+          // No start date of its own: the activation day (UI test follow-up U5).
+          const day = subscriptionStartDay(row.original)
+          return <span>{formatDisplayDate(day, locale) ?? '—'}</span>
+        },
       },
       {
         accessorKey: 'currentTermEnd',
         header: t('cpq.inventory.subscriptions.table.termEnd', 'Term End'),
         cell: ({ row }) => (
           <span>
-            {row.original.currentTermEnd
-              ? new Date(row.original.currentTermEnd).toLocaleDateString()
-              : '—'}
+            {formatDisplayDate(row.original.currentTermEnd?.slice(0, 10), locale) ?? '—'}
           </span>
         ),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   // One-click "Expiring within" picker that writes into the same filter
@@ -210,7 +230,7 @@ export function SubscriptionsTable() {
   return (
     <>
       {rowActionsApi.ConfirmDialogElement}
-      <DataTable<Subscription>
+      <CpqDataTable<Subscription>
       title={t('cpq.inventory.subscriptions', 'Subscriptions')}
       actions={expiringPicker}
       refreshButton={{

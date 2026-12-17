@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 
 /**
  * TC-BILL-005: Bill Run catches up on every due cycle (Spec A)
@@ -60,7 +61,7 @@ async function runCycles(
   accountId: string,
   mode: 'dry' | 'test',
 ): Promise<{ billRunId: string; cycles: Cycle[] }> {
-  const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+  const run = await postBillRun(request, {
     token,
     data: { mode, asOfDate: '2026-10-15', scopedAccountIds: [accountId], catchUp: true },
   })

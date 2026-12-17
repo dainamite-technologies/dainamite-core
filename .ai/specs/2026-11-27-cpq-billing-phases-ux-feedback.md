@@ -1,7 +1,11 @@
 # CPQ + Billing — Price Adjustments and Phases: UX Feedback (Ramp Deals, Round 2)
 
 **Date**: 2026-11-27
-**Status**: Design complete (D1–D8). Ready for implementation
+**Status**: Implemented
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
+
+> Status until 2026-12-09 read: "Design complete (D1 to D8). Ready for implementation". All four phases were built on 2026-11-27 and merged to main in PR #153 (2026-12-01). See Implementation Status.
+
 **Owner**: Mac
 **Packages**:
 - `@dainamite/cpq`: the quote's Price dialog, one atomic "set a target's price" API, icons, author names, adjustments on the order (items 1–8). Minor bump.
@@ -420,3 +424,21 @@ All routes:
 | 2026-11-27 | Skeleton from the 10-point review. Item 8 root cause verified in the local DB. Open questions Q1–Q3 |
 | 2026-11-27 | Q1 → D1 (switcher replaces month fields, Regular price steps, Then row). Q2 → D2 (one set per target, conflicts in preview). Q3 → D3 (usage phases: separate spec). Design: atomic target PUT (D4), no schema change (D5), AI tool policy (D6), author names (D7), order panel (D8). Implementation plan and risks |
 | 2026-11-27 | Review of the built dialog: wider (`sm:max-w-5xl`), Promotion as the default reason only in Price phases, preview reduced to messages (§3.4) |
+| 2026-12-09 | spec-keeper sync with main `f2607504`: status block (Implemented), Implementation Status, As-built notes |
+
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| Phase 1: CPQ API | Done | PR #153 (`f75c644b`) | 2026-11-27 | `packages/cpq/src/modules/cpq/lib/targetPrice.ts`, `services/priceAdjustments/targetPriceService.ts`, `PUT /api/cpq/quotes/{quoteId}/price-adjustments/target` and `.../target/preview` (`api/quotes/[quoteId]/price-adjustments/target/route.ts`, `.../preview/route.ts`), `priceAdjustments` with author names on `GET /api/cpq/orders/{orderId}`, AI tool `cpq.list_price_adjustments` (`ai-tools/price-adjustments-pack.ts`). Tests: `lib/__tests__/targetPrice.test.ts`, `services/__tests__/targetPriceService.test.ts`, `api/__tests__/targetPriceRoutes.test.ts` |
+| Phase 2: CPQ UI | Done | PR #153 (`21d6a4ef`; fixes `b9d6a8a0`, `02e46fd8`) | 2026-11-27 | `backend/cpq/quotes/[id]/_components/PriceDialog.tsx`, `CurrentPricesTable.tsx`, `PhaseScheduleEditor.tsx`, `lib/priceDialogView.ts` (test `lib/__tests__/priceDialogView.test.ts`), Playwright `__integration__/TC-CPQ-014.spec.ts`, `TC-CPQ-015.spec.ts` |
+| Phase 3: Billing form | Done | PR #153 (`0643b9b4`, merge `cac1bc10`) | 2026-11-27 | Rate and Billing settings sections in `packages/billing/src/modules/billing/components/ItemForm.tsx`; layout only, no unit test (visual check per the plan) |
+| Phase 4: Docs | Done | PR #153 (`336bfed6`) | 2026-11-27 | `manuals/cpq-price-adjustments.md`, `.ai/specs/capabilities/cpq-quote-pricing.md`, changesets, lesson |
+
+## As-built notes
+
+Verified against main `f2607504` on 2026-12-09.
+
+- **Spot-checked, not a full audit:** D4 (one target write through `targetPriceService`, PUT plus preview routes), D6 (the target PUT and its preview have no AI tool; the read `cpq.list_price_adjustments` ships), D7 (`createdByName` / `createdByEmail` on adjustments) and D8 (`priceAdjustments` on `GET /api/cpq/orders/{orderId}`, documented in its `openApi`). The review changes to the built dialog are in the Changelog (2026-11-27).
+- **Later fixes** in the same PR: names instead of ids, API and MCP descriptions, billing sync (`39157253`, 2026-12-01).
+- **Not affected by billing 2.0.0** (PR #172): the item form sections are unchanged.

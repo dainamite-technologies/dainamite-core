@@ -29,7 +29,7 @@ const ORG = '22222222-2222-4222-8222-222222222222'
 const scope = { tenantId: TENANT, organizationId: ORG }
 const NOW = new Date('2026-12-01T02:00:07Z')
 
-type StoredRun = { id: string; triggeredBy: string; asOfDate: string; organizationId: string }
+type StoredRun = { id: string; triggeredBy: string; asOfDate: string; organizationId: string; status?: string }
 
 type World = { committed: StoredRun[]; lockHeld: boolean }
 
@@ -48,7 +48,8 @@ function createEm(world: World, opts: { enabled?: boolean; orgDeleted?: boolean 
             (run) =>
               run.triggeredBy === where?.triggeredBy &&
               run.asOfDate === where?.asOfDate &&
-              run.organizationId === where?.organizationId,
+              run.organizationId === where?.organizationId &&
+              !((where?.status as { $nin?: string[] } | undefined)?.$nin ?? []).includes(run.status ?? 'completed'),
           ) ?? null
         )
       }
@@ -144,6 +145,17 @@ describe('runScheduledBillRun', () => {
     expect(world.committed).toHaveLength(1)
     const where = em.findOne.mock.calls.find((call) => call[0] === BillingRun)?.[1] as Record<string, unknown>
     expect(where).toMatchObject({ tenantId: TENANT, organizationId: ORG, triggeredBy: 'schedule', asOfDate: '2026-12-01', deletedAt: null })
+  })
+
+  it.each(['failed', 'running'])('a %s run of today does not block the retry (chunks it committed are already billed)', async (status) => {
+    const world = createWorld()
+    world.committed.push({ id: 'run-0', triggeredBy: 'schedule', asOfDate: '2026-12-01', organizationId: ORG, status })
+    const em = createEm(world)
+    const run = fakeEngine(world)
+    const outcome = await runScheduledBillRun(em as never, {} as never, scope, { runBillRun: run as never, now: () => NOW })
+    expect(outcome.status).toBe('ran')
+    const where = em.findOne.mock.calls.find((call) => call[0] === BillingRun)?.[1] as Record<string, unknown>
+    expect(where.status).toEqual({ $nin: ['failed', 'running'] })
   })
 
   it('a manual run or yesterday\'s scheduled run does not count as today\'s', async () => {

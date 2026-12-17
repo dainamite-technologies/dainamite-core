@@ -209,3 +209,30 @@ Step 10:      Click "View Inventory" → subscriptions and assets
 | **Order** | draft → active → fulfilled (or cancelled) |
 | **Subscription** | pending → active → suspended / terminated / expired |
 | **Asset** | pending → delivered → active → returned (or cancelled) |
+
+---
+
+## Internal quotes (order entry without a visible quote)
+
+An app that takes orders on its own screen (an order-entry flow) still prices
+through a CPQ quote, but the operator should not meet that quote. The flow
+creates it as an **internal quote** and then runs the usual steps through the
+API:
+
+1. `POST /api/cpq/quotes` with `{ customerId, currencyCode, internal: true }`
+2. add items, set target prices, move the quote to `accepted`
+3. `POST /api/cpq/orders` with `{ quoteId }`, then activate the order
+
+What changes for an internal quote:
+
+- **CPQ Quotes** list (and `GET /api/cpq/quotes`, the `cpq.list_quotes` AI
+  tool) leaves it out. `includeInternal=true` brings it back.
+- The **order** page shows no **Source Quote** button; the **subscription**
+  page no **Source Quote** field and no "Quote …" link in the change history;
+  the **asset** page no **Source Quote** field. The APIs answer
+  `sourceQuoteInternal: true` for them.
+- The quote answers `internal: true`; the flag is set on create and never
+  changes. It is also stored on the sales quote as `metadata.cpqInternal`.
+- **Clone** of an internal quote gives a standard quote, visible in the list.
+- The core **Sales → Quotes** list cannot filter it out. An app that uses
+  internal quotes takes `sales.quotes.view` away from its operators.

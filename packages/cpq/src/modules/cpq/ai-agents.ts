@@ -59,6 +59,8 @@ export const CPQ_READ_TOOLS: readonly string[] = [
   // orders
   'cpq.list_orders',
   'cpq.get_order',
+  // settings (spec 2026-12-10)
+  'cpq.get_settings',
 ]
 
 export const CPQ_WRITE_TOOLS: readonly string[] = [
@@ -70,6 +72,9 @@ export const CPQ_WRITE_TOOLS: readonly string[] = [
   'cpq.set_line_price',
   // D6: inventory status actions (pause / suspend / grace / resume / terminate).
   'cpq.change_subscription_status',
+  // Spec 2026-12-10 (UC-C10, CD1): run the status schedule as of a day; CPQ settings.
+  'cpq.run_status_schedule',
+  'cpq.update_settings',
 ]
 
 /** #128: catalog writes, allowlisted only on `cpq.catalog_assistant`. */
@@ -215,6 +220,9 @@ const MUTATION_POLICY = [
   '- You never convert quotes to orders, activate orders or change inventory rows; send the operator to the backoffice.',
   '  The one inventory write is cpq.change_subscription_status (pause / suspend / grace / resume / terminate a',
   '  subscription or one item); read the subscription first and pass the item id from cpq.get_subscription.',
+  '- cpq.run_status_schedule applies the scheduled status changes due on or before a day (default today) for',
+  '  the whole organization. A future day needs allowFutureProcessingDates (read it with cpq.get_settings);',
+  '  cpq.update_settings changes that flag or the daily run time (HH:MM UTC). Both are approval cards.',
   ONE_WRITE_AT_A_TIME,
 ].join('\n')
 

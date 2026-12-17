@@ -62,6 +62,8 @@ export const setup: ModuleSetupConfig = {
       // Prepaid read-only (SPEC-002): balances, transactions, top-ups,
       // statements, credit status — no adjust / no top-up initiation.
       'billing.balance.view',
+      // Spec 2026-12-10 (UC-B2): read the wallet reservation, as balance.view.
+      'billing.funding.view',
       'billing.credit.view',
       'billing.topup.view',
       'billing.statement.view',

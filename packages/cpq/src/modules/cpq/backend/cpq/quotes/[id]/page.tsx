@@ -1,16 +1,20 @@
 "use client"
 import * as React from 'react'
-import { useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { useRouter, useParams, useSearchParams } from 'next/navigation'
 import ArcQuoteConfigurator, {
   type AttachedTarget,
 } from './_components/ArcQuoteConfigurator'
+import { CustomerLink } from '../../../../components/CustomerLink'
 import { StatusPath } from '../../../../components/StatusPath'
 import { ArrowRight, ExternalLink, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
 import { Alert, AlertTitle, AlertDescription } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { CPQ_QUOTE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import type { ActionItem } from '@open-mercato/ui/backend/forms/ActionsDropdown'
 import { NumberInput } from '../../../../components/NumberInput'
 import { IconAction } from '../../../../components/IconAction'
@@ -110,11 +114,14 @@ type QuoteResult = {
   quoteNumber: string
   customerId: string
   customerName: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   version: number
   pricingRevision?: number
   currencyCode: string
   convertedOrderId: string | null
+  /** Amend quotes (UC-C5): the chosen effective date, `YYYY-MM-DD`; null = the activation day. */
+  arcEffectiveDate?: string | null
   validationResult: { valid: boolean; errors: Array<{ message: string }> }
   adjustmentErrors?: AdjustmentErrorEntry[]
   pricingSummary: {
@@ -309,6 +316,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
   const isNew = cpqConfigId === 'new'
 
   const t = useT()
+  const locale = useLocale()
   const [cpqQuote, setCpqQuote] = React.useState<QuoteResult | null>(null)
   // Translated chip labels for the status path (never the raw status code).
   const quoteStatusLabels = React.useMemo(
@@ -649,6 +657,9 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
   // ─── Render: detail ──────────────────────────────────────────
 
   const { pricingSummary: summary, currencyCode: currency } = cpqQuote
+  // The summary-view buttons (and the "More actions" menu) show only while
+  // the quote is not converted and no configuration is open.
+  const summaryActionsVisible = !cpqQuote.convertedOrderId && view === 'summary'
   const arcDelta = arcQuoteType === 'amend' || arcQuoteType === 'renew' ? arcRecurringDelta(cpqQuote.lines) : null
 
   const arcEditable = ['new', 'incomplete', 'ready'].includes(cpqQuote.cpqStatus)
@@ -682,6 +693,7 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           currencyCode={cpqQuote.currencyCode}
           initialType={arcQuoteType}
           initialTargets={arcTargets}
+          initialEffectiveDate={cpqQuote.arcEffectiveDate ?? null}
           editable={arcEditable}
           onClose={() => setArcDrawerOpen(false)}
           onChanged={async () => {
@@ -721,61 +733,93 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           </div>
         }
         // FormHeader.detail ignores `utilityActions` whenever `actionsContent`
-        // is set, so we render the "View Sales Quote" link inline alongside
-        // the primary actions to keep it visible.
+        // is set, so every button of the row, injected ones included, goes
+        // through DetailHeaderActions (spot `cpq.quote.detail:header-actions`).
         actionsContent={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => router.push(`/backend/sales/quotes/${cpqQuote.quoteId}`)}
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              {t('cpq.quotes.detail.viewSalesQuote', 'View Sales Quote')}
-            </Button>
-            {cpqQuote.convertedOrderId ? (
-              <Button
-                type="button"
-                onClick={() => router.push(`/backend/cpq/orders/${cpqQuote.convertedOrderId}`)}
-              >
-                <ArrowRight className="h-4 w-4" />
-                {t('cpq.quotes.detail.goToOrder', 'Go to order')}
-              </Button>
-            ) : view !== 'summary' ? (
-              <Button type="button" variant="outline" onClick={() => { resetConfigState(); setView('summary') }}>
-                {t('cpq.common.cancel', 'Cancel')}
-              </Button>
-            ) : (
-              <>
-                <Button type="button" onClick={startAddOffering}>
-                  <Plus className="h-4 w-4" />
-                  {t('cpq.quotes.detail.addOffering', 'Add Offering')}
-                </Button>
-                {arcEditable && (
+          <DetailHeaderActions
+            spotId={CPQ_QUOTE_HEADER_ACTIONS.spotId}
+            context={{ recordId: cpqConfigId, record: cpqQuote, reload: reloadQuote }}
+            actions={[
+              {
+                id: 'view-sales-quote',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.viewSalesQuote,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => router.push(`/backend/sales/quotes/${cpqQuote.quoteId}`)}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {t('cpq.quotes.detail.viewSalesQuote', 'View Sales Quote')}
+                  </Button>
+                ),
+              },
+              {
+                id: 'go-to-order',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.goToOrder,
+                node: cpqQuote.convertedOrderId ? (
+                  <Button
+                    type="button"
+                    onClick={() => router.push(`/backend/cpq/orders/${cpqQuote.convertedOrderId}`)}
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                    {t('cpq.quotes.detail.goToOrder', 'Go to order')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'cancel-configuration',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.cancelConfiguration,
+                node: !cpqQuote.convertedOrderId && view !== 'summary' ? (
+                  <Button type="button" variant="outline" onClick={() => { resetConfigState(); setView('summary') }}>
+                    {t('cpq.common.cancel', 'Cancel')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'add-offering',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.addOffering,
+                node: summaryActionsVisible ? (
+                  <Button type="button" onClick={startAddOffering}>
+                    <Plus className="h-4 w-4" />
+                    {t('cpq.quotes.detail.addOffering', 'Add Offering')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'modify-subscription',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.modifySubscription,
+                node: summaryActionsVisible && arcEditable ? (
                   <Button type="button" variant="outline" onClick={() => setArcDrawerOpen(true)}>
                     {t('cpq.quotes.detail.modifySubscription', 'Modify Subscription')}
                   </Button>
-                )}
-                {cpqQuote.cpqStatus === 'accepted' && (
+                ) : null,
+              },
+              {
+                id: 'convert-to-order',
+                priority: CPQ_QUOTE_HEADER_ACTIONS.priorities.convertToOrder,
+                node: summaryActionsVisible && cpqQuote.cpqStatus === 'accepted' ? (
                   <Button type="button" onClick={convertToOrder} disabled={converting}>
                     {converting ? <Spinner /> : <ArrowRight className="h-4 w-4" />}
                     {t('cpq.quotes.detail.convertToOrder', 'Convert to Order')}
                   </Button>
-                )}
-                <MoreActionsDropdown
-                  items={buildMoreActions({
-                    t,
-                    recalculate,
-                    canRecalculate: canRecalculateQuote(grantedFeatures, cpqQuote.cpqStatus),
-                    submitting,
-                    deletable: !['accepted', 'rejected', 'cancelled'].includes(cpqQuote.cpqStatus),
-                    onDelete: () => setShowDeleteConfirm(true),
-                    deleting,
-                  })}
-                />
-              </>
-            )}
-          </>
+                ) : null,
+              },
+            ]}
+            trailing={summaryActionsVisible ? (
+              <MoreActionsDropdown
+                items={buildMoreActions({
+                  t,
+                  recalculate,
+                  canRecalculate: canRecalculateQuote(grantedFeatures, cpqQuote.cpqStatus),
+                  submitting,
+                  deletable: !['accepted', 'rejected', 'cancelled'].includes(cpqQuote.cpqStatus),
+                  onDelete: () => setShowDeleteConfirm(true),
+                  deleting,
+                })}
+              />
+            ) : null}
+          />
         }
       />
 
@@ -843,6 +887,15 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
                   {t('cpq.quotes.detail.mergingRenew', '• Merging into a new contract')}
                 </span>
               )}
+              {arcQuoteType === 'amend' && (
+                <span className="ml-2" data-testid="cpq-quote-amend-effective-date">
+                  {cpqQuote.arcEffectiveDate
+                    ? t('cpq.quotes.detail.amendEffectiveDate', 'Takes effect on {date}', {
+                        date: formatDisplayDate(cpqQuote.arcEffectiveDate, locale) ?? cpqQuote.arcEffectiveDate,
+                      })
+                    : t('cpq.quotes.detail.amendEffectiveOnActivation', 'Takes effect on the activation day')}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -853,13 +906,12 @@ export default function CpqQuoteDetailPage(props: { params?: { id?: string } }) 
           sales-document detail layout. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <MetaCard label={t('cpq.quotes.detail.meta.customer', 'Customer')}>
-          {cpqQuote.customerName ? (
-            <span className="font-medium">{cpqQuote.customerName}</span>
-          ) : (
-            <span className="font-mono text-xs text-muted-foreground">
-              {cpqQuote.customerId.slice(0, 8)}…
-            </span>
-          )}
+          <CustomerLink
+            className="font-medium"
+            customerId={cpqQuote.customerId}
+            customerKind={cpqQuote.customerKind}
+            name={cpqQuote.customerName}
+          />
         </MetaCard>
         <MetaCard label={t('cpq.quotes.detail.meta.version', 'Version')}>
           <span className="font-medium">v{cpqQuote.version}</span>

@@ -134,8 +134,10 @@ export async function processUsageForAccount(
   account: BillingAccount,
   period: BillPeriod,
   usageItems: readonly BillingItem[],
-  options: { after?: Date | null } = {},
+  options: { after?: Date | null; hasUnratedUsage?: boolean } = {},
 ): Promise<UsageRunResult> {
+  // The chunk preload found no unrated usage for the account: nothing to bill.
+  if (options.hasUnratedUsage === false) return EMPTY_RESULT
   const aggregateRows = await fetchUsageAggregate(em, account, period, options.after ?? null)
   if (aggregateRows.length === 0) return EMPTY_RESULT
 
@@ -182,6 +184,8 @@ export async function processUsageForAccount(
       // Tiered rates are always net (P-D4); a simple rate keeps the item basis.
       priceBasis: isSimpleFlat ? priceBasisOf(item.priceBasis) : 'net',
       taxRate: itemTaxRate(item),
+      // UC-B11: only on categorized items, so other lines keep today's shape.
+      ...(item.taxCategory ? { taxCategoryCode: item.taxCategory } : {}),
       metadataExtra: {
         uom_code: uom,
         usage_record_count: recordCount,

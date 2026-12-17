@@ -5,7 +5,7 @@ import type { TenantScope } from '../../types'
  * cpqQuotingService / cpqOrderService unit tests.
  *
  * Mirrors the subset of EM surface those services touch:
- *   findOne / find / findAndCount / count / create / persist / flush.
+ *   findOne / find / findAndCount / count / create / persist / flush / execute.
  *
  * `create` returns a shallow-cloned input with a synthetic id when none was
  * supplied — this matches the runtime behavior of `em.create()` returning
@@ -36,6 +36,8 @@ export interface MockEm {
   create: jest.MockedFunction<(entity: unknown, data: Record<string, unknown>) => unknown>
   persist: jest.MockedFunction<(entity: unknown) => unknown>
   flush: jest.MockedFunction<() => Promise<void>>
+  /** Raw SQL (the advisory locks of the code allocation). */
+  execute: jest.MockedFunction<(sql: string, params?: unknown[]) => Promise<unknown>>
 }
 
 let __syntheticIdSequence = 0
@@ -54,6 +56,7 @@ export function createMockEm(): MockEm {
     })),
     persist: jest.fn(),
     flush: jest.fn().mockResolvedValue(undefined),
+    execute: jest.fn().mockResolvedValue([]),
   }
   em.fork.mockReturnValue(em)
   em.transactional.mockImplementation((callback) => callback(em))

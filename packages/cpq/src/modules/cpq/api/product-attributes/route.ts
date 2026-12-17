@@ -6,6 +6,8 @@ import { cpqProductAttributeCreateSchema, cpqProductAttributeUpdateSchema } from
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
+import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catalogRuleErrors'
+import { assertAttributeFulfillmentConfig } from '../../services/assetFulfillment'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.products.view'] },
@@ -39,6 +41,8 @@ export function serializeAttribute(item: CpqProductAttribute) {
     helpText: item.helpText,
     sortOrder: item.sortOrder,
     isRequired: item.isRequired,
+    isUnique: item.isUnique,
+    isSearchable: item.isSearchable,
     isActive: item.isActive,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
@@ -100,12 +104,16 @@ export async function POST(req: Request) {
     if (!productId) {
       return NextResponse.json({ error: 'productId or specId with valid specification required' }, { status: 400 })
     }
+    // Spec 2026-12-10 UC-C2, rules 6 and 9.
+    await assertAttributeFulfillmentConfig(ctx.em, scope, body)
 
     const entity = ctx.em.create(CpqProductAttribute, { ...body, productId, ...scope })
     await ctx.em.flush()
 
     return NextResponse.json(serializeAttribute(entity), { status: 201 })
   } catch (err) {
+    const ruleResponse = catalogRuleErrorResponse(err)
+    if (ruleResponse) return ruleResponse
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
@@ -127,11 +135,16 @@ export async function PUT(req: Request) {
     const entity = await ctx.em.findOne(CpqProductAttribute, { id, ...scope })
     if (!entity) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
+    // Spec 2026-12-10 UC-C2, rules 6 and 9: checked only when a field they read changes.
+    await assertAttributeFulfillmentConfig(ctx.em, scope, { ...entity, ...updates }, entity)
+
     ctx.em.assign(entity, updates)
     await ctx.em.flush()
 
     return NextResponse.json(serializeAttribute(entity))
   } catch (err) {
+    const ruleResponse = catalogRuleErrorResponse(err)
+    if (ruleResponse) return ruleResponse
     if (err instanceof z.ZodError) {
       return NextResponse.json({ error: 'Validation error', details: err.issues }, { status: 400 })
     }
@@ -169,7 +182,7 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       summary: 'List configurable attributes of a product or specification',
-      description: 'Ordered by sortOrder. Each attribute has a `resolutionTime` of design_time (fixed per offering) or run_time (chosen when quoting).',
+      description: 'Ordered by sortOrder. Each attribute has a `resolutionTime` of design_time (fixed per offering), run_time (chosen when quoting) or fulfillment_time (captured on the asset at installation, never asked at sale), and the `isUnique` / `isSearchable` flags of fulfillment-time attributes.',
       query: cpqPaginationQuery.extend({
         productId: z.string().uuid().optional(),
         specId: z.string().uuid().optional(),
@@ -179,19 +192,26 @@ export const openApi: OpenApiRouteDoc = {
     },
     POST: {
       summary: 'Create a product attribute',
-      description: '`productId` is derived from `specId` when omitted.',
+      description:
+        '`productId` is derived from `specId` when omitted. `fulfillment_time` needs an assetizable specification; ' +
+        '`isUnique` / `isSearchable` need a fulfillment-time attribute of type text, number, select, enum or reference.',
       requestBody: { schema: cpqProductAttributeCreateSchema },
       responses: [{ status: 201, description: 'Created attribute' }],
       errors: [
         cpqErrorDoc(400, 'Validation error, or neither productId nor a valid specId given'),
+        catalogRuleErrorDoc(400, '`cpq.attribute.fulfillment_time_not_assetizable` (`params: { specName, specCode }`) or `cpq.attribute.flags_not_supported` (`params.reason` `not_fulfillment_time` or `attribute_type`)'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },
     PUT: {
       summary: 'Update a product attribute',
+      description: 'The fulfillment-time rules of create apply when `resolutionTime`, `specId`, `attributeType`, `isUnique` or `isSearchable` changes.',
       requestBody: { schema: cpqProductAttributeUpdateSchema },
       responses: [{ status: 200, description: 'Updated attribute' }],
-      errors: CPQ_CRUD_BY_ID_ERRORS,
+      errors: [
+        ...CPQ_CRUD_BY_ID_ERRORS,
+        catalogRuleErrorDoc(400, '`cpq.attribute.fulfillment_time_not_assetizable` or `cpq.attribute.flags_not_supported`'),
+      ],
     },
     DELETE: {
       summary: 'Soft-delete a product attribute',

@@ -15,7 +15,8 @@ import { SCHEDULED_RUN_TIME_PATTERN } from '../data/validators'
  *     follows the setting. The worker re-reads the setting at run time, so
  *     the setting wins even over a row toggled by hand.
  *   - Stale Bill Run reaper (every 15 minutes) and prepaid balance
- *     reconciliation (daily 03:30 UTC): ONE row per TENANT each
+ *     reconciliation (daily 03:30 UTC) and the purge of failed payment
+ *     import files (daily 04:00 UTC): ONE row per TENANT each
  *     (`scopeType: 'tenant'`); the job covers every organization of the
  *     tenant. Per-tenant rows keep organizations created later covered and
  *     keep the tenant far below the scheduler's active-row limit.
@@ -48,12 +49,20 @@ const logger = createLogger('billing')
 export const BILL_RUN_SCHEDULE_QUEUE = 'billing-scheduled-bill-run'
 export const REAP_STALE_RUNS_QUEUE = 'billing-reap-stale-runs'
 export const RECONCILE_PREPAID_QUEUE = 'billing-reconcile-prepaid-balances'
+export const PURGE_IMPORT_FILES_QUEUE = 'billing-purge-payment-import-files'
+/**
+ * Not a scheduler target: `billing.invoices.post` enqueues one job per posted
+ * document after the commit (`lib/pdf/freezeQueue.ts`,
+ * `workers/freeze-invoice-pdf.ts`). Kept out of `KIND_BY_QUEUE` on purpose.
+ */
+export const FREEZE_INVOICE_PDF_QUEUE = 'billing-freeze-invoice-pdf'
 
 export const DEFAULT_SCHEDULED_RUN_TIME = '02:00'
 export const REAP_STALE_RUNS_CRON = '*/15 * * * *'
 export const RECONCILE_PREPAID_CRON = '30 3 * * *'
+export const PURGE_IMPORT_FILES_CRON = '0 4 * * *'
 
-export type BillingScheduleKind = 'bill-run' | 'reap-stale-runs' | 'reconcile-prepaid'
+export type BillingScheduleKind = 'bill-run' | 'reap-stale-runs' | 'reconcile-prepaid' | 'purge-import-files'
 export type TenantScheduleKind = Exclude<BillingScheduleKind, 'bill-run'>
 
 export type ScheduleScope = { tenantId: string; organizationId: string }
@@ -185,6 +194,15 @@ export function tenantScheduleRegistrations(tenantId: string): TenantScheduleReg
       scheduleValue: RECONCILE_PREPAID_CRON,
       targetQueue: RECONCILE_PREPAID_QUEUE,
     },
+    {
+      ...base,
+      id: tenantScheduleId('purge-import-files', tenantId),
+      name: 'Billing: purge failed payment import files',
+      description:
+        'Every day at 04:00 UTC, all organizations of the tenant: clears the stored CSV (payer names and bank accounts) of payment imports failed for over 30 days or deleted. Such an import can no longer be retried.',
+      scheduleValue: PURGE_IMPORT_FILES_CRON,
+      targetQueue: PURGE_IMPORT_FILES_QUEUE,
+    },
   ]
 }
 
@@ -211,6 +229,7 @@ const KIND_BY_QUEUE: Record<string, BillingScheduleKind> = {
   [BILL_RUN_SCHEDULE_QUEUE]: 'bill-run',
   [REAP_STALE_RUNS_QUEUE]: 'reap-stale-runs',
   [RECONCILE_PREPAID_QUEUE]: 'reconcile-prepaid',
+  [PURGE_IMPORT_FILES_QUEUE]: 'purge-import-files',
 }
 
 function resolveEventBus(container: SchedulerContainer | undefined | null): EventBusLike | null {
@@ -554,12 +573,13 @@ export async function unregisterSchedulesForDeletedDirectoryRecord(
   if (source === 'tenant') {
     const tenantId = tenantIdFromDirectoryEvent('tenant', payload)
     if (!tenantId) return null
-    const rows: Array<{ kind: BillingScheduleKind; row: ScheduledJobRow }> = (
-      ['reap-stale-runs', 'reconcile-prepaid'] as const
-    ).map((kind) => ({
-      kind,
-      row: { id: tenantScheduleId(kind, tenantId), tenantId, organizationId: null },
-    }))
+    // Every tenant row billing registers (one list: a new kind is removed too).
+    const rows: Array<{ kind: BillingScheduleKind; row: ScheduledJobRow }> = tenantScheduleRegistrations(tenantId).map(
+      (registration) => ({
+        kind: KIND_BY_QUEUE[registration.targetQueue],
+        row: { id: registration.id, tenantId, organizationId: null },
+      }),
+    )
     // A failed lookup must not drop the organizations' rows silently: throw so the caller retries.
     const organizationIds = container && resolveScheduler(container) ? await lookupOrganizations(container, tenantId) : []
     for (const organizationId of organizationIds) {

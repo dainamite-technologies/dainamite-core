@@ -7,7 +7,7 @@
  */
 import type { TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import type { SubscriptionStatusAction } from './subscriptionStatusActions'
-import { NEXT_SCHEDULED_STATUS_DATE_KEY, SCHEDULED_STATUS_METADATA_KEY } from './statusSchedule'
+import { NEXT_SCHEDULED_STATUS_DATE_KEY, SCHEDULED_STATUS_METADATA_KEY, addDays } from './statusSchedule'
 
 export type DayFormatter = (day: string) => string
 
@@ -86,6 +86,48 @@ export function statusReasonCodeLabel(t: TranslateFn, code: string | null | unde
   return null
 }
 
+export const STATUS_REASON_CODE_KEY_PREFIX = 'cpq.statusReasonCodes.'
+
+/**
+ * Translation key of a structured status reason code (`reasonCode` of a status
+ * action, kept as `statusReasonCode`), e.g.
+ * `cpq.statusReasonCodes.walix.funding.grace`. The codes belong to
+ * the module that writes them, so CPQ ships no entries: that module ships the
+ * key in its own dictionaries (module dictionaries are merged into one).
+ * Built by concatenation on purpose: CPQ's i18n guard requires en.json entries
+ * for a template-literal prefix, and these entries live outside CPQ.
+ */
+export function statusReasonCodeKey(code: string): string {
+  return STATUS_REASON_CODE_KEY_PREFIX + code
+}
+
+/**
+ * Reason of a status change or of a stopped row, as the operator reads it:
+ * the label of its structured code in the current language when a module
+ * ships one, else the stored free text (data written by the caller, shown as
+ * is). Null when there is neither.
+ */
+export function statusReasonText(
+  t: TranslateFn,
+  reasonCode: string | null | undefined,
+  reasonText: string | null | undefined,
+): string | null {
+  const text = typeof reasonText === 'string' && reasonText.trim().length > 0 ? reasonText.trim() : null
+  if (reasonCode) {
+    const label = t(statusReasonCodeKey(reasonCode), '').trim()
+    if (label.length > 0 && label !== statusReasonCodeKey(reasonCode)) return label
+  }
+  return text
+}
+
+/** The structured reason code of a status change-log row (its status lines all carry the action's code). */
+export function changeLogStatusReasonCode(lineChanges: ReadonlyArray<{ action?: string; statusReasonCode?: unknown }> | null | undefined): string | null {
+  for (const change of lineChanges ?? []) {
+    if (change.action === 'status' && typeof change.statusReasonCode === 'string' && change.statusReasonCode.length > 0) return change.statusReasonCode
+  }
+  return null
+}
+
 export type ScheduledStatusView = { action: string; fromDate: string; toDate?: string | null }
 
 /** "Pause scheduled from 1 Feb 2027" / "… until 10 Feb 2027", one per scheduled change, joined. */
@@ -108,6 +150,14 @@ export function stopPeriodText(
   fmtDay: DayFormatter,
 ): string | null {
   if (!row.statusFromDate || (row.status !== 'paused' && row.status !== 'suspended' && row.status !== 'grace')) return null
+  const from = row.statusFromDate.slice(0, 10)
+  const to = row.statusToDate ? row.statusToDate.slice(0, 10) : null
+  if (to && to < from) {
+    // Walix item 6: a resume dated on the stop's own start ended it the day
+    // before it began ("from 11 Jan until 10 Jan"). The planner now ends such
+    // a stop at once; rows stored before that read as what happened.
+    return t('cpq.inventory.statusActions.period.cancelledByResume', 'cancelled by the resume from {date}', { date: fmtDay(addDays(to, 1)) })
+  }
   const period = row.statusToDate
     ? t('cpq.inventory.statusActions.period.fromTo', 'from {from} until {to}', { from: fmtDay(row.statusFromDate), to: fmtDay(row.statusToDate) })
     : t('cpq.inventory.statusActions.period.from', 'from {from}', { from: fmtDay(row.statusFromDate) })

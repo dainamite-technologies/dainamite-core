@@ -268,7 +268,8 @@ export async function renderInvoicePdf(model: InvoiceDocumentModel, opts: { logo
   layout.y -= 14
 
   // ── VAT summary (right half) + totals ──
-  const summaryColumns = [60, 75, 70, 85]
+  // UC-B11: a VAT category prints its label next to the rate, so the rate column grows.
+  const summaryColumns = [model.vatSummary.categorized ? 140 : 60, 75, 70, 85]
   const summaryX = PAGE_WIDTH - MARGIN - summaryColumns.reduce((s, w) => s + w, 0)
   layout.ensure(SMALL_SIZE + 30 + model.vatSummary.rows.length * (BODY_SIZE + 7))
   layout.text(model.vatSummary.heading, summaryX, { size: SMALL_SIZE, bold: true, color: MUTED })

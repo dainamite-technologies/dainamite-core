@@ -13,7 +13,17 @@ import {
   type AiApiOperationResponse,
 } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-api-operation-runner'
 import type { AiToolDefinition } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/types'
+import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import type { BillingToolContext } from './types'
+import type { LabelTranslate } from '../lib/itemLabels'
+
+/** Translator and locale of the current request, for approval cards and results in the operator's language. */
+export type ViewContext = { t: LabelTranslate; locale: string | null }
+
+export async function viewContext(): Promise<ViewContext> {
+  const { translate, locale } = await resolveTranslations()
+  return { t: (key, fallback, params) => translate(key, fallback, params), locale }
+}
 
 export const DEFAULT_LIST_LIMIT = 25
 export const MAX_LIST_LIMIT = 100

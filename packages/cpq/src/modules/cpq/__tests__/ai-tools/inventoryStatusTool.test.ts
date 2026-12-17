@@ -110,6 +110,50 @@ describe('cpq.change_subscription_status', () => {
     })
   })
 
+  it('sends a reason code and an opt-in resume the route validator accepts (Walix L3, L4)', async () => {
+    api.on('POST', '/cpq/inventory/subscriptions/actions', { subscription: { id: SUBSCRIPTION_ID }, subscriptionItemIds: [ITEM_ID], effect: 'now' })
+    const input = tool().inputSchema.parse({
+      subscriptionId: SUBSCRIPTION_ID,
+      subscriptionItemId: ITEM_ID,
+      action: 'resume',
+      reason: 'Balance topped up',
+      reasonCode: 'prepaid.topped_up',
+      keepLaterStops: true,
+    })
+    await tool().handler(input, approvedCtx())
+    const [write] = api.writes()
+    expect(write.body).toEqual({
+      subscriptionId: SUBSCRIPTION_ID,
+      subscriptionItemId: ITEM_ID,
+      action: 'resume',
+      reason: 'Balance topped up',
+      reasonCode: 'prepaid.topped_up',
+      keepLaterStops: true,
+    })
+    expect(() => cpqSubscriptionStatusActionSchema.parse(write.body)).not.toThrow()
+  })
+
+  it('never sends keepLaterStops on another action', async () => {
+    api.on('POST', '/cpq/inventory/subscriptions/actions', { subscription: { id: SUBSCRIPTION_ID }, subscriptionItemIds: [ITEM_ID] })
+    const input = tool().inputSchema.parse({ subscriptionId: SUBSCRIPTION_ID, subscriptionItemId: ITEM_ID, action: 'pause', keepLaterStops: true })
+    await tool().handler(input, approvedCtx())
+    expect(api.writes()[0].body).not.toHaveProperty('keepLaterStops')
+  })
+
+  it('previews the reason code and the kept later stops', async () => {
+    const preview = await tool().loadBeforeRecord!(
+      { subscriptionId: SUBSCRIPTION_ID, subscriptionItemId: ITEM_ID, action: 'resume', reason: 'Balance topped up', reasonCode: 'prepaid.topped_up', keepLaterStops: true },
+      makeCtx(),
+    )
+    expect(preview).toMatchObject({
+      after: { status: 'Active; the stops scheduled after Dec 1, 2026 stay', reason: 'Balance topped up (prepaid.topped_up)' },
+    })
+  })
+
+  it('refuses a malformed reason code', () => {
+    expect(() => tool().inputSchema.parse({ subscriptionId: SUBSCRIPTION_ID, action: 'pause', reasonCode: 'not a code' })).toThrow()
+  })
+
   it('rejects unknown fields (strict input)', () => {
     expect(() => tool().inputSchema.parse({ subscriptionId: SUBSCRIPTION_ID, action: 'pause', status: 'paused' })).toThrow()
   })

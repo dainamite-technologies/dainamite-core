@@ -1,5 +1,90 @@
 # @dainamite/cpq-billing-connector
 
+## 6.4.1
+
+### Patch Changes
+
+- 24760a2: The subscription Billing account card formats money like its host CPQ subscription page (`en-US` currency format), so the page no longer mixes `COP 79,900` with `115.081 COP`; dates already follow the UI language through `formatDisplayDate`, as the page now does too.
+
+## 6.4.0
+
+### Minor Changes
+
+- bcfb0c1: Subscription billing account card (spec `2026-12-15-walix-iteration-2-feedback`, K1). The "Billing account" button in the CPQ subscription header is replaced by a "Billing account" card under the subscription's detail cards: per billing account the name (link to the account), mode, active state, funding state, balance (prepaid, with its status) or balance due (postpaid), overdue amount and count, shortfall and grace end when billing sends them, next bill date and the last invoice. Same features as before (`billing.item.view`, `billing.account.view`); the account row and the account summary load independently, so one failing read never blanks the card.
+
+  **Consumer action.** The widget `cpq_billing_connector.injection.subscription-billing-account` moved from `cpq.subscription.detail:header-actions` to `cpq.subscription.detail:cards`, which `@dainamite/cpq` renders from 1.10.0. The `@dainamite/cpq` peer range is now `^1.10.0`: with an older cpq the spot does not exist, and the subscription page would show neither the old button nor the card. An app that hid or replaced the widget in the header spot must move that override to the cards spot. Funding state, shortfall and grace end show with a `@dainamite/billing` that returns them on the accounts list; with an older billing the card leaves them out.
+
+## 6.3.0
+
+### Minor Changes
+
+- 22f8ada: The CPQ subscription page header gets a "Billing account" button that opens the billing account(s) of the subscription's billing items.
+
+## 6.2.1
+
+### Patch Changes
+
+- 2b9135d: An Amend keeps a removed one-time billing item whose charge is already incurred. A plan change effective on the installation day used to end the removed one-time installation item the day before its start, so the installation was never billed. The amended subscriber now leaves a `one_time` item whose bill start is on or before the effective date as it is (`keepIncurredOneTime` in `lib/arcEndDate.ts`). A one-time item that would charge after the effective date still ends before its start. Cancel, supersede and terminate are unchanged.
+
+## 6.2.0
+
+### Minor Changes
+
+- 50b691e: Invoice lines can carry the CPQ charge name. CPQ now sends an optional `name` on each charge of the `cpq.subscription.activated` / `amended` / `renewed` payloads (the CPQ charge name, or several joined with " + "; absent when a contributing charge has no name), next to the unchanged generic `description`. The connector uses it as the Billing Item text (`Fibra 300 - Servicio mensual` instead of `Fibra 300 - Recurring charge`) when the new connector setting `invoice_line_charge_names` is on. The setting is off by default, so existing installations keep today's invoice text: turn it on with `yarn mercato cpq_billing_connector invoice-line-names --on [--tenant <id>]` or `setInvoiceLineChargeNames(container, true, { tenantId })`. Needs the Open Mercato `configs` module. Only Billing Items created after the switch change; `source_ref` keys stay the same.
+
+## 6.1.1
+
+### Patch Changes
+
+- 50bf11e: Widen `@open-mercato/*` peer dependency ranges from `^0.9.0` to `>=0.9.0 <0.11.0` so apps on Open Mercato 0.10.x install without unmet-peer warnings.
+
+## 6.1.0
+
+### Minor Changes
+
+- 3818b1c: Amend with an effective date, and the performer on every change log (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 4, UC-C5).
+
+  `@dainamite/cpq`:
+
+  - An amend quote can carry an effective date: `effectiveDate` (`YYYY-MM-DD`) on `POST /api/cpq/quotes/from-subscription` (type `amend` only; another type answers 400), and the new `POST /api/cpq/quotes/{quoteId}/amend-meta` `{ effectiveDate: 'YYYY-MM-DD' | null }` (feature `cpq.arc.amend.manage`) to set or clear it on an editable amend quote. The date is copied to the order at conversion and returned as `arcEffectiveDate` on the quote and the order.
+  - Bounds (CD2, CD3): not before today (no backdating; at activation, not before the activation date when that is later), not before the start date of a target subscription, and a day after today needs `allowFutureProcessingDates` in the CPQ settings. Refusals are 422 `cpq.arc.effective_date_out_of_range` with `params { effectiveDate, reason, processingDate?, today, subscriptionId?, subscriptionCode?, subscriptionStartDate? }`, `reason` `before_processing_date`, `after_today` or `before_subscription_start`. The date is checked when it is set and again when the order is activated; a refusal activates nothing.
+  - At activation the chosen date becomes the amendment change log's `effectiveAt` (midnight UTC of that day) and the `cpq.subscription.amended` event's `effectiveDate`, so billing switches on that day. The subscription items are still replaced at activation. Without a date nothing changes: the amendment takes effect when the order is activated.
+  - Every change log the activation writes (created, amend, renew, cancel, merge, device details) records the authenticated user in `performedByUserId` and the new `performedAt` (when it was performed). The change-log API adds `performedByName` and `performedByEmail`, and the subscription's Change History shows who did it and, for a later effective date, "Effective {date}".
+  - The activate route tells mutation guards the amend effective date: payload `{ action: 'activate', orderId, activationDate?, effectiveDate? }`.
+  - UI: the ARC drawer has an "Effective date" step for amend quotes; the quote banner and the activation dialog show when the amendment takes effect.
+  - Migration `Migration20261210110000_cpq_arc_effective_date` (additive): `arc_effective_date` (date, null) on `cpq_quote_configurations` and `cpq_order_configurations`, `performed_at` (timestamptz, null) on `cpq_subscription_change_logs`.
+
+  `@dainamite/cpq-billing-connector`:
+
+  - The `activation-before-billing-start` guard compares the amend `effectiveDate` from the guard payload instead of today (CA2): a dated amendment is refused only when its effective date is before billing of a target subscription starts, and is allowed when the date is on or after it even if the order is activated earlier. Cancel orders and undated amendments are still checked against today. A refusal for a dated amendment carries `effectiveDate` in the body and says to choose a later effective date (new i18n key `cpq_billing_connector.errors.effectiveDateBeforeBillingStart`).
+
+### Patch Changes
+
+- bb67ff8: Change the amend effective date at activation (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 4 follow-up, UC-C5).
+
+  `@dainamite/cpq`:
+
+  - `POST /api/cpq/orders/{orderId}/activate` accepts an optional `effectiveDate` (`YYYY-MM-DD` or `null`) for amend orders. It replaces the order's `arcEffectiveDate` for this activation and is stored on the order in the activation transaction; `null` clears it (the amendment takes effect on the activation day); omitted keeps the order's date, as before. A date that went stale between quote and activation no longer needs a cancelled order and a new quote.
+  - The override is checked like the quote's date: 422 `cpq.arc.effective_date_out_of_range` with the same `reason` values (`before_processing_date`, `after_today`, `before_subscription_start`); a refusal activates nothing and keeps the order's date. It becomes the amendment change log's `effectiveAt`, the `cpq.subscription.amended` event's `effectiveDate`, and the `effectiveDate` of the mutation guard payload.
+  - A non-null `effectiveDate` on an order that is not an amendment answers 400 (validation) before guards run.
+  - The activation dialog of an amend order has an "Effective date" field, prefilled with the order's date (empty = the activation day) and sent only when changed; a date that has passed is pointed out.
+
+  `@dainamite/cpq-billing-connector`:
+
+  - The Billing tab hint "can be activated from" uses the same day as the activation guard: a dated amendment is compared on its effective date (the hint shows when that date is before billing starts, with its own message, `cpq_billing_connector.orderSetup.earliestEffectiveDate`), cancels and undated amendments still on today. `GET /api/cpq_billing_connector/order-setups/{orderId}` adds `effectiveDate` (amend orders with a date, otherwise null).
+  - The guard's refusal of a dated amendment now says the date can be changed on the quote or when activating.
+
+## 6.0.0
+
+### Patch Changes
+
+- Updated dependencies [5859a15]
+- Updated dependencies [ff7c6f4]
+- Updated dependencies [1ed9612]
+- Updated dependencies [ebae7e0]
+- Updated dependencies [8e6f5e4]
+  - @dainamite/billing@2.0.0
+
 ## 5.4.0
 
 ### Minor Changes

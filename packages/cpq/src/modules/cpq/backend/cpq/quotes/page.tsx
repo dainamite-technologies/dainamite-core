@@ -1,7 +1,8 @@
 "use client"
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
@@ -11,6 +12,7 @@ import { Alert } from '@open-mercato/ui/primitives/alert'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { CpqListView, useCpqListData } from '../../../components/CpqListView'
+import { CustomerLink } from '../../../components/CustomerLink'
 import {
   quoteCpqStatusMap,
   type QuoteCpqStatus,
@@ -23,6 +25,8 @@ type QuoteConfig = {
   /** Resolved from SalesQuote.quoteNumber by the list API. */
   quoteNumber: string | null
   customerId: string
+  customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   version: number
   currencyCode: string
@@ -191,6 +195,7 @@ function CustomerPickerModal({ open, onClose, onSelect, creating, error }: Custo
 export default function CpqQuotesListPage() {
   const router = useRouter()
   const t = useT()
+  const locale = useLocale()
 
   const data = useCpqListData<QuoteConfig>({
     endpoint: '/api/cpq/quotes',
@@ -279,6 +284,18 @@ export default function CpqQuotesListPage() {
         ),
       },
       {
+        id: 'customer',
+        header: t('cpq.quotes.table.customer', 'Customer'),
+        cell: ({ row }) => (
+          <CustomerLink
+            className="text-sm"
+            customerId={row.original.customerId}
+            customerKind={row.original.customerKind}
+            name={row.original.customerName}
+          />
+        ),
+      },
+      {
         accessorKey: 'cpqStatus',
         header: t('cpq.quotes.table.status', 'Status'),
         cell: ({ row }) => (
@@ -320,12 +337,12 @@ export default function CpqQuotesListPage() {
         header: t('cpq.quotes.table.createdAt', 'Created'),
         cell: ({ row }) => (
           <span className="text-xs text-muted-foreground">
-            {new Date(row.original.createdAt).toLocaleDateString()}
+            {formatDisplayDate(row.original.createdAt, locale) ?? row.original.createdAt}
           </span>
         ),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   return (

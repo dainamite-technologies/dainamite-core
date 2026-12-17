@@ -69,6 +69,8 @@ export const openApi = createBillingCrudOpenApi({
       'Appends a new line to a draft invoice (e.g. operator adds a ' +
       'one-off adjustment). Writes a `BillingDraftInvoiceEdit` audit row ' +
       '(action=`line_added`, `before_json=null`). Recomputes invoice ' +
-      'totals. Refuses non-draft invoices.',
+      'totals. Refuses non-draft invoices. Optional `taxCategory`: a VAT category code from the ' +
+      'settings list, snapshotted with its label in the invoice language (never changes amounts); an unknown ' +
+      'code answers 422 `billing.item.tax_category_unknown`.',
   },
 })

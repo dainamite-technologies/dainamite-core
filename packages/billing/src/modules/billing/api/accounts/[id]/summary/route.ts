@@ -56,7 +56,9 @@ export const openApi = {
         'Overdue = past due date with outstanding > 0. `credit_amount` = unallocated payments + open credit memos. ' +
         'Spec F (account workspace) adds `billing_mode`, `bill_cycle`, `next_bill_date`, `last_invoice` ' +
         '(`{ id, number, issue_date, total_gross }` or null) and, for prepaid accounts, `prepaid { balance, ' +
-        'balance_status, credit_limit, last_statement }` (null for postpaid).',
+        'balance_status, credit_limit, last_statement, grace }` (null for postpaid). `grace` is the grace days in ' +
+        'force: `{ installation_days, installation_source, renewal_days, renewal_source }`, each source `account` (own ' +
+        'value) or `organization` (default); null unless the organization runs funded prepaid (`reserve` mode).',
     },
   },
 }

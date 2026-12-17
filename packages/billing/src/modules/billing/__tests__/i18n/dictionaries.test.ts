@@ -62,3 +62,30 @@ describe('billing i18n dictionaries', () => {
     }
   })
 })
+
+/**
+ * Walix iteration 2, B6: `es` showed "Vencida" for the funding state lapsed
+ * (service stopped for missing funds) and "Vencida" / "Vencido" for overdue
+ * invoices and amounts; `pl` and `de` reused the expired top-up word. Each
+ * funding state reads differently from overdue, expired and the other states.
+ */
+describe('billing i18n: funding state labels', () => {
+  const COLLIDING_KEYS = [
+    'billing.invoices.overdue',
+    'billing.invoices.filters.overdue',
+    'billing.accounts.columns.overdue',
+    'billing.accounts.summary.overdue',
+    'billing.topups.status.expired',
+  ]
+  const STATES = ['funded', 'unfunded', 'grace', 'lapsed', 'not_started']
+
+  it.each(locales)('%s: the funding states are distinct and not an overdue / expired word', (locale) => {
+    const dict = load(locale)
+    const labels = STATES.map((state) => dict[`billing.funding.state.${state}`]?.trim().toLowerCase())
+    expect(new Set(labels).size).toBe(STATES.length)
+    const lapsed = dict['billing.funding.state.lapsed']?.trim().toLowerCase()
+    for (const key of COLLIDING_KEYS) {
+      if (dict[key]) expect(dict[key].trim().toLowerCase()).not.toBe(lapsed)
+    }
+  })
+})

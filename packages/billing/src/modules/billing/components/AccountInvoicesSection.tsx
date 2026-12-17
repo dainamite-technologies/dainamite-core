@@ -1,6 +1,6 @@
 "use client"
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { Stat, StatCard } from './DetailFields'
 import { InvoicesTable, formatMoney } from './InvoicesTable'
@@ -28,6 +28,7 @@ export function AccountInvoicesSection({
   showSummary?: boolean
 }) {
   const t = useT()
+  const locale = useLocale()
   const [summary, setSummary] = React.useState<AccountSummary | null>(null)
 
   React.useEffect(() => {
@@ -52,15 +53,15 @@ export function AccountInvoicesSection({
         <StatCard>
           <Stat
             label={t('billing.accounts.summary.open', 'Open receivables')}
-            value={formatMoney(summary.open_amount, summary.currency_code)}
+            value={formatMoney(summary.open_amount, summary.currency_code, locale)}
           />
           <Stat
             label={t('billing.accounts.summary.overdue', 'Overdue')}
-            value={`${formatMoney(summary.overdue_amount, summary.currency_code)} (${summary.overdue_count})`}
+            value={`${formatMoney(summary.overdue_amount, summary.currency_code, locale)} (${summary.overdue_count})`}
           />
           <Stat
             label={t('billing.accounts.summary.credit', 'Unapplied credit')}
-            value={formatMoney(summary.credit_amount, summary.currency_code)}
+            value={formatMoney(summary.credit_amount, summary.currency_code, locale)}
           />
         </StatCard>
       ) : null}

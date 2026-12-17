@@ -14,6 +14,9 @@ import { resolveManualAdjustments } from './priceAdjustments/resolveManualAdjust
 import { withChargeWaterfall } from './priceAdjustments/chargeWaterfall'
 import { withQuotePricingWrite } from './priceAdjustments/quotePricingWrite'
 import { SALES_CACHE_RESOURCES, invalidateSalesListCache } from '../lib/salesListCache'
+import { assertAmendEffectiveDateAllowed } from '../lib/arcEffectiveDate'
+import { buildSalesCustomerSnapshot, loadSalesCustomerSnapshot } from '../lib/salesCustomerSnapshot'
+import { buildPricingConfiguration } from '../lib/pricingContext'
 import { emitQuoteWriteEvents, type QuoteWriteEvents } from './priceAdjustments/quotePricingEvents'
 import { computeWaterfallSummary } from './priceAdjustments/pricingSnapshot'
 import { storedRuleCodes, withoutSchedule } from '../lib/priceSchedule'
@@ -127,7 +130,7 @@ export class DefaultCpqQuotingService {
     }
 
     // Build customer snapshot
-    const customerSnapshot = buildCustomerSnapshot(customer)
+    const customerSnapshot = buildSalesCustomerSnapshot(customer)
 
     // Build initial quote context from customer
     const quoteContext: Record<string, string | number | boolean> = {
@@ -137,6 +140,10 @@ export class DefaultCpqQuotingService {
     if (customer.companyProfile?.domain) quoteContext.customer_domain = customer.companyProfile.domain
 
     const currencyCode = input.currencyCode ?? await getBaseCurrencyCode(em, scope)
+    // Internal quote (spec 2026-12-15, C1): stored on the configuration and
+    // mirrored into the sales quote metadata, so a core filter or interceptor
+    // can find it later. Never changed after create.
+    const isInternal = input.internal === true
 
     let salesQuote: SalesQuote
     let salesQuoteId: string
@@ -165,6 +172,7 @@ export class DefaultCpqQuotingService {
 
       salesQuote = existing
       salesQuoteId = existing.id
+      if (isInternal) salesQuote.metadata = { ...(salesQuote.metadata ?? {}), cpqInternal: true }
     } else {
       // Create new SalesQuote — assign UUID upfront so CpqQuoteConfiguration can reference it before flush
       salesQuoteId = crypto.randomUUID()
@@ -190,6 +198,7 @@ export class DefaultCpqQuotingService {
         grandTotalNetAmount: '0',
         grandTotalGrossAmount: '0',
         lineItemCount: 0,
+        ...(isInternal ? { metadata: { cpqInternal: true } } : {}),
         createdAt: new Date(),
         updatedAt: new Date(),
       })
@@ -208,6 +217,7 @@ export class DefaultCpqQuotingService {
       quoteContext,
       validationResult: { valid: true, errors: [] },
       pricingSummary: emptyPricingSummary(currencyCode),
+      isInternal,
     })
     em.persist(cpqConfig)
 
@@ -294,12 +304,13 @@ export class DefaultCpqQuotingService {
       })
     }
 
-    // Merge context: quoteContext + designTimeValues + user configuration
-    const mergedConfig = {
-      ...(cpqConfig.quoteContext ?? {}),
-      ...(offering?.designTimeValues ?? {}),
-      ...item.configuration,
-    }
+    // Merge context: quote_type + quoteContext + designTimeValues + user configuration
+    const mergedConfig = buildPricingConfiguration({
+      quoteType: cpqConfig.quoteType,
+      quoteContext: cpqConfig.quoteContext,
+      designTimeValues: offering?.designTimeValues,
+      configuration: item.configuration,
+    })
 
     // If termMonths is provided, include it in the merged config for pricing
     if (item.termMonths) {
@@ -558,11 +569,12 @@ export class DefaultCpqQuotingService {
       })
     }
 
-    const mergedConfig = {
-      ...(cpqConfig.quoteContext ?? {}),
-      ...(offering?.designTimeValues ?? {}),
-      ...update.configuration,
-    }
+    const mergedConfig = buildPricingConfiguration({
+      quoteType: cpqConfig.quoteType,
+      quoteContext: cpqConfig.quoteContext,
+      designTimeValues: offering?.designTimeValues,
+      configuration: update.configuration,
+    })
 
     if (update.termMonths) {
       mergedConfig.term_months = update.termMonths
@@ -922,6 +934,9 @@ export class DefaultCpqQuotingService {
       quoteContext: original.quoteContext ? { ...original.quoteContext } : null,
       validationResult: { valid: true, errors: [] },
       pricingSummary: emptyPricingSummary(original.currencyCode),
+      // A clone is a standard quote even when the original is internal
+      // (spec 2026-12-15, C1): the operator cloned it to work on it.
+      isInternal: false,
     })
     em.persist(newCpqConfig)
     created.quote = newCpqConfig
@@ -1155,11 +1170,12 @@ export class DefaultCpqQuotingService {
         })
       }
 
-      const mergedConfig = {
-        ...(cpqConfig.quoteContext ?? {}),
-        ...(offering?.designTimeValues ?? {}),
-        ...lineConfig.configuration,
-      }
+      const mergedConfig = buildPricingConfiguration({
+        quoteType: cpqConfig.quoteType,
+        quoteContext: cpqConfig.quoteContext,
+        designTimeValues: offering?.designTimeValues,
+        configuration: lineConfig.configuration,
+      })
 
       if (lineConfig.termMonths) {
         mergedConfig.term_months = lineConfig.termMonths
@@ -1555,7 +1571,7 @@ export class DefaultCpqQuotingService {
       })), adjustments, cpqConfig.currencyCode))
     }
 
-    const { customerName, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
+    const { customerName, customerKind, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
 
     return {
       id: cpqConfig.id,
@@ -1563,12 +1579,15 @@ export class DefaultCpqQuotingService {
       quoteNumber: salesQuote.quoteNumber ?? '',
       customerId: cpqConfig.customerId,
       customerName,
+      customerKind,
       cpqStatus: cpqConfig.cpqStatus,
       version: cpqConfig.version,
       pricingRevision: cpqConfig.pricingRevision ?? 0,
       parentQuoteId: cpqConfig.parentQuoteId ?? null,
       currencyCode: cpqConfig.currencyCode,
       convertedOrderId,
+      arcEffectiveDate: toDateColumn(cpqConfig.arcEffectiveDate),
+      internal: cpqConfig.isInternal === true,
       validationResult: finalValidation,
       pricingSummary: finalPricing,
       lines,
@@ -1650,7 +1669,7 @@ export class DefaultCpqQuotingService {
       })
     }
 
-    const { customerName, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
+    const { customerName, customerKind, convertedOrderId } = await resolveQuoteSideData(em, cpqConfig)
 
     return {
       id: cpqConfig.id,
@@ -1658,12 +1677,15 @@ export class DefaultCpqQuotingService {
       quoteNumber: salesQuote.quoteNumber ?? '',
       customerId: cpqConfig.customerId,
       customerName,
+      customerKind,
       cpqStatus: cpqConfig.cpqStatus,
       version: cpqConfig.version,
       pricingRevision: cpqConfig.pricingRevision ?? 0,
       parentQuoteId: cpqConfig.parentQuoteId ?? null,
       currencyCode: cpqConfig.currencyCode,
       convertedOrderId,
+      arcEffectiveDate: toDateColumn(cpqConfig.arcEffectiveDate),
+      internal: cpqConfig.isInternal === true,
       validationResult,
       pricingSummary,
       lines,
@@ -1681,7 +1703,7 @@ export class DefaultCpqQuotingService {
 async function resolveQuoteSideData(
   em: EntityManager,
   cpqConfig: CpqQuoteConfiguration,
-): Promise<{ customerName: string | null; convertedOrderId: string | null }> {
+): Promise<{ customerName: string | null; customerKind: 'person' | 'company' | null; convertedOrderId: string | null }> {
   const scope = {
     organizationId: cpqConfig.organizationId,
     tenantId: cpqConfig.tenantId,
@@ -1698,37 +1720,8 @@ async function resolveQuoteSideData(
 
   return {
     customerName: customer?.displayName ?? null,
+    customerKind: customer?.kind === 'person' || customer?.kind === 'company' ? customer.kind : null,
     convertedOrderId: existingOrder?.orderId ?? null,
-  }
-}
-
-function buildCustomerSnapshot(customer: CustomerEntity): Record<string, unknown> {
-  return {
-    customer: {
-      id: customer.id,
-      kind: customer.kind,
-      displayName: customer.displayName,
-      primaryEmail: customer.primaryEmail ?? null,
-      primaryPhone: customer.primaryPhone ?? null,
-      personProfile: customer.personProfile
-        ? {
-            id: customer.personProfile.id,
-            firstName: customer.personProfile.firstName ?? null,
-            lastName: customer.personProfile.lastName ?? null,
-            preferredName: customer.personProfile.preferredName ?? null,
-          }
-        : null,
-      companyProfile: customer.companyProfile
-        ? {
-            id: customer.companyProfile.id,
-            legalName: customer.companyProfile.legalName ?? null,
-            brandName: customer.companyProfile.brandName ?? null,
-            domain: customer.companyProfile.domain ?? null,
-            websiteUrl: customer.companyProfile.websiteUrl ?? null,
-          }
-        : null,
-    },
-    contact: null,
   }
 }
 
@@ -1977,6 +1970,11 @@ export interface CancelMetaInput {
   etfCurrency?: string | null
 }
 
+/** Amend meta (spec 2026-12-10 dated fulfillment operations, UC-C5): null clears the date. */
+export interface AmendMetaInput {
+  effectiveDate: string | null
+}
+
 export interface MergeMetaInput {
   newTermStart: string | Date
   newTermEnd: string | Date
@@ -2058,6 +2056,8 @@ declare module './cpqQuotingService' {
       subscriptionId: string
       type: Exclude<CpqQuoteType, 'new'>
       renewTerm?: ArcRenewTermInput
+      /** Amend only (UC-C5): the day the amendment takes effect, `YYYY-MM-DD`. */
+      effectiveDate?: string | null
     }, scope: TenantScope): Promise<{ quoteId: string; cpqConfigId: string }>
     listTargetSubscriptions(quoteId: string, scope: TenantScope): Promise<TargetSubscriptionView[]>
     attachTargetSubscription(
@@ -2078,6 +2078,7 @@ declare module './cpqQuotingService' {
     ): Promise<TargetSubscriptionView>
     setCancelMeta(quoteId: string, meta: CancelMetaInput, scope: TenantScope): Promise<QuoteResult>
     setMergeMeta(quoteId: string, meta: MergeMetaInput, scope: TenantScope): Promise<QuoteResult>
+    setAmendMeta(quoteId: string, meta: AmendMetaInput, scope: TenantScope): Promise<QuoteResult>
     validateArcQuote(quoteId: string, scope: TenantScope, transactionEm?: EntityManager): Promise<ArcQuoteValidationResult>
   }
 }
@@ -2114,6 +2115,7 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     subscriptionId: string
     type: Exclude<CpqQuoteType, 'new'>
     renewTerm?: ArcRenewTermInput
+    effectiveDate?: string | null
   },
   scope: TenantScope,
 ): Promise<{ quoteId: string; cpqConfigId: string }> {
@@ -2135,6 +2137,14 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
   }
 
   await ensureNoConcurrentArcQuote(em, sub.id, scope)
+
+  // UC-C5, CD3: an amend effective date is checked now (today) and again at
+  // activation, when the processing date is known.
+  const effectiveDate = input.effectiveDate ?? null
+  if (effectiveDate) {
+    if (input.type !== 'amend') throw new QuotingError(400, 'effectiveDate is only allowed for type amend')
+    await assertAmendEffectiveDateAllowed(em, scope, { effectiveDate, subscriptions: [sub] })
+  }
 
   const items = await em.find(CpqInventorySubscriptionItem, {
     subscriptionId: sub.id,
@@ -2159,6 +2169,9 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     tenantId: scope.tenantId,
     quoteNumber,
     customerEntityId: sub.customerId,
+    // The sales quote page and the "New quotes" widget read the customer
+    // from the snapshot, as on quotes created by `createQuote`.
+    customerSnapshot: await loadSalesCustomerSnapshot(em, sub.customerId, scope),
     currencyCode: sub.currencyCode,
     subtotalNetAmount: '0',
     subtotalGrossAmount: '0',
@@ -2190,6 +2203,7 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     quoteContext: { arcSourceSubscriptionId: sub.id },
     validationResult: { valid: true, errors: [] },
     pricingSummary: emptyArcPricingSummary(sub.currencyCode),
+    arcEffectiveDate: effectiveDate,
   })
   em.persist(cpqConfig)
 
@@ -2575,6 +2589,52 @@ DefaultCpqQuotingService.prototype.setMergeMeta = async function (
   cpqConfig.arcMergeNewTermMonths = meta.newTermMonths ?? null
   cpqConfig.arcMergeNewSubCode = meta.newSubCode ?? null
   cpqConfig.arcMergeNewSubName = meta.newSubName ?? null
+  await em.flush()
+
+  const salesQuote = await loadSalesQuoteStrict(em, cpqConfig.quoteId, scope)
+  const lines = await loadLines(em, cpqConfig.id, scope)
+  return (this as unknown as InternalQuoting).buildQuoteResult(em, cpqConfig, salesQuote, lines)
+}
+
+/**
+ * UC-C5: set or clear the effective date of an amend quote. The date is
+ * checked against today and the start of every attached target (CD2, CD3);
+ * activation checks it again against the processing date.
+ */
+DefaultCpqQuotingService.prototype.setAmendMeta = async function (
+  this: DefaultCpqQuotingService,
+  quoteId: string,
+  meta: AmendMetaInput,
+  scope: TenantScope,
+): Promise<QuoteResult> {
+  const em = (this as unknown as { em: EntityManager }).em
+  const cpqConfig = await loadCpqConfigStrict(em, quoteId, scope)
+  ensureEditable(cpqConfig)
+  if (cpqConfig.quoteType !== 'amend') {
+    throw new QuotingError(
+      409,
+      `Amend meta can only be set on an amend quote (current: '${cpqConfig.quoteType}')`,
+    )
+  }
+  const effectiveDate = meta.effectiveDate ?? null
+  if (effectiveDate) {
+    const targets = await em.find(CpqQuoteTargetSubscription, {
+      quoteId: cpqConfig.id,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    const subscriptions = targets.length > 0
+      ? await em.find(CpqInventorySubscription, {
+          id: { $in: targets.map((target) => target.subscriptionId) },
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+      : []
+    await assertAmendEffectiveDateAllowed(em, scope, { effectiveDate, subscriptions })
+  }
+  cpqConfig.arcEffectiveDate = effectiveDate
   await em.flush()
 
   const salesQuote = await loadSalesQuoteStrict(em, cpqConfig.quoteId, scope)

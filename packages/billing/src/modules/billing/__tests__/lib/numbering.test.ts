@@ -1,6 +1,7 @@
 import {
   DEFAULT_NUMBER_MASKS,
   claimDocumentNumber,
+  claimDocumentNumbers,
   draftNumber,
   maskFor,
   parseMask,
@@ -87,5 +88,67 @@ describe('claimDocumentNumber', () => {
     await expect(
       claimDocumentNumber(em, { tenantId: 't', organizationId: 'o' }, 'receipt', DEFAULT_NUMBER_MASKS.receipt, nov),
     ).rejects.toThrow('Failed to claim a receipt number')
+  })
+})
+
+describe('claimDocumentNumbers (perf spec 2026-12-08, Phase 11)', () => {
+  const scope = { tenantId: 't', organizationId: 'o' }
+
+  it('claims count consecutive numbers starting at the returned first seq', async () => {
+    const execute = jest.fn(async () => [{ seq: '7' }])
+    const res = await claimDocumentNumbers({ execute } as never, scope, 'invoice', DEFAULT_NUMBER_MASKS.invoice, nov, 3)
+    expect(res).toEqual({
+      numbers: ['INV/2026/11/0007', 'INV/2026/11/0008', 'INV/2026/11/0009'],
+      firstSeq: 7,
+      scopeKey: '2026-11',
+    })
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('reserves the whole block in one upsert: insert count+1, update +count, returning next_value - count', async () => {
+    const execute = jest.fn(async () => [{ seq: 1 }])
+    await claimDocumentNumbers({ execute } as never, scope, 'invoice', DEFAULT_NUMBER_MASKS.invoice, nov, 5)
+    const [sql, params] = execute.mock.calls[0] as unknown as [string, unknown[]]
+    expect(sql).toMatch(/VALUES \(\?, \?, \?, \?, \?, \?, \?\)/)
+    expect(sql).toMatch(/next_value = billing_document_sequences\.next_value \+ \?/)
+    expect(sql).toMatch(/RETURNING next_value - \? AS seq/)
+    expect(params).toHaveLength(9)
+    expect(params.slice(0, 5)).toEqual(['t', 'o', 'invoice', '2026-11', 6])
+    expect(params[5]).toBeInstanceOf(Date)
+    expect(params[6]).toBeInstanceOf(Date)
+    // + count on conflict, - count in RETURNING: the first seq of the block.
+    expect(params.slice(7)).toEqual([5, 5])
+  })
+
+  it('a fresh counter row starts the block at 1 (inserted next_value = count + 1)', async () => {
+    const execute = jest.fn(async () => [{ seq: '1' }])
+    const res = await claimDocumentNumbers({ execute } as never, scope, 'invoice', 'INV-{SEQUENCE_NUM}', nov, 2)
+    expect(res).toEqual({ numbers: ['INV-1', 'INV-2'], firstSeq: 1, scopeKey: '' })
+    expect((execute.mock.calls[0] as unknown as [string, unknown[]])[1][4]).toBe(3)
+  })
+
+  it.each([0, -1, 1.5, Number.NaN])('rejects count=%s without touching the database', async (count) => {
+    const execute = jest.fn(async () => [{ seq: '1' }])
+    await expect(
+      claimDocumentNumbers({ execute } as never, scope, 'invoice', DEFAULT_NUMBER_MASKS.invoice, nov, count),
+    ).rejects.toThrow(`Cannot claim ${count} invoice numbers`)
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it.each([[[]], [undefined], [[{ seq: null }]], [[{ seq: '0' }]]])('fails loudly when no valid seq comes back (%j)', async (rows) => {
+    const execute = jest.fn(async () => rows)
+    await expect(
+      claimDocumentNumbers({ execute } as never, scope, 'credit_memo', DEFAULT_NUMBER_MASKS.credit_memo, nov, 2),
+    ).rejects.toThrow('Failed to claim a credit_memo number')
+  })
+
+  it('claimDocumentNumber keeps its result shape and claims exactly one number', async () => {
+    const execute = jest.fn(async () => [{ seq: '12' }])
+    const res = await claimDocumentNumber({ execute } as never, scope, 'receipt', DEFAULT_NUMBER_MASKS.receipt, nov)
+    expect(res).toEqual({ number: 'RC/2026/11/0012', seq: 12, scopeKey: '2026-11' })
+    const params = (execute.mock.calls[0] as unknown as [string, unknown[]])[1]
+    // Same statement as before the change: insert 2, +1, -1.
+    expect(params[4]).toBe(2)
+    expect(params.slice(7)).toEqual([1, 1])
   })
 })

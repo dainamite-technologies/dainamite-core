@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 import { ensureSellerSettings } from './sellerSettings'
 
 /**
@@ -69,7 +70,7 @@ test.describe('TC-BILL-006: billing-owned invoice ledger', () => {
   test('draft → post assigns the series number; the document never appears in core sales', async ({ request }) => {
     const accountId = await createBilledAccount(request, token)
 
-    const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+    const run = await postBillRun(request, {
       token,
       data: { mode: 'real', asOfDate: '2026-10-15', scopedAccountIds: [accountId] },
     })

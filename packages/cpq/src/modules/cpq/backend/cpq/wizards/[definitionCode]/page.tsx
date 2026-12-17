@@ -198,8 +198,9 @@ export default function CpqWizardRunnerPage({ params }: { params: Record<string,
   // For now, use empty strings — the API routes resolve scope from the auth session
   const scope = { organizationId: '', tenantId: '' }
 
+  // Full content width, like the other backend pages (no centered column).
   return (
-    <div className="space-y-4 max-w-[900px] mx-auto">
+    <div className="space-y-4">
       <div className="flex items-center gap-3">
         <button
           type="button"

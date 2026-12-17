@@ -65,12 +65,15 @@ export const openApi: OpenApiRouteDoc = {
         'the last item terminated also terminates the subscription. Every action except terminate emits cpq.subscription_item.status_changed; ' +
         'terminate emits cpq.subscription.terminated. Billing applies both to the subscription\'s billing items. ' +
         'Effective-dated: a fromDate after today schedules the change (the status stays until then, `scheduledStatuses` on the rows; billing is told at once). ' +
-        'A resume cancels the scheduled stops dated on or after it (event `cancelledScheduled`); another action replaces them. Refusals (409) carry `code`: ' +
+        'A resume cancels the scheduled stops dated on or after it (event `cancelledScheduled`); with keepLaterStops: true (opt-in) it ends only the stop in force ' +
+        'and keeps the stops scheduled after fromDate. Another action replaces the scheduled stops on or after its date. ' +
+        'reasonCode (optional, any action) is a structured reason beside the free-text reason, e.g. prepaid.insufficient_funds: the rows keep it as ' +
+        '`statusReasonCode`, scheduled stops keep their own, and the event carries `reasonCode`. Refusals (409) carry `code`: ' +
         'action_not_allowed (checked on the status the row has on fromDate), subscription_not_running, nothing_to_resume; plus action and currentStatus.',
       requestBody: { schema: cpqSubscriptionStatusActionSchema },
       responses: [{ status: 200, description: 'Subscription after the action, the affected item ids and the emitted event', schema: statusActionResponse }],
       errors: [
-        cpqErrorDoc(400, 'Validation error (dates, options not allowed for the action)'),
+        cpqErrorDoc(400, 'Validation error (dates, reasonCode format, options not allowed for the action)'),
         cpqErrorDoc(404, 'Subscription or item not found'),
         cpqErrorDoc(409, 'Action not allowed: XD-215 state machine on the action date, item action on a subscription that is not running, or nothing to resume; see `code`'),
         cpqErrorDoc(500, 'Internal error'),

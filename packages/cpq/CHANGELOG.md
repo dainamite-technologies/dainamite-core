@@ -1,5 +1,217 @@
 # @dainamite/cpq
 
+## 1.11.0
+
+### Minor Changes
+
+- 16cb205: A subscription says how many of its items are in grace, suspended or paused when the subscription itself is not ("1 of 3 items in grace period"): next to the status on the subscription page and on the customer's Inventory tab. No API change.
+
+## 1.10.2
+
+### Patch Changes
+
+- 512c16e: Saved views (Perspectives) of the CPQ lists keep their filters. The framework stores a view's filters only as an advanced-filter tree and drops the flat FilterBar values when it reads the view. `CpqListView` and the inventory subscriptions and assets tables now go through `CpqDataTable`, which saves the filters as that tree and maps it back when a view is picked, after a reload, and clears them for "No view". The filter form is unchanged; the active filters show as the framework's filter chips. A view whose tree the list cannot express (for example an OR) opens without filters and says so.
+
+## 1.10.1
+
+### Patch Changes
+
+- 80f7fda: Walix iteration 2 UI findings: quote to order conversion and ARC quotes write the core customer snapshot (the core Sales order page names the person, the New orders widget shows the customer); status reasons show the label of `cpq.statusReasonCodes.<reasonCode>` when a module ships it; a subscription without a start date shows its activation day as the Start Date (display only, the stored start date is unchanged); dates on every CPQ screen follow the UI language.
+
+  The expired subscription status reads "Expirado" in es, no longer "Vencido" (the word of the Billing account card's "Overdue").
+
+## 1.10.0
+
+### Minor Changes
+
+- 42c2a8a: Walix iteration 2 (spec `2026-12-15-walix-iteration-2-feedback`, C1 to C4).
+
+  - **Internal quotes.** `POST /api/cpq/quotes` accepts `internal: true` for a quote an order-entry flow creates in the background. The flag is stored (`cpq_quote_configurations.is_internal`, migration `Migration20261215100000_cpq_quote_internal`), mirrored into `SalesQuote.metadata.cpqInternal`, returned as `internal` and fixed after create; a clone is a standard quote. `GET /api/cpq/quotes` and `cpq.list_quotes` leave internal quotes out unless `includeInternal=true`. Order, subscription, asset and change-log reads return `sourceQuoteInternal`, and the pages hide the Source Quote link for it.
+  - **Subscription list customer.** List rows of `GET /api/cpq/inventory/subscriptions` (and `/expiring`) carry `customerName` and `customerKind`; the Subscriptions table has a Customer column linking to the person or company.
+  - **Change history.** Device details are grouped by asset: the device name once, then one `{attribute}: {value}` (or `{attribute}: {from} → {to}`) line per attribute.
+  - **Card spot.** New injection spot `cpq.subscription.detail:cards` (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT` from `@dainamite/cpq/header-actions`), rendered after the subscription detail cards with context `{ recordId, record, reload }`.
+
+  **Consumer action.** Run the migration. An app that uses internal quotes revokes `sales.quotes.view` from its operators: the core Sales quotes list cannot filter them out. App overrides of the i18n keys `...changeLog.fulfillmentInitialValue` / `...fulfillmentValue` move to `...fulfillmentAttributeValue` / `...fulfillmentAttributeChange`.
+
+## 1.9.0
+
+### Minor Changes
+
+- 6b818a5: Initial Build feedback.
+
+  - Customer name and link: order, quote, asset and subscription detail responses add `customerKind` next to `customerName`; the order and quote lists add `customerName` and `customerKind` per row and show a Customer column. Every page links the name to the person or company detail page.
+  - Reference attributes: a line configuration may carry `_referenceLabels` (attribute key to label); CPQ views show the label instead of the stored id.
+  - The order page's refresh also reloads the linked subscription card.
+  - Device details captured at activation are written into the subscription's `created` change log entry (its initial definition) instead of a separate `fulfillment` entry. Later captures still get their own entry.
+  - `CPQ_SUBSCRIPTION_HEADER_ACTIONS` gains `componentId` (`section:cpq.subscription.detail.header-actions`), `actionIds` (amend, renew, cancel) and `statusActionIds`, so a host can hide or replace the subscription page's buttons.
+  - New CPQ settings, both off by default: `subscriptionNaming` (`'lines'` or `'code'`, name new subscriptions by their code) and `allowActivationBeforeOrderDate` (accept an activation date before the order date). Migration `Migration20261214100000_cpq_settings_naming_activation` adds the columns.
+
+## 1.8.0
+
+### Minor Changes
+
+- 56e57c9: Walix manual-test findings.
+
+  - Order and asset pages name a person customer (the order and asset GET responses add `customerName`, read from the customers module for companies and people alike) instead of showing the id.
+  - An item added by an Amend or Renew is named after its offering, like on a new sale ("Walix Plus 900 Mbps", not the specification name).
+  - A plan change keeps the loaned device: when an amend cancels the item a delivered or active device belongs to and adds a device of the same kind under the new plan's bundle, the device moves to the new item with its status, serial and billing (change log entry `move_asset`). A device swap under a kept bundle still returns the old device.
+  - The subscription name follows a plan change: a removed item's name in the subscription name is replaced by the added item's name (operator-edited names stay).
+  - The subscription change log shows option labels for device details (`valueLabel` / `previousValueLabel` on `fulfillment` entries) and renders device entries (added, taken back, kept).
+  - A resume dated on or before the start of the stop in force ends it at once (it used to get an end date before its start, "Grace period from 11 Jan until 10 Jan"); such stored rows read "cancelled by the resume from ...".
+  - New public entries `@dainamite/cpq/wizard` (`WizardRunner`, built-in step types and components, `defineWizardStepType`, step type registry and types) and `@dainamite/cpq/header-actions` (header action spots and helpers of every CPQ record page).
+  - Wizard definitions: `POST /api/cpq/wizards` refuses a step type outside letters, digits, `_` and `-` (the rule of `defineWizardStepType`) with 400; `PUT` refuses it only for a step type the definition did not already store, so existing definitions keep saving.
+  - Status actions take an optional structured `reasonCode` beside `reason` (kept as `statusReasonCode` on the rows, per scheduled change, in the change log and as `reasonCode` in `cpq.subscription_item.status_changed` and `cpq.subscription.terminated`).
+  - Resume takes an opt-in `keepLaterStops: true`: it ends only the stop in force and keeps the stops scheduled after the resume date. The default is unchanged.
+  - The wizard run page `/backend/cpq/wizards/<code>` uses the full content width.
+
+## 1.7.0
+
+### Minor Changes
+
+- 36e12b7: Add two documented public entry points: `@dainamite/cpq/fulfillment` (fulfillment-time attribute helpers such as `activeFulfillmentAttributes`, `missingRequiredFulfillment`, `filledFulfillmentValues`, plus the refusal text helpers `activationDateErrorText` and `arcEffectiveDateErrorText` and their codes) and `@dainamite/cpq/fulfillment/editor` (the `FulfillmentValuesEditor` component, client only). Apps can now build their own activation or device-details screens on the same editor without deep imports. See the README section "Public entry points".
+- 42e0cc8: Add the documented pricing-context key `quote_type` (`new`, `amend`, `renew`, `cancel`). CPQ merges it into the pricing configuration of every quote line (add line, update line, recalculate), so a price rule, a charge applicability condition or a pricing-table dimension can depend on the quote's type, for example `quote_type` not equals `new`. A quote context value or attribute named `quote_type` still wins, so existing configurations price as before. The price rule form names the key. See the README section "Pricing context".
+- abdb3ad: Let app modules contribute wizard step types that the built-in wizard run page picks up. The wizard runner now renders each step through the UMES component handle `section:cpq.wizard.step.<type>`, so a module adds a step type with `defineWizardStepType({ type, component })` (from `@dainamite/cpq/modules/cpq/workflows/stepTypeOverrides`) in its generator-discovered `widgets/components.ts`. The handle can also wrap or replace a built-in step type. Types registered with `registerStepType` keep working as the fallback; the "unknown step type" notice names the handle.
+- 35985a6: Make every record page's header action row a UMES component handle: `section:<spot id with ':' turned into '.'>` (`detailHeaderActionsComponentId(spotId)`), for example `section:cpq.order.detail.header-actions`. A module's `widgets/components.ts` can now hide or replace a built-in header button by its id with a `propsTransform` (`hideHeaderActions(...ids)`, `replaceHeaderAction(id, render)`), or wrap or replace the whole row. The CPQ order page publishes its handle and button ids in `CPQ_ORDER_HEADER_ACTIONS.componentId` and `CPQ_ORDER_HEADER_ACTIONS.actionIds` (`activate`, `cancel`, `view-sales-order`, `source-quote`). Without an override every row renders as before.
+- 50b691e: Invoice lines can carry the CPQ charge name. CPQ now sends an optional `name` on each charge of the `cpq.subscription.activated` / `amended` / `renewed` payloads (the CPQ charge name, or several joined with " + "; absent when a contributing charge has no name), next to the unchanged generic `description`. The connector uses it as the Billing Item text (`Fibra 300 - Servicio mensual` instead of `Fibra 300 - Recurring charge`) when the new connector setting `invoice_line_charge_names` is on. The setting is off by default, so existing installations keep today's invoice text: turn it on with `yarn mercato cpq_billing_connector invoice-line-names --on [--tenant <id>]` or `setInvoiceLineChargeNames(container, true, { tenantId })`. Needs the Open Mercato `configs` module. Only Billing Items created after the switch change; `source_ref` keys stay the same.
+
+## 1.6.1
+
+### Patch Changes
+
+- 50bf11e: Widen `@open-mercato/*` peer dependency ranges from `^0.9.0` to `>=0.9.0 <0.11.0` so apps on Open Mercato 0.10.x install without unmet-peer warnings.
+
+## 1.6.0
+
+### Minor Changes
+
+- c56a7ad: Activate an order with an installation date (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 2, UC-C1).
+
+  `POST /api/cpq/orders/{orderId}/activate` takes an optional body `{ activationDate?, activateSubscription? }`. `activationDate` (`YYYY-MM-DD`, default today UTC) replaces "today" everywhere the activation stamps a date: the order's `activatedAt`, the `cpq.subscription.activated` event's `activationDate` (so billing starts on the installation day), the new assets' `purchaseDate` and, with `activateSubscription`, the subscription's `activatedAt`. It may not be before the order date, and a day after today needs `allowFutureProcessingDates` in the CPQ settings; both refusals are 422 `cpq.order.activation_date_out_of_range` with `params { activationDate, orderDate, today, reason }`. `activateSubscription: true` (new sales only, ignored for amend / renew / cancel orders) also moves the new subscription and its items from pending to active in the same step. Mutation guards get `activationDate` in their payload when one is sent. An empty body, or no body, activates as before.
+
+  The whole activation (subscription, items, assets, ARC changes, status moves) now runs in one database transaction: a refusal half-way activates nothing. Lifecycle events are still emitted after the commit.
+
+  The order page's Activate button opens a dialog with the activation date (default today) and, for new sales, "Activate the subscription now". No migration.
+
+- bb67ff8: Change the amend effective date at activation (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 4 follow-up, UC-C5).
+
+  `@dainamite/cpq`:
+
+  - `POST /api/cpq/orders/{orderId}/activate` accepts an optional `effectiveDate` (`YYYY-MM-DD` or `null`) for amend orders. It replaces the order's `arcEffectiveDate` for this activation and is stored on the order in the activation transaction; `null` clears it (the amendment takes effect on the activation day); omitted keeps the order's date, as before. A date that went stale between quote and activation no longer needs a cancelled order and a new quote.
+  - The override is checked like the quote's date: 422 `cpq.arc.effective_date_out_of_range` with the same `reason` values (`before_processing_date`, `after_today`, `before_subscription_start`); a refusal activates nothing and keeps the order's date. It becomes the amendment change log's `effectiveAt`, the `cpq.subscription.amended` event's `effectiveDate`, and the `effectiveDate` of the mutation guard payload.
+  - A non-null `effectiveDate` on an order that is not an amendment answers 400 (validation) before guards run.
+  - The activation dialog of an amend order has an "Effective date" field, prefilled with the order's date (empty = the activation day) and sent only when changed; a date that has passed is pointed out.
+
+  `@dainamite/cpq-billing-connector`:
+
+  - The Billing tab hint "can be activated from" uses the same day as the activation guard: a dated amendment is compared on its effective date (the hint shows when that date is before billing starts, with its own message, `cpq_billing_connector.orderSetup.earliestEffectiveDate`), cancels and undated amendments still on today. `GET /api/cpq_billing_connector/order-setups/{orderId}` adds `effectiveDate` (amend orders with a date, otherwise null).
+  - The guard's refusal of a dated amendment now says the date can be changed on the quote or when activating.
+
+- 3818b1c: Amend with an effective date, and the performer on every change log (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 4, UC-C5).
+
+  `@dainamite/cpq`:
+
+  - An amend quote can carry an effective date: `effectiveDate` (`YYYY-MM-DD`) on `POST /api/cpq/quotes/from-subscription` (type `amend` only; another type answers 400), and the new `POST /api/cpq/quotes/{quoteId}/amend-meta` `{ effectiveDate: 'YYYY-MM-DD' | null }` (feature `cpq.arc.amend.manage`) to set or clear it on an editable amend quote. The date is copied to the order at conversion and returned as `arcEffectiveDate` on the quote and the order.
+  - Bounds (CD2, CD3): not before today (no backdating; at activation, not before the activation date when that is later), not before the start date of a target subscription, and a day after today needs `allowFutureProcessingDates` in the CPQ settings. Refusals are 422 `cpq.arc.effective_date_out_of_range` with `params { effectiveDate, reason, processingDate?, today, subscriptionId?, subscriptionCode?, subscriptionStartDate? }`, `reason` `before_processing_date`, `after_today` or `before_subscription_start`. The date is checked when it is set and again when the order is activated; a refusal activates nothing.
+  - At activation the chosen date becomes the amendment change log's `effectiveAt` (midnight UTC of that day) and the `cpq.subscription.amended` event's `effectiveDate`, so billing switches on that day. The subscription items are still replaced at activation. Without a date nothing changes: the amendment takes effect when the order is activated.
+  - Every change log the activation writes (created, amend, renew, cancel, merge, device details) records the authenticated user in `performedByUserId` and the new `performedAt` (when it was performed). The change-log API adds `performedByName` and `performedByEmail`, and the subscription's Change History shows who did it and, for a later effective date, "Effective {date}".
+  - The activate route tells mutation guards the amend effective date: payload `{ action: 'activate', orderId, activationDate?, effectiveDate? }`.
+  - UI: the ARC drawer has an "Effective date" step for amend quotes; the quote banner and the activation dialog show when the amendment takes effect.
+  - Migration `Migration20261210110000_cpq_arc_effective_date` (additive): `arc_effective_date` (date, null) on `cpq_quote_configurations` and `cpq_order_configurations`, `performed_at` (timestamptz, null) on `cpq_subscription_change_logs`.
+
+  `@dainamite/cpq-billing-connector`:
+
+  - The `activation-before-billing-start` guard compares the amend `effectiveDate` from the guard payload instead of today (CA2): a dated amendment is refused only when its effective date is before billing of a target subscription starts, and is allowed when the date is on or after it even if the order is activated earlier. Cancel orders and undated amendments are still checked against today. A refusal for a dated amendment carries `effectiveDate` in the body and says to choose a later effective date (new i18n key `cpq_billing_connector.errors.effectiveDateBeforeBillingStart`).
+
+- 286a9be: Device details at installation (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 3, UC-C2).
+
+  Product attributes accept `resolutionTime: 'fulfillment_time'` (only on assetizable specifications) and two new flags, `isUnique` and `isSearchable` (only on `fulfillment_time` attributes of type text, number, select, enum or reference). Fulfillment-time attributes are not asked at sale; they are filled for the device when it is installed. Refusals are 400 `cpq.attribute.fulfillment_time_not_assetizable` and `cpq.attribute.flags_not_supported`.
+
+  `POST /api/cpq/orders/{orderId}/activate` takes `fulfillmentValues: { [orderLineId]: { [attributeKey]: value } }` for the assets a new sale creates. Values are checked against the attribute (type, options, checks), and a required fulfillment attribute without a value refuses the activation. The capture runs inside the activation transaction: a refusal activates nothing. New 422 codes: `cpq.asset.fulfillment_value_required`, `cpq.asset.fulfillment_value_invalid` and `cpq.asset.attribute_value_taken` (a unique value already held by a live asset; params name that asset and its subscription).
+
+  `PUT /api/cpq/inventory/assets` accepts a `configuration` patch limited to fulfillment-time keys (`null` or an empty value clears an optional one), in one transaction with the other asset fields. Every capture writes a subscription change-log entry of the new type `fulfillment`.
+
+  Unique and searchable values are indexed in the new table `cpq_asset_attribute_values` (migration `Migration20261210100000_cpq_fulfillment_attributes`, which also adds `is_unique` and `is_searchable` to `cpq_product_attributes`). A unique value is held only by pending, delivered or active assets; a returned, cancelled or deleted asset frees it. `GET /api/cpq/inventory/assets` filters by `attributeKey` and `attributeValue` (case-insensitive exact match), and `search` also matches searchable values; the AI tool `cpq.list_assets` takes the same filters.
+
+  UI: the order's Activate dialog asks the device details per device line, the asset page shows a Device details section with an Edit dialog, the specification page offers the "Fulfillment-time (installation)" resolution with the Unique and Searchable options, and the subscription history shows the captures.
+
+- 8926d90: CPQ settings and the subscription status schedule as of a date (spec `.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md`, Phase 1, UC-C10).
+
+  New per-organization CPQ settings (`cpq_settings`, created with the defaults on first read): `allowFutureProcessingDates` (default off) and `statusScheduleTime` (`HH:MM` UTC, default `00:15`, the time of the existing daily status job). `GET /api/cpq/settings` (feature `cpq.settings.view`) and `PUT /api/cpq/settings` (feature `cpq.settings.manage`, both new and granted to admins); a new `statusScheduleTime` moves the organization's daily status job to that time (same schedule row, updated in place), and a scheduler refusal answers 422 `cpq.settings.schedule_rejected` with nothing saved. Settings page at `/backend/config/cpq`. AI tools `cpq.get_settings` and `cpq.update_settings` (approval card).
+
+  New `POST /api/cpq/inventory/status-schedule/run { asOfDate? }` (feature `cpq.inventory.manage`, AI tool `cpq.run_status_schedule` with approval card) runs the daily status job now as of a day (default today, UTC) and returns `{ asOfDate, subscriptions, items }`. The CLI gets `mercato cpq status-schedule --run --as-of YYYY-MM-DD`. A day after today is refused with 422 `cpq.status_schedule.future_not_allowed` unless `allowFutureProcessingDates` is on. The daily job, and `status-schedule` without `--as-of`, behave as before.
+
+  New migration `Migration20261210000000_cpq_settings` (additive). No other action needed: existing schedules keep `15 0 * * *` until an organization saves another time.
+
+- 319eaf0: Injection spots for buttons in the header action row of every record page (`<module>.<entity>.detail:header-actions`).
+
+  Open Mercato's `form-header:detail` spot renders below the header, so an injected button always got its own row. Now every CPQ and billing record page renders its header buttons through a new `DetailHeaderActions` component, which merges the page's own buttons with the widgets on the page's spot into one row. Order comes from `priority` in the injection table: higher renders further left, the page's built-in buttons use fixed priorities (500, 400, ...; Delete 100), a widget without a priority goes after them, and a "More actions" / "..." menu always stays last. Widgets get `context = { recordId, record, reload? }` and `data = record`.
+
+  New spots, CPQ: `cpq.quote.detail`, `cpq.order.detail`, `cpq.subscription.detail`, `cpq.asset.detail`, `cpq.offering.detail`, `cpq.specification.detail`, `cpq.price_rule.detail`, `cpq.pricing_table.detail`, `cpq.wizard_definition.detail` (each `:header-actions`). Billing: `billing.account.detail`, `billing.invoice.detail`, `billing.item.detail`, `billing.payment.detail`, `billing.payment_import.detail`, `billing.bill_run.detail`, `billing.statement.detail`, `billing.topup.detail`, `billing.transaction.detail` (each `:header-actions`). Spot ids and built-in priorities: `lib/detailHeaderActions.ts` in each package and the README's "Header action spots" table.
+
+  With nothing injected the pages render the same buttons in the same order as before. No migration.
+
+### Patch Changes
+
+- 532f183: Browser UI review fixes for prepaid funding and dated CPQ operations. Billing: the account forms no longer save an out-of-range renewal or installation grace (for example 30) as the organization default; the value is sent as entered and refused with a translated field error (new i18n key `billing.validation.grace_days_range`, also used by the settings page). The item page shows the VAT category label in the UI language instead of the code. The settings switches have accessible names. `GET /api/billing/transactions` returns `invoice_id` (additive). CPQ: the activation and device details dialogs announce the button text instead of the shortcut, and the activation dialog clears a server error when an input changes.
+- 9652b1e: Fix parallel order activations failing with 500 `Internal error`. Subscription and asset codes (`SUB-YYYY-NNNNN`, `AST-YYYY-NNNNN`) were "count + 1", so two activations of one organization running at the same time picked the same code and the second one failed on the unique code constraint. The code allocation now takes a transaction-scoped advisory lock per organization, so concurrent activations get consecutive codes. No API or schema change, no migration.
+
+## 1.5.0
+
+### Minor Changes
+
+- 65cc1a5: Catalog rule decisions of 2026-12-01 (XD-187, XD-223), plus a migration. Minor, like the catalog rules release: a few requests that used to succeed are now refused, and a removed relationship can be created again (see `packages/cpq/MIGRATION.md`).
+
+  - V-OFF-8 also guards an active bundle: `DELETE /api/cpq/offering-components` (and `PUT` with `isActive: false`) refuses the last component of a required slot group of an `active` bundle offering, naming the group; `POST` / `PUT /api/cpq/bundle-slots` refuse a change that makes a group required while an active bundle offering of the specification has no component for it, listing the offerings by name (`details` per offering). 400 `{ error: 'V-OFF-8: ...', code: 'V-OFF-8' }`. Draft bundles are not affected.
+  - `PUT /api/cpq/bundle-slots { isActive: false }` is refused only when another active required slot keeps the group required and an active bundle loses its only component of the group ("Switching off slot ..."). `DELETE /api/cpq/product-offerings` refuses an offering that is the last component of a required group of an active bundle, naming the bundle and the group.
+  - A slot group's minimum is read from its first slot by `sortOrder`, `createdAt`, `id` in V-OFF-8 and V-QBUN-1, no longer by row order.
+  - V-SPEC-5: `specType` is also fixed while a slot of another bundle targets the specification.
+  - V-REL-3: `parent_child` together with `excludes` for the same pair (either direction) is a conflict, like `requires` with `excludes`.
+  - A removed relationship can be created again: `Migration20261201100000_cpq_product_relationships_partial_unique` turns `cpq_product_relationships_unique` into a partial unique index over live rows. A live duplicate still answers 409 `RELATIONSHIP_EXISTS`. Run `yarn mercato db migrate`.
+  - `POST /api/cpq/quotes/{id}/status` validates `targetStatus` against the CPQ quote statuses: an unknown value answers 400 Validation error instead of 409.
+  - `cpq.remove_bundle_component` and the catalog assistant explain the V-OFF-8 refusal.
+
+- 3a02375: Translated catalog rule errors, a lock for the bundle completeness rule, and no more native browser dialogs in the CPQ backoffice (XD-187, XD-223).
+
+  - Additive API change: every catalog rule refusal (`V-REL-1..5`, `V-OFF-2..8`, `V-SPEC-5`, `RELATIONSHIP_EXISTS`, `SPEC_NOT_FOUND`) now carries structured `params` (names of the offerings, slot group, slot and specifications, counts) next to the unchanged English `error`; the V-OFF-3..5 `details` entries carry their own `params`. `V-OFF-7` now answers with `code: 'V-OFF-7'` and `params` like the other rules. `V-SPEC-5` names the offerings, own slots and bundles that block a `specType` change (at most 10 per kind) next to the counts. Existing clients that read `error` see no change except the longer V-SPEC-5 message.
+  - The specification, offering, relationship, bundle slot and component screens show these errors in the operator's language (en, pl, de, es) as a plain sentence without the rule code in front (the API `error` keeps it), falling back to the server text for anything unknown.
+  - V-OFF-8 checks are serialized per bundle specification: component add / delete / switch-off, slot create / update / switch-off / delete, offering delete and bundle activation take a Postgres transaction-scoped advisory lock on the bundle specification before they check, always in lock order (a set that grows while waiting is extended in order or the transaction restarts; 409 `CATALOG_BUSY` after 3 attempts, nothing written). Two concurrent removals of a required group's last two components, or deletes of their child offerings, can no longer both pass. The offering delete and the component add also lock the child offering's row, so a component cannot be added to an offering that is being deleted.
+  - Behaviour: a component whose child offering is deleted no longer counts for V-OFF-8, so deleting the children of a required group of an active bundle one by one is refused at the last one, and such a component no longer lets a bundle become active. Deleting a bundle slot runs V-OFF-8 too (`reason: slot_delete`). `POST /offering-components` with a missing or deleted child offering answers 400 `CHILD_OFFERING_NOT_FOUND` (was 404). `DELETE` with a non-UUID id answers 400 instead of 500.
+  - Deep-import signature change (see MIGRATION.md): `checkValueType` / `checkNumberConstraints` (`@dainamite/cpq/modules/cpq/services/catalogRuleChecks`, reachable through the package's wildcard exports) return `ValueCheckFailure | null` instead of `string | null`.
+  - The bundle slot edit form has an Active toggle (switching a slot off was only possible through the API); a refused switch-off shows the translated V-OFF-8 message.
+  - Behaviour: every confirmation in the CPQ backoffice (specification, offering, pricing table and subscription pages) uses the framework confirm dialog (Escape cancels, Cmd/Ctrl+Enter confirms) instead of `window.confirm`; refused deletes on the specification and offering detail pages now show their error instead of failing silently, and the offering and specification list pages show the translated reason of a refused row or bulk delete (generic message for anything without a known rule code). V-OFF-7 names the offering and specification types with the editors' labels.
+
+  The ARC 409 for a subscription with another ARC quote in progress now names that quote by its number (`existingQuoteNumber` added to the body, the message no longer contains the quote id), and the subscription page dialog shows the translated title with the number.
+
+  Deleting a product offering now also soft-deletes the bundle components that point at it as their child (they used to stay live behind the deleted child), and bundle activation locks the bundle row before the specification locks, like every other V-OFF-8 writer.
+
+  New 400s: `DELETE /product-specifications` refuses a specification in use with `SPEC_IN_USE` (live offerings, own bundle slots, slots of other bundles that target it, or active inventory built on it; XD-187), where it used to soft-delete it unconditionally. `DELETE /bundle-slots` on a slot that still holds active components answers `code: 'SLOT_HAS_COMPONENTS'` with `params` (slot, component and bundle offering names) instead of the plain English `Cannot delete slot with active offering components`; components behind a deleted bundle or child offering no longer block it. Both are translated in the backoffice. The offering and specification detail headers show the stored name and lifecycle status, so a refused activation no longer shows the offering as active.
+
+  Deleting a subscription now also soft-deletes its items and assets, and `SPEC_IN_USE` counts inventory only under a live subscription (items and assets of a deleted subscription blocked the delete forever). V-QBUN-3 is coded (`code`, `params.bundleName`) and, for a line whose offering was deleted, says so and names the offering; the backoffice translates it. New migration: `spec_id` indexes on subscription items and assets. Rows left live by earlier deletes (components behind deleted child offerings, items / assets of deleted subscriptions) are cleaned up by the separate data migration `Migration20261202120000_cpq_orphaned_rows_cleanup`; every rule ignores them either way. Lifecycle and quote / order status badges show translated labels, and the specification delete confirmation matches the `SPEC_IN_USE` rule.
+
+  A quote line whose offering was deleted gets the validation error `OFFERING_DELETED` naming the offering (was `Offering <id> not found`), translated in the backoffice; adding an item for an unknown offering answers 404 `Offering not found` without the id. Deleting a subscription no longer takes along an asset that moved to another subscription (ARC merge) but kept a source item id.
+
+- 4e5ef77: Catalog writes enforce the XD-187 / XD-223 rules that were only specified. Minor, not patch: requests that used to succeed are now refused, so API clients and import scripts must send valid catalog data (see `packages/cpq/MIGRATION.md`).
+
+  - `POST` / `PUT /api/cpq/product-relationships`: V-REL-1 (source differs from target), V-REL-2 (no circular `parent_child` chain), V-REL-3 (no `requires` with `excludes` for the same pair, `excludes` in both directions), V-REL-4 / V-REL-5 (cardinality bounds), and both specifications must exist in the organization (`SPEC_NOT_FOUND`). A duplicate answers 409 `RELATIONSHIP_EXISTS` instead of 500.
+  - `POST` / `PUT /api/cpq/product-offerings`: V-OFF-2 (specification not switched off or deprecated), V-OFF-3..5 (design-time values: required values, type, options, number constraints, `filter_options` dependencies; `details` lists each attribute), V-OFF-6 (`catalogOfferId` belongs to the specification's product), V-OFF-8 (a bundle offering becomes `active` only with a component in every required slot group).
+  - `PUT /api/cpq/product-specifications`: V-SPEC-5 (`specType` cannot change once the specification has offerings or bundle slots).
+  - Errors answer 400 (409 for duplicates) with `{ error: '<code>: ...', code, details? }`, never 500. On update a rule runs only when a field it checks changes, so stored rows stay editable.
+  - The design-time editors show only active attributes, pick `multi-select` values from the options and load pricing-table options; `GET /api/cpq/attribute-options` takes `specId` as well as `productId`.
+  - New DI service `cpqCatalogRulesService`; `cpqBundleService` gains `requiredSlotGroupsWithoutComponents` and `assertBundleCanBeActive`.
+
+- 21ea7f5: Inactive and soft-deleted pricing tables no longer price: such a charge is flagged `pricingUnavailable` and left out of totals, the quote line turns incomplete with V-LINE-2, and the transitions to with_customer / accepted, conversion and activation refuse with 422 `PRICING_UNAVAILABLE` (`POST /api/cpq/quotes/price` lists it in `pricingErrors`); product charges can no longer be saved with a changed pricing table that is deleted (400 V-CHG-4). See MIGRATION.md.
+
+### Patch Changes
+
+- c0dc5d2: ARC log subscribers read the fields the subscription events really carry (effective date, term, item counts, merged subscription id) instead of fields removed when the payloads were reshaped for billing; log lines no longer print `undefined`.
+- 57bbc22: V-LINE errors and `PRICING_UNAVAILABLE` refusals are shown in the operator's language. Additive API fields: quote validation errors V-LINE-1 / V-LINE-2 carry `code` (and V-LINE-2 `params: { chargeName, chargeCode }`) next to the unchanged English `message`; the 422 `PRICING_UNAVAILABLE` body carries a stable `hint` (`restore_and_recalculate`, `back_to_ready`, `cancel_order`) next to its English `message`, and each `errors[]` entry has `code: 'V-LINE-2'`. The wizard Review step no longer finishes when the status change is refused: it shows the reason and keeps the button usable.
+- 1d93f45: New-quote customer picker no longer prints the customer's raw UUID under the name and email (display rule: names, not ids). Search by id still works.
+- 1d99ece: Deleting a subscription (or a subscription item) in the CPQ inventory now ends its billing. After the soft delete CPQ emits `cpq.subscription.terminated`, effective today: whole subscription for a subscription delete, item-level for an item delete. The billing connector ends the Billing Items as for a terminate (`bill_end_date` = yesterday; items already ending earlier stay as they are). Before, a delete emitted nothing and billing kept invoicing the deleted subscription.
+- ea1375c: CPQ DELETE routes (specifications, offerings, attributes, charges, relationships, bundle slots, offering components, pricing tables and entries, price rules, wizards, inventory subscriptions, items and assets) answer 400 instead of 500 when the request has no JSON body, and also accept the id as `?id=`.
+- bee769c: Translate the remaining raw texts on the inventory and ARC screens. Asset types, charge types, the ARC drawer step, ARC quote types and cancellation reasons now show translated labels. The customer "Inventory" tab label is translated (`cpq.widgets.customerInventory.tab`). Configuration cards on assets, subscription items and order lines hide internal keys such as `offeringName` and name each key by its specification attribute (option values as their labels). The customer tab shows the billing cycle as a label and the linked subscription by name, and the subscription change log shows term dates in the UI locale and a merged-into subscription by name instead of a shortened id.
+- 5fab11c: Data clean-up migration `Migration20261202120000_cpq_orphaned_rows_cleanup`: soft-deletes the rows that deletes before 2026-12-02 left live behind a deleted parent, the same rows the delete takes along today. Bundle components whose child offering is deleted; assets of a deleted subscription, assets without a subscription on a live item of one, and the live items of a deleted subscription. Each row gets its parent's `deleted_at`, only within the parent's organization and tenant; an asset an ARC merge moved to another subscription and assets with no `subscription_id` of their own on an item deleted on its own are left alone (an asset whose own subscription is deleted is taken whatever its item). Idempotent and irreversible (`down()` is a no-op). Run `yarn mercato db migrate`; no schema or API change.
+- c931291: CPQ writes to core `SalesQuote` / `SalesOrder` rows (quote create, ARC quote from a subscription, attaching a target subscription, every priced quote write and status change, conversion, order activation and status changes) now clear the cached core Sales list pages (`GET /api/sales/quotes`, `/api/sales/orders` and their line lists, `ENABLE_CRUD_API_CACHE`). Before, a CPQ quote or converted order stayed missing or stale there until the cache TTL. No consumer action needed.
+
 ## 1.4.0
 
 ### Minor Changes

@@ -223,10 +223,10 @@ generic Task → Context Map (in AGENTS.md) tells you to load.
 |---|---|
 | Anything CPQ-touching (start here) | `.ai/skills/cpq/SKILL.md` |
 | Modify pricing rules / pricing tables | `.ai/skills/cpq/pricing/SKILL.md`, `manuals/xd-186-pricing-tables.md`, `manuals/xd-188-price-rules.md`, `manuals/xd-217-tiered-pricing-and-price-rules.md` |
-| Modify quotes / quote wizards / configurator | `.ai/skills/cpq/quoting/SKILL.md`, `manuals/xd-188-quote-wizard-with-price-rules.md`, `specs/implementation/xd-201-quoting.md` |
+| Modify quotes / quote wizards / configurator / internal (order-entry) quotes | `.ai/skills/cpq/quoting/SKILL.md`, `manuals/xd-188-quote-wizard-with-price-rules.md`, `specs/implementation/xd-201-quoting.md`, `.ai/specs/2026-12-15-walix-iteration-2-feedback.md` (C1) |
 | Modify offerings / bundles / specifications | `.ai/skills/cpq/products/SKILL.md`, `manuals/xd-223-bundled-offerings.md`, `specs/implementation/xd-187-product-specification.md` |
-| Modify customer inventory / subscriptions | `.ai/skills/cpq/inventory/SKILL.md`, `manuals/xd-215-customer-inventory.md`, `specs/implementation/xd-215-customer-inventory.md` |
-| Quote → Order conversion / order activation | `.ai/skills/cpq/orders/SKILL.md`, `manuals/cpq-quote-to-order-conversion.md` |
+| Modify customer inventory / subscriptions / status actions (incl. reason code labels `cpq.statusReasonCodes.<reasonCode>`) | `.ai/skills/cpq/inventory/SKILL.md`, `manuals/xd-215-customer-inventory.md`, `specs/implementation/xd-215-customer-inventory.md` |
+| Quote → Order conversion / order activation / customer snapshot on core sales documents | `.ai/skills/cpq/orders/SKILL.md`, `manuals/cpq-quote-to-order-conversion.md`, `.ai/lessons/cpq.md` |
 | ARC — Amend / Renew / Cancel a live subscription via quote (XD-273) | `.ai/skills/cpq/arc/SKILL.md`, `manuals/xd-250-arc-flow.md`, `specs/implementation/xd-250-arc-spec.md` |
 | Calculate-price API contract | `manuals/xd-187-calculate-price-api.md` |
 | Price adjustments, manual / target price, price phases on quote lines | `.ai/skills/cpq/price-adjustments/SKILL.md`, `manuals/cpq-price-adjustments.md` |
@@ -246,11 +246,14 @@ headers: the code wins (see "Known gaps" in the billing skill).
 | Anything touching `packages/billing/` or `packages/cpq-billing-connector/` (start here) | `.ai/skills/billing/SKILL.md`, `.ai/lessons/billing.md`, `.ai/lessons/packaging.md` |
 | Bill runs, cycles, catch-up, proration, usage rating, test / dry runs, scheduled runs and billing scheduler entries | `.ai/skills/billing/bill-runs/SKILL.md`, `.ai/specs/2026-11-14-billing-cycle-semantics.md`, `specs/implementation/xd-249-billing-spec.md` (As-built notes) |
 | Invoices, posting, numbering, VAT, PDF, email, credit / debit memos, billing settings | `.ai/skills/billing/documents/SKILL.md`, `.ai/specs/2026-11-14-billing-standalone-invoice-ledger.md` |
-| Payments, CSV import, allocation, account credit | `.ai/skills/billing/payments/SKILL.md`, `.ai/specs/2026-11-14-billing-payments.md` |
+| Payments, CSV import (queued job and worker, retry of a failed import, 30-day purge of failed import files), allocation, account credit | `.ai/skills/billing/payments/SKILL.md`, `.ai/specs/2026-11-14-billing-payments.md`, `.ai/specs/2026-12-08-billing-performance-100k.md` (Phases 3b and 13) |
 | Prepaid balance, top-ups, statements, credit limit | `.ai/skills/billing/prepaid/SKILL.md`, `.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md` |
-| Billing items: dates, change price, credit reason, timing / proration, net / gross | `.ai/skills/billing/item-schedules/SKILL.md` |
-| CPQ subscription events to billing, order billing setup (Billing tab) | `.ai/skills/billing/connector/SKILL.md`, `manuals/cpq-billing-end-to-end.md`, `.ai/skills/cpq/arc/SKILL.md` |
+| Accounts list filters and columns (needs attention, funding state, shortfall, suspended lines), account list cache clears | `.ai/skills/billing/SKILL.md` (invariant 17, "Known gaps" cache bullet), `.ai/lessons/billing.md`, `.ai/specs/2026-12-15-walix-iteration-2-feedback.md` (B1) |
+| Billing items: dates, change price, credit reason, timing / proration, net / gross, own billing period, line status (pause / suspend / grace), price phases | `.ai/skills/billing/item-schedules/SKILL.md`, `manuals/billing-line-period-status-phases.md` |
+| CPQ subscription events to billing, order billing setup (Billing tab), subscription "Billing account" card | `.ai/skills/billing/connector/SKILL.md`, `manuals/cpq-billing-end-to-end.md`, `.ai/skills/cpq/arc/SKILL.md` |
+| Billing performance at scale (100k accounts): chunked Bill Run commits, queued payment import, bulk usage ingest, list indexes, perf kit | `.ai/specs/2026-12-08-billing-performance-100k.md`, `scripts/perf/billing/README.md`, `.ai/lessons/mikro-orm-zod.md` |
 | Billing AI tools / agent | `.ai/skills/mcp-tools/SKILL.md`, `manuals/billing-ai-agent.md` |
+| Billing backoffice screens: optional reads behind ACL features ("Access denied" toasts), list loaders (last request wins), money format | `.ai/skills/billing/SKILL.md` (invariant 18), `.ai/lessons/billing.md` |
 | Billing UI testing | `manuals/billing-ui-testing.md` |
 
 ### Cross-cutting: where does this code live?

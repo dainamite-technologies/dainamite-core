@@ -1,5 +1,6 @@
 import { lineVat, type PriceBasis } from './lineAmounts'
 import { round2 } from './vat'
+import { compareGroups, toVatSummaryRow, type VatSummaryGroup, type VatSummaryRow } from './vatSummary'
 
 /**
  * Prepaid tax point (Spec F, F-D3 / P-D10) — how much a prepaid charge takes
@@ -49,28 +50,42 @@ export function resolvePrepaidDebit(input: PrepaidDebitInput): PrepaidDebit {
   return { debit: vat.gross, net: vat.net, tax: vat.tax, taxRate: rate }
 }
 
-export type VatSummaryRow = { rate: string; net: string; tax: string; gross: string }
+export type { VatSummaryRow } from './vatSummary'
+
+/** A prepaid debit with the VAT category its line snapshots (UC-B11); both null without one. */
+export type CategorizedPrepaidDebit = PrepaidDebit & {
+  taxCategoryCode?: string | null
+  taxCategoryLabel?: string | null
+}
 
 /**
- * Per-rate VAT summary of a set of prepaid debits (statement `vat_summary`).
- * Empty when no debit carried VAT information (`topup` mode).
+ * VAT summary of a set of prepaid debits (statement `vat_summary`), grouped by
+ * (rate, VAT category) like the invoice summary (spec 2026-12-10, UC-B11).
+ * Rows without a category keep their shape and order (rate descending, the
+ * uncategorized row first within a rate). Empty when no debit carried VAT
+ * information (`topup` mode).
  */
-export function buildVatSummary(debits: ReadonlyArray<PrepaidDebit>, taxPoint: PrepaidTaxPoint): VatSummaryRow[] {
+export function buildVatSummary(
+  debits: ReadonlyArray<CategorizedPrepaidDebit>,
+  taxPoint: PrepaidTaxPoint,
+): VatSummaryRow[] {
   if (taxPoint === 'topup') return []
-  const byRate = new Map<number, { net: number; tax: number; gross: number }>()
+  const groups = new Map<string, VatSummaryGroup>()
   for (const debit of debits) {
-    const row = byRate.get(debit.taxRate) ?? { net: 0, tax: 0, gross: 0 }
+    const category = debit.taxCategoryCode ? debit.taxCategoryCode : null
+    const key = `${debit.taxRate}|${category ?? ''}`
+    const row = groups.get(key) ?? {
+      rate: debit.taxRate,
+      category,
+      categoryLabel: category ? (debit.taxCategoryLabel || category) : null,
+      net: 0,
+      tax: 0,
+      gross: 0,
+    }
     row.net = round2(row.net + debit.net)
     row.tax = round2(row.tax + debit.tax)
     row.gross = round2(row.gross + debit.debit)
-    byRate.set(debit.taxRate, row)
+    groups.set(key, row)
   }
-  return Array.from(byRate.entries())
-    .sort(([a], [b]) => b - a)
-    .map(([rate, row]) => ({
-      rate: String(rate),
-      net: row.net.toFixed(4),
-      tax: row.tax.toFixed(4),
-      gross: row.gross.toFixed(4),
-    }))
+  return [...groups.values()].sort(compareGroups).map(toVatSummaryRow)
 }

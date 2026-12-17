@@ -7,6 +7,8 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_ITEM_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { IconButton } from '@open-mercato/ui/primitives/icon-button'
 import { SimpleTooltip } from '@open-mercato/ui/primitives/tooltip'
@@ -33,8 +35,10 @@ import { isStatusReadOnly, type PhaseRow, type StatusPeriodRow } from '../../../
 import { phaseRowsFromApi } from '../../../../lib/phaseEditorRows'
 import { localTodayIso } from '../../../../lib/dateOnly'
 import { formatBillingMoney } from '../../../../lib/displayMoney'
+import { useOptionalBillingSettings } from '../../../../components/useOptionalBillingSettings'
 import { itemTypeLabel } from '../../../../lib/itemLabels'
 import { itemWriteErrorMessage } from '../../../../lib/itemErrorMessages'
+import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../../../../lib/taxCategories'
 import { cpqSubscriptionHref } from '../../../../lib/navigation'
 import type { BillCycle } from '../../../../lib/billCycle'
 
@@ -74,6 +78,8 @@ type BillingItemRow = {
   prorate: boolean
   tax_rate: string | number | null
   price_basis?: 'net' | 'gross'
+  /** UC-B11: VAT category code; null = taxed at the rate. */
+  tax_category?: string | null
   is_active: boolean
   /** L §4.2: own billing period; null = follow the account cycle. */
   billing_period_unit?: BillCycle | null
@@ -118,6 +124,7 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
     prorate: row.prorate ?? true,
     taxRate: row.tax_rate != null ? String(Number(row.tax_rate)) : '',
     priceBasis: row.price_basis === 'gross' ? 'gross' : 'net',
+    taxCategory: row.tax_category ?? '',
     periodMode: row.billing_period_unit ? 'own' : 'account',
     periodUnit: row.billing_period_unit ?? 'monthly',
     periodInterval: String(row.billing_period_interval ?? 1),
@@ -141,6 +148,21 @@ function toFormValues(row: BillingItemRow): Partial<ItemFormValues> {
 }
 
 // ─── Read-only view ──────────────────────────────────────────────
+
+/**
+ * UC-B11: the VAT category label in the UI language (then English, then the
+ * code), read from the organization's settings like the item form does.
+ * Best effort: without settings access the code is shown.
+ */
+function TaxCategoryValue({ code, locale }: { code: string; locale: string }) {
+  // Not called without `billing.settings.view` (no 403 toast); the code is shown then.
+  const settings = useOptionalBillingSettings<{ settings?: { taxCategories?: unknown } }>()
+  const categories = React.useMemo<TaxCategory[]>(
+    () => normalizeTaxCategories(settings?.settings?.taxCategories),
+    [settings],
+  )
+  return <>{taxCategoryLabel(categories, code, locale)}</>
+}
 
 function ItemView({ row }: { row: BillingItemRow }) {
   const t = useT()
@@ -196,6 +218,11 @@ function ItemView({ row }: { row: BillingItemRow }) {
       <DetailField label={t('billing.items.form.tax_rate', 'VAT rate (%)')}>
         {row.tax_rate != null ? `${Number(row.tax_rate)} %` : '—'}
       </DetailField>
+      {row.tax_category ? (
+        <DetailField label={t('billing.items.form.tax_category', 'VAT category')}>
+          <TaxCategoryValue code={row.tax_category} locale={locale} />
+        </DetailField>
+      ) : null}
       {row.type === 'recurring' ? (
         <>
           <DetailField label={t('billing.items.form.charge_timing', 'Charge timing')}>
@@ -261,9 +288,11 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
   // render would reset the form.
   const formInitial = React.useMemo(() => (row ? toFormValues(row) : undefined), [row])
 
-  const load = React.useCallback(async () => {
+  // `silent` keeps the page mounted: an injected header button reloads with it.
+  const load = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!itemId) return
-    setLoading(true)
+    const silent = options?.silent === true
+    if (!silent) setLoading(true)
     setError(null)
     try {
       const result = await readApiResultOrThrow<ListResponse>(
@@ -279,7 +308,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.items.detail.error.load', 'Failed to load item'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [itemId, t])
 
@@ -310,6 +339,7 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
         if (assembled.prorate !== undefined) payload.prorate = assembled.prorate
         if (assembled.taxRate !== undefined) payload.taxRate = assembled.taxRate
         if (assembled.priceBasis !== undefined) payload.priceBasis = assembled.priceBasis
+        if (assembled.taxCategory !== undefined) payload.taxCategory = assembled.taxCategory
         if (assembled.creditReason) payload.creditReason = assembled.creditReason
         if (assembled.billingPeriodUnit !== undefined) {
           payload.billingPeriodUnit = assembled.billingPeriodUnit
@@ -415,40 +445,64 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
           </span>
         }
         actionsContent={
-          <>
-            <SimpleTooltip content={t('billing.items.detail.copy_id', 'Copy record ID')}>
-              <IconButton
-                type="button"
-                variant="outline"
-                aria-label={t('billing.items.detail.copy_id', 'Copy record ID')}
-                onClick={() => void copyId()}
-              >
-                <Copy />
-              </IconButton>
-            </SimpleTooltip>
-            {!editing && row.type === 'recurring' && row.is_active ? (
-              <Button type="button" variant="outline" onClick={() => setChangePriceOpen(true)}>
-                <Repeat size={16} />
-                {t('billing.items.change_price.action', 'Change price')}
-              </Button>
-            ) : null}
-            {!editing ? (
-              <Button type="button" onClick={() => setEditing(true)}>
-                <Pencil size={16} />
-                {t('billing.common.edit', 'Edit')}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleDelete}
-              disabled={deleting}
-            >
-              {deleting
-                ? t('billing.items.detail.delete.in_progress', 'Deleting…')
-                : t('billing.items.detail.delete.action', 'Soft delete')}
-            </Button>
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_ITEM_HEADER_ACTIONS.spotId}
+            context={{ recordId: itemId, record: row, reload: () => load({ silent: true }) }}
+            actions={[
+              {
+                id: 'copy-id',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.copyId,
+                node: (
+                  <SimpleTooltip content={t('billing.items.detail.copy_id', 'Copy record ID')}>
+                    <IconButton
+                      type="button"
+                      variant="outline"
+                      aria-label={t('billing.items.detail.copy_id', 'Copy record ID')}
+                      onClick={() => void copyId()}
+                    >
+                      <Copy />
+                    </IconButton>
+                  </SimpleTooltip>
+                ),
+              },
+              {
+                id: 'change-price',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.changePrice,
+                node: !editing && row.type === 'recurring' && row.is_active ? (
+                  <Button type="button" variant="outline" onClick={() => setChangePriceOpen(true)}>
+                    <Repeat size={16} />
+                    {t('billing.items.change_price.action', 'Change price')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'edit',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.edit,
+                node: !editing ? (
+                  <Button type="button" onClick={() => setEditing(true)}>
+                    <Pencil size={16} />
+                    {t('billing.common.edit', 'Edit')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'delete',
+                priority: BILLING_ITEM_HEADER_ACTIONS.priorities.delete,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleDelete}
+                    disabled={deleting}
+                  >
+                    {deleting
+                      ? t('billing.items.detail.delete.in_progress', 'Deleting…')
+                      : t('billing.items.detail.delete.action', 'Soft delete')}
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>
@@ -483,6 +537,8 @@ export default function BillingItemDetailPage(props: { params?: { id?: string } 
               subscriptionId={row.subscription_id}
               canSetStatus={row.is_active}
               onChanged={() => void load()}
+              accountId={row.bill_account_id}
+              accountBillingMode={row.bill_account_mode ?? null}
             />
           </div>
         ) : null}

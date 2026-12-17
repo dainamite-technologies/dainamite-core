@@ -24,6 +24,7 @@ step, you WILL produce incorrect imports and miss required patterns.
 | Scaffold a new module from scratch | `.ai/skills/module-scaffold/SKILL.md` |
 | Design entities and relationships | `.ai/skills/data-model-design/SKILL.md` |
 | Build backend UI (forms, tables, pages) | `.ai/skills/backend-ui-design/SKILL.md` |
+| Add or change a record (detail) page in a `@dainamite/*` package, or a button in its header (also one injected from a customer app) | `.ai/skills/record-header-actions/SKILL.md` |
 | Build an integration provider | `.ai/skills/integration-builder/SKILL.md` |
 
 ### Extending Core Modules (UMES)

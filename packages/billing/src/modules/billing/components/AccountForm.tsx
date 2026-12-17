@@ -37,6 +37,7 @@ import {
   type BillCycle,
 } from '../lib/billCycle'
 import { parseCycleInterval } from '../lib/billCyclePayload'
+import { accountFormResetKey } from './account/accountRow'
 
 /**
  * Shared form for Billing Account create + edit.
@@ -96,6 +97,8 @@ export type AccountFormValues = {
   // Spec B — blank = organization default terms.
   paymentTermsDays: string
   autoSendInvoice: boolean
+  renewalGraceDays: string
+  installationGraceDays: string
 }
 
 export type AccountFormProps = {
@@ -134,6 +137,8 @@ const EMPTY_VALUES: AccountFormValues = {
   lowBalanceThreshold: '',
   paymentTermsDays: '',
   autoSendInvoice: false,
+  renewalGraceDays: '',
+  installationGraceDays: '',
 }
 
 function mergeInitial(initial: Partial<AccountFormValues> | undefined): AccountFormValues {
@@ -264,13 +269,13 @@ export function AccountForm({
   )
 
   // Reset when the parent swaps `initial` (e.g. after loading the edit row).
-  const initialKey = React.useMemo(
-    () => JSON.stringify(initial ?? null),
-    [initial],
-  )
-  React.useEffect(() => {
+  // Keyed on the content only: a re-render with equal values keeps the edits.
+  const initialKey = accountFormResetKey(initial)
+  const [appliedInitialKey, setAppliedInitialKey] = React.useState(initialKey)
+  if (appliedInitialKey !== initialKey) {
+    setAppliedInitialKey(initialKey)
     setValues(mergeInitial(initial))
-  }, [initialKey, initial])
+  }
 
   const set = React.useCallback(
     <K extends keyof AccountFormValues>(key: K, value: AccountFormValues[K]) => {
@@ -674,6 +679,39 @@ export function AccountForm({
               onChange={(event) => set('lowBalanceThreshold', event.currentTarget.value)}
             />
           </label>
+        ) : null}
+
+        {values.billingMode === 'prepaid' ? (
+          <>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-muted-foreground">
+                {t('billing.accounts.form.renewal_grace', 'Renewal grace (days)')}
+              </span>
+              <Input
+                type="number"
+                min="0"
+                max="27"
+                step="1"
+                value={values.renewalGraceDays}
+                placeholder={t('billing.accounts.form.grace.hint', 'Blank = organization default')}
+                onChange={(event) => set('renewalGraceDays', event.currentTarget.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-muted-foreground">
+                {t('billing.accounts.form.installation_grace', 'Installation grace (days)')}
+              </span>
+              <Input
+                type="number"
+                min="0"
+                max="27"
+                step="1"
+                value={values.installationGraceDays}
+                placeholder={t('billing.accounts.form.grace.hint', 'Blank = organization default')}
+                onChange={(event) => set('installationGraceDays', event.currentTarget.value)}
+              />
+            </label>
+          </>
         ) : null}
       </div>
 

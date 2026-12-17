@@ -4,12 +4,14 @@ import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../../lib/displayDate'
+import { formatBillingMoney } from '../../../lib/displayMoney'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { BillingDataTable as DataTable } from '../../../components/BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { TransactionDescription } from '../../../components/TransactionDescription'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { useLatestRequest } from '../../../components/useLatestRequest'
 import { fetchAccountNames } from '../../../components/accountNames'
 
 /**
@@ -66,13 +68,16 @@ export default function BillingTransactionsListPage() {
           { value: 'one_time', label: t('billing.transactions.type.one_time', 'One-time') },
           { value: 'adjustment', label: t('billing.transactions.type.adjustment', 'Adjustment') },
           { value: 'reversal', label: t('billing.transactions.type.reversal', 'Reversal') },
+          { value: 'invoice', label: t('billing.transactions.type.invoice', 'Invoice') },
         ],
       },
     ],
     [t],
   )
 
+  const requests = useLatestRequest()
   const loadRows = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     try {
       const params = new URLSearchParams({
@@ -82,9 +87,10 @@ export default function BillingTransactionsListPage() {
         sortDir: 'desc',
       })
       if (typeof filters.type === 'string' && filters.type) params.set('type', filters.type)
-      const result = await readApiResultOrThrow<ListResponse>(
-        `/api/billing/transactions?${params.toString()}`,
-      )
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/transactions?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       const items = result.items ?? []
       setRows(items)
       setTotal(result.total ?? 0)
@@ -95,10 +101,14 @@ export default function BillingTransactionsListPage() {
       } catch {
         // Name resolution is best-effort — fall back to the id in the cell.
       }
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (!request.isCurrent()) return
+      throw err
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [filters.type, page, pageSize])
+  }, [requests, filters.type, page, pageSize])
 
   React.useEffect(() => {
     void loadRows()
@@ -132,7 +142,7 @@ export default function BillingTransactionsListPage() {
         header: t('billing.transactions.columns.amount', 'Amount'),
         cell: ({ row }) => (
           <span className="font-mono tabular-nums">
-            {row.original.amount} {row.original.currency_code}
+            {formatBillingMoney(row.original.amount, row.original.currency_code, locale)}
           </span>
         ),
       },
@@ -140,7 +150,9 @@ export default function BillingTransactionsListPage() {
         accessorKey: 'balance_after',
         header: t('billing.transactions.columns.balance_after', 'Balance'),
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.balance_after}</span>
+          <span className="font-mono tabular-nums">
+            {formatBillingMoney(row.original.balance_after, row.original.currency_code, locale)}
+          </span>
         ),
       },
       {

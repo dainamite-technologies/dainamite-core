@@ -3,7 +3,7 @@
  */
 
 import { BillingRun, BillingSettings } from '../../data/entities'
-import { BILL_RUN_SCHEDULE_QUEUE, RECONCILE_PREPAID_QUEUE, REAP_STALE_RUNS_QUEUE } from '../../lib/billingSchedules'
+import { BILL_RUN_SCHEDULE_QUEUE, PURGE_IMPORT_FILES_QUEUE, RECONCILE_PREPAID_QUEUE, REAP_STALE_RUNS_QUEUE } from '../../lib/billingSchedules'
 import { applyBillingSchedules, formatScheduleReport } from '../../lib/scheduleCli'
 import cli, { resolveAllScopes } from '../../cli'
 
@@ -51,9 +51,9 @@ describe('mercato billing schedule', () => {
     const regs = register.mock.calls.map(
       (call) => call[0] as { targetQueue: string; scopeType: string; organizationId?: string; isEnabled?: boolean; scheduleValue: string },
     )
-    expect(regs.map((reg) => reg.targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, BILL_RUN_SCHEDULE_QUEUE])
-    expect(regs[2]).toMatchObject({ organizationId: ORG_A, isEnabled: true, scheduleValue: '0 5 * * *' })
-    expect(regs.filter((reg) => reg.scopeType === 'tenant')).toHaveLength(2)
+    expect(regs.map((reg) => reg.targetQueue)).toEqual([REAP_STALE_RUNS_QUEUE, RECONCILE_PREPAID_QUEUE, PURGE_IMPORT_FILES_QUEUE, BILL_RUN_SCHEDULE_QUEUE])
+    expect(regs[3]).toMatchObject({ organizationId: ORG_A, isEnabled: true, scheduleValue: '0 5 * * *' })
+    expect(regs.filter((reg) => reg.scopeType === 'tenant')).toHaveLength(3)
     expect(reports[1].registration.skipped).toEqual(['bill-run'])
     expect(reports.map((r) => r.run)).toEqual([undefined, undefined])
     expect(formatScheduleReport(reports[0])).toContain('scheduled Bill Run ON at 05:00 UTC')

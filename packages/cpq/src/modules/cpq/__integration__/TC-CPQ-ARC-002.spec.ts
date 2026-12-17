@@ -49,7 +49,10 @@ test.describe('TC-CPQ-ARC-002 — Multi-target Amend (UI)', () => {
       await expect(subBLabel).toBeVisible({ timeout: 10_000 })
       await subBLabel.locator('input[type="checkbox"]').check()
 
-      // Drawer step machine: Next → review → Submit.
+      // Drawer step machine for amend: Next → "Effective date" step (UC-C5,
+      // left empty = takes effect on the activation day) → Next → review → Submit.
+      await drawer.getByRole('button', { name: /^Next$/ }).click()
+      await expect(drawer.getByText(/When does the amendment take effect\?/i)).toBeVisible({ timeout: 10_000 })
       await drawer.getByRole('button', { name: /^Next$/ }).click()
       await drawer.getByRole('button', { name: /^Submit$/ }).click()
 

@@ -45,7 +45,7 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       summary: 'List subscriptions whose current term ends within N days',
-      description: 'Drives renewal triage. Defaults: `withinDays=30`, `status=active`.',
+      description: 'Drives renewal triage. Defaults: `withinDays=30`, `status=active`. Rows carry `customerName` and `customerKind` (`person` or `company`; null when the customer cannot be read).',
       query: cpqExpiringSubscriptionsQuerySchema,
       responses: [{ status: 200, description: 'Paginated subscriptions' }],
       errors: [cpqErrorDoc(400, 'Validation error'), cpqErrorDoc(500, 'Internal error')],

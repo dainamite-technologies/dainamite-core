@@ -6,7 +6,7 @@ import { Input } from '@open-mercato/ui/primitives/input'
 import { Textarea } from '@open-mercato/ui/primitives/textarea'
 import { Checkbox } from '@open-mercato/ui/primitives/checkbox'
 import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { serverErrorCode } from '../lib/apiErrors'
@@ -59,6 +59,7 @@ export function CreateMemoDialog({
   onCreated: (memoId: string) => void
 }) {
   const t = useT()
+  const locale = useLocale()
   const [reason, setReason] = React.useState('')
   const [state, setState] = React.useState<Record<string, LineState>>({})
   const [saving, setSaving] = React.useState(false)
@@ -201,9 +202,9 @@ export function CreateMemoDialog({
                 })}
               </div>
               <div className="text-right text-muted-foreground">
-                {t('billing.memo.projected', 'Credit')}: {formatMoney(String(projected.net), currencyCode)} +{' '}
-                {t('billing.invoices.lines.columns.tax_amount', 'VAT')} {formatMoney(String(projected.tax), currencyCode)} ={' '}
-                <span className="font-medium text-foreground">{formatMoney(String(projected.net + projected.tax), currencyCode)}</span>
+                {t('billing.memo.projected', 'Credit')}: {formatMoney(String(projected.net), currencyCode, locale)} +{' '}
+                {t('billing.invoices.lines.columns.tax_amount', 'VAT')} {formatMoney(String(projected.tax), currencyCode, locale)} ={' '}
+                <span className="font-medium text-foreground">{formatMoney(String(projected.net + projected.tax), currencyCode, locale)}</span>
               </div>
             </>
           ) : null}

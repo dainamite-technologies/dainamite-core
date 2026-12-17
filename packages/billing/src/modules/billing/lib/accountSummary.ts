@@ -1,9 +1,12 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
-import type { BillingAccount } from '../data/entities'
+import type { BillingAccount, BillingSettings } from '../data/entities'
 import { isoDay, overdueSql } from './overdue'
 import { getAccountCredit } from './allocation'
 import { computeBalanceStatus, resolveLowBalanceThreshold } from './balanceStatus'
-import { getLowBalanceThresholdDefault } from './prepaidConfig'
+import { getBillingSettings } from './billingSettings'
+import { resolveGraceDays } from './fundingState'
+import { lowBalanceThresholdDefaultOf } from './prepaidConfig'
+import { fundingModeOf } from './reservation'
 import { toIsoDate } from './dateOnly'
 
 /**
@@ -77,6 +80,16 @@ export async function getAccountArSummary(
 
 // ─── Spec E / Spec F (F8): the account workspace header ──────────
 
+export type GraceDaysSource = 'account' | 'organization'
+
+/** Grace days in force on a funded prepaid account, and where each value comes from. */
+export type AccountGraceDays = {
+  installation_days: number
+  installation_source: GraceDaysSource
+  renewal_days: number
+  renewal_source: GraceDaysSource
+}
+
 export type AccountWorkspaceSummary = AccountArSummary & {
   billing_mode: 'postpaid' | 'prepaid'
   bill_cycle: string
@@ -87,6 +100,8 @@ export type AccountWorkspaceSummary = AccountArSummary & {
     balance_status: 'ok' | 'low' | 'exhausted'
     credit_limit: string
     last_statement: { id: string; period_start: string; period_end: string; closing_balance: string } | null
+    /** Null unless the organization runs funded prepaid (`prepaidFundingMode = 'reserve'`). */
+    grace: AccountGraceDays | null
   } | null
 }
 
@@ -114,18 +129,35 @@ export const LAST_STATEMENT_SQL = `SELECT id, period_start, period_end, closing_
   ORDER BY period_end DESC
   LIMIT 1`
 
+/** Grace applies only in `reserve` mode; elsewhere an account never enters it. */
+export function accountGraceDays(
+  account: Partial<Pick<BillingAccount, 'installationGraceDays' | 'renewalGraceDays'>>,
+  settings: Pick<BillingSettings, 'prepaidFundingMode' | 'defaultInstallationGraceDays' | 'defaultRenewalGraceDays'>,
+): AccountGraceDays | null {
+  if (fundingModeOf(settings) !== 'reserve') return null
+  const sourceOf = (value: number | null | undefined): GraceDaysSource =>
+    value === null || value === undefined ? 'organization' : 'account'
+  return {
+    installation_days: resolveGraceDays(account.installationGraceDays, settings.defaultInstallationGraceDays),
+    installation_source: sourceOf(account.installationGraceDays),
+    renewal_days: resolveGraceDays(account.renewalGraceDays, settings.defaultRenewalGraceDays),
+    renewal_source: sourceOf(account.renewalGraceDays),
+  }
+}
+
 /**
  * Everything the account header shows, in a fixed number of small indexed
  * queries (no ORM hydration, no per-document fetch): the AR summary, cycle
  * state, the last posted invoice and — for prepaid accounts — the balance
- * with its status, the credit limit and the last statement.
+ * with its status, the credit limit, the last statement and the grace days.
  */
 export async function getAccountWorkspaceSummary(
   em: EntityManager,
   account: Pick<
     BillingAccount,
     'id' | 'tenantId' | 'organizationId' | 'currencyCode' | 'billingMode' | 'billCycle' | 'nextBillDate' | 'creditLimit'
-  >,
+  > &
+    Partial<Pick<BillingAccount, 'installationGraceDays' | 'renewalGraceDays'>>,
   today: Date = new Date(),
 ): Promise<AccountWorkspaceSummary> {
   const ar = await getAccountArSummary(em, account, today)
@@ -135,10 +167,11 @@ export async function getAccountWorkspaceSummary(
   if (account.billingMode === 'prepaid') {
     const balanceRow = ((await em.execute(BALANCE_SQL, [account.tenantId, account.id])) as unknown as BalanceRow[])?.[0]
     const statement = ((await em.execute(LAST_STATEMENT_SQL, scopeParams)) as unknown as StatementRow[])?.[0]
+    const settings = await getBillingSettings(em, { tenantId: account.tenantId, organizationId: account.organizationId })
     const balance = money(balanceRow?.balance)
     const threshold = resolveLowBalanceThreshold(
       balanceRow?.low_balance_threshold ?? null,
-      await getLowBalanceThresholdDefault(em, { tenantId: account.tenantId, organizationId: account.organizationId }),
+      lowBalanceThresholdDefaultOf(settings),
     )
     prepaid = {
       balance,
@@ -152,6 +185,7 @@ export async function getAccountWorkspaceSummary(
             closing_balance: money(statement.closing_balance),
           }
         : null,
+      grace: accountGraceDays(account, settings),
     }
   }
   return {

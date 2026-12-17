@@ -4,9 +4,12 @@ import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
-import { formatBillingDateTime } from '../../../../lib/displayDate'
+import { useAppEvent } from '@open-mercato/ui/backend/injection/useAppEvent'
+import { formatBillingDateTime, formatBillingDay } from '../../../../lib/displayDate'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_BILL_RUN_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { BillingDataTable as DataTable } from '../../../../components/BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
@@ -60,6 +63,10 @@ type BillRun = {
     accounts_failed?: number
     accounts_with_warnings?: number
     usage_records_rated?: number
+    // Chunked commits (perf spec 2026-12-08): accounts done so far, and the
+    // reason when the run stopped on an error (status `failed`).
+    progress?: { done?: number; total?: number }
+    error?: string
   } | null
   organization_id: string
   tenant_id: string
@@ -88,6 +95,9 @@ type ListResponse<T> = {
   total: number
   totalPages: number
 }
+
+/** How often a `running` run is re-read on its page. */
+const RUNNING_POLL_MS = 5_000
 
 function runStatusVariant(
   status: BillRun['status'],
@@ -157,9 +167,10 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
     }
   }, [runId, t])
 
-  const loadOutcomes = React.useCallback(async () => {
+  // `quiet`: a background refresh (polling) keeps the table on screen instead of flashing the loading state.
+  const loadOutcomes = React.useCallback(async (options?: { quiet?: boolean }) => {
     if (!runId) return
-    setOutcomesLoading(true)
+    if (!options?.quiet) setOutcomesLoading(true)
     try {
       const params = new URLSearchParams({
         billRunId: runId,
@@ -180,6 +191,28 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   React.useEffect(() => {
     void loadRun()
   }, [loadRun])
+  // A running run commits per chunk. Only a finished REAL run emits
+  // `billing.run.completed`; test, dry and failed runs emit nothing, so while
+  // the run is `running` the page re-reads it every few seconds (progress and
+  // outcomes so far) and stops once it has finished.
+  const isRunning = run?.status === 'running'
+  React.useEffect(() => {
+    if (!isRunning) return
+    const timer = setInterval(() => {
+      void loadRun()
+      void loadOutcomes({ quiet: true })
+    }, RUNNING_POLL_MS)
+    return () => clearInterval(timer)
+  }, [isRunning, loadRun, loadOutcomes])
+  useAppEvent(
+    'billing.run.completed',
+    (event) => {
+      if ((event.payload as { billRunId?: string } | undefined)?.billRunId !== runId) return
+      void loadRun()
+      void loadOutcomes()
+    },
+    [runId, loadRun, loadOutcomes],
+  )
   React.useEffect(() => {
     void loadOutcomes()
   }, [loadOutcomes])
@@ -313,37 +346,53 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
           <Tag variant={runStatusVariant(run.status)}>{billRunStatusLabel(run.status, t)}</Tag>
         }
         actionsContent={
-          <>
-            {failedCount > 0 ? (
-              <Button disabled={retrying} onClick={handleRetryFailed}>
-                {retrying
-                  ? t('billing.runs.retry.in_progress', 'Retrying…')
-                  : t('billing.runs.retry.action', 'Retry failed accounts')}
-                {` (${failedCount})`}
-              </Button>
-            ) : null}
-            {run.status !== 'running' && billRunMode(run) === 'real' ? (
-              <PostRunDraftsButton
-                runId={run.id}
-                onPosted={() => {
-                  void loadRun()
-                  void loadOutcomes()
-                }}
-              />
-            ) : null}
-            {run.status !== 'running' ? (
-              <TestRunActions
-                runId={run.id}
-                mode={billRunMode(run)}
-                draftsCount={run.summary?.drafts_created}
-                onWiped={() => {
-                  void loadRun()
-                  void loadOutcomes()
-                }}
-                onDeleted={() => router.push('/backend/billing/runs')}
-              />
-            ) : null}
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_BILL_RUN_HEADER_ACTIONS.spotId}
+            context={{ recordId: runId, record: run, reload: loadRun }}
+            actions={[
+              {
+                id: 'retry-failed',
+                priority: BILLING_BILL_RUN_HEADER_ACTIONS.priorities.retryFailed,
+                node: failedCount > 0 ? (
+                  <Button disabled={retrying} onClick={handleRetryFailed}>
+                    {retrying
+                      ? t('billing.runs.retry.in_progress', 'Retrying…')
+                      : t('billing.runs.retry.action', 'Retry failed accounts')}
+                    {` (${failedCount})`}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'post-drafts',
+                priority: BILLING_BILL_RUN_HEADER_ACTIONS.priorities.postDrafts,
+                node: run.status !== 'running' && billRunMode(run) === 'real' ? (
+                  <PostRunDraftsButton
+                    runId={run.id}
+                    onPosted={() => {
+                      void loadRun()
+                      void loadOutcomes()
+                    }}
+                  />
+                ) : null,
+              },
+              {
+                id: 'test-run-cleanup',
+                priority: BILLING_BILL_RUN_HEADER_ACTIONS.priorities.testRunCleanup,
+                node: run.status !== 'running' ? (
+                  <TestRunActions
+                    runId={run.id}
+                    mode={billRunMode(run)}
+                    draftsCount={run.summary?.drafts_created}
+                    onWiped={() => {
+                      void loadRun()
+                      void loadOutcomes()
+                    }}
+                    onDeleted={() => router.push('/backend/billing/runs')}
+                  />
+                ) : null,
+              },
+            ]}
+          />
         }
       />
       <PageBody>
@@ -369,7 +418,7 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
               </div>
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.as_of_date', 'As-of date')}>
-              {run.as_of_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(run.as_of_date, locale)}
             </DetailField>
             <DetailField label={t('billing.runs.detail.field.started_at', 'Started')}>
               {formatBillingDateTime(run.started_at, locale)}
@@ -383,6 +432,30 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
               </DetailField>
             ) : null}
           </DetailCard>
+
+          {run.status === 'running' ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg border bg-card p-4 text-sm">
+              <span>
+                {t('billing.runs.detail.progress', 'Processing accounts: {done} of {total}', {
+                  done: run.summary?.progress?.done ?? 0,
+                  total: run.summary?.progress?.total ?? run.summary?.accounts_processed ?? 0,
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  void loadRun()
+                  void loadOutcomes()
+                }}
+              >
+                {t('billing.runs.detail.refresh', 'Refresh')}
+              </Button>
+            </div>
+          ) : null}
+          {run.status === 'failed' && run.summary?.error ? (
+            <ErrorMessage label={t('billing.runs.detail.failed_reason', 'The run stopped: {error}', { error: run.summary.error })} />
+          ) : null}
 
           {run.summary ? (
             <StatCard title={t('billing.runs.summary.title', 'Summary')}>

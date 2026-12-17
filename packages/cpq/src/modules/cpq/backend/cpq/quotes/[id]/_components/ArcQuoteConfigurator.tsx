@@ -6,6 +6,7 @@ import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { NumberInput as BaseNumberInput } from '../../../../../components/NumberInput'
 import { billingCycleText, inventoryStatusText } from '../../../../../lib/statusActionText'
 import { arcReasonLabel, arcReasonOptions, arcStepLabel, quoteTypeLabel } from '../../../../../lib/viewText'
+import { arcEffectiveDateErrorText } from '../../../../../lib/arcEffectiveDateText'
 
 // XD-250 — ARC configurator drawer.
 //
@@ -19,6 +20,7 @@ type Step =
   | 'pick-targets'
   | 'config-renew'
   | 'config-cancel'
+  | 'config-amend'
   | 'review'
   | 'submitting'
   | 'done'
@@ -58,6 +60,8 @@ export interface ArcQuoteConfiguratorProps {
   currencyCode: string
   initialType: 'new' | ArcType
   initialTargets: AttachedTarget[]
+  /** Amend quotes (UC-C5): the effective date already stored, `YYYY-MM-DD`. */
+  initialEffectiveDate?: string | null
   editable: boolean
   onClose: () => void
   onChanged: () => void | Promise<void>
@@ -73,6 +77,7 @@ export default function ArcQuoteConfigurator(
     currencyCode,
     initialType,
     initialTargets,
+    initialEffectiveDate = null,
     editable,
     onClose,
     onChanged,
@@ -81,7 +86,7 @@ export default function ArcQuoteConfigurator(
   const t = useT()
   const locale = useLocale()
   // A `YYYY-MM-DD` day (or a timestamp) in the UI locale; empty stays empty.
-  const fmtDay = (day: string | null | undefined) => (day ? formatDisplayDate(day, locale) ?? day : '')
+  const fmtDay = React.useCallback((day: string | null | undefined) => (day ? formatDisplayDate(day, locale) ?? day : ''), [locale])
   const reasonCodes = React.useMemo(() => arcReasonOptions(t), [t])
   const [step, setStep] = React.useState<Step>(
     initialType === 'new' ? 'pick-action' : 'pick-targets',
@@ -129,6 +134,8 @@ export default function ArcQuoteConfigurator(
     etfAmount: '',
     etfCurrency: currencyCode,
   })
+  // Amend config (UC-C5): empty = the amendment takes effect on its activation day.
+  const [effectiveDate, setEffectiveDate] = React.useState<string>(initialEffectiveDate?.slice(0, 10) ?? '')
   const [submitError, setSubmitError] = React.useState<string | null>(null)
 
   // ESC closes the drawer.
@@ -261,6 +268,23 @@ export default function ArcQuoteConfigurator(
         }
       }
 
+      // Step 6: for amend, stamp the effective date when it changed.
+      if (type === 'amend' && effectiveDate !== (initialEffectiveDate?.slice(0, 10) ?? '')) {
+        const r = await fetch(`/api/cpq/quotes/${quoteId}/amend-meta`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ effectiveDate: effectiveDate || null }),
+        })
+        if (!r.ok) {
+          const errBody = await r.json().catch(() => ({}))
+          throw new Error(
+            arcEffectiveDateErrorText(t, errBody, fmtDay)
+              ?? errBody.error
+              ?? t('cpq.quotes.arc.drawer.errors.amendMetaFailed', 'Saving the effective date failed'),
+          )
+        }
+      }
+
       await onChanged()
       setStep('done')
     } catch (err) {
@@ -277,7 +301,10 @@ export default function ArcQuoteConfigurator(
     singleTerm,
     mergeTerm,
     cancelMeta,
+    effectiveDate,
+    initialEffectiveDate,
     onChanged,
+    fmtDay,
     t,
   ])
 
@@ -537,6 +564,23 @@ export default function ArcQuoteConfigurator(
             </div>
           )}
 
+          {step === 'config-amend' && type === 'amend' && (
+            <div className="space-y-3">
+              <p className="text-sm">{t('cpq.quotes.arc.drawer.amend.title', 'When does the amendment take effect?')}</p>
+              <p className="text-xs text-muted-foreground">
+                {t('cpq.quotes.arc.drawer.amend.hint', 'Leave empty to take effect on the day the order is activated. The date cannot be in the past; a later day needs future processing dates allowed in the CPQ settings.')}
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <DateInput
+                  label={t('cpq.quotes.arc.drawer.fields.effectiveDate', 'Effective date (optional)')}
+                  value={effectiveDate}
+                  min={todayIso()}
+                  onChange={setEffectiveDate}
+                />
+              </div>
+            </div>
+          )}
+
           {step === 'review' && (
             <div className="space-y-3">
               <p className="text-sm">{t('cpq.quotes.arc.drawer.review.title', 'Review and submit:')}</p>
@@ -562,6 +606,13 @@ export default function ArcQuoteConfigurator(
                     {mergeTerm.code ? t('cpq.quotes.arc.drawer.review.mergeCode', 'code: {code}', { code: mergeTerm.code }) : ''}
                     {mergeTerm.name ? ' • ' : ''}
                     {mergeTerm.name ? t('cpq.quotes.arc.drawer.review.mergeName', 'name: {name}', { name: mergeTerm.name }) : ''}
+                  </li>
+                )}
+                {type === 'amend' && (
+                  <li>
+                    {effectiveDate
+                      ? t('cpq.quotes.arc.drawer.review.effectiveDate', 'Takes effect on {date}', { date: fmtDay(effectiveDate) })
+                      : t('cpq.quotes.arc.drawer.review.effectiveOnActivation', 'Takes effect on the activation day')}
                   </li>
                 )}
                 {type === 'cancel' && (
@@ -600,11 +651,12 @@ export default function ArcQuoteConfigurator(
               if (step === 'pick-action') return
               if (step === 'pick-targets') {
                 setStep(initialType === 'new' ? 'pick-action' : 'pick-targets')
-              } else if (step === 'config-renew' || step === 'config-cancel') {
+              } else if (step === 'config-renew' || step === 'config-cancel' || step === 'config-amend') {
                 setStep('pick-targets')
               } else if (step === 'review') {
                 if (type === 'renew') setStep('config-renew')
                 else if (type === 'cancel') setStep('config-cancel')
+                else if (type === 'amend') setStep('config-amend')
                 else setStep('pick-targets')
               }
             }}
@@ -631,6 +683,7 @@ export default function ArcQuoteConfigurator(
                 onClick={() => {
                   if (type === 'renew') setStep('config-renew')
                   else if (type === 'cancel') setStep('config-cancel')
+                  else if (type === 'amend') setStep('config-amend')
                   else setStep('review')
                 }}
                 className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
@@ -638,7 +691,7 @@ export default function ArcQuoteConfigurator(
                 {t('cpq.quotes.arc.drawer.next', 'Next')}
               </button>
             )}
-            {(step === 'config-renew' || step === 'config-cancel') && (
+            {(step === 'config-renew' || step === 'config-cancel' || step === 'config-amend') && (
               <button
                 disabled={
                   (step === 'config-renew' && !canProceedFromRenew) ||
@@ -674,12 +727,13 @@ export default function ArcQuoteConfigurator(
   )
 }
 
-function DateInput(props: { label: string; value: string; onChange: (v: string) => void }) {
+function DateInput(props: { label: string; value: string; onChange: (v: string) => void; min?: string }) {
   return (
     <div>
       <label className="block text-xs text-muted-foreground mb-1">{props.label}</label>
       <input
         type="date"
+        min={props.min}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"

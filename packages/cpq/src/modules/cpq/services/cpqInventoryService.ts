@@ -1,17 +1,22 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
-import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
-import { CustomerEntity } from '@open-mercato/core/modules/customers/data/entities'
+import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
+import { findInternalQuoteIds } from './sourceQuoteInternal'
+import { renameAfterItemSwap } from '../lib/subscriptionName'
+import { CARRY_OVER_DEVICE_STATUSES, planDeviceCarryOver } from './arcDeviceCarryOver'
 import {
   NEXT_SCHEDULED_STATUS_DATE_KEY,
   SCHEDULED_STATUS_METADATA_KEY,
   STOP_STATUSES,
   applyScheduledNow,
   expiredStopResumed,
+  isReasonCode,
   isoDay,
   planStatusAction,
   readScheduledStatuses,
+  readStatusReasonCode,
   withScheduledStatuses,
+  withStatusReasonCode,
   type StatusActionRequest,
   type StatusPlanEffect,
   type StatusRowPlan,
@@ -19,6 +24,7 @@ import {
   type StatusRowState,
 } from '../lib/statusSchedule'
 import {
+  CpqAssetAttributeValue,
   CpqInventorySubscription,
   CpqInventorySubscriptionItem,
   CpqInventoryAsset,
@@ -42,6 +48,21 @@ import {
   type InventoryAssetStatus,
   type TenantScope,
 } from './types'
+import {
+  claimAttributeValues,
+  concurrentClaimError,
+  findAssetIdsByAttributeValue,
+  isUniqueViolationError,
+  loadFulfillmentAttributes,
+  planFulfillmentCapture,
+} from './assetFulfillment'
+
+const INVENTORY_CODE_LOCK_SQL = 'SELECT pg_advisory_xact_lock(hashtextextended(?, 0))'
+
+/** Advisory lock key of the subscription / asset code allocation of one organization (`lockInventoryCodes`). */
+export function inventoryCodeLockKey(scope: TenantScope): string {
+  return `cpq-inventory-code:${scope.tenantId}:${scope.organizationId}`
+}
 
 // ─── Filter / Input / Result types ───────────────────────────────
 
@@ -73,7 +94,12 @@ interface AssetListFilters {
   productId?: string
   subscriptionId?: string
   subscriptionItemId?: string
+  /** Code, name, or a current searchable fulfillment value (exact, case-insensitive; UC-C2). */
   search?: string
+  /** UC-C2: with `attributeValue`, only that attribute code; alone, assets that have a current value for it. */
+  attributeKey?: string
+  /** UC-C2: assets whose current searchable fulfillment value is this (exact, case-insensitive). */
+  attributeValue?: string
   sortField?: 'createdAt' | 'updatedAt' | 'code' | 'name' | 'status' | 'assetType' | 'purchasePrice'
   sortDir?: 'asc' | 'desc'
   page?: number
@@ -100,6 +126,18 @@ export interface ApplyStatusActionInput {
   /** Pause / suspend / grace only; defaults: paused → no_charge, suspended / grace → charge. */
   chargeBehavior?: StatusChargeBehavior | null
   reason?: string | null
+  /**
+   * Walix L3: structured reason beside the free-text `reason`, e.g.
+   * `prepaid.insufficient_funds` (`STATUS_REASON_CODE_PATTERN`). Kept on the
+   * row (`statusReasonCode`) and sent in the event (`reasonCode`).
+   */
+  reasonCode?: string | null
+  /**
+   * Walix L4, resume only (opt-in): end only the stop in force on `fromDate`
+   * and keep the stops scheduled after it. Default: a resume cancels every
+   * scheduled stop dated on or after `fromDate`.
+   */
+  keepLaterStops?: boolean
   performedByUserId?: string | null
 }
 
@@ -127,6 +165,9 @@ const DUE_STATUS_MAX_ROUNDS = 50
 export const STATUS_CHANGE_APPLIED_REASON = 'scheduled_change_applied'
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/** Result of the daily status job (`applyDueStatusChanges`): subscriptions touched and item changes made. */
+export type DueStatusChangesResult = { subscriptions: number; items: number }
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
@@ -184,9 +225,15 @@ export interface ApplyAmendmentInput {
   sourceQuoteId: string
   sourceOrderId: string
   performedByUserId?: string | null
+  /**
+   * UC-C5 rule 11: when the amendment takes effect (the change log's
+   * `effectiveAt`). Default now. The items are still replaced at activation;
+   * only the recorded date and the event's `effectiveDate` move.
+   */
+  effectiveAt?: Date | null
 }
 
-export interface ApplyRenewalInput extends ApplyAmendmentInput {
+export interface ApplyRenewalInput extends Omit<ApplyAmendmentInput, 'effectiveAt'> {
   term: ArcTermInput
 }
 
@@ -230,6 +277,8 @@ export interface CreateSubscriptionInput {
   customerId: string
   code?: string
   name: string
+  /** Name the subscription by its code (`subscriptionNaming: 'code'` in the CPQ settings); `name` is ignored. */
+  nameFromCode?: boolean
   description?: string
   billingCycle?: string
   currencyCode?: string
@@ -238,6 +287,8 @@ export interface CreateSubscriptionInput {
   autoRenew?: boolean
   sourceQuoteId?: string
   sourceOrderId?: string
+  /** UC-C5 rule 12: recorded on the `created` change log (the activating user). */
+  performedByUserId?: string | null
   metadata?: Record<string, unknown>
   items: CreateSubscriptionItemInput[]
 }
@@ -310,6 +361,26 @@ interface UpdateAssetInput {
   assetType?: string
   deliveryDate?: string
   metadata?: Record<string, unknown>
+  /** UC-C2, rule 7b: a patch of fulfillment-time values (other keys are refused). */
+  configuration?: Record<string, unknown>
+}
+
+/** Options of `captureFulfillmentValues` (spec 2026-12-10 UC-C2). */
+export interface CaptureFulfillmentOptions {
+  /** Activation: every required fulfillment-time attribute must end up with a value. */
+  requireAll?: boolean
+  /** Activation: the order line the asset comes from, echoed in refusals and the change log. */
+  orderLineId?: string
+  /** Activation: the CPQ order, recorded on the change-log entry. */
+  sourceOrderId?: string | null
+  performedByUserId?: string | null
+  /**
+   * Activation of a NEW subscription: the values are part of its initial
+   * definition, so they are added to the subscription's `created` change-log
+   * entry (same `fulfillment` line entries) instead of a separate
+   * `fulfillment` entry. Later captures stay changes.
+   */
+  initial?: boolean
 }
 
 interface PaginatedResult<T> {
@@ -318,6 +389,17 @@ interface PaginatedResult<T> {
   page: number
   pageSize: number
   totalPages: number
+}
+
+/**
+ * A subscription list row (spec 2026-12-15 Walix iteration 2, C2): the
+ * subscription plus its customer's display name and kind, so the list (and
+ * the AI tools) can name and link the customer instead of showing the id.
+ * Null when the customer cannot be read.
+ */
+export type SubscriptionListRow = CpqInventorySubscription & {
+  customerName: string | null
+  customerKind: CustomerRef['kind']
 }
 
 interface SubscriptionItemResultNode {
@@ -345,12 +427,18 @@ interface SubscriptionItemResultNode {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Walix L3: structured reason code of the current status period (`metadata.statusReasonCode`), when one was given. */
+  statusReasonCode?: string | null
   /** Review #3: status changes waiting for their date, in date order (`lib/statusSchedule.ts`). */
   scheduledStatuses?: ScheduledStatusChange[]
   children: SubscriptionItemResultNode[]
 }
 
 // ─── Service implementation ──────────────────────────────────────
+
+
+/** Names of the top-level items an ARC change removed and added, in line order. */
+type TopLevelSwap = { removed: string[]; added: string[] }
 
 export class DefaultCpqInventoryService {
   private em: EntityManager
@@ -359,11 +447,20 @@ export class DefaultCpqInventoryService {
     this.em = em
   }
 
+  /**
+   * The same service on another EntityManager, typically a transaction fork:
+   * the order activation (spec 2026-12-10 dated fulfillment, CA1) runs every
+   * inventory write of one activation in one transaction.
+   */
+  withEntityManager(em: EntityManager): DefaultCpqInventoryService {
+    return new DefaultCpqInventoryService(em)
+  }
+
   // ═══════════════════════════════════════════════════════════════
   //  Subscriptions
   // ═══════════════════════════════════════════════════════════════
 
-  async listSubscriptions(filters: SubscriptionListFilters, scope: TenantScope): Promise<PaginatedResult<CpqInventorySubscription>> {
+  async listSubscriptions(filters: SubscriptionListFilters, scope: TenantScope): Promise<PaginatedResult<SubscriptionListRow>> {
     const page = Math.max(1, filters.page ?? 1)
     const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 50))
     const offset = (page - 1) * pageSize
@@ -435,7 +532,7 @@ export class DefaultCpqInventoryService {
     )
 
     return {
-      items,
+      items: await this.withCustomerRefs(items, scope),
       total,
       page,
       pageSize,
@@ -460,7 +557,7 @@ export class DefaultCpqInventoryService {
     }, { orderBy: { sortOrder: 'asc' } })
 
     const itemTree = this.buildItemTree(allItems)
-    return { ...sub, items: itemTree, ...scheduledStatusField(sub.metadata) }
+    return { ...sub, items: itemTree, ...scheduledStatusField(sub.metadata), ...statusReasonCodeField(sub.metadata) }
   }
 
   async createSubscription(input: CreateSubscriptionInput, scope: TenantScope) {
@@ -473,7 +570,7 @@ export class DefaultCpqInventoryService {
       tenantId: scope.tenantId,
       customerId: input.customerId,
       code,
-      name: input.name,
+      name: input.nameFromCode ? code : input.name,
       description: input.description ?? null,
       status: 'pending',
       billingCycle: input.billingCycle ?? 'monthly',
@@ -537,7 +634,7 @@ export class DefaultCpqInventoryService {
       changeType: 'created',
       sourceQuoteId: input.sourceQuoteId ?? null,
       sourceOrderId: input.sourceOrderId ?? null,
-      performedByUserId: null,
+      performedByUserId: input.performedByUserId ?? null,
       beforeSnapshot: null,
       afterSnapshot,
       lineChanges: items.map((item) => ({
@@ -625,7 +722,17 @@ export class DefaultCpqInventoryService {
     return { success: true }
   }
 
-  async transitionSubscriptionStatus(id: string, targetStatus: string, scope: TenantScope) {
+  /**
+   * Plain state-machine move of a subscription with its items and assets.
+   * `options.activatedAt` (order activation with an installation date, spec
+   * 2026-12-10 UC-C1, CD6) replaces "now" as the first `activatedAt`.
+   */
+  async transitionSubscriptionStatus(
+    id: string,
+    targetStatus: string,
+    scope: TenantScope,
+    options: { activatedAt?: Date } = {},
+  ) {
     const sub = await this.em.findOne(CpqInventorySubscription, {
       id,
       organizationId: scope.organizationId,
@@ -643,7 +750,7 @@ export class DefaultCpqInventoryService {
     const now = new Date()
 
     if (targetStatus === 'active' && !sub.activatedAt) {
-      sub.activatedAt = now
+      sub.activatedAt = options.activatedAt ?? now
     }
     if (targetStatus === 'suspended') {
       sub.suspendedAt = now
@@ -731,7 +838,20 @@ export class DefaultCpqInventoryService {
       ? input.chargeBehavior ?? defaultChargeBehavior(target as 'paused' | 'suspended' | 'grace')
       : null
     const reason = input.reason?.trim() ? input.reason.trim() : null
-    const request: StatusActionRequest = { action, fromDate, toDate, chargeBehavior, reason }
+    const reasonCode = input.reasonCode?.trim() ? input.reasonCode.trim() : null
+    if (reasonCode && !isReasonCode(reasonCode)) {
+      throw { status: 400, error: 'reasonCode must be 1-64 letters, digits or _ . : - (starting with a letter or digit)', details: { code: 'invalid_reason_code' } }
+    }
+    if (input.keepLaterStops && action !== 'resume') throw { status: 400, error: 'keepLaterStops is only allowed for resume' }
+    const request: StatusActionRequest = {
+      action,
+      fromDate,
+      toDate,
+      chargeBehavior,
+      reason,
+      ...(reasonCode ? { reasonCode } : {}),
+      ...(input.keepLaterStops ? { keepLaterStops: true } : {}),
+    }
 
     const sub = await this.em.findOne(CpqInventorySubscription, {
       id: input.subscriptionId,
@@ -787,7 +907,7 @@ export class DefaultCpqInventoryService {
 
     const now = new Date()
     const lineChanges: Array<Record<string, unknown>> = []
-    const cancelledScheduled: Array<{ subscriptionItemId: string; status: string; fromDate: string }> = []
+    const cancelledScheduled: CancelledScheduledEntry[] = []
     for (const { item, plan } of planned) {
       lineChanges.push({
         action: 'status',
@@ -795,6 +915,7 @@ export class DefaultCpqInventoryService {
         fromStatus: plan.fromStatus,
         toStatus: plan.toStatus,
         effectiveDate: fromDate,
+        ...(reasonCode ? { statusReasonCode: reasonCode } : {}),
         ...(plan.effect === 'scheduled' ? { scheduled: true } : {}),
         ...(plan.cancelled.length > 0 ? { cancelledScheduled: plan.cancelled } : {}),
       })
@@ -813,7 +934,7 @@ export class DefaultCpqInventoryService {
       }
     }
     if (terminatedNow.length > 0 || (subPlan?.effect === 'now' && target === 'terminated')) {
-      await this.finishTermination(sub, terminatedNow, !itemLevel, fromDate, reason, scope, now)
+      await this.finishTermination(sub, terminatedNow, !itemLevel, fromDate, reason, scope, now, reasonCode)
     }
 
     await this.em.flush()
@@ -853,6 +974,7 @@ export class DefaultCpqInventoryService {
     reason: string | null,
     scope: TenantScope,
     now: Date,
+    reasonCode: string | null = null,
   ): Promise<void> {
     const itemIds = endedItems.map((item) => item.id)
     const assets = itemIds.length > 0 || wholeSubscription
@@ -878,7 +1000,7 @@ export class DefaultCpqInventoryService {
       })
       const live = (remaining ?? []).filter((item) => !itemIds.includes(item.id))
       if (live.length === 0) {
-        writeStatusRowState(sub, { ...statusRowState(sub), status: 'terminated', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason, scheduled: [] })
+        writeStatusRowState(sub, { ...statusRowState(sub), status: 'terminated', statusFromDate: fromDate, statusToDate: null, statusChargeBehavior: null, statusReason: reason, statusReasonCode: reasonCode, scheduled: [] })
         sub.terminatedAt = now
       }
     }
@@ -894,8 +1016,14 @@ export class DefaultCpqInventoryService {
    * holds these dates, so the events are replays there (no-ops).
    *
    * Idempotent: a row that was processed no longer matches the queries.
+   *
+   * `asOfDate` (spec 2026-12-10, UC-C10, CA4) runs it as of another day:
+   * changes due on or before that day are applied. The daily job and the CLI
+   * without `--as-of` pass nothing (today, UTC). The caller checks a future
+   * day against `allowFutureProcessingDates` (`lib/statusScheduleRun.ts`).
    */
-  async applyDueStatusChanges(scope: TenantScope, today: string = todayIso()): Promise<{ subscriptions: number; items: number }> {
+  async applyDueStatusChanges(scope: TenantScope, asOfDate: string = todayIso()): Promise<DueStatusChangesResult> {
+    const today = asOfDate
     const base = { organizationId: scope.organizationId, tenantId: scope.tenantId, deletedAt: null }
     const expired = { status: { $in: [...STOP_STATUSES] }, statusToDate: { $lt: today } }
     // JSON property query on the first scheduled date (`metadata.nextScheduledStatusDate`).
@@ -966,7 +1094,15 @@ export class DefaultCpqInventoryService {
       const steps = dueStatusSteps(statusRowState(item), today)
       if (steps.length === 0) continue
       for (const step of steps) {
-        lineChanges.push({ action: 'status', itemId: item.id, fromStatus: step.fromStatus, toStatus: step.next.status, effectiveDate: step.request.fromDate, applied: true })
+        lineChanges.push({
+          action: 'status',
+          itemId: item.id,
+          fromStatus: step.fromStatus,
+          toStatus: step.next.status,
+          effectiveDate: step.request.fromDate,
+          ...(step.request.reasonCode ? { statusReasonCode: step.request.reasonCode } : {}),
+          applied: true,
+        })
         const key = JSON.stringify(step.request)
         const group = groups.get(key) ?? { request: step.request, itemIds: [] }
         group.itemIds.push(item.id)
@@ -987,7 +1123,7 @@ export class DefaultCpqInventoryService {
     const wholeTerminated = subDue.some((step) => step.next.status === 'terminated')
     if (ended.length > 0 || wholeTerminated) {
       const endDate = wholeTerminated ? subDue[subDue.length - 1].request.fromDate : isoDay(ended[0]?.statusFromDate) ?? today
-      await this.finishTermination(sub, ended, wholeTerminated, endDate, sub.statusReason ?? null, scope, now)
+      await this.finishTermination(sub, ended, wholeTerminated, endDate, sub.statusReason ?? null, scope, now, readStatusReasonCode(sub.metadata))
     }
 
     await this.em.flush()
@@ -1040,20 +1176,33 @@ export class DefaultCpqInventoryService {
 
   /** The customer's display name, for read models (null when not found). */
   async resolveCustomerName(customerId: string | null | undefined, scope: TenantScope): Promise<string | null> {
-    if (!customerId) return null
-    try {
-      const customer = await findOneWithDecryption(
-        this.em,
-        CustomerEntity,
-        { id: customerId, organizationId: scope.organizationId, tenantId: scope.tenantId },
-        undefined,
-        scope,
-      )
-      const name = (customer as { displayName?: string | null } | null)?.displayName
-      return typeof name === 'string' && name.trim().length > 0 ? name.trim() : null
-    } catch {
-      return null
-    }
+    return resolveCustomerDisplayName(this.em, customerId, scope)
+  }
+
+  /** Name and kind of the customer, for the detail page's link. */
+  async resolveCustomer(customerId: string | null | undefined, scope: TenantScope): Promise<CustomerRef | null> {
+    return resolveCustomerRef(this.em, customerId, scope)
+  }
+
+  /**
+   * Customer name and kind for a page of subscriptions (spec 2026-12-15, C2),
+   * in one batched read of the shared customer entity (person or company).
+   */
+  private async withCustomerRefs(items: CpqInventorySubscription[], scope: TenantScope): Promise<SubscriptionListRow[]> {
+    const customers = await resolveCustomerRefs(this.em, items.map((item) => item.customerId), scope)
+    return items.map((item) => {
+      const customer = customers.get(item.customerId)
+      return { ...item, customerName: customer?.name ?? null, customerKind: customer?.kind ?? null } as SubscriptionListRow
+    })
+  }
+
+  /**
+   * True when the source quote is internal (spec 2026-12-15, C1), so the
+   * subscription and asset pages hide its link. False for no / a missing quote.
+   */
+  async isInternalQuote(quoteId: string | null | undefined, scope: TenantScope): Promise<boolean> {
+    if (!quoteId) return false
+    return (await findInternalQuoteIds(this.em, [quoteId], scope)).has(quoteId)
   }
 
   // ═══════════════════════════════════════════════════════════════
@@ -1205,10 +1354,27 @@ export class DefaultCpqInventoryService {
 
     const search = filters.search?.trim()
     if (search) {
+      // UC-C2: a searchable device detail (serial, MAC) matches exactly.
+      const byValue = await findAssetIdsByAttributeValue(this.em, scope, { value: search })
       where.$or = [
         { code: { $ilike: `%${search}%` } },
         { name: { $ilike: `%${search}%` } },
+        ...(byValue.length > 0 ? [{ id: { $in: byValue } }] : []),
       ]
+    }
+
+    const attributeValue = filters.attributeValue?.trim()
+    const attributeKey = filters.attributeKey?.trim()
+    if (attributeValue) {
+      where.id = { $in: await findAssetIdsByAttributeValue(this.em, scope, { value: attributeValue, attributeKey }) }
+    } else if (attributeKey) {
+      const rows = await this.em.find(CpqAssetAttributeValue, {
+        attributeKey,
+        releasedAt: null,
+        organizationId: scope.organizationId,
+        tenantId: scope.tenantId,
+      }, { limit: 500 })
+      where.id = { $in: [...new Set(rows.map((row) => row.assetId))] }
     }
 
     const sortField = filters.sortField ?? 'createdAt'
@@ -1295,7 +1461,28 @@ export class DefaultCpqInventoryService {
     return asset
   }
 
-  async updateAsset(id: string, updates: UpdateAssetInput, scope: TenantScope) {
+  /**
+   * Updates an asset's own fields. A `configuration` patch (spec 2026-12-10
+   * UC-C2, rule 7b) captures device details after installation: it runs in
+   * one transaction with the other fields, through `captureFulfillmentValues`.
+   */
+  async updateAsset(
+    id: string,
+    updates: UpdateAssetInput,
+    scope: TenantScope,
+    options: { performedByUserId?: string | null } = {},
+  ): Promise<CpqInventoryAsset> {
+    if (updates.configuration !== undefined) {
+      const { configuration: patch, ...fields } = updates
+      return this.em.transactional(async (transaction): Promise<CpqInventoryAsset> => {
+        const bound = this.withEntityManager(transaction as EntityManager)
+        const asset: CpqInventoryAsset = await bound.updateAsset(id, fields, scope)
+        return bound.captureFulfillmentValues(asset, patch, scope, {
+          performedByUserId: options.performedByUserId ?? null,
+        })
+      })
+    }
+
     const asset = await this.em.findOne(CpqInventoryAsset, {
       id,
       organizationId: scope.organizationId,
@@ -1311,6 +1498,107 @@ export class DefaultCpqInventoryService {
     if (updates.metadata !== undefined) asset.metadata = updates.metadata
 
     await this.em.flush()
+    return asset
+  }
+
+  /**
+   * Captures fulfillment-time values (device details) on an asset (spec
+   * 2026-12-10 CPQ dated fulfillment operations, UC-C2, rules 7-9): validates
+   * the patch against the attributes of the asset's specification, claims
+   * unique / searchable values in `CpqAssetAttributeValue` (advisory lock per
+   * value, holder must not be a live asset), merges the values into the
+   * asset's `configuration` and writes a `fulfillment` change-log entry on the
+   * asset's subscription. Design-time and run-time values stay as copied at
+   * sale (CD5).
+   *
+   * Needs an open transaction on this service's EntityManager: the order
+   * activation (bound service, CA1) and `updateAsset` provide it, so a
+   * refusal leaves nothing written. Refusals are coded 422
+   * `CpqCatalogRuleError`s: `cpq.asset.fulfillment_value_invalid`,
+   * `cpq.asset.fulfillment_value_required`, `cpq.asset.attribute_value_taken`.
+   */
+  async captureFulfillmentValues(
+    assetOrId: CpqInventoryAsset | string,
+    patch: Record<string, unknown>,
+    scope: TenantScope,
+    options: CaptureFulfillmentOptions = {},
+  ): Promise<CpqInventoryAsset> {
+    const asset = typeof assetOrId === 'string'
+      ? await this.em.findOne(CpqInventoryAsset, {
+          id: assetOrId,
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+        })
+      : assetOrId
+    if (!asset) throw { status: 404, error: 'Asset not found' }
+
+    const attributes = await loadFulfillmentAttributes(this.em, asset.specId, scope)
+    const plan = planFulfillmentCapture(attributes, asset, patch, {
+      requireAll: options.requireAll,
+      orderLineId: options.orderLineId,
+    })
+    if (plan.changes.length === 0) return asset
+
+    const now = new Date()
+    try {
+      await claimAttributeValues(this.em, asset, plan.changes, scope, now)
+      asset.configuration = plan.configuration
+
+      const subscription = asset.subscriptionId
+        ? await this.em.findOne(CpqInventorySubscription, {
+            id: asset.subscriptionId,
+            organizationId: scope.organizationId,
+            tenantId: scope.tenantId,
+          })
+        : null
+      if (subscription) {
+        const lineChanges = plan.changes.map((change) => ({
+          action: 'fulfillment',
+          assetId: asset.id,
+          assetCode: asset.code,
+          assetName: asset.name,
+          attributeKey: change.attribute.code,
+          attributeName: change.attribute.name,
+          previousValue: change.previous ?? null,
+          value: change.value ?? null,
+          ...(options.orderLineId ? { orderLineId: options.orderLineId } : {}),
+          ...(options.sourceOrderId ? { sourceOrderId: options.sourceOrderId } : {}),
+        }))
+        // A new subscription's device details belong to its initial definition:
+        // they join the `created` entry written by the same activation, found by
+        // (subscription, source order), which is unique. Not by
+        // `lastChangeLogId`: that is assigned before the entry's id exists.
+        const createdEntry = options.initial && options.sourceOrderId
+          ? await this.em.findOne(CpqSubscriptionChangeLog, {
+              subscriptionId: subscription.id,
+              sourceOrderId: options.sourceOrderId,
+              changeType: 'created',
+              organizationId: scope.organizationId,
+              tenantId: scope.tenantId,
+            })
+          : null
+        if (createdEntry && createdEntry.changeType === 'created') {
+          createdEntry.lineChanges = [...(createdEntry.lineChanges ?? []), ...lineChanges]
+        } else {
+          // The order id goes on the entries, not on the row: the activation's
+          // `created` entry already holds (sourceOrderId, subscriptionId).
+          this.createChangeLog({
+            subscription,
+            changeType: 'fulfillment',
+            performedByUserId: options.performedByUserId ?? null,
+            beforeSnapshot: null,
+            afterSnapshot: null,
+            lineChanges,
+          })
+        }
+      }
+      await this.em.flush()
+    } catch (err) {
+      // A concurrent claim of the same value passed the check and committed first.
+      if (isUniqueViolationError(err)) throw concurrentClaimError(plan.changes)
+      throw err
+    }
     return asset
   }
 
@@ -1462,7 +1750,7 @@ export class DefaultCpqInventoryService {
       pageSize?: number
     },
     scope: TenantScope,
-  ): Promise<PaginatedResult<CpqInventorySubscription>> {
+  ): Promise<PaginatedResult<SubscriptionListRow>> {
     const withinDays = Math.min(365, Math.max(1, filters.withinDays ?? 30))
     const status = filters.status ?? 'active'
     const page = Math.max(1, filters.page ?? 1)
@@ -1488,7 +1776,7 @@ export class DefaultCpqInventoryService {
       { limit: pageSize, offset, orderBy: { currentTermEnd: 'asc' } },
     )
 
-    return { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) }
+    return { items: await this.withCustomerRefs(items, scope), total, page, pageSize, totalPages: Math.ceil(total / pageSize) }
   }
 
   async listChangeLog(
@@ -1530,12 +1818,14 @@ export class DefaultCpqInventoryService {
     const sub = await this.requireSubscription(input.subscriptionId, scope)
     const beforeSnapshot = await this.snapshotSubscription(sub, scope)
 
-    const { lineChangeSummary } = await this.applyLineChanges(
+    const { lineChangeSummary, topLevelSwap } = await this.applyLineChanges(
       sub,
       input.lineChanges,
       scope,
       null,
     )
+    // A plan change renames the subscription after the new plan (Walix item 5).
+    sub.name = renameAfterItemSwap(sub.name, topLevelSwap.removed, topLevelSwap.added)
 
     await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
 
@@ -1549,6 +1839,7 @@ export class DefaultCpqInventoryService {
       sourceQuoteId: input.sourceQuoteId,
       sourceOrderId: input.sourceOrderId,
       performedByUserId: input.performedByUserId,
+      effectiveAt: input.effectiveAt ?? null,
       beforeSnapshot,
       afterSnapshot,
       lineChanges: lineChangeSummary,
@@ -1583,12 +1874,14 @@ export class DefaultCpqInventoryService {
     sub.currentTermEnd = toDateColumn(newEnd)
     if (input.term.newTermMonths != null) sub.termMonths = input.term.newTermMonths
 
-    const { lineChangeSummary } = await this.applyLineChanges(
+    const { lineChangeSummary, topLevelSwap } = await this.applyLineChanges(
       sub,
       input.lineChanges,
       scope,
       null,
     )
+    // A renewal that changes the plan renames the subscription too.
+    sub.name = renameAfterItemSwap(sub.name, topLevelSwap.removed, topLevelSwap.added)
 
     await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
 
@@ -2073,6 +2366,54 @@ export class DefaultCpqInventoryService {
   }
 
   /**
+   * The devices a plan change carries over, by the quote line of the new
+   * device line (`planDeviceCarryOver`). Reads nothing unless the change both
+   * cancels items and adds a device under a parent line it adds.
+   */
+  private async loadDeviceCarryOver(
+    sub: CpqInventorySubscription,
+    lineChanges: ArcLineChange[],
+    isAssetAdd: (lc: ArcLineChange) => boolean,
+    scope: TenantScope,
+  ): Promise<Map<string, CpqInventoryAsset>> {
+    const addedLineIds = new Set(
+      lineChanges.filter((lc) => lc.action === 'add' && lc.quoteLineId).map((lc) => lc.quoteLineId as string),
+    )
+    const lines = lineChanges
+      .filter(
+        (lc) =>
+          lc.action === 'add' &&
+          !!lc.quoteLineId &&
+          !!lc.itemInput &&
+          !lc.itemInput.parentItemId &&
+          !!lc.parentQuoteLineId &&
+          addedLineIds.has(lc.parentQuoteLineId) &&
+          isAssetAdd(lc),
+      )
+      .map((lc) => ({
+        quoteLineId: lc.quoteLineId as string,
+        offeringId: lc.itemInput?.offeringId ?? null,
+        productId: lc.itemInput?.productId ?? null,
+        specId: lc.itemInput?.specId ?? null,
+      }))
+    const cancelledItemIds = new Set(
+      lineChanges
+        .filter((lc) => lc.action === 'cancel' && !lc.sourceAssetId && lc.sourceSubscriptionItemId)
+        .map((lc) => lc.sourceSubscriptionItemId as string),
+    )
+    if (lines.length === 0 || cancelledItemIds.size === 0) return new Map()
+    const devices = await this.em.find(CpqInventoryAsset, {
+      subscriptionId: sub.id,
+      subscriptionItemId: { $in: Array.from(cancelledItemIds) },
+      status: { $in: [...CARRY_OVER_DEVICE_STATUSES] },
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    return planDeviceCarryOver({ devices: devices ?? [], cancelledItemIds, lines })
+  }
+
+  /**
    * Apply ARC line changes to a subscription's item set in place.
    * Returns a per-line summary ready to write into ChangeLog.line_changes.
    */
@@ -2081,11 +2422,14 @@ export class DefaultCpqInventoryService {
     lineChanges: ArcLineChange[],
     scope: TenantScope,
     _ignored: null,
-  ): Promise<{ lineChangeSummary: Array<Record<string, unknown>> }> {
+  ): Promise<{ lineChangeSummary: Array<Record<string, unknown>>; topLevelSwap: TopLevelSwap }> {
     void _ignored
 
     const summary: Array<Record<string, unknown>> = []
-    if (lineChanges.length === 0) return { lineChangeSummary: summary }
+    // Top-level items this change removes and adds (a plan change), so the
+    // caller can rename the subscription (`renameAfterItemSwap`).
+    const topLevelSwap: TopLevelSwap = { removed: [], added: [] }
+    if (lineChanges.length === 0) return { lineChangeSummary: summary, topLevelSwap }
 
     // Pre-load assetizable specs for new items to decide whether to materialize
     // assets on add lines.
@@ -2126,10 +2470,18 @@ export class DefaultCpqInventoryService {
       }
     }
 
+    // Walix item 4: a plan change keeps the loaned device at the customer's
+    // site (moves it under the new plan's item) instead of returning it and
+    // adding a pending one (`arcDeviceCarryOver.ts`).
+    const carryOver = await this.loadDeviceCarryOver(sub, lineChanges, isAssetAdd, scope)
+    const carriedAssetIds = new Set(Array.from(carryOver.values(), (asset) => asset.id))
+
     for (const lc of lineChanges) {
       if (lc.sourceAssetId && (lc.action === 'modify' || lc.action === 'cancel')) {
         // #126: a line mirrored from an asset. Keeping it changes nothing.
         if (lc.action === 'modify') continue
+        // Carried over to the new plan: recorded on the new device line.
+        if (carriedAssetIds.has(lc.sourceAssetId)) continue
         const asset = await this.em.findOne(CpqInventoryAsset, {
           id: lc.sourceAssetId,
           subscriptionId: sub.id,
@@ -2143,7 +2495,7 @@ export class DefaultCpqInventoryService {
         const before = asset.status
         asset.status = retiredAssetStatus(asset.status)
         if (asset.status !== before) {
-          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: lc.quoteLineId ?? null, status: asset.status })
+          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: lc.quoteLineId ?? null, status: asset.status, name: asset.name })
         }
         continue
       }
@@ -2155,6 +2507,22 @@ export class DefaultCpqInventoryService {
         const parentItemId =
           lc.itemInput.parentItemId ??
           (lc.parentQuoteLineId ? quoteLineToFinalItemId.get(lc.parentQuoteLineId) ?? null : null)
+        const carried = lc.quoteLineId ? carryOver.get(lc.quoteLineId) : undefined
+        if (carried) {
+          // Same device, new plan: keep its id, status, details and billing.
+          const fromItemId = carried.subscriptionItemId ?? null
+          carried.subscriptionItemId = parentItemId
+          summary.push({
+            action: 'move_asset',
+            assetId: carried.id,
+            quoteLineId: lc.quoteLineId ?? null,
+            fromItemId,
+            toItemId: parentItemId,
+            name: carried.name,
+            status: carried.status,
+          })
+          continue
+        }
         const code = await this.generateAssetCode(scope)
         const asset = this.em.create(CpqInventoryAsset, {
           id: crypto.randomUUID(),
@@ -2235,6 +2603,7 @@ export class DefaultCpqInventoryService {
           sortOrder: lc.itemInput.sortOrder ?? 0,
         })
         this.em.persist(item)
+        if (!parentItemId) topLevelSwap.added.push(item.name)
 
         summary.push({
           action: 'add',
@@ -2262,6 +2631,7 @@ export class DefaultCpqInventoryService {
           }
         }
         setRowStatus(item, 'terminated')
+        if (!item.parentItemId) topLevelSwap.removed.push(item.name)
 
         // Retire the devices attached to this item (#126: delivered ones come
         // back as `returned`, undelivered ones are `cancelled`).
@@ -2273,11 +2643,13 @@ export class DefaultCpqInventoryService {
           status: { $nin: ['returned', 'cancelled'] },
         })
         for (const asset of assets) {
+          // Carried over to the new plan's item (plan change): not returned.
+          if (carriedAssetIds.has(asset.id)) continue
           asset.status = retiredAssetStatus(asset.status)
           // Recorded like a device line's own return, so billing stops the
           // device too (its line may be processed after this one and then
           // sees nothing left to change).
-          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: null, status: asset.status })
+          summary.push({ action: 'retire_asset', assetId: asset.id, quoteLineId: null, status: asset.status, name: asset.name })
         }
 
         summary.push({
@@ -2333,7 +2705,7 @@ export class DefaultCpqInventoryService {
       }
     }
 
-    return { lineChangeSummary: summary }
+    return { lineChangeSummary: summary, topLevelSwap }
   }
 
   private async recomputeSubscriptionAggregatesInPlace(
@@ -2359,6 +2731,8 @@ export class DefaultCpqInventoryService {
     sourceQuoteId?: string | null
     sourceOrderId?: string | null
     performedByUserId?: string | null
+    /** Default now. */
+    effectiveAt?: Date | null
     beforeSnapshot: Record<string, unknown> | null
     afterSnapshot: Record<string, unknown> | null
     lineChanges: Array<Record<string, unknown>> | null
@@ -2370,6 +2744,7 @@ export class DefaultCpqInventoryService {
     etfAmount?: string | null
     etfCurrency?: string | null
   }): CpqSubscriptionChangeLog {
+    const now = new Date()
     const log = this.em.create(CpqSubscriptionChangeLog, {
       organizationId: args.subscription.organizationId,
       tenantId: args.subscription.tenantId,
@@ -2378,7 +2753,10 @@ export class DefaultCpqInventoryService {
       sourceQuoteId: args.sourceQuoteId ?? null,
       sourceOrderId: args.sourceOrderId ?? null,
       performedByUserId: args.performedByUserId ?? null,
-      effectiveAt: new Date(),
+      // UC-C5 rule 12: when the change was performed (the real time), next to
+      // when it takes effect.
+      performedAt: now,
+      effectiveAt: args.effectiveAt ?? now,
       beforeSnapshot: args.beforeSnapshot,
       afterSnapshot: args.afterSnapshot,
       lineChanges: args.lineChanges,
@@ -2427,6 +2805,7 @@ export class DefaultCpqInventoryService {
             }
           : {}),
         ...scheduledStatusField(item.metadata),
+        ...statusReasonCodeField(item.metadata),
         children: [],
       })
     }
@@ -2444,7 +2823,26 @@ export class DefaultCpqInventoryService {
     return roots
   }
 
+  /**
+   * Serializes the `SUB-` / `AST-` code allocation of one organization: the
+   * next number is "count + 1", so two transactions that count at the same
+   * time (parallel order activations) used to pick the same code, and the
+   * second insert failed on `cpq_inventory_subscriptions_code_unique` /
+   * `cpq_inventory_assets_code_unique` with a 500. The transaction-scoped
+   * advisory lock is held until commit, so the next transaction counts after
+   * the previous one committed its row (READ COMMITTED reads the latest
+   * committed rows in each statement). One key for both kinds, so the two
+   * can never be taken in opposite orders; re-taking it in the same
+   * transaction (several assets of one activation) does not wait. Protects
+   * callers with an open transaction (the order activation, CA1); outside
+   * one it is released at once and changes nothing.
+   */
+  private async lockInventoryCodes(scope: TenantScope): Promise<void> {
+    await this.em.execute(INVENTORY_CODE_LOCK_SQL, [inventoryCodeLockKey(scope)])
+  }
+
   private async generateSubscriptionCode(scope: TenantScope): Promise<string> {
+    await this.lockInventoryCodes(scope)
     const year = new Date().getFullYear()
     const count = await this.em.count(CpqInventorySubscription, {
       organizationId: scope.organizationId,
@@ -2455,6 +2853,7 @@ export class DefaultCpqInventoryService {
   }
 
   private async generateAssetCode(scope: TenantScope): Promise<string> {
+    await this.lockInventoryCodes(scope)
     const year = new Date().getFullYear()
     const count = await this.em.count(CpqInventoryAsset, {
       organizationId: scope.organizationId,
@@ -2501,6 +2900,12 @@ function scheduledStatusField(metadata: unknown): { scheduledStatuses?: Schedule
   return scheduledStatuses.length > 0 ? { scheduledStatuses } : {}
 }
 
+/** `statusReasonCode` of a read model, present only when the row has one (Walix L3). */
+function statusReasonCodeField(metadata: unknown): { statusReasonCode?: string } {
+  const statusReasonCode = readStatusReasonCode(metadata)
+  return statusReasonCode ? { statusReasonCode } : {}
+}
+
 function statusRowState(row: CpqInventorySubscription | CpqInventorySubscriptionItem): StatusRowState {
   const charge = row.statusChargeBehavior
   return {
@@ -2509,6 +2914,7 @@ function statusRowState(row: CpqInventorySubscription | CpqInventorySubscription
     statusToDate: isoDay(row.statusToDate),
     statusChargeBehavior: charge === 'charge' || charge === 'no_charge' ? charge : null,
     statusReason: row.statusReason ?? null,
+    statusReasonCode: readStatusReasonCode(row.metadata),
     scheduled: readScheduledStatuses(row.metadata),
   }
 }
@@ -2518,10 +2924,20 @@ function writeStatusRowState(row: CpqInventorySubscription | CpqInventorySubscri
   row.statusToDate = next.statusToDate ? toDateColumn(next.statusToDate) : null
   row.statusChargeBehavior = next.statusChargeBehavior
   row.statusReason = next.statusReason
-  const before = readScheduledStatuses(row.metadata)
-  if (JSON.stringify(before) !== JSON.stringify(next.scheduled)) {
-    row.metadata = withScheduledStatuses(row.metadata ?? null, next.scheduled)
+  // The metadata is reassigned only when it changes (scheduled changes, or
+  // the reason code of the period in force).
+  let metadata = row.metadata ?? null
+  let metadataChanged = false
+  if (JSON.stringify(readScheduledStatuses(metadata)) !== JSON.stringify(next.scheduled)) {
+    metadata = withScheduledStatuses(metadata, next.scheduled)
+    metadataChanged = true
   }
+  const reasonCode = next.statusReasonCode ?? null
+  if (readStatusReasonCode(metadata) !== reasonCode) {
+    metadata = withStatusReasonCode(metadata, reasonCode)
+    metadataChanged = true
+  }
+  if (metadataChanged) row.metadata = metadata
   setRowStatus(row, next.status)
 }
 
@@ -2587,7 +3003,7 @@ function statusActionEvent(
   subscriptionItemIds: string[],
   request: StatusActionRequest,
   itemLevel: boolean,
-  cancelledScheduled: Array<{ subscriptionItemId: string; status: string; fromDate: string }>,
+  cancelledScheduled: CancelledScheduledEntry[],
 ): StatusActionEvent {
   const envelope = { tenantId: scope.tenantId, organizationId: scope.organizationId, subscriptionId, subscriptionItemIds }
   const target = SUBSCRIPTION_STATUS_ACTION_TARGET[request.action]
@@ -2595,7 +3011,16 @@ function statusActionEvent(
     // `wholeSubscription` is the action's scope, decided here (review F6): a
     // replayed item-level terminate must not end the other items just because
     // the subscription has since been terminated.
-    return { id: 'cpq.subscription.terminated', payload: { ...envelope, effectiveDate: request.fromDate, reason: request.reason, wholeSubscription: !itemLevel } }
+    return {
+      id: 'cpq.subscription.terminated',
+      payload: {
+        ...envelope,
+        effectiveDate: request.fromDate,
+        reason: request.reason,
+        ...(request.reasonCode ? { reasonCode: request.reasonCode } : {}),
+        wholeSubscription: !itemLevel,
+      },
+    }
   }
   return {
     id: 'cpq.subscription_item.status_changed',
@@ -2606,6 +3031,7 @@ function statusActionEvent(
       toDate: request.toDate,
       ...(request.chargeBehavior ? { chargeBehavior: request.chargeBehavior } : {}),
       reason: request.reason,
+      ...(request.reasonCode ? { reasonCode: request.reasonCode } : {}),
       // Scheduled stops this action cancelled: billing removes their periods.
       ...(cancelledScheduled.length > 0 ? { cancelledScheduled } : {}),
     },
@@ -2613,6 +3039,9 @@ function statusActionEvent(
 }
 
 type DueStatusStep = { fromStatus: string; next: StatusRowState; request: StatusActionRequest }
+
+/** One entry of an event's `cancelledScheduled`. */
+type CancelledScheduledEntry = { subscriptionItemId: string; status: string; fromDate: string; reasonCode?: string }
 
 /** What the daily job does to one row on `today`: end an expired stop, apply a due scheduled change (in date order). */
 export function dueStatusSteps(row: StatusRowState, today: string): DueStatusStep[] {
@@ -2627,7 +3056,14 @@ export function dueStatusSteps(row: StatusRowState, today: string): DueStatusSte
       steps.push({
         fromStatus: state.status,
         next: applied,
-        request: { action: scheduled.action, fromDate: scheduled.fromDate, toDate: scheduled.toDate, chargeBehavior: scheduled.chargeBehavior, reason: scheduled.reason },
+        request: {
+          action: scheduled.action,
+          fromDate: scheduled.fromDate,
+          toDate: scheduled.toDate,
+          chargeBehavior: scheduled.chargeBehavior,
+          reason: scheduled.reason,
+          ...(scheduled.reasonCode ? { reasonCode: scheduled.reasonCode } : {}),
+        },
       })
       state = applied
       continue

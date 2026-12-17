@@ -5,10 +5,15 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { FileDown, Mail, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { itemTypeTagLabel } from '../../../../lib/itemLabels'
 import { formatBillingDateTime, formatBillingDay } from '../../../../lib/displayDate'
+import { useOptionalBillingSettings } from '../../../../components/useOptionalBillingSettings'
+import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { localizeDescriptionPeriod } from '../../../../lib/linePeriod'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_INVOICE_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { BillingDataTable as DataTable } from '../../../../components/BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
@@ -31,9 +36,12 @@ import {
   StatCard,
 } from '../../../../components/DetailFields'
 import { billRunName } from '../../../../lib/billRunLabel'
+import { invoiceStatusLabel } from '../../../../lib/invoiceStatusLabel'
 import { InvoiceLineExtras } from '../../../../components/InvoiceLineExtras'
 import { invoicePdfHref, resolveInvoiceReturnTarget } from '../../../../lib/navigation'
 import { CreateMemoDialog } from '../../../../components/CreateMemoDialog'
+import { groupVatSummary, type VatSummaryGroup } from '../../../../lib/vatSummary'
+import { normalizeTaxCategories, type TaxCategory } from '../../../../lib/taxCategories'
 
 // Spec 0: billing_invoices / billing_invoice_lines field names.
 type BillingInvoice = {
@@ -86,6 +94,9 @@ type InvoiceLine = {
   currency_code: string
   unit_price_net: string
   tax_rate: string | number | null
+  /** UC-B11: VAT category snapshot (null without one). */
+  tax_category_code?: string | null
+  tax_category_label?: string | null
   net_amount: string
   tax_amount: string
   gross_amount: string
@@ -97,7 +108,7 @@ type InvoiceLine = {
 // Spec C: what settled this receivable (payments; Spec D: credit memos).
 type InvoiceAllocation = {
   id: string
-  source_type: 'payment' | 'credit_memo'
+  source_type: 'payment' | 'credit_memo' | 'wallet'
   source_id: string
   source_label: string | null
   amount: string
@@ -154,14 +165,11 @@ function lineKindVariant(
   }
 }
 
-function formatMoney(value: string, currency: string): string {
-  const n = Number.parseFloat(value)
-  if (!Number.isFinite(n)) return value
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(n)
-  } catch {
-    return `${value} ${currency}`
-  }
+// The billing formatter in the app locale, like every other billing money
+// cell (this page used a fixed 'en-US' and showed "COP 79,900" next to
+// "79.900 COP" in `es`).
+function formatMoney(value: string, currency: string, locale: string | null | undefined): string {
+  return formatBillingMoney(value, currency, locale)
 }
 
 export default function BillingInvoiceDetailPage(props: { params?: { id?: string } }) {
@@ -234,10 +242,11 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           formatMoney(
             String((row.original.document_type === 'credit_memo' ? -1 : 1) * Number.parseFloat(row.original.total_gross)),
             row.original.currency_code,
+            locale,
           ),
       },
     ],
-    [t],
+    [t, locale],
   )
   const handleDeleteDraftMemo = React.useCallback(async () => {
     if (!invoice) return
@@ -270,13 +279,17 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
             href={
               row.original.source_type === 'payment'
                 ? `/backend/billing/payments/${row.original.source_id}`
-                : `/backend/billing/invoices/${row.original.source_id}`
+                : row.original.source_type === 'wallet'
+                  ? `/backend/billing/transactions/${row.original.source_id}`
+                  : `/backend/billing/invoices/${row.original.source_id}`
             }
             className="text-primary hover:underline"
           >
             {row.original.source_type === 'payment'
               ? `${t('billing.invoices.payments.payment', 'Payment')}${row.original.source_label ? ` · ${row.original.source_label}` : ''}`
-              : `${t('billing.invoices.payments.credit_memo', 'Credit memo')} ${row.original.source_label ?? ''}`}
+              : row.original.source_type === 'wallet'
+                ? t('billing.invoices.payments.wallet', 'Wallet')
+                : `${t('billing.invoices.payments.credit_memo', 'Credit memo')} ${row.original.source_label ?? ''}`}
           </Link>
         ),
         meta: { truncate: true, maxWidth: '320px' },
@@ -284,7 +297,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       {
         accessorKey: 'amount',
         header: t('billing.payments.columns.amount', 'Amount'),
-        cell: ({ row }) => formatMoney(row.original.amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'created_at',
@@ -301,10 +314,12 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
   })
   const [sending, setSending] = React.useState(false)
 
-  const load = React.useCallback(async () => {
+  // `silent` keeps the page mounted: an injected header button reloads with it.
+  const load = React.useCallback(async (options?: { silent?: boolean }) => {
     if (!invoiceId) return
+    const silent = options?.silent === true
     setError(null)
-    setLoading(true)
+    if (!silent) setLoading(true)
     try {
       const data = await readApiResultOrThrow<DetailResponse>(
         `/api/billing/invoices/${invoiceId}`,
@@ -317,7 +332,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.invoices.detail.error.load', 'Failed to load invoice'))
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [invoiceId, t])
 
@@ -437,6 +452,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
               quantity: values.quantity,
               unitPriceNet: values.unitPriceNet,
               ...(values.taxRate !== undefined ? { taxRate: values.taxRate } : {}),
+              ...(values.taxCategory ? { taxCategory: values.taxCategory } : {}),
             }),
           })
           flash(t('billing.invoices.lines.add.success', 'Line added'), 'success')
@@ -455,6 +471,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
                   ? { totalNetAmount: values.totalNetAmount }
                   : {}),
                 ...(values.taxRate !== undefined ? { taxRate: values.taxRate } : {}),
+                ...(values.taxCategory !== undefined ? { taxCategory: values.taxCategory } : {}),
               },
             }),
           })
@@ -506,6 +523,14 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
   )
 
   const canEditLines = invoice?.status === 'draft'
+  // UC-B11: VAT categories for the line dialog. Best effort: without access to
+  // the billing settings the picker stays hidden.
+  // Not called without `billing.settings.view` (no 403 toast).
+  const settingsResponse = useOptionalBillingSettings<{ settings?: { taxCategories?: unknown } }>(canEditLines)
+  const taxCategories = React.useMemo<TaxCategory[]>(
+    () => normalizeTaxCategories(settingsResponse?.settings?.taxCategories),
+    [settingsResponse],
+  )
 
   // Newest first; deliveries are a short, append-only log on the invoice.
   const deliveries = React.useMemo(
@@ -548,6 +573,52 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
     [t, locale],
   )
 
+  // UC-B11 (addendum A9): VAT summary per rate and VAT category, the same
+  // grouping as the PDF and the JSON read (`lib/vatSummary.ts`).
+  const vatSummary = React.useMemo<VatSummaryGroup[]>(
+    () =>
+      groupVatSummary(
+        lines.map((line) => ({
+          taxRate: line.tax_rate,
+          netAmount: line.net_amount,
+          taxAmount: line.tax_amount,
+          grossAmount: line.gross_amount,
+          taxCategoryCode: line.tax_category_code ?? null,
+          taxCategoryLabel: line.tax_category_label ?? null,
+        })),
+      ),
+    [lines],
+  )
+  const vatSummaryColumns = React.useMemo<ColumnDef<VatSummaryGroup>[]>(() => {
+    const currency = invoice?.currency_code ?? ''
+    return [
+      {
+        accessorKey: 'rate',
+        header: t('billing.invoices.vat_summary.rate', 'VAT rate'),
+        cell: ({ row }) => `${row.original.rate} %`,
+      },
+      {
+        accessorKey: 'category',
+        header: t('billing.invoices.vat_summary.category', 'VAT category'),
+        cell: ({ row }) => (row.original.category ? row.original.categoryLabel ?? row.original.category : '-'),
+      },
+      {
+        accessorKey: 'net',
+        header: t('billing.invoices.lines.columns.total', 'Total net'),
+        cell: ({ row }) => formatMoney(String(row.original.net), currency, locale),
+      },
+      {
+        accessorKey: 'tax',
+        header: t('billing.invoices.lines.columns.tax_amount', 'VAT'),
+        cell: ({ row }) => formatMoney(String(row.original.tax), currency, locale),
+      },
+      {
+        accessorKey: 'gross',
+        header: t('billing.invoices.lines.columns.gross', 'Gross'),
+        cell: ({ row }) => formatMoney(String(row.original.gross), currency, locale),
+      },
+    ]
+  }, [invoice?.currency_code, t, locale])
   const lineColumns = React.useMemo<ColumnDef<InvoiceLine>[]>(
     () => [
       {
@@ -570,10 +641,16 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
                 metadata={row.original.metadata}
               />
               <div className="flex items-center gap-1 flex-wrap">
-                {type ? <Tag variant={lineKindVariant(type)}>{type}</Tag> : null}
+                {type ? <Tag variant={lineKindVariant(type)}>{itemTypeTagLabel(t, type)}</Tag> : null}
                 {operatorAdded ? (
                   <Tag variant="info">
                     {t('billing.invoices.lines.operator_added', 'Operator-added')}
+                  </Tag>
+                ) : null}
+                {row.original.tax_category_code ? (
+                  <Tag variant="neutral">
+                    {t('billing.invoices.lines.tax_category', 'VAT category')}:{' '}
+                    {row.original.tax_category_label || row.original.tax_category_code}
                   </Tag>
                 ) : null}
               </div>
@@ -589,13 +666,13 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
         accessorKey: 'unit_price_net',
         header: t('billing.invoices.lines.columns.unit_price', 'Unit price'),
         cell: ({ row }) =>
-          formatMoney(row.original.unit_price_net, row.original.currency_code),
+          formatMoney(row.original.unit_price_net, row.original.currency_code, locale),
       },
       {
         accessorKey: 'net_amount',
         header: t('billing.invoices.lines.columns.total', 'Total net'),
         cell: ({ row }) =>
-          formatMoney(row.original.net_amount, row.original.currency_code),
+          formatMoney(row.original.net_amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'tax_rate',
@@ -605,12 +682,12 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       {
         accessorKey: 'tax_amount',
         header: t('billing.invoices.lines.columns.tax_amount', 'VAT'),
-        cell: ({ row }) => formatMoney(row.original.tax_amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.tax_amount, row.original.currency_code, locale),
       },
       {
         accessorKey: 'gross_amount',
         header: t('billing.invoices.lines.columns.gross', 'Gross'),
-        cell: ({ row }) => formatMoney(row.original.gross_amount, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.gross_amount, row.original.currency_code, locale),
       },
       {
         id: 'actions',
@@ -653,6 +730,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
       quantity: Number.parseFloat(dialogTargetLine.quantity),
       unitPriceNet: Number.parseFloat(dialogTargetLine.unit_price_net),
       taxRate: dialogTargetLine.tax_rate != null ? Number.parseFloat(String(dialogTargetLine.tax_rate)) : undefined,
+      taxCategory: dialogTargetLine.tax_category_code ?? null,
     }
   }, [dialogMode, dialogTargetLine])
 
@@ -689,7 +767,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
         title={invoice.number}
         statusBadge={
           <div className="flex items-center gap-2 flex-wrap">
-            <Tag variant={statusVariant(invoice.status)}>{invoice.status}</Tag>
+            <Tag variant={statusVariant(invoice.status)}>{invoiceStatusLabel(invoice.status, t)}</Tag>
             {invoice.document_type === 'credit_memo' ? (
               <Tag variant="info">{t('billing.invoices.document_type.credit_memo', 'Credit memo')}</Tag>
             ) : invoice.document_type === 'debit_memo' ? (
@@ -712,48 +790,78 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           </div>
         }
         actionsContent={
-          <>
-            {isDraft && !isTest ? (
-              <Button onClick={handlePost} disabled={posting}>
-                {posting
-                  ? t('billing.invoices.post.in_progress', 'Posting…')
-                  : t('billing.invoices.post.action', 'Post invoice')}
-              </Button>
-            ) : null}
-            <Button type="button" variant="outline" asChild>
-              <a href={invoicePdfHref(invoice.id)} target="_blank" rel="noopener noreferrer">
-                <FileDown size={16} />
-                {isDraft
-                  ? t('billing.invoices.actions.pdf_preview', 'Preview PDF')
-                  : t('billing.invoices.actions.pdf', 'Download PDF')}
-              </a>
-            </Button>
-            {!isDraft && !isTest && invoice.document_type !== 'receipt' ? (
-              <Button type="button" variant="outline" onClick={() => void handleSend()} disabled={sending}>
-                <Mail size={16} />
-                {sending
-                  ? t('billing.invoices.send.in_progress', 'Sending…')
-                  : (invoice.metadata?.deliveries ?? []).some((d) => d.status === 'sent')
-                    ? t('billing.invoices.send.resend', 'Resend')
-                    : t('billing.invoices.send.action', 'Send')}
-              </Button>
-            ) : null}
-            {invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid'].includes(invoice.status) ? (
-              <Button type="button" variant="outline" onClick={() => setMemoDialog('credit_memo')}>
-                {t('billing.memo.create_credit.action', 'Create credit memo')}
-              </Button>
-            ) : null}
-            {invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid', 'credited'].includes(invoice.status) ? (
-              <Button type="button" variant="outline" onClick={() => setMemoDialog('debit_memo')}>
-                {t('billing.memo.create_debit.action', 'Create debit memo')}
-              </Button>
-            ) : null}
-            {isDraft && (invoice.document_type === 'credit_memo' || invoice.document_type === 'debit_memo') ? (
-              <Button type="button" variant="outline" onClick={() => void handleDeleteDraftMemo()}>
-                {t('billing.memo.delete.action', 'Delete draft')}
-              </Button>
-            ) : null}
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_INVOICE_HEADER_ACTIONS.spotId}
+            context={{ recordId: invoiceId, record: invoice, reload: () => load({ silent: true }) }}
+            actions={[
+              {
+                id: 'post',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.post,
+                node: isDraft && !isTest ? (
+                  <Button onClick={handlePost} disabled={posting}>
+                    {posting
+                      ? t('billing.invoices.post.in_progress', 'Posting…')
+                      : t('billing.invoices.post.action', 'Post invoice')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'pdf',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.pdf,
+                node: (
+                  <Button type="button" variant="outline" asChild>
+                    <a href={invoicePdfHref(invoice.id)} target="_blank" rel="noopener noreferrer">
+                      <FileDown size={16} />
+                      {isDraft
+                        ? t('billing.invoices.actions.pdf_preview', 'Preview PDF')
+                        : t('billing.invoices.actions.pdf', 'Download PDF')}
+                    </a>
+                  </Button>
+                ),
+              },
+              {
+                id: 'send',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.send,
+                node: !isDraft && !isTest && invoice.document_type !== 'receipt' ? (
+                  <Button type="button" variant="outline" onClick={() => void handleSend()} disabled={sending}>
+                    <Mail size={16} />
+                    {sending
+                      ? t('billing.invoices.send.in_progress', 'Sending…')
+                      : (invoice.metadata?.deliveries ?? []).some((d) => d.status === 'sent')
+                        ? t('billing.invoices.send.resend', 'Resend')
+                        : t('billing.invoices.send.action', 'Send')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'create-credit-memo',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.createCreditMemo,
+                node: invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid'].includes(invoice.status) ? (
+                  <Button type="button" variant="outline" onClick={() => setMemoDialog('credit_memo')}>
+                    {t('billing.memo.create_credit.action', 'Create credit memo')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'create-debit-memo',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.createDebitMemo,
+                node: invoice.document_type === 'invoice' && !isTest && ['posted', 'partially_paid', 'paid', 'credited'].includes(invoice.status) ? (
+                  <Button type="button" variant="outline" onClick={() => setMemoDialog('debit_memo')}>
+                    {t('billing.memo.create_debit.action', 'Create debit memo')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'delete-draft-memo',
+                priority: BILLING_INVOICE_HEADER_ACTIONS.priorities.deleteDraftMemo,
+                node: isDraft && (invoice.document_type === 'credit_memo' || invoice.document_type === 'debit_memo') ? (
+                  <Button type="button" variant="outline" onClick={() => void handleDeleteDraftMemo()}>
+                    {t('billing.memo.delete.action', 'Delete draft')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
       <PageBody>
@@ -771,8 +879,8 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           ) : null}
           <DetailCard>
             <DetailField label={t('billing.invoices.detail.field.period', 'Bill period')}>
-              {invoice.period_start?.slice(0, 10) ?? '—'} →{' '}
-              {invoice.period_end?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.period_start, locale)} →{' '}
+              {formatBillingDay(invoice.period_end, locale)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.bill_run', 'Bill Run')}>
               {invoice.bill_run_id ? (
@@ -801,10 +909,10 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
               )}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.issued', 'Issued')}>
-              {invoice.issue_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.issue_date, locale)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.due', 'Due')}>
-              {invoice.due_date?.slice(0, 10) ?? '—'}
+              {formatBillingDay(invoice.due_date, locale)}
             </DetailField>
             {invoice.corrects_invoice_id ? (
               <DetailField label={t('billing.memo.corrects', 'Corrects')}>
@@ -829,19 +937,19 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           <StatCard>
             <Stat
               label={t('billing.invoices.detail.subtotal', 'Subtotal net')}
-              value={formatMoney(invoice.subtotal_net, invoice.currency_code)}
+              value={formatMoney(invoice.subtotal_net, invoice.currency_code, locale)}
             />
             <Stat
               label={t('billing.invoices.detail.total', 'Grand total')}
-              value={formatMoney(invoice.total_gross, invoice.currency_code)}
+              value={formatMoney(invoice.total_gross, invoice.currency_code, locale)}
             />
             <Stat
               label={t('billing.invoices.detail.paid', 'Paid')}
-              value={formatMoney(invoice.paid_total, invoice.currency_code)}
+              value={formatMoney(invoice.paid_total, invoice.currency_code, locale)}
             />
             <Stat
               label={t('billing.invoices.detail.outstanding', 'Outstanding')}
-              value={formatMoney(invoice.outstanding, invoice.currency_code)}
+              value={formatMoney(invoice.outstanding, invoice.currency_code, locale)}
             />
           </StatCard>
 
@@ -877,6 +985,24 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
               }}
             />
           </div>
+
+          {vatSummary.length > 0 ? (
+            <div>
+              <h2 className="text-base font-semibold mb-2">{t('billing.invoices.vat_summary.title', 'VAT summary')}</h2>
+              <DataTable
+                columns={vatSummaryColumns}
+                data={vatSummary}
+                isLoading={false}
+                pagination={{
+                  page: 1,
+                  pageSize: Math.max(vatSummary.length, 1),
+                  total: vatSummary.length,
+                  totalPages: 1,
+                  onPageChange: () => undefined,
+                }}
+              />
+            </div>
+          ) : null}
 
           {corrections.length > 0 ? (
             <div>
@@ -942,6 +1068,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           mode={dialogMode ?? 'add'}
           initial={dialogInitial}
           submitting={dialogSubmitting}
+          taxCategories={taxCategories}
           onCancel={() => {
             setDialogMode(null)
             setDialogTargetLine(null)

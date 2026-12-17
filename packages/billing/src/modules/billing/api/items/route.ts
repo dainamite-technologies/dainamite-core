@@ -82,6 +82,8 @@ const billingItemListItemSchema = z.object({
   prorate: z.boolean(),
   tax_rate: z.union([z.string(), z.number()]),
   price_basis: z.enum(['net', 'gross']),
+  /** UC-B11: VAT category code from the settings list; null = taxed at the rate. */
+  tax_category: z.string().nullable().optional(),
   /** L §4.2: own billing period; null = follow the account cycle. */
   billing_period_unit: z.enum(['daily', 'weekly', 'monthly', 'annually']).nullable().optional(),
   billing_period_interval: z.number().int().nullable().optional(),
@@ -143,6 +145,7 @@ const crud = makeCrudRoute({
       'prorate',
       'tax_rate',
       'price_basis',
+      'tax_category',
       'billing_period_unit',
       'billing_period_interval',
       'phases_enabled',
@@ -330,7 +333,10 @@ export const openApi = createBillingCrudOpenApi({
       'the price back to back from `billStartDate`: each has `durationUnit` (`day` | `week` | `month` | `year`) + `durationCount` ' +
       'OR an inclusive `endDate`, and `priceType` `free` | `fixed` (price per billing period) | `percent_off` (0-100) | ' +
       '`amount_off`. Lines split on phase boundaries (prorated by days; `prorate=false` → the phase on the period\'s first day). ' +
-      'After the last phase the regular `rateJson.unit_price` applies.',
+      'After the last phase the regular `rateJson.unit_price` applies. Optional `taxCategory`: a VAT category code ' +
+      'from the organization settings (`exempt`, `excluded`, ...; null / omitted = taxed at the rate); invoice lines ' +
+      'snapshot the code and its label, and the VAT summary groups by (rate, category). A category never changes ' +
+      'amounts. An unknown code answers 422 `billing.item.tax_category_unknown`.',
   },
   update: {
     schema: billingItemUpdateSchema,
@@ -350,7 +356,9 @@ export const openApi = createBillingCrudOpenApi({
       'phase change that would re-price a day already invoiced (on or before `billed_to_date`) is refused with 422 ' +
       '`billing.item.phase_edit_billed`: correct invoiced periods with a credit memo. Both "billed" refusals carry ' +
       '`billedToDate` (YYYY-MM-DD, the last invoiced day). 422 `billing.item.phases_recurring_only` / ' +
-      '`billing.item.billing_period_recurring_only` on other item types. Ending an item drops its later phases.',
+      '`billing.item.billing_period_recurring_only` on other item types. Ending an item drops its later phases. ' +
+      '`taxCategory` (null clears) affects future lines only; an unknown code answers 422 ' +
+      '`billing.item.tax_category_unknown`.',
   },
   del: {
     schema: z.object({ id: z.string().uuid() }),

@@ -31,6 +31,8 @@ export type CommandRouteOptions<TBody> = {
   /** Optional input mapping (default: body + scope). */
   toInput?: (body: TBody, scope: { tenantId: string; organizationId: string }) => Record<string, unknown>
   logLabel: string
+  /** HTTP status of a success (default 200; 202 for routes that queue the work). */
+  successStatus?: number
 }
 
 function userFeatures(auth: unknown): string[] {
@@ -103,7 +105,7 @@ export async function runCommandRoute<TBody>(
         console.error(`[${options.logLabel}] guard afterSuccess failed`, err)
       }
     }
-    return NextResponse.json((response as { result?: unknown }).result ?? { ok: true })
+    return NextResponse.json((response as { result?: unknown }).result ?? { ok: true }, { status: options.successStatus ?? 200 })
   } catch (err) {
     if (isCrudHttpError(err)) return NextResponse.json(err.body, { status: err.status })
     console.error(`[${options.logLabel}]`, err)

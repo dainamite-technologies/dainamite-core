@@ -4,8 +4,11 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../../../lib/displayDate'
+import { formatBillingMoney } from '../../../../lib/displayMoney'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_TRANSACTION_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
@@ -105,29 +108,41 @@ export default function BillingTransactionDetailPage(props: { params?: { id?: st
         mode="detail"
         backHref="/backend/billing/transactions"
         entityTypeLabel={t('billing.transactions.detail.title', 'Transaction')}
-        title={`${row.amount} ${row.currency_code}`}
+        title={formatBillingMoney(row.amount, row.currency_code, locale)}
         statusBadge={
           <Tag variant={txnVariant(row.type)}>
             {t(`billing.transactions.type.${row.type}`, row.type)}
           </Tag>
         }
         actionsContent={
-          <Button asChild variant="outline">
-            <Link href={`/backend/billing/accounts/${row.bill_account_id}`}>
-              {t('billing.transactions.detail.view_account', 'View account')}
-            </Link>
-          </Button>
+          <DetailHeaderActions
+            spotId={BILLING_TRANSACTION_HEADER_ACTIONS.spotId}
+            context={{ recordId: transactionId, record: row }}
+            actions={[
+              {
+                id: 'view-account',
+                priority: BILLING_TRANSACTION_HEADER_ACTIONS.priorities.viewAccount,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/accounts/${row.bill_account_id}`}>
+                      {t('billing.transactions.detail.view_account', 'View account')}
+                    </Link>
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>
         <DetailCard>
           <DetailField label={t('billing.transactions.columns.amount', 'Amount')}>
             <span className="font-mono tabular-nums">
-              {row.amount} {row.currency_code}
+              {formatBillingMoney(row.amount, row.currency_code, locale)}
             </span>
           </DetailField>
           <DetailField label={t('billing.transactions.columns.balance_after', 'Balance')}>
-            <span className="font-mono tabular-nums">{row.balance_after}</span>
+            <span className="font-mono tabular-nums">{formatBillingMoney(row.balance_after, row.currency_code, locale)}</span>
           </DetailField>
           <DetailField label={t('billing.transactions.columns.type', 'Type')}>
             <Tag variant={txnVariant(row.type)}>

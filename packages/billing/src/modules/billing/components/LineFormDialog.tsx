@@ -12,7 +12,15 @@ import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Textarea } from '@open-mercato/ui/primitives/textarea'
 import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@open-mercato/ui/primitives/select'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { taxCategoryLabel, type TaxCategory } from '../lib/taxCategories'
 
 /**
  * Shared dialog for add / edit of an invoice line.
@@ -42,7 +50,15 @@ export type LineFormValues = {
   totalNetAmount?: number
   /** Spec B: VAT %. Omitted on add → the organization default rate. */
   taxRate?: number
+  /**
+   * UC-B11: VAT category code. Out: set only when it changed (add: when one
+   * is chosen; edit: null clears). In (`initial`): the line's current code.
+   */
+  taxCategory?: string | null
 }
+
+/** Select value for "no VAT category" (Radix Select items cannot use an empty value). */
+const TAX_CATEGORY_NONE = '__none__'
 
 export type LineFormDialogProps = {
   open: boolean
@@ -50,6 +66,8 @@ export type LineFormDialogProps = {
   /** Pre-fill values for edit mode. */
   initial?: Partial<LineFormValues>
   submitting?: boolean
+  /** UC-B11: the organization's VAT categories; empty hides the picker. */
+  taxCategories?: TaxCategory[]
   onSubmit: (values: LineFormValues) => Promise<void> | void
   onCancel: () => void
 }
@@ -65,10 +83,14 @@ export function LineFormDialog({
   mode,
   initial,
   submitting = false,
+  taxCategories = [],
   onSubmit,
   onCancel,
 }: LineFormDialogProps) {
   const t = useT()
+  const locale = useLocale()
+  const initialCategory = initial?.taxCategory ?? ''
+  const [taxCategory, setTaxCategory] = React.useState(initialCategory)
   const [description, setDescription] = React.useState(initial?.description ?? '')
   const [quantity, setQuantity] = React.useState(
     initial?.quantity != null ? String(initial.quantity) : '',
@@ -89,6 +111,7 @@ export function LineFormDialog({
       setUnitPriceNet(initial?.unitPriceNet != null ? String(initial.unitPriceNet) : '')
       setTotalOverride(initial?.totalNetAmount != null ? String(initial.totalNetAmount) : '')
       setTaxRate(initial?.taxRate != null ? String(initial.taxRate) : '')
+      setTaxCategory(initial?.taxCategory ?? '')
       setError(null)
     }
   }, [open, initial])
@@ -131,8 +154,14 @@ export function LineFormDialog({
       unitPriceNet: unitPriceValue,
       totalNetAmount: totalOverrideValue,
       taxRate: taxRateValue ?? undefined,
+      ...(taxCategory !== initialCategory ? { taxCategory: taxCategory || null } : {}),
     })
-  }, [description, onSubmit, quantity, t, taxRate, totalOverride, unitPriceNet])
+  }, [description, initialCategory, onSubmit, quantity, t, taxCategory, taxRate, totalOverride, unitPriceNet])
+
+  const categoryOptions = React.useMemo(() => {
+    const codes = taxCategories.map((entry) => entry.code)
+    return taxCategory && !codes.includes(taxCategory) ? [...codes, taxCategory] : codes
+  }, [taxCategories, taxCategory])
 
   const handleKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -220,6 +249,31 @@ export function LineFormDialog({
               onChange={(event) => setTaxRate(event.currentTarget.value)}
             />
           </label>
+          {categoryOptions.length > 0 ? (
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-muted-foreground">
+                {t('billing.invoices.lines.form.tax_category', 'VAT category')}
+              </span>
+              <Select
+                value={taxCategory || TAX_CATEGORY_NONE}
+                onValueChange={(next) => setTaxCategory(next === TAX_CATEGORY_NONE ? '' : next)}
+              >
+                <SelectTrigger aria-label={t('billing.invoices.lines.form.tax_category', 'VAT category')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TAX_CATEGORY_NONE}>
+                    {t('billing.items.form.tax_category.none', 'None (taxed at the rate)')}
+                  </SelectItem>
+                  {categoryOptions.map((code) => (
+                    <SelectItem key={code} value={code}>
+                      {taxCategoryLabel(taxCategories, code, locale)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          ) : null}
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted-foreground">
               {t('billing.invoices.lines.form.total_override', 'Total override (optional)')}

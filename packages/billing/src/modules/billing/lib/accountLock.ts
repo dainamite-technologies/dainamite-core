@@ -26,7 +26,36 @@ export async function withAccountLock<T>(
   fn: (tem: EntityManager) => Promise<T>,
 ): Promise<T> {
   return em.transactional(async (tem) => {
-    await (tem as EntityManager).execute('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [accountLockKey(scope)])
+    await lockAccountInTransaction(tem as EntityManager, scope)
     return fn(tem as EntityManager)
   })
+}
+
+/**
+ * Takes the account lock inside a transaction the caller already runs (a
+ * Bill Run chunk, spec 2026-12-10 A10): it is held until that transaction
+ * ends. The same session may take it again (advisory locks are re-entrant),
+ * so a nested `withAccountLock` on the same account does not wait.
+ */
+export async function lockAccountInTransaction(tem: EntityManager, scope: AccountLockScope): Promise<void> {
+  await tem.execute('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [accountLockKey(scope)])
+}
+
+/**
+ * Takes the per-account lock of several accounts at once, inside the
+ * caller's transaction (bulk post of a run's drafts, perf spec 2026-12-08
+ * Phase 11). Keys are locked in sorted order with one statement, so two bulk
+ * callers can never deadlock on each other; a single-account caller holds at
+ * most one key, so it cannot form a cycle either.
+ */
+export async function lockAccounts(tem: EntityManager, tenantId: string, billAccountIds: string[]): Promise<void> {
+  const keys = Array.from(new Set(billAccountIds))
+    .map((billAccountId) => accountLockKey({ tenantId, billAccountId }))
+    .sort()
+  if (keys.length === 0) return
+  // Keys are `billing-ar:<uuid>:<uuid>`: no quotes, commas or braces, so the
+  // array literal needs no escaping. unnest yields the keys in array order.
+  await tem.execute('SELECT pg_advisory_xact_lock(hashtextextended(k, 0)) FROM unnest(?::text[]) AS k', [
+    `{${keys.join(',')}}`,
+  ])
 }

@@ -1,6 +1,8 @@
 import { LockMode } from '@mikro-orm/core'
 import { DefaultCpqQuotingService, QuotingError } from '../cpqQuotingService'
 import type { TenantScope } from '../types'
+import { CpqQuoteConfiguration } from '../../data/entities'
+import { SalesQuote } from '@open-mercato/core/modules/sales/data/entities'
 
 interface MockEm {
   transactional: jest.MockedFunction<(callback: (em: MockEm) => Promise<unknown>) => Promise<unknown>>
@@ -164,6 +166,49 @@ describe('DefaultCpqQuotingService.createQuote — guards', () => {
     expect(result.cpqStatus).toBe('ready')
     expect(em.create).not.toHaveBeenCalled()
     expect(em.flush).not.toHaveBeenCalled()
+  })
+})
+
+describe('DefaultCpqQuotingService.createQuote: internal quotes (spec 2026-12-15, C1)', () => {
+  function createdWith(em: MockEm, entity: unknown): Record<string, unknown> | undefined {
+    const call = em.create.mock.calls.find(([created]) => created === entity)
+    return call?.[1]
+  }
+
+  it('stores the flag on the configuration, mirrors it into the sales quote metadata and returns it', async () => {
+    const { em, service } = makeService()
+    em.findOne.mockResolvedValueOnce({ id: 'cust', kind: 'company' }) // customer
+
+    const result = await service.createQuote({ customerId: 'cust', currencyCode: 'USD', internal: true }, SCOPE)
+
+    expect(createdWith(em, CpqQuoteConfiguration)).toEqual(expect.objectContaining({ isInternal: true }))
+    expect(createdWith(em, SalesQuote)).toEqual(expect.objectContaining({ metadata: { cpqInternal: true } }))
+    expect(result.internal).toBe(true)
+  })
+
+  it('creates a standard quote when the flag is omitted', async () => {
+    const { em, service } = makeService()
+    em.findOne.mockResolvedValueOnce({ id: 'cust', kind: 'company' }) // customer
+
+    const result = await service.createQuote({ customerId: 'cust', currencyCode: 'USD' }, SCOPE)
+
+    expect(createdWith(em, CpqQuoteConfiguration)).toEqual(expect.objectContaining({ isInternal: false }))
+    expect(createdWith(em, SalesQuote)).not.toHaveProperty('metadata')
+    expect(result.internal).toBe(false)
+  })
+
+  it('merges the marker into the metadata of a linked sales quote', async () => {
+    const { em, service } = makeService()
+    const linked: Record<string, unknown> = { id: 'sq-1', quoteNumber: 'Q-001', metadata: { source: 'portal' } }
+    em.findOne
+      .mockResolvedValueOnce({ id: 'cust', kind: 'company' }) // customer
+      .mockResolvedValueOnce(linked) // SalesQuote
+      .mockResolvedValueOnce(null) // no CPQ configuration yet
+
+    await service.createQuote({ customerId: 'cust', quoteId: 'sq-1', currencyCode: 'USD', internal: true }, SCOPE)
+
+    expect(linked.metadata).toEqual({ source: 'portal', cpqInternal: true })
+    expect(createdWith(em, CpqQuoteConfiguration)).toEqual(expect.objectContaining({ isInternal: true, quoteId: 'sq-1' }))
   })
 })
 

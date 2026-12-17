@@ -365,6 +365,7 @@ describe("ARC (XD-250) — quote types & enums", () => {
       "merge-result",
       "merge-source",
       "status",
+      "fulfillment",
     ])
   })
 

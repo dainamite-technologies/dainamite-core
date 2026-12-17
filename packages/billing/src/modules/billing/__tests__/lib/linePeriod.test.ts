@@ -1,4 +1,4 @@
-import { lineServicePeriod, localizeDescriptionPeriod, transactionServicePeriod } from '../../lib/linePeriod'
+import { PERIOD_DATE_SEPARATOR, displayPeriodEnd, lineServicePeriod, localizeDescriptionPeriod, transactionServicePeriod } from '../../lib/linePeriod'
 
 describe('lineServicePeriod', () => {
   it('returns the stored period for a full-period recurring line', () => {
@@ -89,5 +89,29 @@ describe('localizeDescriptionPeriod (#129)', () => {
   it('keeps lineServicePeriod detection working on the localized text', () => {
     const localized = localizeDescriptionPeriod('Fee · 2026-12-01 – 2026-12-14', day)
     expect(lineServicePeriod({ description: localized, servicePeriodStart: '2026-12-01', servicePeriodEnd: '2026-12-14' })).toBeNull()
+  })
+})
+
+describe('displayPeriodEnd', () => {
+  it('keeps the stored last day by default', () => {
+    expect(displayPeriodEnd('2026-11-30')).toBe('2026-11-30')
+    expect(displayPeriodEnd('2026-11-30', 'last_day')).toBe('2026-11-30')
+  })
+
+  it('prints the day after the last day in next_day mode, across month and year ends', () => {
+    expect(displayPeriodEnd('2026-11-30', 'next_day')).toBe('2026-12-01')
+    expect(displayPeriodEnd('2026-12-31', 'next_day')).toBe('2027-01-01')
+    expect(displayPeriodEnd(new Date('2028-02-28T00:00:00.000Z'), 'next_day')).toBe('2028-02-29')
+  })
+
+  it('leaves an unparsable value untouched', () => {
+    expect(displayPeriodEnd('not a date', 'next_day')).toBe('not a date')
+  })
+
+  it('shifts the end of a description period in next_day mode', () => {
+    const iso = (day: string) => day
+    const localized = localizeDescriptionPeriod(`Recurring Fee · 2026-11-16${PERIOD_DATE_SEPARATOR}2026-12-11`, iso, 'next_day')
+    expect(localized.endsWith('2026-12-12')).toBe(true)
+    expect(localized).toContain('2026-11-16')
   })
 })

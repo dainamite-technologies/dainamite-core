@@ -1,4 +1,5 @@
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
+import { applyInvoiceLineSetting } from '../lib/invoiceLineDescriptions'
 import { BillingApiClient, type Scope, type AccountSeed } from '../lib/billingApiClient'
 import { billingItemCreateFields, mapSubscriptionItemsToBillingItems, type RejectedCharge } from '../lib/chargeMapper'
 import { reportRefusedCharges } from '../lib/billingSyncProblems'
@@ -166,6 +167,8 @@ export default async function handle(payload: ActivatedPayload): Promise<void> {
   }
 
   const container = await createRequestContainer()
+  // Item 6 (spec 2026-12-11): CPQ charge names as item text, when the setting is on.
+  payload = await applyInvoiceLineSetting(container, payload)
   const billingApi = new BillingApiClient(container)
   const setupService = container.resolve('cpqBillingOrderSetupService') as CpqBillingOrderSetupService
   const scope: Scope = {

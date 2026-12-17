@@ -3,6 +3,7 @@ import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import { Plus, Upload } from 'lucide-react'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useAppEvent } from '@open-mercato/ui/backend/injection/useAppEvent'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { PaymentsTable } from '../../../components/PaymentsTable'
@@ -20,6 +21,8 @@ export default function BillingPaymentsPage() {
   const [uploadOpen, setUploadOpen] = React.useState(false)
   const [manualOpen, setManualOpen] = React.useState(false)
   const [reloadKey, setReloadKey] = React.useState(0)
+  // Uploads are processed in the background: reload when one finishes.
+  useAppEvent('billing.payment_import.completed', () => setReloadKey((k) => k + 1), [])
   return (
     <Page>
       <PageBody>
@@ -43,7 +46,6 @@ export default function BillingPaymentsPage() {
         <PaymentUploadDialog
           open={uploadOpen}
           onClose={() => setUploadOpen(false)}
-          onImported={() => setReloadKey((k) => k + 1)}
         />
         <ManualPaymentDialog
           open={manualOpen}

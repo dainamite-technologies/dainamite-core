@@ -5,19 +5,29 @@ import { Plus, SlidersHorizontal } from 'lucide-react'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../lib/displayDate'
+import { formatBillingMoney } from '../lib/displayMoney'
+import { loadPrepaidStatus } from '../lib/prepaidStatus'
+import { mayCall, QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
+import { useFeatureAccess } from './useFeatureAccess'
+import { useOptionalBillingSettings } from './useOptionalBillingSettings'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { TransactionDescription } from './TransactionDescription'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
-import { apiCall, apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
+import { apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { StatCard, Stat } from './DetailFields'
+import { ReservationPanel } from './ReservationPanel'
+import { useLatestRequest } from './useLatestRequest'
+import { useRegisteredComponent } from '@open-mercato/ui/backend/injection/useRegisteredComponent'
+import { BILLING_PREPAID_BALANCE_CARD_HANDLE } from '../lib/componentHandles'
 
 /**
  * Prepaid panel (SPEC-002 P4) injected into the Billing Account detail page
  * for `billing_mode='prepaid'` accounts: balance + status, credit status,
- * a top-up launcher, and the recent balance transactions.
+ * a top-up launcher, and the recent balance transactions. In funded prepaid
+ * (spec 2026-12-10, UC-B2) it also shows the wallet reservation.
  */
 
 type BalanceSnapshot = {
@@ -40,9 +50,72 @@ type TransactionRow = {
   type: string
   amount: string
   balance_after: string
+  currency_code?: string | null
   description: string
   metadata: Record<string, unknown> | null
   created_at: string
+}
+
+export type PrepaidBalanceCardProps = {
+  balance: BalanceSnapshot | null
+  credit: CreditSnapshot | null
+  currencyCode: string
+}
+
+/**
+ * The "Prepaid balance" card of the account's Balance tab: balance and its
+ * status, low threshold, credit, last movement. Rendered through the UMES
+ * handle `BILLING_PREPAID_BALANCE_CARD_HANDLE`, so an app can hide it
+ * (`replacement` returning null) or wrap it; without an override it renders
+ * as before.
+ */
+export function PrepaidBalanceCard({ balance, credit, currencyCode }: PrepaidBalanceCardProps) {
+  const t = useT()
+  const locale = useLocale()
+  return (
+    <StatCard title={t('billing.prepaid.panel.title', 'Prepaid balance')}>
+      <Stat
+        label={t('billing.prepaid.panel.balance', 'Balance')}
+        value={
+          <span className="flex items-center gap-2">
+            <span className="font-mono tabular-nums">
+              {formatBillingMoney(balance?.balance, currencyCode, locale)}
+            </span>
+            {balance ? (
+              <Tag variant={balanceVariant(balance.balanceStatus)}>
+                {t(`billing.prepaid.status.${balance.balanceStatus}`, balance.balanceStatus)}
+              </Tag>
+            ) : null}
+          </span>
+        }
+      />
+      <Stat
+        label={t('billing.prepaid.panel.threshold', 'Low threshold')}
+        value={
+          <span className="font-mono tabular-nums">{formatBillingMoney(balance?.lowBalanceThreshold, currencyCode, locale)}</span>
+        }
+      />
+      {credit ? (
+        <Stat
+          label={t('billing.prepaid.panel.credit', 'Credit')}
+          value={
+            <span className="flex items-center gap-2">
+              <span className="font-mono tabular-nums">
+                {formatBillingMoney(credit.creditUsed, currencyCode, locale)} / {formatBillingMoney(credit.creditLimit, currencyCode, locale)}
+              </span>
+              <Tag variant={creditVariant(credit.creditStatus)}>
+                {t(`billing.prepaid.credit.${credit.creditStatus}`, credit.creditStatus)}
+              </Tag>
+            </span>
+          }
+        />
+      ) : null}
+      <Stat
+        label={t('billing.prepaid.panel.last_movement', 'Last movement')}
+        value={formatBillingDateTime(balance?.lastMovementAt, locale)}
+      />
+    </StatCard>
+  )
 }
 
 function balanceVariant(status: string): 'success' | 'warning' | 'error' {
@@ -66,15 +139,20 @@ function txnVariant(type: string): 'success' | 'info' | 'neutral' {
 export function PrepaidPanel({
   accountId,
   currencyCode,
+  onChanged,
 }: {
   accountId: string
   currencyCode: string
+  /** After a top-up or adjustment, so the page can refresh what it shows about the account. */
+  onChanged?: () => void
 }) {
   const t = useT()
   const locale = useLocale()
   const router = useRouter()
   const [balance, setBalance] = React.useState<BalanceSnapshot | null>(null)
   const [credit, setCredit] = React.useState<CreditSnapshot | null>(null)
+  // UMES handle: an app may hide or replace the balance card (stable per handle).
+  const BalanceCard = useRegisteredComponent<PrepaidBalanceCardProps>(BILLING_PREPAID_BALANCE_CARD_HANDLE, PrepaidBalanceCard)
   const [rows, setRows] = React.useState<TransactionRow[]>([])
   const [page, setPage] = React.useState(1)
   const [total, setTotal] = React.useState(0)
@@ -87,27 +165,54 @@ export function PrepaidPanel({
   const [adjAmount, setAdjAmount] = React.useState('')
   const [adjReason, setAdjReason] = React.useState('')
   const [adjSubmitting, setAdjSubmitting] = React.useState(false)
-  // Spec 0 (E-D1): online top-ups need the optional payment gateways module.
-  const [gatewayTopups, setGatewayTopups] = React.useState(false)
-  React.useEffect(() => {
-    let cancelled = false
-    void apiCall<{ capabilities?: { gatewayTopups?: boolean } }>('/api/billing/settings').then((call) => {
-      if (!cancelled) setGatewayTopups(call.ok && call.result?.capabilities?.gatewayTopups === true)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  // Reads and actions behind features the role may lack (Walix iteration 2,
+  // B3). The framework toasts "Access denied" and throws on every 403, so a
+  // route the role cannot use is not called at all (features from the shell
+  // payload); without that payload the read goes out quietly and a 403 hides
+  // only its own part.
+  const creditAccess = useFeatureAccess('billing.credit.view')
+  const topupAccess = useFeatureAccess('billing.topup.create')
+  const adjustAccess = useFeatureAccess('billing.balance.adjust')
+  // Spec 0 (E-D1): online top-ups need the optional payment gateways module,
+  // reported by `GET /api/billing/settings` (`billing.settings.view`). Read
+  // only for a role that may start a top-up; a role that may not read the
+  // settings gets no Top up button (nothing tells it a gateway exists).
+  const settings = useOptionalBillingSettings<{ capabilities?: { gatewayTopups?: boolean } }>(mayCall(topupAccess))
+  const gatewayTopups = settings?.capabilities?.gatewayTopups === true
   const pageSize = 10
+  // The reservation and the page follow the balance: both reload after a change.
+  const [fundingKey, setFundingKey] = React.useState(0)
+  const balanceChanged = React.useCallback(() => {
+    setFundingKey((key) => key + 1)
+    onChanged?.()
+  }, [onChanged])
 
+  // Balance and credit load independently: a role without `billing.credit.view`
+  // still sees the balance; the credit row is hidden and credit-status is not
+  // called (no 403, no toast).
+  const canReadCredit = mayCall(creditAccess)
+  // The status loads once while the features are still loading (credit
+  // skipped) and again once access is known; the answers arrive in any
+  // order, so only the latest request writes (the first one could otherwise
+  // clear the credit row last).
+  const statusRequests = useLatestRequest()
   const loadStatus = React.useCallback(async () => {
-    const [bal, cred] = await Promise.all([
-      readApiResultOrThrow<BalanceSnapshot>(`/api/billing/accounts/${accountId}/balance`),
-      readApiResultOrThrow<CreditSnapshot>(`/api/billing/accounts/${accountId}/credit-status`),
-    ])
-    setBalance(bal)
-    setCredit(cred)
-  }, [accountId])
+    const request = statusRequests.begin()
+    const status = await loadPrepaidStatus(
+      () => readApiResultOrThrow<BalanceSnapshot>(`/api/billing/accounts/${accountId}/balance`),
+      canReadCredit
+        ? () =>
+            readApiResultOrThrow<CreditSnapshot>(`/api/billing/accounts/${accountId}/credit-status`, {
+              headers: { ...QUIET_FORBIDDEN_HEADERS },
+            })
+        : null,
+    )
+    if (!request.isCurrent()) return
+    // A failed refresh keeps the balance shown before; a credit read the role
+    // may not do stays hidden.
+    setBalance((previous) => status.balance ?? previous)
+    setCredit(status.credit)
+  }, [accountId, canReadCredit, statusRequests])
 
   const loadTransactions = React.useCallback(async () => {
     setLoading(true)
@@ -165,13 +270,14 @@ export function PrepaidPanel({
       setAmount('')
       void loadStatus().catch(() => undefined)
       void loadTransactions()
+      balanceChanged()
     } catch (err) {
       const { message } = normalizeCrudServerError(err)
       flash(message || t('billing.prepaid.topup.error', 'Top-up failed'), 'error')
     } finally {
       setSubmitting(false)
     }
-  }, [accountId, amount, loadStatus, loadTransactions, t])
+  }, [accountId, amount, balanceChanged, loadStatus, loadTransactions, t])
 
   const handleAdjust = React.useCallback(async () => {
     const value = Number.parseFloat(adjAmount)
@@ -200,13 +306,14 @@ export function PrepaidPanel({
       setAdjReason('')
       void loadStatus().catch(() => undefined)
       void loadTransactions()
+      balanceChanged()
     } catch (err) {
       const { message } = normalizeCrudServerError(err)
       flash(message || t('billing.prepaid.adjust.error', 'Adjustment failed'), 'error')
     } finally {
       setAdjSubmitting(false)
     }
-  }, [accountId, adjAmount, adjReason, loadStatus, loadTransactions, t])
+  }, [accountId, adjAmount, adjReason, balanceChanged, loadStatus, loadTransactions, t])
 
   const columns = React.useMemo<ColumnDef<TransactionRow>[]>(
     () => [
@@ -235,64 +342,30 @@ export function PrepaidPanel({
         accessorKey: 'amount',
         header: t('billing.transactions.columns.amount', 'Amount'),
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.amount}</span>
+          <span className="font-mono tabular-nums">
+            {formatBillingMoney(row.original.amount, row.original.currency_code || currencyCode, locale)}
+          </span>
         ),
       },
       {
         accessorKey: 'balance_after',
         header: t('billing.transactions.columns.balance_after', 'Balance'),
         cell: ({ row }) => (
-          <span className="font-mono tabular-nums">{row.original.balance_after}</span>
+          <span className="font-mono tabular-nums">
+            {formatBillingMoney(row.original.balance_after, row.original.currency_code || currencyCode, locale)}
+          </span>
         ),
       },
     ],
-    [t, locale],
+    [t, locale, currencyCode],
   )
 
   return (
     <div className="mt-6 space-y-4">
-      <StatCard title={t('billing.prepaid.panel.title', 'Prepaid balance')}>
-        <Stat
-          label={t('billing.prepaid.panel.balance', 'Balance')}
-          value={
-            <span className="flex items-center gap-2">
-              <span className="font-mono tabular-nums">
-                {balance?.balance ?? '—'} {currencyCode}
-              </span>
-              {balance ? (
-                <Tag variant={balanceVariant(balance.balanceStatus)}>
-                  {t(`billing.prepaid.status.${balance.balanceStatus}`, balance.balanceStatus)}
-                </Tag>
-              ) : null}
-            </span>
-          }
-        />
-        <Stat
-          label={t('billing.prepaid.panel.threshold', 'Low threshold')}
-          value={
-            <span className="font-mono tabular-nums">{balance?.lowBalanceThreshold ?? '—'}</span>
-          }
-        />
-        {credit ? (
-          <Stat
-            label={t('billing.prepaid.panel.credit', 'Credit')}
-            value={
-              <span className="flex items-center gap-2">
-                <span className="font-mono tabular-nums">
-                  {credit.creditUsed} / {credit.creditLimit}
-                </span>
-                <Tag variant={creditVariant(credit.creditStatus)}>
-                  {t(`billing.prepaid.credit.${credit.creditStatus}`, credit.creditStatus)}
-                </Tag>
-              </span>
-            }
-          />
-        ) : null}
-        <Stat
-          label={t('billing.prepaid.panel.last_movement', 'Last movement')}
-          value={formatBillingDateTime(balance?.lastMovementAt, locale)}
-        />
-      </StatCard>
+      {/* eslint-disable-next-line react-hooks/static-components -- stable per handle, like DetailHeaderActions */}
+      <BalanceCard balance={balance} credit={credit} currencyCode={currencyCode} />
+
+      <ReservationPanel accountId={accountId} currencyCode={currencyCode} refreshKey={fundingKey} />
 
       <div className="flex flex-wrap items-center gap-2">
         {!topupOpen && !adjustOpen ? (
@@ -303,10 +376,12 @@ export function PrepaidPanel({
                 {t('billing.prepaid.topup.action', 'Top up')}
               </Button>
             ) : null}
-            <Button type="button" variant="outline" onClick={() => setAdjustOpen(true)}>
-              <SlidersHorizontal size={16} />
-              {t('billing.prepaid.adjust.action', 'Adjust')}
-            </Button>
+            {mayCall(adjustAccess) ? (
+              <Button type="button" variant="outline" onClick={() => setAdjustOpen(true)}>
+                <SlidersHorizontal size={16} />
+                {t('billing.prepaid.adjust.action', 'Adjust')}
+              </Button>
+            ) : null}
           </>
         ) : null}
 

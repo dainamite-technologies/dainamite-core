@@ -75,6 +75,13 @@ export interface CreateQuoteInput {
   dealId?: string
   currencyCode?: string
   quoteContext?: Record<string, string | number | boolean>
+  /**
+   * Internal quote (spec 2026-12-15, C1): created in the background by an
+   * order-entry flow. Hidden from `GET /api/cpq/quotes` (unless
+   * `includeInternal=true`) and from the source-quote links. Set on create
+   * only; default false.
+   */
+  internal?: boolean
 }
 
 export interface QuoteItemInput {
@@ -211,6 +218,8 @@ export interface QuoteResult {
   customerId: string
   /** Resolved customer display name (CustomerEntity.displayName). */
   customerName: string | null
+  /** The customer's kind, for links to its page; null when unknown. */
+  customerKind?: 'person' | 'company' | null
   cpqStatus: string
   version: number
   parentQuoteId: string | null
@@ -221,6 +230,16 @@ export interface QuoteResult {
    * the Convert button. Backed by `CpqOrderConfiguration.sourceQuoteId`.
    */
   convertedOrderId: string | null
+  /**
+   * Amend quotes (spec 2026-12-10 dated fulfillment operations, UC-C5): the
+   * operator-chosen effective date, `YYYY-MM-DD`; null = the activation day.
+   */
+  arcEffectiveDate?: string | null
+  /**
+   * Internal quote (spec 2026-12-15, C1): created by an order-entry flow and
+   * hidden from the operator's quote list. Set on create, never changed.
+   */
+  internal?: boolean
   validationResult: {
     valid: boolean
     errors: ValidationError[]
@@ -419,6 +438,8 @@ export const CHANGE_LOG_TYPES = [
   'merge-source',
   // D6: pause / suspend / grace / resume / terminate from the inventory.
   'status',
+  // Spec 2026-12-10 UC-C2: device details captured on an asset (at activation or later).
+  'fulfillment',
 ] as const
 export type ChangeLogType = (typeof CHANGE_LOG_TYPES)[number]
 

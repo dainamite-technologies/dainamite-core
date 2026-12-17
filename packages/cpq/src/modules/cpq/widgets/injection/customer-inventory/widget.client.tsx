@@ -2,7 +2,8 @@
 import * as React from 'react'
 import type { InjectionWidgetComponentProps } from '@open-mercato/shared/modules/widgets/injection'
 import { useRouter } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import {
   assetStatusMap,
@@ -10,9 +11,11 @@ import {
   type AssetStatus,
   type SubscriptionStatus,
 } from '../../../components/statusMaps'
+import { SubscriptionItemStopTags } from '../../../components/SubscriptionItemStopTags'
 import { inventoryStatusLabel } from '../../../backend/cpq/inventory/shared'
 import { billingCycleText } from '../../../lib/statusActionText'
 import { assetTypeLabel } from '../../../lib/viewText'
+import { subscriptionStartDay } from '../../../lib/subscriptionStartDay'
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -25,7 +28,9 @@ type Subscription = {
   nrcAmount: number
   billingCycle: string
   currencyCode: string
-  startDate: string
+  startDate: string | null
+  /** Shown as the Start Date when the subscription has no start date of its own. */
+  activatedAt?: string | null
   currentTermEnd: string | null
   autoRenew: boolean
   createdAt: string
@@ -187,7 +192,7 @@ export default function CustomerInventoryWidget({ data, context }: InjectionWidg
       </div>
 
       {/* Tab Content */}
-      {activeTab === 'subscriptions' && <SubscriptionsTable items={inventory.subscriptions} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
+      {activeTab === 'subscriptions' && <SubscriptionsTable items={inventory.subscriptions} subscriptionItems={inventory.subscriptionItems} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
       {activeTab === 'items' && <SubscriptionItemsTable items={inventory.subscriptionItems} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/subscriptions/${id}`)} />}
       {activeTab === 'assets' && <AssetsTable items={inventory.assets} subscriptions={inventory.subscriptions} currency={currency} onOpen={(id) => router.push(`/backend/cpq/inventory/assets/${id}`)} />}
 
@@ -214,8 +219,28 @@ function SummaryCard({ label, value, mono }: { label: string; value: string; mon
 
 // ─── Subscriptions Table ─────────────────────────────────────────
 
-function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]; currency: string; onOpen: (id: string) => void }) {
+function SubscriptionsTable({
+  items,
+  subscriptionItems,
+  currency,
+  onOpen,
+}: {
+  items: Subscription[]
+  subscriptionItems: SubscriptionItem[]
+  currency: string
+  onOpen: (id: string) => void
+}) {
   const t = useT()
+  const locale = useLocale()
+  const itemsBySubscription = React.useMemo(() => {
+    const groups = new Map<string, SubscriptionItem[]>()
+    for (const item of subscriptionItems) {
+      const group = groups.get(item.subscriptionId)
+      if (group) group.push(item)
+      else groups.set(item.subscriptionId, [item])
+    }
+    return groups
+  }, [subscriptionItems])
   if (items.length === 0) return <EmptyTab />
   return (
     <div className="rounded-lg border bg-card overflow-hidden">
@@ -238,11 +263,16 @@ function SubscriptionsTable({ items, currency, onOpen }: { items: Subscription[]
               className="border-b border-border last:border-0 cursor-pointer hover:bg-accent/40 transition-colors"
             >
               <td className="px-4 py-3 font-medium">{s.name}</td>
-              <td className="px-4 py-3"><StatusBadge status={s.status} /></td>
+              <td className="px-4 py-3">
+                <span className="flex flex-wrap items-center gap-1">
+                  <StatusBadge status={s.status} />
+                  <SubscriptionItemStopTags subscriptionStatus={s.status} items={itemsBySubscription.get(s.id) ?? []} />
+                </span>
+              </td>
               <td className="px-4 py-3 text-right font-mono">{fmt(s.mrcAmount, s.currencyCode || currency)}</td>
               <td className="px-4 py-3">{billingCycleText(t, s.billingCycle)}</td>
-              <td className="px-4 py-3 text-muted-foreground">{s.startDate ? new Date(s.startDate).toLocaleDateString() : '—'}</td>
-              <td className="px-4 py-3 text-muted-foreground">{s.currentTermEnd ? new Date(s.currentTermEnd).toLocaleDateString() : '—'}</td>
+              <td className="px-4 py-3 text-muted-foreground">{formatDisplayDate(subscriptionStartDay(s), locale) ?? '—'}</td>
+              <td className="px-4 py-3 text-muted-foreground">{formatDisplayDate(s.currentTermEnd?.slice(0, 10), locale) ?? '—'}</td>
             </tr>
           ))}
         </tbody>

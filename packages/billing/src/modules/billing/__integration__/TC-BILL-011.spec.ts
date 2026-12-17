@@ -1,5 +1,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
+import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLock'
 
 /**
  * TC-BILL-011: Prepaid period close — catch-up, charge timing, tax point (Spec F)
@@ -16,6 +18,9 @@ import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration
  * `consumption`, a 10 net @ 23 % plan debits 12.30.
  * Self-contained: own accounts (soft-deleted after); the tax point is
  * restored to `topup` in a finally block. Serial — the tax point is org-wide.
+ * The in-advance close expects the default close document and tax point, so
+ * the spec holds the organization settings lock (`orgSettingsLock.ts`) against
+ * parallel workers that switch them.
  */
 
 const uniq = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
@@ -49,7 +54,7 @@ async function createItem(request: APIRequestContext, token: string, data: Recor
 }
 
 async function realRun(request: APIRequestContext, token: string, accountId: string, asOfDate: string): Promise<Cycle[]> {
-  const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+  const run = await postBillRun(request, {
     token,
     data: { mode: 'real', asOfDate, scopedAccountIds: [accountId] },
   })
@@ -76,12 +81,17 @@ test.describe.serial('TC-BILL-011: prepaid period close (Spec F)', () => {
   const accounts: string[] = []
 
   test.beforeAll(async ({ request }) => {
+    await acquireOrgSettingsLock()
     token = await getAuthToken(request, 'admin')
   })
 
   test.afterAll(async ({ request }) => {
-    for (const id of accounts) {
-      await apiRequest(request, 'DELETE', '/api/billing/accounts', { token, data: { id } })
+    try {
+      for (const id of accounts) {
+        await apiRequest(request, 'DELETE', '/api/billing/accounts', { token, data: { id } })
+      }
+    } finally {
+      releaseOrgSettingsLock()
     }
   })
 

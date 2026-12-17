@@ -1,7 +1,7 @@
 # Billing — Operator Feedback Round 1 (Spec F)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, fix/billing-run-warnings-account-breadcrumb
+**Last synced with code**: 2026-12-17, fix/billing-run-warnings-account-breadcrumb (merged with main 81651a25)
 
 **Date**: 2026-11-15
 **Owner**: Mac
@@ -245,6 +245,7 @@ All routes export `openApi`. Writes go through commands, with mutation guards on
 - 2026-11-15 — F-D3 revised: prepaid tax point becomes an org setting (`topup` default / `consumption`). In `topup` mode item VAT + NET/GROSS are disabled for prepaid accounts. `topup_tax_rate` kept.
 - 2026-11-15 — Implemented phases 1–5 and the docs; see Implementation Status for deviations.
 - 2026-11-15 — Operator tweaks: account Items tab shows rate, term, billed-through and a billing state vs today (`lib/itemBillingState.ts`); Postpaid / Prepaid pill in the account header; account Bill runs tab shows run mode + as-of date (`run_mode`, `run_as_of_date` on run outcomes) with wipe / delete row actions; Run billing dialog closes on success and opens the Bill runs tab (fixes the dialog re-appearing after the account reload — the reload is now silent); prepaid statement ledger window is `(previous bill date, bill date]`, so a top-up on the bill date funds the statement whose charges are taken that day.
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): status block, note on the Bill runs tab and the run page.
 - 2026-12-09: run detail warnings as text and items by name (`item_names` on run outcomes); account breadcrumb with the account name. See As-built notes.
 
 ## Implementation Status
@@ -270,10 +271,11 @@ Plan: [`.ai/runs/2026-11-15-billing-operator-feedback/PLAN.md`](../runs/2026-11-
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01.
 
 - **Phase 6 closed.** The spec said the integration suite waited on `yarn mercato db migrate`. The CI `integration-tests` job (`.github/workflows/ci.yml`) migrates and runs `yarn test:integration`, which picks up TC-BILL-011 to 013.
 - **`run_mode` and `run_as_of_date`** are computed fields of `GET /api/billing/run-outcomes` (from the parent run), not columns on `billing_run_outcomes` (`api/run-outcomes/route.ts`).
 - **Prepaid statements changed after this spec** (issue #138, PR #139): a statement period never starts before the billing start, the first opening counts earlier charges by `bill_date`, and the anti-duplicate keys on `period_end`. Recorded in the SPEC-002 changelog.
 - **Later fixes touching this spec's UI:** billing dates formatted like DataTable in the app locale (PR #136), service period shown on balance transactions (PR #137).
+- **Bill runs tab and run page (2026-12-09, PR #172, billing 2.0.0).** The account Bill runs tab shows the outcome status translated (`billRunOutcomeStatusLabel` in `components/account/AccountRunsTab.tsx`). A Bill Run now commits its `running` row and then each chunk of accounts, so the run page shows progress (`summary.progress`) and re-reads a running run every 5 s (`backend/billing/runs/[id]/page.tsx`). F1 is unchanged: `billing.runs.delete` still refuses a `running` run (409 `billing.run.running`), including a test run whose process died, until the stale-run reaper marks it `failed`.
 - **Run detail warnings and skipped items by name** (2026-12-09, `fix/billing-run-warnings-account-breadcrumb`): the run detail's Warnings column showed the outcome's `warnings` as raw JSON and the Skipped table showed item ids. `lib/runWarnings.ts` now turns each warning into a translated line (usage with no matching item, item currency differs from the account, draft total below zero, catch-up limit reached; an unknown key as text), and `GET /api/billing/run-outcomes` returns `item_names`, resolved in `afterList` with one query per page, so both show item descriptions. The billing account detail breadcrumb ends with the account's name (`ApplyBreadcrumb`, applied again on every URL change because the catch-all page puts its static trail back on each server render; `selectTab` skips a navigation to the tab already open).

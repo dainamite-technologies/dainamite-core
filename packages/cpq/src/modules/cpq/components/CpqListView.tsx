@@ -2,7 +2,7 @@
 import * as React from 'react'
 import type { SortingState } from '@tanstack/react-table'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { DataTable, type BulkAction } from '@open-mercato/ui/backend/DataTable'
+import type { BulkAction } from '@open-mercato/ui/backend/DataTable'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { RowActions, type RowActionItem } from '@open-mercato/ui/backend/RowActions'
@@ -10,6 +10,7 @@ import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { useCpqRowActions, type UseCpqRowActionsOptions } from './useCpqRowActions'
+import { CpqDataTable } from './CpqDataTable'
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -316,7 +317,7 @@ export function CpqListView<T extends { id: string }>({
       <PageBody className="cpq-list-view space-y-6">
         <CpqInteractionStyles />
         {toolbarContent}
-        <DataTable<T>
+        <CpqDataTable<T>
           title={title}
           actions={actions}
           refreshButton={{

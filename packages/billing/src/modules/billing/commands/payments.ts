@@ -12,6 +12,8 @@ import {
   billingPaymentCreateSchema,
   billingPaymentIdSchema,
   billingPaymentImportSchema,
+  billingPaymentImportProcessSchema,
+  billingPaymentImportRetrySchema,
   type BillingAllocationRemoveInput,
   type BillingPaymentAllocateInput,
   type BillingPaymentAssignInput,
@@ -19,6 +21,8 @@ import {
   type BillingPaymentCreateInput,
   type BillingPaymentIdInput,
   type BillingPaymentImportInput,
+  type BillingPaymentImportProcessInput,
+  type BillingPaymentImportRetryInput,
 } from '../data/validators'
 import { emitBillingEvent } from '../events'
 import { withAccountLock } from '../lib/accountLock'
@@ -34,8 +38,29 @@ import {
 } from '../lib/allocation'
 import { emitAllocationEffects } from '../lib/allocationEvents'
 import { getBillingSettings, receiptTaxRate } from '../lib/billingSettings'
-import { importPayments, type ImportSummary } from '../lib/paymentImport'
+import { fundingModeOf } from '../lib/reservation'
+import { emitFundingEvents } from '../lib/fundingState'
+import { toIsoDate } from '../lib/dateOnly'
+import {
+  createPaymentImport,
+  enqueuePaymentImport,
+  failPaymentImport,
+  PAYMENT_IMPORT_JOB_TYPE,
+  processPaymentImport,
+  requeueFailedImport,
+  setPaymentImportProgressJob,
+  type ImportSummary,
+  type QueuedPaymentImport,
+} from '../lib/paymentImport'
+import { resolveProgressService } from '../lib/progressJob'
 import { captureTopup } from '../lib/topupCapture'
+import {
+  findReferencedPayment,
+  isSameReferencedPayment,
+  referenceConflictError,
+  referencedSourceRef,
+} from '../lib/paymentReference'
+import { UniqueConstraintViolationException } from '@mikro-orm/core'
 import { createHash } from 'node:crypto'
 
 /**
@@ -93,23 +118,135 @@ async function paymentResult(em: EntityManager, scope: ArScope, paymentId: strin
 
 // ─── Import ──────────────────────────────────────────────────────
 
-const importPaymentsCommand: CommandHandler<BillingPaymentImportInput, ImportSummary> = {
+export type PaymentImportQueuedResult = QueuedPaymentImport & { ok: true }
+
+/**
+ * Upload side (perf spec 2026-12-08, Phase 3b): parses the file, stores the
+ * batch as `queued`, opens a progress job and enqueues the processing. The
+ * route answers 202 with `{ importId, progressJobId }`. `enqueue: false`
+ * (seeds, scripts) stores the batch only; the caller then runs
+ * `billing.payments.import_process` itself.
+ */
+const importPaymentsCommand: CommandHandler<BillingPaymentImportInput, PaymentImportQueuedResult> = {
   id: 'billing.payments.import',
   async execute(rawInput, ctx) {
     const parsed = billingPaymentImportSchema.parse(rawInput)
     ensureTenantScope(ctx, parsed.tenantId)
     ensureOrganizationScope(ctx, parsed.organizationId)
     const scope = scopeOf(parsed)
-    const { summary, effects, paymentIds } = await importPayments(getEm(ctx), {
-      scope,
-      fileName: parsed.fileName,
-      content: parsed.content,
-      userId: userIdOf(ctx),
-    })
-    for (const paymentId of paymentIds) await emitBillingEvent('billing.payment.created', { ...scope, paymentId, source: 'csv' })
-    await emitAllocationEffects(scope, effects)
-    await emitBillingEvent('billing.payment_import.completed', { ...scope, importId: summary.importId, counts: summary.counts })
-    return summary
+    const em = getEm(ctx)
+    const userId = userIdOf(ctx)
+    const queued = await createPaymentImport(em, { scope, fileName: parsed.fileName, content: parsed.content, userId })
+    if (parsed.enqueue === false) return { ok: true, ...queued }
+    return queueImportProcessing(ctx, em, scope, queued, userId)
+  },
+}
+
+/**
+ * Opens the batch's progress job and enqueues its processing. When either
+ * step fails (queue or progress store unavailable) the batch and the job end
+ * `failed` (the file stays, so the operator can retry; a batch left `queued`
+ * with no job could never be retried) and the call answers 503.
+ */
+async function queueImportProcessing(
+  ctx: CommandRuntimeContext,
+  em: EntityManager,
+  scope: ArScope,
+  queued: QueuedPaymentImport,
+  userId: string | null,
+): Promise<PaymentImportQueuedResult> {
+  const progress = resolveProgressService(ctx.container)
+  const progressCtx = { ...scope, userId }
+  let progressJobId: string | null = null
+  try {
+    if (progress) {
+      const job = await progress.createJob(
+        {
+          jobType: PAYMENT_IMPORT_JOB_TYPE,
+          name: `Payment import: ${queued.fileName}`.slice(0, 255),
+          description: `${queued.rowCount} rows`,
+          cancellable: false,
+          meta: { importId: queued.importId },
+        },
+        progressCtx,
+      )
+      progressJobId = job.id
+      await setPaymentImportProgressJob(em, scope, queued.importId, progressJobId)
+    }
+    await enqueuePaymentImport({ importId: queued.importId, progressJobId, ...scope, userId })
+  } catch (err) {
+    console.error('[billing.payments.import] could not queue the import', queued.importId, err)
+    await failPaymentImport(em, scope, queued.importId, 'The import could not be queued')
+    if (progress && progressJobId) await progress.failJob(progressJobId, { errorMessage: 'The import could not be queued' }, progressCtx)
+    throw new CrudHttpError(503, { error: 'The import could not be queued, try again', code: 'billing.payment_import.queue_unavailable' })
+  }
+  return { ok: true, ...queued, progressJobId }
+}
+
+/**
+ * Operator retry of a failed import (perf spec 2026-12-08, follow-up): the
+ * batch goes back to `queued` with a new progress job and is processed again
+ * by the worker, resuming where it stopped. Only a failed batch whose file is
+ * still stored can be retried (`requeueFailedImport`).
+ */
+const retryPaymentImportCommand: CommandHandler<BillingPaymentImportRetryInput, PaymentImportQueuedResult> = {
+  id: 'billing.payments.import_retry',
+  async execute(rawInput, ctx) {
+    const parsed = billingPaymentImportRetrySchema.parse(rawInput)
+    ensureTenantScope(ctx, parsed.tenantId)
+    ensureOrganizationScope(ctx, parsed.organizationId)
+    const scope = scopeOf(parsed)
+    const em = getEm(ctx)
+    const queued = await requeueFailedImport(em, scope, parsed.importId)
+    return queueImportProcessing(ctx, em, scope, queued, userIdOf(ctx))
+  },
+}
+
+export type PaymentImportProcessResult =
+  | (ImportSummary & { status: 'completed' })
+  | { importId: string; status: 'skipped' }
+
+/**
+ * Worker side: processes one queued batch (resume-safe, idempotent), drives
+ * its progress job, and emits the payment, allocation and import events after
+ * everything committed. A failure marks the batch and the job `failed` and
+ * rethrows, so the queue retry resumes it.
+ */
+const processPaymentImportCommand: CommandHandler<BillingPaymentImportProcessInput, PaymentImportProcessResult> = {
+  id: 'billing.payments.import_process',
+  async execute(rawInput, ctx) {
+    const parsed = billingPaymentImportProcessSchema.parse(rawInput)
+    ensureTenantScope(ctx, parsed.tenantId)
+    ensureOrganizationScope(ctx, parsed.organizationId)
+    const scope = scopeOf(parsed)
+    const progress = resolveProgressService(ctx.container)
+    const progressCtx = { ...scope, userId: userIdOf(ctx) }
+    let jobId: string | null = null
+    try {
+      const result = await processPaymentImport(getEm(ctx), {
+        scope,
+        importId: parsed.importId,
+        onStart: async ({ progressJobId }) => {
+          jobId = progressJobId
+          if (progress && jobId) await progress.startJob(jobId, progressCtx)
+        },
+        onProgress: async (done, total) => {
+          if (!progress || !jobId || total <= 0) return
+          await progress.updateProgress(jobId, { processedCount: done, totalCount: total }, progressCtx)
+        },
+      })
+      if (!result) return { importId: parsed.importId, status: 'skipped' }
+      for (const paymentId of result.paymentIds) await emitBillingEvent('billing.payment.created', { ...scope, paymentId, source: 'csv' })
+      await emitAllocationEffects(scope, result.effects)
+      await emitBillingEvent('billing.payment_import.completed', { ...scope, importId: result.summary.importId, counts: result.summary.counts })
+      if (progress && jobId) await progress.completeJob(jobId, { resultSummary: { counts: result.summary.counts } }, progressCtx)
+      return { ...result.summary, status: 'completed' }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Payment import failed'
+      await failPaymentImport(getEm(ctx), scope, parsed.importId, message)
+      if (progress && jobId) await progress.failJob(jobId, { errorMessage: message.slice(0, 2000) }, progressCtx)
+      throw err
+    }
   },
 }
 
@@ -131,25 +268,55 @@ const createPaymentCommand: CommandHandler<BillingPaymentCreateInput, PaymentCom
     }
     const amount = parsed.amount.toFixed(4)
     const now = new Date()
+    // Spec 2026-12-10 UC-B5: a referenced entry is idempotent. The same
+    // reference with the same data returns the original payment and changes
+    // nothing; with different data it is refused.
+    const referenced =
+      parsed.method && parsed.externalReference
+        ? {
+            sourceRef: referencedSourceRef(parsed.method, parsed.externalReference),
+            data: { amount, currencyCode: parsed.currencyCode, receivedAt: parsed.receivedAt, billAccountId: parsed.billAccountId ?? null },
+          }
+        : null
+    if (referenced) {
+      const existing = await findReferencedPayment(em, scope, referenced.sourceRef)
+      if (existing) {
+        if (!isSameReferencedPayment(existing, referenced.data)) throw referenceConflictError()
+        return paymentResult(em, scope, existing.id)
+      }
+    }
     const payment = em.create(BillingPayment, {
       ...scope,
       receivedAt: new Date(`${parsed.receivedAt}T00:00:00Z`),
       amount,
       currencyCode: parsed.currencyCode,
-      reference: parsed.reference ?? null,
+      reference: parsed.reference ?? parsed.externalReference ?? null,
       payerName: parsed.payerName ?? null,
       payerAccount: parsed.payerAccount ?? null,
       source: 'manual',
+      method: parsed.method ?? null,
       billAccountId: parsed.billAccountId ?? null,
       status: parsed.billAccountId ? 'matched' : 'unmatched',
       unallocatedAmount: amount,
       matchReason: parsed.billAccountId ? null : 'manual',
-      sourceRef: `manual:${createHash('sha256').update(`${scope.tenantId}|${now.toISOString()}|${Math.random()}`).digest('hex')}`,
+      sourceRef:
+        referenced?.sourceRef ??
+        `manual:${createHash('sha256').update(`${scope.tenantId}|${now.toISOString()}|${Math.random()}`).digest('hex')}`,
       createdAt: now,
       updatedAt: now,
     })
     em.persist(payment)
-    await em.flush()
+    try {
+      await em.flush()
+    } catch (err) {
+      // Two requests with the same reference raced past the check above: the
+      // unique index kept one. Answer as if this call had come second.
+      if (!referenced || !(err instanceof UniqueConstraintViolationException)) throw err
+      const winnerEm = getEm(ctx)
+      const winner = await findReferencedPayment(winnerEm, scope, referenced.sourceRef)
+      if (!winner || !isSameReferencedPayment(winner, referenced.data)) throw referenceConflictError()
+      return paymentResult(winnerEm, scope, winner.id)
+    }
     let effects = emptyEffects()
     if (parsed.billAccountId) {
       effects = await withAccountLock(em, { tenantId: scope.tenantId, billAccountId: parsed.billAccountId }, (tem) =>
@@ -280,6 +447,20 @@ const unallocateCommand: CommandHandler<BillingAllocationRemoveInput, { allocati
     )) as unknown as Array<{ bill_account_id: string }>
     const billAccountId = rows?.[0]?.bill_account_id
     if (!billAccountId) throw new CrudHttpError(404, { error: 'Allocation not found', code: 'billing.allocation.not_found' })
+    // Spec 2026-12-10 UC-B1: the wallet money of a close invoice already left
+    // the wallet; removing its allocation would reopen the invoice and lose it.
+    // (`unallocate` skips such rows too.)
+    const wallet = (await em.execute(
+      `SELECT source_type FROM billing_allocations
+        WHERE id = ? AND tenant_id = ? AND organization_id = ? AND source_type = 'wallet'`,
+      [parsed.allocationId, scope.tenantId, scope.organizationId],
+    )) as unknown as Array<{ source_type: string }>
+    if (wallet?.length) {
+      throw new CrudHttpError(409, {
+        error: 'The wallet settlement of a close invoice cannot be removed',
+        code: 'billing.allocation.wallet_settlement',
+      })
+    }
     const effects = await withAccountLock(em, { tenantId: scope.tenantId, billAccountId }, (tem) =>
       unallocate(tem, scope, { allocationId: parsed.allocationId, userId: userIdOf(ctx) }),
     )
@@ -388,11 +569,16 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
       await em.flush()
     }
     const settings = await getBillingSettings(em, scope)
-    await captureTopup(em, {
+    const captured = await captureTopup(em, {
       topup,
       account: { id: account.id, organizationId: account.organizationId, tenantId: account.tenantId, currencyCode: account.currencyCode },
       taxRate: receiptTaxRate(settings),
       gatewayTransactionId: payment.reference ?? null,
+      // Spec 2026-12-10 A2: 'reserve' mode refreshes the reservation under the account lock.
+      fundingMode: fundingModeOf(settings),
+      // UC-B3 / UC-B4: the converted payment is a payment for the funding
+      // rules (restore in grace, reactivation when lapsed), dated when received.
+      funding: payment.receivedAt ? { date: toIsoDate(payment.receivedAt) } : {},
     }, ctx.container)
     await em.execute(
       `UPDATE billing_payments
@@ -401,11 +587,15 @@ const convertToTopupCommand: CommandHandler<BillingPaymentConvertInput, PaymentC
       [account.id, topup.id, payment.id, scope.tenantId, scope.organizationId],
     )
     await emitBillingEvent('billing.payment.converted_to_topup', { ...scope, paymentId: payment.id, topupId: topup.id, billAccountId: account.id })
+    // After the capture commit (UC-B3 / UC-B4), once per transition.
+    await emitFundingEvents(captured.fundingEvents ?? [])
     return { ...(await paymentResult(em, scope, payment.id)), topupId: topup.id }
   },
 }
 
 registerCommand(importPaymentsCommand)
+registerCommand(processPaymentImportCommand)
+registerCommand(retryPaymentImportCommand)
 registerCommand(createPaymentCommand)
 registerCommand(assignPaymentCommand)
 registerCommand(unassignPaymentCommand)
@@ -417,6 +607,8 @@ registerCommand(convertToTopupCommand)
 
 export {
   importPaymentsCommand,
+  processPaymentImportCommand,
+  retryPaymentImportCommand,
   createPaymentCommand,
   assignPaymentCommand,
   unassignPaymentCommand,

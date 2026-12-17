@@ -15,7 +15,6 @@ import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import Link from 'next/link'
 import { SegmentedControl, SegmentedControlItem } from '@open-mercato/ui/primitives/segmented-control'
-import { apiCall } from '@open-mercato/ui/backend/utils/apiCall'
 import { ItemPriceField } from './ItemPriceField'
 import { BILLING_SETTINGS_HREF } from './BillingSettingsLink'
 import { counterpartAmount, type PriceBasis } from '../lib/lineAmounts'
@@ -35,6 +34,8 @@ import { unitWordLabel } from '../lib/itemLabels'
 import { billingPeriodMessage, phaseIssueMessage } from '../lib/itemErrorMessages'
 import { PhaseEditor } from './PhaseEditor'
 import { formatBillingDay } from '../lib/displayDate'
+import { useOptionalBillingSettings } from './useOptionalBillingSettings'
+import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../lib/taxCategories'
 
 /**
  * Shared form for Billing Item create + edit.
@@ -81,6 +82,8 @@ export type ItemFormValues = {
   taxRate: string
   // Spec F (F-D2) — the basis the price inputs are entered on.
   priceBasis: PriceBasis
+  // UC-B11: VAT category code from the billing settings; '' = none (taxed at the rate).
+  taxCategory: string
   // Line period spec §4.2: recurring only. `account` = follow the account cycle.
   periodMode: 'account' | 'own'
   periodUnit: BillCycle
@@ -137,6 +140,8 @@ export type AssembledItemPayload = {
   prorate?: boolean
   taxRate?: number
   priceBasis?: PriceBasis
+  /** UC-B11: VAT category code; null clears it (edit only, sent when changed). */
+  taxCategory?: string | null
   /** Part 2: set when the new end date credits already-billed days. */
   creditReason?: string
   /** Contract C1: own billing period (null = follow the account cycle). */
@@ -166,6 +171,7 @@ const EMPTY_VALUES: ItemFormValues = {
   prorate: true,
   taxRate: '',
   priceBasis: 'net',
+  taxCategory: '',
   periodMode: 'account',
   periodUnit: 'monthly',
   periodInterval: '1',
@@ -185,6 +191,9 @@ function unitWordCount(value: string): number {
   const count = Number(value)
   return Number.isInteger(count) && count > 0 ? count : 2
 }
+
+/** Select value for "no VAT category" (Radix Select items cannot use an empty value). */
+const TAX_CATEGORY_NONE = '__none__'
 
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
@@ -251,23 +260,31 @@ export function ItemForm({
   // prepaid charges at all. Best effort — without settings access the server
   // applies the default rate and the form assumes the `topup` default.
   const [prepaidTaxPoint, setPrepaidTaxPoint] = React.useState<'topup' | 'consumption'>('topup')
-  React.useEffect(() => {
-    let cancelled = false
-    void apiCall<{ settings?: { defaultTaxRate?: number; prepaidTaxPoint?: 'topup' | 'consumption' } }>(
-      '/api/billing/settings',
-    ).then((call) => {
-      if (cancelled || !call.ok) return
-      const settings = call.result?.settings
-      if (settings?.prepaidTaxPoint === 'consumption') setPrepaidTaxPoint('consumption')
-      const rate = settings?.defaultTaxRate
+  // UC-B11: the organization's VAT categories (empty = the picker is hidden).
+  const [taxCategories, setTaxCategories] = React.useState<TaxCategory[]>([])
+  // Not called without `billing.settings.view` (no 403 toast): defaults stay.
+  const applySettings = React.useCallback(
+    (response: {
+      settings?: { defaultTaxRate?: number; prepaidTaxPoint?: 'topup' | 'consumption'; taxCategories?: unknown }
+    }) => {
+      const settings = response.settings
+      if (!settings) return
+      setTaxCategories(normalizeTaxCategories(settings.taxCategories))
+      if (settings.prepaidTaxPoint === 'consumption') setPrepaidTaxPoint('consumption')
+      const rate = settings.defaultTaxRate
       if (!isEdit && typeof rate === 'number') {
         setValues((prev) => (prev.taxRate === '' ? { ...prev, taxRate: String(rate) } : prev))
       }
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [isEdit])
+    },
+    [isEdit],
+  )
+  useOptionalBillingSettings(true, applySettings)
+
+  // UC-B11: options are the settings list, plus the item's own code if it is no longer listed.
+  const taxCategoryOptions = React.useMemo(() => {
+    const codes = taxCategories.map((entry) => entry.code)
+    return values.taxCategory && !codes.includes(values.taxCategory) ? [...codes, values.taxCategory] : codes
+  }, [taxCategories, values.taxCategory])
 
   // Prepaid + tax at top-up: VAT was charged on the receipt, so the item
   // price is debited as entered — the VAT rate and basis do not apply.
@@ -485,6 +502,11 @@ export function ItemForm({
     }
     if (taxRate != null) payload.taxRate = taxRate
     payload.priceBasis = effectiveBasis
+    if (!isEdit) {
+      if (values.taxCategory) payload.taxCategory = values.taxCategory
+    } else if (values.taxCategory !== (initial?.taxCategory ?? '')) {
+      payload.taxCategory = values.taxCategory || null
+    }
     if (isEdit) payload.isActive = values.isActive
     if (creditReasonRequired) payload.creditReason = creditReason.trim()
     if (isRecurring) {
@@ -718,6 +740,36 @@ export function ItemForm({
             )}
           </span>
         </label>
+
+        {taxCategories.length > 0 || values.taxCategory ? (
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted-foreground">{t('billing.items.form.tax_category', 'VAT category')}</span>
+            <Select
+              value={values.taxCategory || TAX_CATEGORY_NONE}
+              onValueChange={(next) => set('taxCategory', next === TAX_CATEGORY_NONE ? '' : next)}
+            >
+              <SelectTrigger aria-label={t('billing.items.form.tax_category', 'VAT category')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={TAX_CATEGORY_NONE}>
+                  {t('billing.items.form.tax_category.none', 'None (taxed at the rate)')}
+                </SelectItem>
+                {taxCategoryOptions.map((code) => (
+                  <SelectItem key={code} value={code}>
+                    {taxCategoryLabel(taxCategories, code, locale)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-xs text-muted-foreground">
+              {t(
+                'billing.items.form.tax_category.help',
+                'Classifies the line next to its VAT rate (for example exempt or reverse charge). It never changes the amounts; invoices show it in the VAT summary.',
+              )}
+            </span>
+          </label>
+        ) : null}
 
         {values.type === 'usage' ? (
           <>

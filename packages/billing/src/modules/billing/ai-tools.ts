@@ -16,6 +16,7 @@ import paymentsLedgerAiTools from './ai-tools/payments-ledger-pack'
 import runsAiTools from './ai-tools/runs-pack'
 import mutationAiTools from './ai-tools/mutation-pack'
 import itemScheduleAiTools from './ai-tools/item-schedule-pack'
+import fundingAiTools from './ai-tools/funding-pack'
 import type { BillingAiToolDefinition } from './ai-tools/types'
 
 export const aiTools: BillingAiToolDefinition[] = [
@@ -26,6 +27,7 @@ export const aiTools: BillingAiToolDefinition[] = [
   ...runsAiTools,
   ...mutationAiTools,
   ...itemScheduleAiTools,
+  ...fundingAiTools,
 ]
 
 export default aiTools

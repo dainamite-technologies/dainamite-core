@@ -37,7 +37,7 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     POST: {
       summary: 'Clone a CPQ quote with its lines',
-      description: 'Creates a new quote (sales quote header plus CPQ configuration) copied from the source quote, then reprices it.',
+      description: 'Creates a new quote (sales quote header plus CPQ configuration) copied from the source quote, then reprices it. The clone of an internal quote is a standard quote (`internal: false`).',
       responses: [{ status: 201, description: 'The newly created quote' }],
       errors: [cpqErrorDoc(404, 'Quote not found'), cpqErrorDoc(500, 'Internal error')],
     },

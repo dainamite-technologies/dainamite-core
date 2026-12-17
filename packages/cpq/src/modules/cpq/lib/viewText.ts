@@ -11,6 +11,7 @@
  */
 import { formatMoney } from './formatMoney'
 import { ARC_REASON_CODES } from '../services/types'
+import { referenceLabelOf } from './referenceLabels'
 
 export type TranslateParams = Record<string, string | number>
 /** A translate function; `locale` (when set) picks plural forms (`countText`). */
@@ -260,6 +261,38 @@ export function statusChangeText(
   return text
 }
 
+/** A device entry of an ARC change log (Walix item 4). */
+export type AssetChangeView = { action: string; status?: string | null }
+
+export const ASSET_CHANGE_ACTIONS = ['add_asset', 'retire_asset', 'move_asset'] as const
+
+export function isAssetChangeAction(action: unknown): action is (typeof ASSET_CHANGE_ACTIONS)[number] {
+  return typeof action === 'string' && (ASSET_CHANGE_ACTIONS as readonly string[]).includes(action)
+}
+
+/**
+ * The text of a device entry: "device added (Pending)", "device taken back
+ * (Returned)", or "device kept for the new item" when a plan change moved the
+ * customer's loaned device to the new plan's bundle. Null for other entries.
+ */
+export function assetChangeText(t: Translate, change: AssetChangeView, statusLabel: (status: string) => string): string | null {
+  const status = change.status ? statusLabel(change.status) : null
+  switch (change.action) {
+    case 'add_asset':
+      return status
+        ? t('cpq.inventory.changeLog.asset.addedWithStatus', 'device added ({status})', { status })
+        : t('cpq.inventory.changeLog.asset.added', 'device added')
+    case 'retire_asset':
+      return status
+        ? t('cpq.inventory.changeLog.asset.retiredWithStatus', 'device taken back ({status})', { status })
+        : t('cpq.inventory.changeLog.asset.retired', 'device taken back')
+    case 'move_asset':
+      return t('cpq.inventory.changeLog.asset.moved', 'device kept for the new item')
+    default:
+      return null
+  }
+}
+
 /** Line action badge: add / modify / cancel. */
 export function lineActionLabel(t: Translate, action: string | null | undefined): string {
   switch (action) {
@@ -386,6 +419,7 @@ export function arcStepLabel(t: Translate, step: string | null | undefined): str
     case 'pick-targets': return t('cpq.quotes.arc.drawer.steps.pickTargets', 'Choose subscriptions')
     case 'config-renew': return t('cpq.quotes.arc.drawer.steps.configRenew', 'New term')
     case 'config-cancel': return t('cpq.quotes.arc.drawer.steps.configCancel', 'Cancellation details')
+    case 'config-amend': return t('cpq.quotes.arc.drawer.steps.configAmend', 'Effective date')
     case 'review': return t('cpq.quotes.arc.drawer.steps.review', 'Review')
     case 'submitting': return t('cpq.quotes.arc.drawer.steps.submitting', 'Submitting')
     case 'done': return t('cpq.quotes.arc.drawer.steps.done', 'Done')
@@ -433,7 +467,8 @@ function configurationValueText(t: Translate, value: unknown, attribute: Configu
 /**
  * The configuration a person reads: internal keys left out, each key named
  * by its specification attribute (else the key in words), option values as
- * their labels, booleans as Yes / No. Empty values are left out.
+ * their labels, reference ids as their stored label (`lib/referenceLabels.ts`),
+ * booleans as Yes / No. Empty values are left out.
  */
 export function configurationEntries(
   t: Translate,
@@ -445,6 +480,8 @@ export function configurationEntries(
     .filter(([key, value]) => !key.startsWith('_') && !INTERNAL_CONFIGURATION_KEYS.includes(key) && value !== null && value !== undefined && value !== '')
     .map(([key, value]) => {
       const attribute = byCode.get(key)
-      return { key, label: attribute?.name?.trim() || humanizeKey(key), value: configurationValueText(t, value, attribute) }
+      // A reference value reads as the label its writer stored with it (`_referenceLabels`), not as the id.
+      const referenceLabel = typeof value === 'string' ? referenceLabelOf(configuration, key) : null
+      return { key, label: attribute?.name?.trim() || humanizeKey(key), value: referenceLabel ?? configurationValueText(t, value, attribute) }
     })
 }

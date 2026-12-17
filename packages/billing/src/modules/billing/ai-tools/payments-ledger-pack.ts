@@ -3,6 +3,8 @@
  *
  * - `billing.list_payments` / `billing.get_payment` over
  *   `GET /api/billing/payments` and `GET /api/billing/payments/:id`.
+ * - `billing.get_payment_import` over `GET /api/billing/payment-imports/:id`
+ *   (status and counts of a bank CSV upload, processed in the background).
  * - `billing.list_transactions` over `GET /api/billing/transactions`
  *   (prepaid balance ledger: top-ups, usage / recurring debits, adjustments).
  * - `billing.list_statements` / `billing.get_statement` over
@@ -11,7 +13,7 @@
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
 import { defineApiBackedAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/api-backed-tool'
-import { PAYMENT_STATUSES, STATEMENT_STATUSES, TRANSACTION_TYPES } from '../data/validators'
+import { CUSTOMER_KINDS, PAYMENT_STATUSES, STATEMENT_STATUSES, TRANSACTION_TYPES } from '../data/validators'
 import {
   asRecordArray,
   assertTenantScope,
@@ -41,6 +43,14 @@ export const listPaymentsInput = z.object({
     .optional()
     .describe('unmatched, matched, partially_allocated, allocated, ignored or converted_to_topup.'),
   billAccountId: z.string().uuid().optional().describe('Restrict to the payments of one billing account.'),
+  customerId: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .optional()
+    .describe('Restrict to all billing accounts of this customer (CRM person or company id).'),
+  customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Only together with customerId: company or person.'),
   importId: z.string().uuid().optional().describe('Restrict to the lines of one bank CSV import.'),
   receivedFrom: isoDateInput.optional().describe('YYYY-MM-DD: received on or after.'),
   receivedTo: isoDateInput.optional().describe('YYYY-MM-DD: received on or before.'),
@@ -67,6 +77,8 @@ export const listPaymentsTool = defineApiBackedAiTool<ListPaymentsInput, unknown
       query: buildListQuery(input, {
         status: input.status,
         billAccountId: input.billAccountId,
+        customerId: input.customerId,
+        customerKind: input.customerKind,
         importId: input.importId,
         receivedFrom: input.receivedFrom,
         receivedTo: input.receivedTo,
@@ -116,6 +128,47 @@ export const getPaymentTool = defineAiTool<GetPaymentInput, GetPaymentOutput>({
       payment: payment as Record<string, unknown>,
       allocations: asRecordArray(response.data?.allocations),
     }
+  },
+})
+
+export const getPaymentImportInput = z.object({
+  importId: z.string().uuid().describe('The importId returned by billing.import_payments (or a payment\'s import_id).'),
+})
+
+export type GetPaymentImportInput = z.infer<typeof getPaymentImportInput>
+
+export type GetPaymentImportOutput =
+  | { found: false; importId: string }
+  | { found: true; import: Record<string, unknown> }
+
+const GET_PAYMENT_IMPORT = { name: 'billing.get_payment_import', requiredFeatures: [PAYMENT_VIEW_FEATURE] }
+
+export const getPaymentImportTool = defineAiTool<GetPaymentImportInput, GetPaymentImportOutput>({
+  name: GET_PAYMENT_IMPORT.name,
+  displayName: 'Get bank payment import',
+  description:
+    'Fetch one bank CSV import: file_name, row_count, status (queued, processing, completed, failed), error_message ' +
+    'for a failed one, counts per outcome (allocated, partially_allocated, matched, unmatched, duplicate, rejected) ' +
+    'and the rejected row errors. Counts are final only when status is completed. List the payments of the import ' +
+    'with billing.list_payments and importId. Returns { found: false } when the import is missing or outside the ' +
+    'caller scope.',
+  inputSchema: getPaymentImportInput,
+  requiredFeatures: [...GET_PAYMENT_IMPORT.requiredFeatures],
+  tags: ['read', 'billing'],
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    const input = getPaymentImportInput.parse(rawInput)
+    const response = await runBillingOperation<Record<string, unknown>>(ctx, GET_PAYMENT_IMPORT, {
+      method: 'GET',
+      path: `/billing/payment-imports/${input.importId}`,
+    })
+    if (!response.success) {
+      if (isNotFound(response)) return { found: false, importId: input.importId }
+      throw new Error(failureMessage(response, `Failed to load payment import ${input.importId}`))
+    }
+    const batch = response.data?.import
+    if (!batch || typeof batch !== 'object') return { found: false, importId: input.importId }
+    return { found: true, import: batch as Record<string, unknown> }
   },
 })
 
@@ -245,6 +298,7 @@ export const getStatementTool = defineAiTool<GetStatementInput, GetStatementOutp
 export const paymentsLedgerAiTools: BillingAiToolDefinition[] = [
   asBillingTool(listPaymentsTool),
   asBillingTool(getPaymentTool),
+  asBillingTool(getPaymentImportTool),
   asBillingTool(listTransactionsTool),
   asBillingTool(listStatementsTool),
   asBillingTool(getStatementTool),

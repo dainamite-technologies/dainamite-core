@@ -28,10 +28,10 @@ type HandlerContext = JobContext & {
  * (`tryWithTenantLock`): while the reaper holds it no run can start, and a
  * run that still holds it (a long, legitimate run) is never reaped.
  *
- * Note: the engine writes the `running` row inside its own lock transaction,
- * so a crash rolls the row back with it. This worker is the backstop for
- * rows committed as `running` some other way (imported data, a future
- * engine that commits progress).
+ * The engine commits the `running` row before the work and then each chunk
+ * of accounts (perf spec 2026-12-08), so a process that dies mid-run leaves
+ * the row `running` with the chunks it committed. This worker marks it
+ * `failed` once the lock is gone; retry the failed accounts or the run.
  */
 export const STALE_THRESHOLD_MS = 60 * 60 * 1000 // 1 hour
 

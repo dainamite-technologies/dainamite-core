@@ -84,7 +84,9 @@ export const openApi = createBillingCrudOpenApi({
       "unit_price, or explicit `totalNetAmount` override). Writes a " +
       '`BillingDraftInvoiceEdit` audit row with before+after snapshots and ' +
       'recomputes invoice totals. Refuses non-draft invoices with ' +
-      'HTTP 409 + `billing.invoice.not_draft`.',
+      'HTTP 409 + `billing.invoice.not_draft`. `changes.taxCategory` sets the line VAT category ' +
+      '(a code from the settings list, snapshotted with its label in the invoice language; null clears); an ' +
+      'unknown code answers 422 `billing.item.tax_category_unknown`.',
   },
 })
 

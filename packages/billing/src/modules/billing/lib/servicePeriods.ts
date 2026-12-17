@@ -101,6 +101,21 @@ export type RecurringItemState = {
   /** Resolved phases (`resolvePhases`); empty / omitted = regular price only. */
   phases?: readonly ResolvedPhase[]
   statusPeriods?: readonly ItemStatusPeriodState[]
+  /**
+   * Account windows of a reactivated funded prepaid account (spec
+   * 2026-12-10, UC-B4, BD6). `charge: false` (waived) days are not charged;
+   * `charge: true` days are charged on their own line (`unfundedWindow`).
+   * Both apply to days not billed yet only (A3): the billed window is never
+   * credited back. Omitted = none (every account outside funded prepaid).
+   */
+  accountWindows?: readonly AccountWindowState[]
+}
+
+export type AccountWindowState = {
+  fromDate: Date | string
+  toDate: Date | string
+  /** false = waived (no charge); true = charged on its own labeled line. */
+  charge: boolean
 }
 
 export type ProrationInfo = { activeDays: number; periodDays: number }
@@ -134,6 +149,11 @@ export type RecurringLine = {
   phase: RecurringLinePhase | null
   /** Status credit / re-charge: why the line exists. */
   reason: RecurringLineReason | null
+  /**
+   * Spec 2026-12-10 UC-B4: the line charges days of an unfunded window
+   * (`charge` policy), printed on its own labeled line. Absent otherwise.
+   */
+  unfundedWindow?: { fromDate: Date; toDate: Date }
 }
 
 export type RecurringSkipReason =
@@ -278,6 +298,28 @@ type SliceOptions = {
   /** Skip a partial grid period when `prorate=false` (the charge path). */
   skipPartialUnprorated: boolean
   reason: RecurringLineReason | null
+  /** Charged unfunded windows (UC-B4): their days become separate lines marked `unfundedWindow`. */
+  marks?: readonly WindowMark[]
+}
+
+type WindowMark = { range: Range; window: { fromDate: Date; toDate: Date } }
+
+/** Splits `[p0, p1]` at the mark boundaries; each part carries its mark (or null). */
+function splitByMarks(p0: number, p1: number, marks: readonly WindowMark[] | undefined): Array<{ from: number; to: number; mark: WindowMark | null }> {
+  if (!marks || marks.length === 0) return [{ from: p0, to: p1, mark: null }]
+  const out: Array<{ from: number; to: number; mark: WindowMark | null }> = []
+  let cursor = p0
+  const sorted = [...marks].sort((a, b) => a.range[0] - b.range[0])
+  for (const mark of sorted) {
+    const from = Math.max(cursor, mark.range[0])
+    const to = Math.min(p1, mark.range[1])
+    if (from > to) continue
+    if (from > cursor) out.push({ from: cursor, to: from - 1, mark: null })
+    out.push({ from, to, mark })
+    cursor = to + 1
+  }
+  if (cursor <= p1) out.push({ from: cursor, to: p1, mark: null })
+  return out
 }
 
 function toLinePhase(phase: ResolvedPhase | null): RecurringLinePhase | null {
@@ -339,25 +381,28 @@ function slice(
       // prorate=false: the phase in force on the period's first day prices it.
       const fixedPhase = item.prorate ? null : phaseAt(phases, period.start)
       for (const [p0, p1] of pieces) {
-        const segments = item.prorate ? splitByPhase(phases, p0, p1) : [{ from: p0, to: p1, phase: fixedPhase }]
-        for (const segment of segments) {
-          const days = segment.to - segment.from + 1
-          const full = days === periodDays
-          const price = phasePeriodPrice(item.unitPrice, segment.phase)
-          const amount = roundHalfUp2dp(full ? price : (price * days) / periodDays)
-          const signed = options.kind === 'credit' ? -amount : amount
-          lines.push({
-            billingItemId: item.id,
-            kind: options.kind,
-            servicePeriodStart: fromDayNum(segment.from),
-            servicePeriodEnd: fromDayNum(segment.to),
-            amount: signed,
-            proration: full ? null : { activeDays: days, periodDays },
-            quantity: 1,
-            unitAmount: signed,
-            phase: toLinePhase(segment.phase),
-            reason: options.reason,
-          })
+        for (const part of splitByMarks(p0, p1, options.marks)) {
+          const segments = item.prorate ? splitByPhase(phases, part.from, part.to) : [{ from: part.from, to: part.to, phase: fixedPhase }]
+          for (const segment of segments) {
+            const days = segment.to - segment.from + 1
+            const full = days === periodDays
+            const price = phasePeriodPrice(item.unitPrice, segment.phase)
+            const amount = roundHalfUp2dp(full ? price : (price * days) / periodDays)
+            const signed = options.kind === 'credit' ? -amount : amount
+            lines.push({
+              billingItemId: item.id,
+              kind: options.kind,
+              servicePeriodStart: fromDayNum(segment.from),
+              servicePeriodEnd: fromDayNum(segment.to),
+              amount: signed,
+              proration: full ? null : { activeDays: days, periodDays },
+              quantity: 1,
+              unitAmount: signed,
+              phase: toLinePhase(segment.phase),
+              reason: options.reason,
+              ...(part.mark ? { unfundedWindow: part.mark.window } : {}),
+            })
+          }
         }
       }
     }
@@ -384,6 +429,7 @@ function groupLines(lines: readonly RecurringLine[], ownPeriod: boolean): Recurr
       prev &&
       prev.kind === line.kind &&
       prev.reason === line.reason &&
+      prev.unfundedWindow === line.unfundedWindow &&
       samePhase(prev.phase, line.phase) &&
       dayNum(prev.servicePeriodEnd) + 1 === dayNum(line.servicePeriodStart)
     if (prev && adjacent && (ownPeriod || line.phase !== null)) {
@@ -647,11 +693,24 @@ export function computeRecurringLines(
   const windowEnd = end ? minDate(horizon, end) : horizon
   let newBilledToDate = billedTo
   if (cursor.getTime() <= windowEnd.getTime()) {
+    // UC-B4 (A3): account windows act on the unbilled window only.
+    const windows = item.accountWindows ?? []
+    const waived = windows
+      .filter((w) => !w.charge)
+      .map((w) => [dayNum(toDate(w.fromDate)), dayNum(toDate(w.toDate))] as Range)
+    const marks: WindowMark[] = windows
+      .filter((w) => w.charge)
+      .map((w) => {
+        const fromDate = toDate(w.fromDate)
+        const toDay = toDate(w.toDate)
+        return { range: [dayNum(fromDate), dayNum(toDay)] as Range, window: { fromDate, toDate: toDay } }
+      })
     const charge = slice(item, grid, cursor, windowEnd, {
       kind: 'charge',
-      exclude: noCharge,
+      exclude: waived.length > 0 ? normalize([...noCharge, ...waived]) : noCharge,
       skipPartialUnprorated: true,
       reason: null,
+      ...(marks.length > 0 ? { marks } : {}),
     })
     lines.push(...charge.lines)
     skipped.push(...charge.skipped)

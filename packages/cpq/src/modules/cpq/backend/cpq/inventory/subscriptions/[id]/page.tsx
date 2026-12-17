@@ -2,11 +2,19 @@
 import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
 import { useLocale, useT, type TranslateFn } from '@open-mercato/shared/lib/i18n/context'
-import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { CustomerLink } from '../../../../../components/CustomerLink'
+import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { SubscriptionItemStopTags } from '../../../../../components/SubscriptionItemStopTags'
+import { CPQ_SUBSCRIPTION_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
+import { CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT } from '../../../../../lib/detailCards'
+import { groupFulfillmentEntries } from '../../../../../lib/changeLogFulfillment'
+import { subscriptionStartDay } from '../../../../../lib/subscriptionStartDay'
+import { InjectionSpot } from '@open-mercato/ui/backend/injection/InjectionSpot'
 import { useConfirmDialog } from '@open-mercato/ui/backend/confirm-dialog'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import {
@@ -30,9 +38,10 @@ import {
   assetTypeLabel,
   chargeTypeLabel,
   configurationEntries,
-  customerText,
   quoteTypeLabel,
   statusChangeText,
+  assetChangeText,
+  isAssetChangeAction,
   type CancelledScheduledView,
   type ConfigurationAttribute,
 } from '../../../../../lib/viewText'
@@ -40,7 +49,9 @@ import {
   alsoResumedItemNames,
   billingCycleText,
   scheduledStatusText,
+  changeLogStatusReasonCode,
   statusReasonCodeLabel,
+  statusReasonText,
   stopPeriodText,
   type ScheduledStatusView,
   visibleMetadataEntries,
@@ -67,8 +78,27 @@ type SubscriptionSnapshot = {
 } | null
 
 type LineChangeEntry = {
-  /** `status`: a D6 status action on one item (`fromStatus` → `toStatus`). */
-  action: 'add' | 'modify' | 'cancel' | 'status'
+  /**
+   * `status`: a D6 status action on one item (`fromStatus` → `toStatus`).
+   * `fulfillment`: a device detail captured on an asset (spec 2026-12-10 UC-C2).
+   * `add_asset` / `retire_asset` / `move_asset`: a device an ARC change added,
+   * took back, or kept for the new plan (Walix item 4).
+   */
+  action: 'add' | 'modify' | 'cancel' | 'status' | 'fulfillment' | 'add_asset' | 'retire_asset' | 'move_asset'
+  /** Fulfillment entries: the asset and the attribute whose value changed. */
+  assetId?: string
+  assetCode?: string
+  assetName?: string
+  attributeKey?: string
+  attributeName?: string
+  previousValue?: unknown
+  value?: unknown
+  /** Fulfillment entries: the option labels of `value` / `previousValue` (change-log API, Walix item 6). */
+  valueLabel?: string
+  previousValueLabel?: string
+  /** Device entries: the device name and its status after the change. */
+  name?: string
+  status?: string
   itemId?: string
   fromStatus?: string
   toStatus?: string
@@ -78,6 +108,8 @@ type LineChangeEntry = {
   applied?: boolean
   /** Resume: the scheduled stops it cancelled on this item. */
   cancelledScheduled?: CancelledScheduledView[]
+  /** Status entries: the action's structured reason code, when the caller gave one. */
+  statusReasonCode?: string
   quoteLineId?: string | null
   mrcDelta?: number
   mrcAmount?: number
@@ -89,8 +121,15 @@ type ChangeLogRow = {
   id: string
   changeType: string
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no quote link. */
+  sourceQuoteInternal?: boolean
   sourceOrderId: string | null
   performedByUserId: string | null
+  /** UC-C5 rule 12: the performer's name and email (null for system jobs). */
+  performedByName?: string | null
+  performedByEmail?: string | null
+  /** When the change was performed; null on rows written before 2026-12-10. */
+  performedAt?: string | null
   effectiveAt: string
   createdAt: string
   reasonCode: string | null
@@ -114,6 +153,7 @@ function changeTypeLabel(t: TranslateFn, changeType: string): string {
     case 'merge-result': return t('cpq.inventory.subscriptions.detail.changeType.mergeResult', 'Created from merging contracts')
     case 'merge-source': return t('cpq.inventory.subscriptions.detail.changeType.mergeSource', 'Merged into a new contract')
     case 'status': return t('cpq.inventory.subscriptions.detail.changeType.status', 'Status changed')
+    case 'fulfillment': return t('cpq.inventory.subscriptions.detail.changeType.fulfillment', 'Device details')
     default: return t('cpq.inventory.subscriptions.detail.changeType.other', 'Changed')
   }
 }
@@ -126,6 +166,7 @@ const CHANGE_TYPE_VARIANTS: Record<string, 'info' | 'success' | 'error' | 'brand
   'merge-result': 'brand',
   'merge-source': 'warning',
   status: 'warning',
+  fulfillment: 'info',
 }
 
 type SubscriptionItem = {
@@ -156,6 +197,8 @@ type SubscriptionItem = {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Structured reason code of the stop in force, when one was given (label via `statusReasonText`). */
+  statusReasonCode?: string | null
   /** Status changes waiting for their date, in date order (review #3). */
   scheduledStatuses?: ScheduledStatusView[] | null
   children?: SubscriptionItem[]
@@ -179,6 +222,7 @@ type SubscriptionDetail = {
   customerId: string
   /** Resolved by the GET (`?id=`); null when the customer cannot be read. */
   customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   code: string
   name: string
   description: string | null
@@ -198,9 +242,13 @@ type SubscriptionDetail = {
   statusToDate?: string | null
   statusChargeBehavior?: string | null
   statusReason?: string | null
+  /** Structured reason code of the stop in force, when one was given (label via `statusReasonText`). */
+  statusReasonCode?: string | null
   scheduledStatuses?: ScheduledStatusView[] | null
   pricingSummary: Record<string, unknown> | null
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no Source Quote field. */
+  sourceQuoteInternal?: boolean
   sourceOrderId: string | null
   metadata: Record<string, unknown> | null
   createdAt: string
@@ -256,6 +304,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const t = useT()
   const locale = useLocale()
   const fmtDay = React.useCallback((day: string) => formatDisplayDate(day, locale) ?? day, [locale])
+  // Every date on the page in the UI language, the format injected cards use too (e.g. the billing account card).
+  const fmtTime = React.useCallback((value: string) => formatDisplayDateTime(value, locale) ?? value, [locale])
   const router = useRouter()
   const urlParams = useParams()
   const subId = (props.params?.id ?? urlParams?.id) as string
@@ -411,7 +461,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           // Resolve the quote / order numbers referenced by each row so
           // the history list shows "Quote QUOTE-…-00005" instead of
           // "Quote 270b8e08…".
-          const qIds = new Set(rows.map((r2) => r2.sourceQuoteId).filter((x): x is string => !!x))
+          // Internal quotes (spec 2026-12-15, C1) get no link, so no number either.
+          const qIds = new Set(rows.filter((r2) => !r2.sourceQuoteInternal).map((r2) => r2.sourceQuoteId).filter((x): x is string => !!x))
           const oIds = new Set(rows.map((r2) => r2.sourceOrderId).filter((x): x is string => !!x))
           const mergedIds = new Set(rows.map((r2) => r2.mergedIntoSubscriptionId).filter((x): x is string => !!x))
           for (const mergedId of mergedIds) {
@@ -471,7 +522,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           // Resolve display names for the ID references shown in the
           // header and on every item row. Each lookup is fire-and-forget;
           // the UI falls back to a short UUID until the name lands.
-          if (data.sourceQuoteId) {
+          if (data.sourceQuoteId && !data.sourceQuoteInternal) {
             fetch(`/api/cpq/quotes/${data.sourceQuoteId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((q) => {
@@ -563,6 +614,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   }
 
   const currency = sub.currencyCode || 'USD'
+  const startDay = subscriptionStartDay(sub)
   const flatItems = flattenItems(sub.items)
 
   const canArc = sub.status === 'active' || sub.status === 'suspended'
@@ -603,56 +655,78 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             <Tag variant={subscriptionStatusMap[sub.status as SubscriptionStatus] ?? 'neutral'} dot>
               {inventoryStatusLabel(t, sub.status)}
             </Tag>
+            <SubscriptionItemStopTags subscriptionStatus={sub.status} items={sub.items} />
             <Tag variant="neutral">{billingCycleText(t, sub.billingCycle)}</Tag>
             {transitioning && <Spinner />}
           </div>
         }
         actionsContent={
-          showArc || subscriptionActions.length > 0 ? (
-            <>
-              {subscriptionActions.map((action) => (
-                <Button
-                  key={action}
-                  type="button"
-                  variant={action === 'terminate' ? 'destructive-outline' : 'outline'}
-                  disabled={transitioning}
-                  title={statusActionButtonHint(t, action)}
-                  onClick={() => setStatusTarget(subscriptionTarget(action))}
-                >
-                  {statusActionLabel(t, action)}
-                </Button>
-              ))}
-              {showArc && (<>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={arcInFlight !== null || !canArc}
-                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.amendHint', 'Starts an amend quote: the change applies when its order is activated.')}
-                onClick={() => startArcQuote('amend')}
-              >
-                {t('cpq.inventory.subscriptions.detail.arc.amend', 'Amend')}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={arcInFlight !== null || !canArc}
-                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.renewHint', 'Starts a renewal quote for a new term.')}
-                onClick={() => startArcQuote('renew')}
-              >
-                {t('cpq.inventory.subscriptions.detail.arc.renew', 'Renew')}
-              </Button>
-              <Button
-                type="button"
-                variant="destructive-outline"
-                disabled={arcInFlight !== null || !canArc}
-                title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.cancelHint', 'Starts a cancellation quote: the subscription ends when its order is activated (an early termination fee may apply). To stop the service right away without a quote, use Terminate.')}
-                onClick={() => startArcQuote('cancel')}
-              >
-                {t('cpq.inventory.subscriptions.detail.arc.cancel', 'Cancel')}
-              </Button>
-              </>)}
-            </>
-          ) : null
+          <DetailHeaderActions
+            spotId={CPQ_SUBSCRIPTION_HEADER_ACTIONS.spotId}
+            context={{ recordId: subId, record: sub, reload: reloadAfterStatusChange }}
+            actions={[
+              ...subscriptionActions.map((action) => ({
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.statusActionIds[action],
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.statusActions,
+                node: (
+                  <Button
+                    type="button"
+                    variant={action === 'terminate' ? 'destructive-outline' : 'outline'}
+                    disabled={transitioning}
+                    title={statusActionButtonHint(t, action)}
+                    onClick={() => setStatusTarget(subscriptionTarget(action))}
+                  >
+                    {statusActionLabel(t, action)}
+                  </Button>
+                ),
+              })),
+              {
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.amend,
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.amend,
+                node: showArc ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={arcInFlight !== null || !canArc}
+                    title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.amendHint', 'Starts an amend quote: the change applies when its order is activated.')}
+                    onClick={() => startArcQuote('amend')}
+                  >
+                    {t('cpq.inventory.subscriptions.detail.arc.amend', 'Amend')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.renew,
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.renew,
+                node: showArc ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={arcInFlight !== null || !canArc}
+                    title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.renewHint', 'Starts a renewal quote for a new term.')}
+                    onClick={() => startArcQuote('renew')}
+                  >
+                    {t('cpq.inventory.subscriptions.detail.arc.renew', 'Renew')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds.cancel,
+                priority: CPQ_SUBSCRIPTION_HEADER_ACTIONS.priorities.cancel,
+                node: showArc ? (
+                  <Button
+                    type="button"
+                    variant="destructive-outline"
+                    disabled={arcInFlight !== null || !canArc}
+                    title={arcBlockedHint ?? t('cpq.inventory.subscriptions.detail.arc.cancelHint', 'Starts a cancellation quote: the subscription ends when its order is activated (an early termination fee may apply). To stop the service right away without a quote, use Terminate.')}
+                    onClick={() => startArcQuote('cancel')}
+                  >
+                    {t('cpq.inventory.subscriptions.detail.arc.cancel', 'Cancel')}
+                  </Button>
+                ) : null,
+              },
+            ]}
+          />
         }
       />
 
@@ -676,7 +750,7 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
       {subStopText && (
         <p className="text-xs text-muted-foreground">
           {t('cpq.inventory.statusActions.subscriptionPeriod', '{status} {period}', { status: inventoryStatusLabel(t, sub.status), period: subStopText })}
-          {sub.statusReason ? ` · ${sub.statusReason}` : ''}
+          {statusReasonText(t, sub.statusReasonCode, sub.statusReason) ? ` · ${statusReasonText(t, sub.statusReasonCode, sub.statusReason)}` : ''}
         </p>
       )}
       {subScheduledText && (
@@ -698,11 +772,12 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             <Field label={t('cpq.inventory.subscriptions.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.subscriptions.detail.fields.autoRenew', 'Auto-Renew')} value={sub.autoRenew ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')} />
             {sub.termMonths != null && <Field label={t('cpq.inventory.subscriptions.detail.fields.term', 'Term')} value={t('cpq.inventory.subscriptions.detail.fields.termMonths', '{count} months', { count: sub.termMonths })} />}
-            {sub.startDate && <Field label={t('cpq.inventory.subscriptions.detail.fields.startDate', 'Start Date')} value={new Date(sub.startDate).toLocaleDateString()} />}
-            {sub.currentTermEnd && <Field label={t('cpq.inventory.subscriptions.detail.fields.termEnd', 'Term End')} value={new Date(sub.currentTermEnd).toLocaleDateString()} />}
-            {sub.activatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.activated', 'Activated')} value={new Date(sub.activatedAt).toLocaleString()} />}
-            {sub.suspendedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.suspended', 'Suspended')} value={new Date(sub.suspendedAt).toLocaleString()} />}
-            {sub.terminatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.terminated', 'Terminated')} value={new Date(sub.terminatedAt).toLocaleString()} />}
+            {/* No start date of its own: the activation day (UI test follow-up U5). */}
+            {startDay && <Field label={t('cpq.inventory.subscriptions.detail.fields.startDate', 'Start Date')} value={fmtDay(startDay)} />}
+            {sub.currentTermEnd && <Field label={t('cpq.inventory.subscriptions.detail.fields.termEnd', 'Term End')} value={fmtDay(sub.currentTermEnd.slice(0, 10))} />}
+            {sub.activatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.activated', 'Activated')} value={fmtTime(sub.activatedAt)} />}
+            {sub.suspendedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.suspended', 'Suspended')} value={fmtTime(sub.suspendedAt)} />}
+            {sub.terminatedAt && <Field label={t('cpq.inventory.subscriptions.detail.fields.terminated', 'Terminated')} value={fmtTime(sub.terminatedAt)} />}
           </div>
           {sub.description && (
             <div className="pt-1">
@@ -725,9 +800,9 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
             </div>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={customerText(t, sub.customerName)} />
-            <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={new Date(sub.createdAt).toLocaleString()} />
-            {sub.sourceQuoteId && (
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={sub.customerId} customerKind={sub.customerKind} name={sub.customerName} />} />
+            <Field label={t('cpq.inventory.subscriptions.detail.fields.created', 'Created')} value={fmtTime(sub.createdAt)} />
+            {sub.sourceQuoteId && !sub.sourceQuoteInternal && (
               <div>
                 <p className="text-xs text-muted-foreground">{t('cpq.inventory.subscriptions.detail.fields.sourceQuote', 'Source Quote')}</p>
                 <button
@@ -752,6 +827,14 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
           </div>
         </div>
       </div>
+
+      {/* Injected full-width cards (spec 2026-12-15 C4), e.g. the connector's
+          billing account card. Renders nothing without a widget. */}
+      <InjectionSpot
+        spotId={CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT}
+        context={{ recordId: subId, record: sub, reload: reloadAfterStatusChange }}
+        data={sub}
+      />
 
       {/* Metadata */}
       {visibleMetadataEntries(sub.metadata).length > 0 && (
@@ -830,8 +913,8 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                           ))}
                         </div>
                       )}
-                      {item.statusReason && (
-                        <Field label={t('cpq.inventory.statusActions.fields.reason', 'Reason')} value={item.statusReason} />
+                      {statusReasonText(t, item.statusReasonCode, item.statusReason) && (
+                        <Field label={t('cpq.inventory.statusActions.fields.reason', 'Reason')} value={statusReasonText(t, item.statusReasonCode, item.statusReason)} />
                       )}
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2">
                         {item.offeringId && (
@@ -950,10 +1033,10 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                       {/* The subscriptions API does not always send item timestamps: show only valid ones (never "Invalid Date"). */}
                       <div className="flex gap-4 text-xs text-muted-foreground">
                         {item.createdAt && !Number.isNaN(Date.parse(String(item.createdAt))) && (
-                          <span>{t('cpq.inventory.subscriptions.detail.items.createdAt', 'Created: {date}', { date: new Date(item.createdAt).toLocaleString() })}</span>
+                          <span>{t('cpq.inventory.subscriptions.detail.items.createdAt', 'Created: {date}', { date: fmtTime(item.createdAt) })}</span>
                         )}
                         {item.updatedAt && !Number.isNaN(Date.parse(String(item.updatedAt))) && (
-                          <span>{t('cpq.inventory.subscriptions.detail.items.updatedAt', 'Updated: {date}', { date: new Date(item.updatedAt).toLocaleString() })}</span>
+                          <span>{t('cpq.inventory.subscriptions.detail.items.updatedAt', 'Updated: {date}', { date: fmtTime(item.updatedAt) })}</span>
                         )}
                       </div>
                     </div>
@@ -981,9 +1064,20 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     {changeTypeLabel(t, row.changeType)}
                   </Tag>
                   <span className="text-xs text-muted-foreground">
-                    {new Date(row.effectiveAt).toLocaleString()}
+                    {fmtTime(row.performedAt ?? row.effectiveAt)}
                   </span>
-                  {row.sourceQuoteId && (
+                  {/* UC-C5: an amendment that takes effect on another day than it was performed. */}
+                  {row.performedAt && row.effectiveAt.slice(0, 10) !== row.performedAt.slice(0, 10) && (
+                    <span className="text-xs text-muted-foreground" data-testid="cpq-change-log-effective">
+                      {t('cpq.inventory.subscriptions.detail.changeLog.effective', 'Effective {date}', { date: fmtDay(row.effectiveAt.slice(0, 10)) })}
+                    </span>
+                  )}
+                  {(row.performedByName || row.performedByEmail) && (
+                    <span className="text-xs text-muted-foreground" data-testid="cpq-change-log-performer">
+                      {t('cpq.inventory.subscriptions.detail.changeLog.performedBy', 'by {name}', { name: row.performedByName ?? row.performedByEmail ?? '' })}
+                    </span>
+                  )}
+                  {row.sourceQuoteId && !row.sourceQuoteInternal && (
                     <button
                       onClick={() => router.push(`/backend/cpq/quotes/${row.sourceQuoteId}`)}
                       className="text-xs text-primary hover:underline"
@@ -1009,13 +1103,15 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
                     })}
                   </div>
                 )}
-                {row.changeType === 'status' && (statusReasonCodeLabel(t, row.reasonCode) || row.reasonText) && (
+                {row.changeType === 'status' && (statusReasonCodeLabel(t, row.reasonCode) || statusReasonText(t, changeLogStatusReasonCode(row.lineChanges), row.reasonText)) && (
                   <div className="text-xs text-muted-foreground" data-testid="cpq-change-log-status-reason">
                     {[
                       statusReasonCodeLabel(t, row.reasonCode)
                         ? t('cpq.inventory.subscriptions.detail.changeLog.statusAction', 'Action: {action}', { action: statusReasonCodeLabel(t, row.reasonCode) ?? '' })
                         : null,
-                      row.reasonText ? t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: row.reasonText }) : null,
+                      statusReasonText(t, changeLogStatusReasonCode(row.lineChanges), row.reasonText)
+                        ? t('cpq.inventory.subscriptions.detail.changeLog.reason', 'Reason: {code}', { code: statusReasonText(t, changeLogStatusReasonCode(row.lineChanges), row.reasonText) ?? '' })
+                        : null,
                     ].filter(Boolean).join(' · ')}
                   </div>
                 )}
@@ -1122,11 +1218,11 @@ function statusActionButtonHint(t: TranslateFn, action: SubscriptionStatusAction
   }
 }
 
-function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Field({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div>
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</p>
+      <div className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</div>
     </div>
   )
 }
@@ -1176,7 +1272,69 @@ function ErrorBanner({ message }: { message: string }) {
 // XD-250 — render the per-line summary of an ARC change, with inline product
 // names and before/after MRC values. Falls back gracefully when snapshots are
 // missing (older log rows) or when lineChanges is null (cancel / merge).
+/** A captured device detail as text: lists joined, booleans as yes / no, empty as a dash. */
+function fulfillmentValueText(t: TranslateFn, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '-'
+  if (typeof value === 'boolean') return value ? t('cpq.common.yes', 'Yes') : t('cpq.common.no', 'No')
+  if (Array.isArray(value)) return value.map(String).join(', ')
+  return String(value)
+}
+
+/**
+ * Spec 2026-12-10 UC-C2: the device details a `fulfillment` entry captured.
+ * Grouped by asset (spec 2026-12-15 C3): the device name once, then one line
+ * per attribute. `initial`: the values the activation captured, shown on the
+ * `created` entry as part of the subscription's definition (no "from").
+ */
+function FulfillmentChangeDetails({ entries, initial = false }: { entries: LineChangeEntry[]; initial?: boolean }) {
+  const t = useT()
+  const groups = groupFulfillmentEntries(entries)
+  return (
+    <div className="mt-1.5 rounded border bg-muted/20 px-3 py-2 space-y-2" data-testid="cpq-change-log-fulfillment">
+      {groups.map((group) => (
+        <div key={group.key} className="space-y-0.5 text-xs">
+          <div className="font-medium">
+            {group.assetLabel ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device')}
+          </div>
+          {group.entries.map((entry, index) => {
+            const attribute = entry.attributeName ?? entry.attributeKey ?? ''
+            const to = entry.valueLabel ?? fulfillmentValueText(t, entry.value)
+            return (
+              <div key={`${entry.attributeKey ?? ''}-${index}`} className="pl-3">
+                {initial
+                  ? t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentAttributeValue', '{attribute}: {value}', { attribute, value: to })
+                  : t('cpq.inventory.subscriptions.detail.changeLog.fulfillmentAttributeChange', '{attribute}: {from} → {to}', {
+                      attribute,
+                      from: entry.previousValueLabel ?? fulfillmentValueText(t, entry.previousValue),
+                      to,
+                    })}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: string }) {
+  const fulfillment = (row.lineChanges ?? []).filter((entry) => entry.action === 'fulfillment')
+  if (row.changeType === 'fulfillment') {
+    return fulfillment.length > 0 ? <FulfillmentChangeDetails entries={fulfillment} /> : null
+  }
+  // A `created` entry may carry the device details its activation captured:
+  // they are shown with the items, as part of the initial definition.
+  const items = <ChangeLogItemDetails row={row} currency={currency} />
+  if (row.changeType !== 'created' || fulfillment.length === 0) return items
+  return (
+    <>
+      {items}
+      <FulfillmentChangeDetails entries={fulfillment} initial />
+    </>
+  )
+}
+
+function ChangeLogItemDetails({ row, currency }: { row: ChangeLogRow; currency: string }) {
   const t = useT()
   const itemFallback = t('cpq.inventory.subscriptions.detail.changeLog.item', 'Item')
   const beforeItems = new Map<string, SnapshotItem>(
@@ -1199,6 +1357,7 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
     scheduled?: boolean
     applied?: boolean
     cancelledScheduled?: CancelledScheduledView[]
+    assetStatus?: string
   }
 
   const derived: DerivedChange[] = []
@@ -1206,6 +1365,8 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
   if (row.lineChanges && row.lineChanges.length > 0) {
     for (let i = 0; i < row.lineChanges.length; i++) {
       const lc = row.lineChanges[i]
+      // Device details render on their own (`FulfillmentChangeDetails`).
+      if (lc.action === 'fulfillment') continue
       const itemId = lc.itemId ?? ''
       const before = beforeItems.get(itemId)
       const after = afterItems.get(itemId)
@@ -1216,6 +1377,14 @@ function ChangeLogLineDetails({ row, currency }: { row: ChangeLogRow; currency: 
           beforeMrc: null, afterMrc: null, delta: null, fromStatus: lc.fromStatus, toStatus: lc.toStatus,
           effectiveDate: lc.effectiveDate, scheduled: lc.scheduled === true, applied: lc.applied === true,
           cancelledScheduled: lc.cancelledScheduled,
+        })
+        continue
+      }
+      if (isAssetChangeAction(lc.action)) {
+        derived.push({
+          key: `${lc.assetId ?? itemId}-${i}`, action: lc.action,
+          name: lc.name ?? t('cpq.inventory.subscriptions.detail.changeLog.device', 'Device'),
+          beforeMrc: null, afterMrc: null, delta: null, assetStatus: lc.status,
         })
         continue
       }
@@ -1306,6 +1475,10 @@ const ACTION_GLYPH: Record<ChangeLineAction, { sign: string; color: string }> = 
   modify: { sign: '~', color: 'text-status-info-text' },
   cancel: { sign: '−', color: 'text-destructive' },
   status: { sign: '•', color: 'text-status-warning-text' },
+  fulfillment: { sign: '•', color: 'text-status-info-text' },
+  add_asset: { sign: '+', color: 'text-status-success-text' },
+  retire_asset: { sign: '−', color: 'text-destructive' },
+  move_asset: { sign: '↪', color: 'text-status-info-text' },
 }
 
 function actionGlyphLabel(t: TranslateFn, action: ChangeLineAction): string {
@@ -1314,6 +1487,10 @@ function actionGlyphLabel(t: TranslateFn, action: ChangeLineAction): string {
     case 'modify': return t('cpq.inventory.subscriptions.detail.changeLog.action.modify', 'modified')
     case 'cancel': return t('cpq.inventory.subscriptions.detail.changeLog.action.cancel', 'removed')
     case 'status': return t('cpq.inventory.subscriptions.detail.changeLog.action.status', 'status changed')
+    case 'fulfillment': return t('cpq.inventory.subscriptions.detail.changeLog.action.fulfillment', 'device details captured')
+    case 'add_asset': return t('cpq.inventory.subscriptions.detail.changeLog.action.addAsset', 'device added')
+    case 'retire_asset': return t('cpq.inventory.subscriptions.detail.changeLog.action.retireAsset', 'device taken back')
+    case 'move_asset': return t('cpq.inventory.subscriptions.detail.changeLog.action.moveAsset', 'device kept')
     default: return String(action)
   }
 }
@@ -1334,6 +1511,7 @@ function ChangeLogLineRow({
     scheduled?: boolean
     applied?: boolean
     cancelledScheduled?: CancelledScheduledView[]
+    assetStatus?: string
   }
   currency: string
 }) {
@@ -1363,6 +1541,11 @@ function ChangeLogLineRow({
       {change.action === 'status' && change.toStatus && (
         <span className="text-muted-foreground" data-testid="cpq-change-log-status">
           {statusChangeText(t, change, (day) => formatDisplayDate(day, locale) ?? day, (status) => inventoryStatusLabel(t, status))}
+        </span>
+      )}
+      {isAssetChangeAction(change.action) && (
+        <span className="text-muted-foreground" data-testid="cpq-change-log-device">
+          {assetChangeText(t, { action: change.action, status: change.assetStatus }, (status) => inventoryStatusLabel(t, status))}
         </span>
       )}
       {showPriceChange && (

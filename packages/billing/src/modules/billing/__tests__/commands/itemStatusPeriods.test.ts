@@ -3,6 +3,12 @@ jest.mock('@open-mercato/shared/lib/i18n/server', () => ({
   resolveTranslations: async () => ({ translate: (key: string, fallback?: string) => `${key}=${fallback}` }),
 }))
 
+jest.mock('../../lib/crudListCache', () => {
+  const actual = jest.requireActual('../../lib/crudListCache')
+  return { ...actual, invalidateBillingListCache: jest.fn(async () => undefined) }
+})
+
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { BillingItem, BillingItemStatusPeriod } from '../../data/entities'
 import {
   bulkStatusPeriodCommand,
@@ -216,6 +222,38 @@ describe('billing.items.status_periods: undo re-validates (review F2)', () => {
       logEntry: { commandPayload: { undo: { before: pauseRow() } }, tenantId: TENANT, organizationId: ORG },
     })
     expect(a.deletedAt).toBeNull()
+  })
+})
+
+describe('billing.items.status_periods: account list cache (spec 2026-12-15 B1)', () => {
+  const clear = invalidateBillingListCache as jest.MockedFunction<typeof invalidateBillingListCache>
+  beforeEach(() => clear.mockClear())
+  const items = [{ id: ITEM, tenantId: TENANT, organizationId: ORG, billAccountId: ACCOUNT, type: 'recurring', subscriptionId: null, billEndDate: null }]
+
+  it('create, resume and delete clear the account list pages of the line\'s account', async () => {
+    const { ctx, created } = env({ items })
+    const { id } = await createStatusPeriodCommand.execute(
+      { ...scope, billingItemId: ITEM, status: 'suspended', fromDate: d('2027-01-10') } as never,
+      ctx as never,
+    )
+    const account = [{ id: ACCOUNT, tenantId: TENANT, organizationId: ORG }]
+    expect(clear).toHaveBeenLastCalledWith(ctx.container, 'billing.account', account, 'items.status_periods.create')
+
+    const update = env({ items, periods: created })
+    await updateStatusPeriodCommand.execute({ ...scope, id, toDate: d('2027-01-20') } as never, update.ctx as never)
+    expect(clear).toHaveBeenLastCalledWith(update.ctx.container, 'billing.account', account, 'items.status_periods.update')
+
+    const del = env({ items, periods: created })
+    await deleteStatusPeriodCommand.execute({ ...scope, id } as never, del.ctx as never)
+    expect(clear).toHaveBeenLastCalledWith(del.ctx.container, 'billing.account', account, 'items.status_periods.delete')
+  })
+
+  it('a refused write clears nothing', async () => {
+    const { ctx } = env({ items, periods: [{ id: 'p-1', ...scope, billingItemId: ITEM, status: 'paused', fromDate: '2027-01-01', toDate: null }] })
+    await expect(
+      createStatusPeriodCommand.execute({ ...scope, billingItemId: ITEM, status: 'suspended', fromDate: d('2027-01-10') } as never, ctx as never),
+    ).rejects.toBeDefined()
+    expect(clear).not.toHaveBeenCalled()
   })
 })
 

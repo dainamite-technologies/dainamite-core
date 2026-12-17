@@ -319,6 +319,10 @@ import {
   billingItemUpdateSchema,
   billingUsageCreateSchema,
   billingUsageListQuerySchema,
+  billingUsageRecordSchema,
+  billingUsageBulkBodySchema,
+  billingUsageBulkCreateSchema,
+  BILLING_USAGE_BULK_MAX_RECORDS,
 } from '../data/validators'
 
 const TENANT = '11111111-1111-4111-8111-111111111111'
@@ -682,6 +686,60 @@ describe('billingUsageCreateSchema', () => {
       sourceRef: 'metrics-2026-05-31',
     })
     expect(parsed.sourceRef).toBe('metrics-2026-05-31')
+  })
+})
+
+describe('billingUsageRecordSchema (bulk entry)', () => {
+  const { tenantId: _t, organizationId: _o, ...validRecord } = validUsageCreate
+
+  it('accepts a record without the scope envelope', () => {
+    const parsed = billingUsageRecordSchema.parse(validRecord)
+    expect(parsed.billAccountId).toBe(ACCOUNT)
+    expect(parsed.periodStart).toBeInstanceOf(Date)
+  })
+
+  it('keeps the single-record rules: quantity >= 0 and periodEnd on or after periodStart', () => {
+    expect(billingUsageRecordSchema.safeParse({ ...validRecord, quantity: -1 }).success).toBe(false)
+    const inverted = billingUsageRecordSchema.safeParse({
+      ...validRecord,
+      periodStart: '2026-05-31T00:00:00Z',
+      periodEnd: '2026-05-01T00:00:00Z',
+    })
+    expect(inverted.success).toBe(false)
+    expect(inverted.error?.issues[0].path).toEqual(['periodEnd'])
+  })
+
+  it('the single create still requires the scope and gives the same result for the record fields', () => {
+    expect(billingUsageCreateSchema.safeParse(validRecord).success).toBe(false)
+    const single = billingUsageCreateSchema.parse(validUsageCreate)
+    const { tenantId, organizationId, ...fields } = single
+    expect(tenantId).toBe(TENANT)
+    expect(organizationId).toBe(ORG)
+    expect(fields).toEqual(billingUsageRecordSchema.parse(validRecord))
+  })
+})
+
+describe('billingUsageBulkCreateSchema', () => {
+  it('accepts 1 to 1,000 records and leaves each entry for the command to parse', () => {
+    expect(BILLING_USAGE_BULK_MAX_RECORDS).toBe(1000)
+    const parsed = billingUsageBulkCreateSchema.parse({ tenantId: TENANT, organizationId: ORG, records: [{ any: 'thing' }] })
+    expect(parsed.records).toEqual([{ any: 'thing' }])
+    expect(
+      billingUsageBulkCreateSchema.safeParse({ tenantId: TENANT, organizationId: ORG, records: new Array(1000).fill({}) }).success,
+    ).toBe(true)
+  })
+
+  it('refuses 0 and 1,001 records and a missing scope', () => {
+    expect(billingUsageBulkCreateSchema.safeParse({ tenantId: TENANT, organizationId: ORG, records: [] }).success).toBe(false)
+    expect(
+      billingUsageBulkCreateSchema.safeParse({ tenantId: TENANT, organizationId: ORG, records: new Array(1001).fill({}) }).success,
+    ).toBe(false)
+    expect(billingUsageBulkCreateSchema.safeParse({ records: [{}] }).success).toBe(false)
+  })
+
+  it('the route body has no scope (it comes from auth)', () => {
+    expect(billingUsageBulkBodySchema.safeParse({ records: [{}] }).success).toBe(true)
+    expect(billingUsageBulkBodySchema.safeParse({ records: 'x' }).success).toBe(false)
   })
 })
 

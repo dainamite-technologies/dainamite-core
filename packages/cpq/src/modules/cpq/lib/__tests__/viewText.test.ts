@@ -216,4 +216,19 @@ describe('configurationEntries', () => {
   it('is empty for a missing configuration', () => {
     expect(configurationEntries(englishText, null)).toEqual([])
   })
+
+  it('shows a reference id as the label stored with it, and hides the labels map', () => {
+    const reference = [{ code: 'service_address', name: 'Service address', attributeType: 'reference' }]
+    expect(configurationEntries(englishText, {
+      service_address: '7ff1bc76-9ce4-42fb-8460-556c786579f4',
+      _referenceLabels: { service_address: 'Calle 10 # 5-20, Bogota' },
+    }, reference)).toEqual([
+      { key: 'service_address', label: 'Service address', value: 'Calle 10 # 5-20, Bogota' },
+    ])
+  })
+
+  it('keeps the id when no label was stored for it', () => {
+    const entries = configurationEntries(englishText, { service_address: 'abc', _referenceLabels: { other: 'X', service_address: '  ' } })
+    expect(entries).toEqual([{ key: 'service_address', label: 'Service address', value: 'abc' }])
+  })
 })

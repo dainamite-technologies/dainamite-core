@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { getAuthToken, apiRequest } from '@open-mercato/core/helpers/integration/api'
+import { postBillRun } from './billRunRetry'
 import { ensureSellerSettings } from './sellerSettings'
 
 /**
@@ -44,7 +45,7 @@ async function postedInvoices(request: APIRequestContext, token: string): Promis
   })
   expect(item.ok()).toBeTruthy()
   // Catch-up: as of 2026-10-15 → bill dates 2026-09-01 and 2026-10-01 → two drafts.
-  const run = await apiRequest(request, 'POST', '/api/billing/runs', {
+  const run = await postBillRun(request, {
     token,
     data: { mode: 'real', asOfDate: '2026-10-15', scopedAccountIds: [accountId] },
   })
@@ -82,9 +83,28 @@ test.describe('TC-BILL-009: payments import and allocation', () => {
       `2026-11-21,10.00,EUR,${first.number},QA,`,
     ].join('\n')
 
-    const upload = await apiRequest(request, 'POST', '/api/billing/payments/import', { token, data: { fileName: 'qa.csv', content } })
-    expect(upload.ok(), `import status was ${upload.status()}`).toBeTruthy()
-    const summary = (await upload.json()) as { importId: string; counts: Record<string, number> }
+    // The upload is queued (202); the worker matches and allocates it.
+    const importAndWait = async (): Promise<{ status: string; counts: Record<string, number> }> => {
+      const upload = await apiRequest(request, 'POST', '/api/billing/payments/import', { token, data: { fileName: 'qa.csv', content } })
+      expect(upload.status(), 'import is queued').toBe(202)
+      const queued = (await upload.json()) as { importId: string; status: string }
+      expect(queued.status).toBe('queued')
+      let batch: { status: string; counts: Record<string, number> } = { status: 'queued', counts: {} }
+      await expect
+        .poll(
+          async () => {
+            const res = await apiRequest(request, 'GET', `/api/billing/payment-imports/${queued.importId}`, { token })
+            batch = ((await res.json()) as { import: { status: string; counts: Record<string, number> } }).import
+            return batch.status
+          },
+          { timeout: 60_000, intervals: [500, 1000, 2000] },
+        )
+        .toMatch(/^(completed|failed)$/)
+      return batch
+    }
+
+    const summary = await importAndWait()
+    expect(summary.status).toBe('completed')
     expect(summary.counts).toMatchObject({ allocated: 2, unmatched: 2, duplicate: 0, rejected: 0 })
 
     const detail = async (id: string) =>
@@ -94,8 +114,8 @@ test.describe('TC-BILL-009: payments import and allocation', () => {
     expect(Number((await detail(first.id)).outstanding)).toBeCloseTo(20, 2)
     expect(await detail(second.id)).toMatchObject({ status: 'paid' })
 
-    const again = await apiRequest(request, 'POST', '/api/billing/payments/import', { token, data: { fileName: 'qa.csv', content } })
-    expect(((await again.json()) as { counts: Record<string, number> }).counts).toMatchObject({ duplicate: 4, allocated: 0 })
+    const again = await importAndWait()
+    expect(again.counts).toMatchObject({ duplicate: 4, allocated: 0 })
 
     const junk = ((await (await apiRequest(request, 'GET', `/api/billing/payments?search=${encodeURIComponent(junkRef)}`, { token })).json()) as {
       items: Array<{ id: string; status: string }>

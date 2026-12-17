@@ -15,20 +15,29 @@ import {
   BillingInvoiceLine,
 } from '../data/entities'
 import { emitBillingEvent, type BillingEventId } from '../events'
+import { emitInvoicePostedEvents } from '../lib/invoicePostEvents'
 import { buildPostpaidCreditCrossingEvents } from '../lib/accountStatus'
 import { buildSellerSnapshot, getBillingSettings, missingSellerFields, numberMaskFor, taxRateColumn } from '../lib/billingSettings'
 import { claimDocumentNumber } from '../lib/numbering'
 import { buildBuyerSnapshot } from '../lib/documentParties'
-import { freezeInvoicePdf } from '../lib/pdf/invoicePdf'
+import { queueInvoicePdfFreeze } from '../lib/pdf/freezeQueue'
 import { accountLockKey } from '../lib/accountLock'
 import { allocate, applyAccountCredit, emptyEffects, mergeEffects, toCents } from '../lib/allocation'
 import { emitAllocationEffects } from '../lib/allocationEvents'
 import { seriesFor } from '../lib/documentTypes'
 import { creditFits, loadCorrectionTotals } from '../lib/memoGuards'
 import { sendInvoice, type SendInvoiceResult } from '../lib/invoiceDelivery'
-import { computeDueDate, resolvePaymentTermsDays } from '../lib/dueDate'
+import { computeDueDate, resolvePaymentTermsDays, todayUtc } from '../lib/dueDate'
+import { issueDateForPost, settleInvoiceFromWallet } from '../lib/walletSettlement'
 import { lineAmountsFromNet, sumTotals } from '../lib/vat'
 import { deleteTestRunArtifacts } from '../lib/testRunCleanup'
+import {
+  NO_TAX_CATEGORY,
+  normalizeTaxCategories,
+  TAX_CATEGORY_UNKNOWN,
+  taxCategorySnapshot,
+  type TaxCategorySnapshot,
+} from '../lib/taxCategories'
 import {
   billingInvoiceAddLineSchema,
   billingInvoiceEditLineSchema,
@@ -56,7 +65,7 @@ import {
  *      snapshots, sets `issue_date`, `due_date` (issue + payment terms),
  *      `posted_at`, `outstanding = total_gross`, `status = posted`, and keeps
  *      the replaced `DRAFT-…` number in `metadata.draft_number`.
- *   4. After commit: freezes the PDF as an attachment (best effort), then
+ *   4. After commit: queues the PDF freeze on `billing-freeze-invoice-pdf` (best effort), then
  *      fires `billing.invoice.posted` + one
  *      `billing.invoice.line_posted` per line, then the postpaid credit
  *      crossing events.
@@ -74,15 +83,6 @@ type PostResult = {
   invoiceNumber: string
   status: 'posted'
   lineCount: number
-}
-
-function isoDate(date: Date | null | undefined): string | null {
-  return date ? new Date(date).toISOString().slice(0, 10) : null
-}
-
-function todayUtc(): Date {
-  const now = new Date()
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
 }
 
 // Re-exported for existing callers; lives in lib/documentParties.ts (shared with the PDF).
@@ -140,7 +140,9 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
     }
     const isCreditMemo = invoice.documentType === 'credit_memo'
     const series = seriesFor(invoice.documentType)
-    const issueDate = todayUtc()
+    // Spec 2026-12-10 UC-B1 (A1): a wallet-settled prepaid close invoice is
+    // dated at its bill date; every other document at the posting day.
+    const issueDate = invoice.settledFromWallet ? issueDateForPost(invoice) : todayUtc()
     // Receivables (invoices, debit memos) are due after the terms; a credit
     // memo is a credit source with no due date (Spec D).
     const dueDate = isCreditMemo
@@ -207,6 +209,15 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
         target.outstanding = target.totalGross
         target.updatedAt = now
         await tem.flush()
+        if (target.settledFromWallet) {
+          // Spec 2026-12-10 UC-B1: the close already took the wallet debit;
+          // allocate it now that the invoice is open (rule 7).
+          const settled = await settleInvoiceFromWallet(tem as EntityManager, scope, target)
+          mergeEffects(settlement, settled.effects)
+          target.status = settled.status
+          target.paidTotal = settled.paidTotal
+          target.outstanding = settled.outstanding
+        }
         if (isCreditMemo && original) {
           // Settle the corrected invoice first (P-D5), the remainder becomes
           // account credit spent on other open receivables (D12).
@@ -264,59 +275,23 @@ const postInvoiceCommand: CommandHandler<BillingInvoicePostInput, PostResult> = 
       deletedAt: null,
     } as never)
 
-    // Spec B: freeze the PDF after the commit, before announcing the post (the
-    // auto-send subscriber attaches it). A render / storage failure never rolls
-    // the post back — the first download renders and freezes it instead.
-    try {
-      await freezeInvoicePdf(em, invoice)
-    } catch (err) {
-      console.error('[billing.invoices.post] PDF could not be frozen; it will be rendered on first download', invoice.id, err)
-    }
+    // Spec B, perf spec 2026-12-08 Phase 7: the PDF is frozen by a queue
+    // worker after the commit (`workers/freeze-invoice-pdf.ts`), not inside
+    // this request. A download or the auto-send that comes first renders and
+    // freezes it itself (`getInvoicePdf`). An enqueue failure never fails the
+    // post; it is logged and the first download freezes the PDF.
+    await queueInvoicePdfFreeze({
+      tenantId: invoice.tenantId,
+      organizationId: invoice.organizationId,
+      invoiceId: invoice.id,
+    })
 
     // Side effects fire AFTER the DB commit so downstream subscribers never
     // observe a "posted" event for an invoice the DB doesn't reflect.
     // `billing.invoice.posted` is for invoices only; memos have their own
     // events with the same payload (Spec D, P-D9).
-    const postedEvent: BillingEventId =
-      invoice.documentType === 'credit_memo'
-        ? 'billing.credit_memo.posted'
-        : invoice.documentType === 'debit_memo'
-          ? 'billing.debit_memo.posted'
-          : 'billing.invoice.posted'
     await emitAllocationEffects(scope, settlement)
-    await emitBillingEvent(postedEvent, {
-      correctsInvoiceId: invoice.correctsInvoiceId ?? null,
-      invoiceId: invoice.id,
-      invoiceNumber: invoice.number,
-      documentType: invoice.documentType,
-      tenantId: invoice.tenantId,
-      organizationId: invoice.organizationId,
-      grandTotalNet: invoice.subtotalNet,
-      grandTotalGross: invoice.totalGross,
-      currencyCode: invoice.currencyCode,
-      billRunId: invoice.billRunId ?? null,
-      billAccountId: invoice.billAccountId,
-      billDate: isoDate(invoice.billDate),
-      billPeriodStart: isoDate(invoice.periodStart),
-      billPeriodEnd: isoDate(invoice.periodEnd),
-      issueDate: isoDate(invoice.issueDate),
-      dueDate: isoDate(invoice.dueDate),
-      lineCount: lines.length,
-    })
-    for (const line of lines) {
-      await emitBillingEvent('billing.invoice.line_posted', {
-        invoiceId: invoice.id,
-        invoiceLineId: line.id,
-        billingItemId: line.billingItemId ?? null,
-        billingType: line.billingType,
-        description: line.description,
-        unitPriceNet: line.unitPriceNet,
-        quantity: line.quantity,
-        totalNetAmount: line.netAmount,
-        tenantId: invoice.tenantId,
-        organizationId: invoice.organizationId,
-      })
-    }
+    await emitInvoicePostedEvents(invoice, lines)
 
     // SPEC-002 P6: a newly-posted invoice raises the account's outstanding
     // exposure — emit billing.credit.over_limit on the upward crossing.
@@ -386,6 +361,7 @@ type LineSnapshot = {
   quantity: string
   unitPriceNet: string
   taxRate: string
+  taxCategoryCode: string | null
   netAmount: string
   taxAmount: string
   grossAmount: string
@@ -399,6 +375,7 @@ function snapshotLine(line: BillingInvoiceLine): LineSnapshot {
     quantity: line.quantity,
     unitPriceNet: line.unitPriceNet,
     taxRate: line.taxRate,
+    taxCategoryCode: line.taxCategoryCode ?? null,
     netAmount: line.netAmount,
     taxAmount: line.taxAmount,
     grossAmount: line.grossAmount,
@@ -435,6 +412,30 @@ async function recomputeInvoiceTotals(em: EntityManager, invoice: BillingInvoice
   invoice.updatedAt = new Date()
 }
 
+/**
+ * UC-B11: the VAT category snapshot of an operator line: the code must be in
+ * the organization's list (422 `billing.item.tax_category_unknown`); the label
+ * is taken in the account's invoice language, like Bill Run lines.
+ */
+async function operatorLineTaxCategory(
+  em: EntityManager,
+  invoice: BillingInvoice,
+  code: string | null,
+): Promise<TaxCategorySnapshot> {
+  if (!code) return NO_TAX_CATEGORY
+  const scope = { tenantId: invoice.tenantId, organizationId: invoice.organizationId }
+  const categories = normalizeTaxCategories((await getBillingSettings(em, scope)).taxCategories)
+  if (!categories.some((entry) => entry.code === code)) {
+    throw new CrudHttpError(422, {
+      error: `Unknown VAT category "${code}": add it in the billing settings first`,
+      code: TAX_CATEGORY_UNKNOWN,
+      taxCategory: code,
+    })
+  }
+  const account = await em.findOne(BillingAccount, { id: invoice.billAccountId, ...scope } as never)
+  return taxCategorySnapshot(categories, code, account?.invoiceLanguage)
+}
+
 function getUserIdFromCtx(ctx: CommandRuntimeContext): string {
   const userId = (ctx.auth?.sub as string | undefined) ?? null
   // `BillingDraftInvoiceEdit.user_id` is NOT NULL. System-driven edits fall
@@ -469,10 +470,19 @@ const editDraftLineCommand: CommandHandler<
 
     const before = snapshotLine(line)
     let audit: BillingDraftInvoiceEdit | null = null
+    // Read before the first mutation (settings + account).
+    const category =
+      parsed.changes.taxCategory !== undefined
+        ? await operatorLineTaxCategory(em, invoice, parsed.changes.taxCategory)
+        : null
 
     await withAtomicFlush(em, [
       () => {
         if (parsed.changes.description !== undefined) line.description = parsed.changes.description
+        if (category) {
+          line.taxCategoryCode = category.taxCategoryCode
+          line.taxCategoryLabel = category.taxCategoryLabel
+        }
         if (parsed.changes.quantity !== undefined) line.quantity = format4dp(parsed.changes.quantity)
         if (parsed.changes.unitPriceNet !== undefined) line.unitPriceNet = format4dp(parsed.changes.unitPriceNet)
         if (parsed.changes.taxRate !== undefined) line.taxRate = taxRateColumn(parsed.changes.taxRate)
@@ -528,6 +538,7 @@ const addDraftLineCommand: CommandHandler<
       deletedAt: null,
     } as never)
     const nextLineNumber = existing.reduce((max, l) => Math.max(max, l.lineNumber), 0) + 1
+    const category = await operatorLineTaxCategory(em, invoice, parsed.taxCategory ?? null)
 
     const now = new Date()
     const line = em.create(BillingInvoiceLine, {
@@ -545,6 +556,8 @@ const addDraftLineCommand: CommandHandler<
         parsed.taxRate !== undefined
           ? taxRateColumn(parsed.taxRate)
           : (await getBillingSettings(em, parsed)).defaultTaxRate,
+      taxCategoryCode: category.taxCategoryCode,
+      taxCategoryLabel: category.taxCategoryLabel,
       netAmount: '0',
       taxAmount: '0',
       grossAmount: '0',

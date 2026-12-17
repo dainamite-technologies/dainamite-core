@@ -11,7 +11,8 @@ import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 jest.mock('@open-mercato/shared/lib/i18n/context', () => ({
-  useT: () => (_key: string, fallback?: string) => fallback ?? _key,
+  useT: () => (_key: string, fallback?: string, params?: Record<string, string | number>) =>
+    (fallback ?? _key).replace(/\{(\w+)\}/g, (_m: string, name: string) => String(params?.[name] ?? `{${name}}`)),
   useLocale: () => 'en',
 }))
 jest.mock('next/link', () => ({
@@ -87,5 +88,24 @@ describe('AccountView', () => {
   it('never shows the customer id while the name loads', () => {
     const html = renderToStaticMarkup(<AccountView row={row} />)
     expect(html).not.toContain(CUSTOMER_ID)
+  })
+
+  it('shows the grace days in force and which ones are the organization default (iteration 3, B1)', () => {
+    const grace = { installation_days: 2, installation_source: 'organization', renewal_days: 1, renewal_source: 'account' } as const
+    const html = renderToStaticMarkup(<AccountView row={row} grace={grace} />)
+    expect(html).toContain('Installation grace')
+    expect(html).toContain('2 days (organization default)')
+    expect(html).toMatch(/Renewal grace.*>1 day</)
+  })
+
+  it('has no grace fields outside funded prepaid', () => {
+    expect(renderToStaticMarkup(<AccountView row={row} />)).not.toContain('grace')
+  })
+
+  it('does not show the record id (spec 2026-12-15 B2: the header "Copy ID" action copies it)', () => {
+    const accountId = '7b0c2f1e-4d5a-4c6b-9e8f-0a1b2c3d4e5f'
+    const html = renderToStaticMarkup(<AccountView row={{ ...row, id: accountId } as AccountRow} />)
+    expect(html).not.toContain(accountId)
+    expect(html).not.toContain('>ID<')
   })
 })

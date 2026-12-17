@@ -65,6 +65,10 @@ export const listQuotesInput = z.object({
   sortDir: sortDirField,
   page: pageField,
   pageSize: pageSizeField,
+  includeInternal: z
+    .boolean()
+    .optional()
+    .describe('Include internal quotes, created in the background by an order-entry flow (default false: they are left out, as in the backoffice list).'),
 })
 type ListQuotesInput = z.infer<typeof listQuotesInput>
 
@@ -72,7 +76,7 @@ const listQuotesTool = defineCpqApiTool<ListQuotesInput, CpqPagedApiResponse, Re
   name: 'cpq.list_quotes',
   displayName: 'List CPQ quotes',
   description:
-    'List CPQ quotes with their quote number, customer, CPQ status, quote type (new / amend / renew / cancel), version and currency. Returns { items, total, page, pageSize, totalPages }. Use cpq.get_quote for lines and totals.',
+    'List CPQ quotes with their quote number, customer, CPQ status, quote type (new / amend / renew / cancel), version and currency. Internal quotes (created by an order-entry flow, `internal: true`) are left out unless includeInternal is true. Returns { items, total, page, pageSize, totalPages }. Use cpq.get_quote for lines and totals.',
   inputSchema: listQuotesInput,
   requiredFeatures: ['cpq.quotes.view'],
   toOperation: (input) => ({
@@ -87,6 +91,8 @@ const listQuotesTool = defineCpqApiTool<ListQuotesInput, CpqPagedApiResponse, Re
       sortDir: input.sortDir,
       page: input.page,
       pageSize: input.pageSize,
+      // The route reads the literal string 'true'; anything else keeps internal quotes out.
+      includeInternal: input.includeInternal ? 'true' : undefined,
     }),
   }),
   mapResponse: (response, input) => toPagedOutput(response.data, input),

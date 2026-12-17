@@ -1,9 +1,10 @@
 "use client"
 import * as React from 'react'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate } from '@open-mercato/ui/primitives/date-format'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { DataTable } from '@open-mercato/ui/backend/DataTable'
+import { CpqDataTable } from '../../../components/CpqDataTable'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
 import type { FilterDef, FilterValues } from '@open-mercato/ui/backend/FilterBar'
 import { useCpqListData } from '../../../components/CpqListView'
@@ -37,6 +38,7 @@ function buildFilterParams(values: FilterValues, params: URLSearchParams) {
 
 export function AssetsTable() {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
 
   const data = useCpqListData<Asset>({
@@ -110,18 +112,18 @@ export function AssetsTable() {
         header: t('cpq.inventory.assets.table.created', 'Created'),
         cell: ({ row }) => (
           <span>
-            {row.original.createdAt ? new Date(row.original.createdAt).toLocaleDateString() : '—'}
+            {formatDisplayDate(row.original.createdAt, locale) ?? '—'}
           </span>
         ),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   return (
     <>
       {rowActionsApi.ConfirmDialogElement}
-      <DataTable<Asset>
+      <CpqDataTable<Asset>
       title={t('cpq.inventory.assets', 'Assets')}
       refreshButton={{
         label: t('cpq.inventory.actions.refresh', 'Refresh'),

@@ -1,6 +1,7 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingSettings } from '../data/entities'
 import { DEFAULT_NUMBER_MASKS, maskFor, type DocumentSeries } from './numbering'
+import { normalizeTaxCategories, type TaxCategory } from './taxCategories'
 
 /**
  * Per-organization billing settings (Spec 0, E-D2 / E-D5).
@@ -26,6 +27,14 @@ export const BILLING_SETTINGS_DEFAULTS = {
   prepaidTaxPoint: 'topup',
   scheduledRunEnabled: false,
   scheduledRunTime: '02:00',
+  allowFutureProcessingDates: false,
+  taxCategories: [] as TaxCategory[],
+  prepaidFundingMode: 'off',
+  prepaidCloseDocument: 'statement',
+  defaultRenewalGraceDays: 0,
+  defaultInstallationGraceDays: 0,
+  unfundedDaysPolicy: 'charge',
+  servicePeriodEndDisplay: 'last_day',
 } as const
 
 /**
@@ -145,5 +154,14 @@ export function serializeBillingSettings(settings: BillingSettings) {
     defaultTaxRate: numberOr(settings.defaultTaxRate, 23),
     scheduledRunEnabled: settings.scheduledRunEnabled === true,
     scheduledRunTime: settings.scheduledRunTime || BILLING_SETTINGS_DEFAULTS.scheduledRunTime,
+    allowFutureProcessingDates: settings.allowFutureProcessingDates === true,
+    taxCategories: normalizeTaxCategories(settings.taxCategories),
+    prepaidFundingMode: settings.prepaidFundingMode === 'reserve' ? ('reserve' as const) : ('off' as const),
+    prepaidCloseDocument: settings.prepaidCloseDocument === 'invoice' ? ('invoice' as const) : ('statement' as const),
+    defaultRenewalGraceDays: settings.defaultRenewalGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultRenewalGraceDays,
+    defaultInstallationGraceDays:
+      settings.defaultInstallationGraceDays ?? BILLING_SETTINGS_DEFAULTS.defaultInstallationGraceDays,
+    unfundedDaysPolicy: settings.unfundedDaysPolicy === 'waive' ? ('waive' as const) : ('charge' as const),
+    servicePeriodEndDisplay: settings.servicePeriodEndDisplay === 'next_day' ? ('next_day' as const) : ('last_day' as const),
   }
 }

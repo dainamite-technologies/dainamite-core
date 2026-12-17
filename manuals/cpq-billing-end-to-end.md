@@ -75,6 +75,14 @@ aktualizują pozycje same. Operator tylko **dokańcza dane konta**
 > zmieniło; polityka „anuluj na koniec okresu, bez zwrotu" to po prostu
 > data efektywna na granicy okresu.
 
+> **Opis pozycji na fakturze.** Pozycja billingowa ma opis
+> `<produkt> - <opłata>`, domyślnie `Fibra 300 - Recurring charge` /
+> `One-time charge`. Po włączeniu ustawienia connectora
+> `invoice_line_charge_names` zamiast tekstu ogólnego idzie nazwa opłaty z CPQ
+> (`Fibra 300 - Servicio mensual`):
+> `yarn mercato cpq_billing_connector invoice-line-names --on [--tenant <id>]`.
+> Dotyczy tylko pozycji utworzonych po włączeniu (README connectora).
+
 ---
 
 ## Część 1 — CPQ: oferta → zamówienie → subskrypcja
@@ -114,16 +122,21 @@ wszystkich pól fakturowych) — uzupełnij je przed pierwszą fakturą.
 
 Szczegóły UI: [`billing-ui-testing.md`](billing-ui-testing.md) sekcje 3–4.
 
-1. **Uruchom przebieg** — w UI nie ma jeszcze przycisku; przez API:
+1. **Uruchom przebieg**: **Billing → Bill Runs → New run**, tryb **Real**,
+   *As-of date* (szczegóły w `billing-ui-testing.md` 4b). Albo przez API:
 
    ```bash
    POST http://localhost:3000/api/billing/runs
    { "mode": "real", "asOfDate": "2026-05-20" }
    ```
 
-2. **Billing → Bill Runs** — otwórz przebieg, sprawdź **outcomes**.
-3. **Billing → Billing Invoices** — otwórz fakturę roboczą.
-4. **„Post invoice"** — status `draft → posted`.
+   Organizacja może też włączyć codzienny przebieg w **Billing settings**
+   (opt-in, 4c).
+2. **Billing → Bill Runs**: otwórz przebieg, sprawdź **outcomes** (przebieg
+   w toku odświeża się sam).
+3. **Billing → Billing Invoices**: otwórz fakturę roboczą.
+4. **„Post invoice"**: status `draft → posted`. Wszystkie szkice przebiegu
+   naraz: **„Post invoices (N)"** na stronie przebiegu.
 
 ---
 
@@ -156,6 +169,15 @@ płyną do billingu **same**:
 
 ---
 
+## Ustawienia opcjonalne (CPQ i Billing)
+
+Wszystkie są domyślnie wyłączone, więc bez zmiany ustawień zachowanie jest takie jak wcześniej.
+
+- **CPQ, Konfiguracja → CPQ, "Aktywacja przed datą zamówienia"** (`allowActivationBeforeOrderDate`): pozwala wybrać datę aktywacji (instalacji) wcześniejszą niż data zamówienia, gdy zamówienie wprowadzono po instalacji. Data po dzisiejszej nadal wymaga `allowFutureProcessingDates`.
+- **CPQ, "Nazwa subskrypcji"** (`subscriptionNaming`): `lines` (domyślnie) nazywa nową subskrypcję nazwami ofert, `code` nazywa ją jej kodem.
+- **Billing, Konfiguracja → Billing, "Koniec okresu na dokumentach"** (`servicePeriodEndDisplay`): `last_day` (domyślnie) drukuje ostatni dzień okresu ("14 gru - 13 sty"), `next_day` drukuje dzień następny ("14 gru - 14 sty"). Zmienia tylko PDF faktury; okresy rozliczeniowe i ekrany administracyjne się nie zmieniają.
+- **Billing, płatność do portfela**: numer referencyjny jest opcjonalny. Bez niego każda płatność jest zapisywana jako nowa (bez ochrony przed duplikatem).
+
 ## Co jest automatyczne, a co ręczne
 
 | Etap | Stan |
@@ -165,7 +187,7 @@ płyną do billingu **same**:
 | Uzupełnienie danych fakturowych na koncie | ✍️ ręcznie (Część 2) |
 | Amend / Renew / Cancel / Merge → aktualizacja billingu | ✅ **automatycznie** |
 | Wstrzymanie / zawieszenie / wznowienie / zakończenie w inwentarzu CPQ → status i daty końca w billingu | ✅ **automatycznie** |
-| Przebieg rozliczeniowy (bill run) | ⚙️ API / cron |
+| Przebieg rozliczeniowy (bill run) | ✍️ UI (*New run*) / API, albo ⚙️ codziennie po włączeniu w ustawieniach |
 | Przegląd i zaksięgowanie faktury | ✅ w UI billingu |
 
 ---

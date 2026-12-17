@@ -3,7 +3,13 @@ import { CpqBillingOrderSetupService } from '../../services/orderSetupService'
 const scope = { tenantId: 't-1', organizationId: 'o-1' }
 const ORDER = '22222222-2222-4222-8222-222222222222'
 
-function setup(options: { quoteType: string; sourceQuoteId?: string | null; items?: Array<Record<string, unknown>>; failBilling?: boolean }) {
+function setup(options: {
+  quoteType: string
+  sourceQuoteId?: string | null
+  arcEffectiveDate?: string | null
+  items?: Array<Record<string, unknown>>
+  failBilling?: boolean
+}) {
   const em = {
     fork: () => em,
     findOne: jest.fn(async () => null),
@@ -21,6 +27,7 @@ function setup(options: { quoteType: string; sourceQuoteId?: string | null; item
       currencyCode: 'EUR',
       quoteType: options.quoteType,
       sourceQuoteId: options.sourceQuoteId === undefined ? 'quote-cfg-1' : options.sourceQuoteId,
+      arcEffectiveDate: options.arcEffectiveDate ?? null,
       lines: [],
     })),
     getOrderCustomerFields: jest.fn(async () => ({})),
@@ -68,6 +75,16 @@ describe('order-setup read model — earliest activation date', () => {
       expect(view.earliestActivationReason).toBeNull()
       expect(cpqQuotingService.listTargetSubscriptions).not.toHaveBeenCalled()
     }
+  })
+
+  it('carries the effective date of a dated amendment, the day the guard compares (CA2)', async () => {
+    const dated = setup({ quoteType: 'amend', arcEffectiveDate: '2026-12-20', items })
+    expect((await dated.service.getView(scope, ORDER)).effectiveDate).toBe('2026-12-20')
+    const undated = setup({ quoteType: 'amend', items })
+    expect((await undated.service.getView(scope, ORDER)).effectiveDate).toBeNull()
+    // Only amend orders: a cancel takes effect on activation.
+    const cancel = setup({ quoteType: 'cancel', arcEffectiveDate: '2026-12-20', items })
+    expect((await cancel.service.getView(scope, ORDER)).effectiveDate).toBeNull()
   })
 
   it('returns nulls for an order without a source quote', async () => {

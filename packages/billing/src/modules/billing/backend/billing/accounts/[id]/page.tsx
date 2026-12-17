@@ -1,14 +1,18 @@
 "use client"
 import * as React from 'react'
 import Link from 'next/link'
-import { Pencil, Play, Plus } from 'lucide-react'
+import { Copy, Pencil, Play, Plus } from 'lucide-react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useT } from '@open-mercato/shared/lib/i18n/context'
 import { Page, PageBody, PageHeader } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { ApplyBreadcrumb } from '@open-mercato/ui/backend/AppShell'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_ACCOUNT_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
+import { IconButton } from '@open-mercato/ui/primitives/icon-button'
+import { SimpleTooltip } from '@open-mercato/ui/primitives/tooltip'
 import { Tabs, TabsList, TabsTrigger } from '@open-mercato/ui/primitives/tabs'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
@@ -28,8 +32,11 @@ import { AccountUsageTab } from '../../../../components/account/AccountUsageTab'
 import { AccountRunsTab } from '../../../../components/account/AccountRunsTab'
 import { AccountStatementsTab } from '../../../../components/account/AccountStatementsTab'
 import { AccountSummaryCards } from '../../../../components/account/AccountSummaryCards'
+import { useAccountSummary } from '../../../../components/account/useAccountSummary'
+import { AccountFundingTag } from '../../../../components/account/AccountFundingTag'
+import { useLatestRequest } from '../../../../components/useLatestRequest'
 import { AccountRunBillingDialog } from '../../../../components/account/AccountRunBillingDialog'
-import { toFormValues, type AccountRow } from '../../../../components/account/accountRow'
+import { accountFieldErrorsText, graceDaysPayload, toFormValues, type AccountRow } from '../../../../components/account/accountRow'
 import { accountHref, isAccountTab, type AccountTab } from '../../../../lib/navigation'
 import { AccountBillingPill } from '../../../../components/account/AccountBillingPill'
 import { localTodayIso } from '../../../../lib/dateOnly'
@@ -41,7 +48,8 @@ import { accountCycleSpec, rowCycle } from '../../../../lib/accountCycle'
  * (Spec E §4, delivered by Spec F, F8).
  *
  * Header actions (Run billing, Add item / usage, Edit, Soft delete), summary
- * cards from `GET /api/billing/accounts/{id}/summary`, and deep-linkable
+ * cards from `GET /api/billing/accounts/{id}/summary` (read once, shared with
+ * the Overview and the header funding tag), and deep-linkable
  * tabs (`?tab=`). A tab mounts on first open and stays mounted, so switching
  * back keeps its page and filters; prepaid-only tabs are hidden for postpaid
  * accounts and vice versa. Loads via `GET /api/billing/accounts?id=<id>`,
@@ -69,9 +77,13 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
   const [saving, setSaving] = React.useState(false)
   const [deleting, setDeleting] = React.useState(false)
   const [runDialogOpen, setRunDialogOpen] = React.useState(false)
-  // Bumped after a run / cleanup so the summary and run-driven tabs reload.
+  // Bumped after a run / cleanup so the run-driven tabs reload (remounts some).
   const [refreshKey, setRefreshKey] = React.useState(0)
   const refresh = React.useCallback(() => setRefreshKey((key) => key + 1), [])
+  // Separate from `refreshKey`: a balance change re-reads the summary without
+  // remounting the tab it was made on.
+  const [summaryKey, setSummaryKey] = React.useState(0)
+  const summary = useAccountSummary(accountId, summaryKey)
 
   // Deep-linkable tab (`?tab=`); router.replace keeps history clean.
   const searchParams = useSearchParams()
@@ -95,15 +107,21 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
   const { confirm, ConfirmDialogElement } = useConfirmDialog()
 
   // `silent` refreshes the row in place (after a run / save) without the
-  // full-page loading state, which would unmount the workspace and its dialogs.
+  // full-page loading state, which would unmount the workspace and its dialogs;
+  // when it fails the page keeps the row it has.
+  const rowRequests = useLatestRequest()
   const load = React.useCallback(async (options: { silent?: boolean } = {}) => {
     if (!accountId) return
-    if (!options.silent) setLoading(true)
-    setError(null)
+    const request = rowRequests.begin()
+    if (!options.silent) {
+      setLoading(true)
+      setError(null)
+    }
     try {
       const result = await readApiResultOrThrow<ListResponse>(
         `/api/billing/accounts?id=${accountId}&pageSize=1`,
       )
+      if (!request.isCurrent()) return
       const found = result.items?.[0]
       if (!found) {
         setError(t('billing.accounts.detail.error.not_found', 'Account not found'))
@@ -111,15 +129,22 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
       }
       setRow(found)
     } catch (err) {
+      if (options.silent || !request.isCurrent()) return
       const { message } = normalizeCrudServerError(err)
       setError(message || t('billing.accounts.detail.error.load', 'Failed to load account'))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [accountId, t])
+  }, [accountId, rowRequests, t])
 
   React.useEffect(() => {
     void load()
+  }, [load])
+
+  /** The account and its summary changed (save, run, top-up, adjustment): read both again in place. */
+  const reloadAccount = React.useCallback(() => {
+    setSummaryKey((key) => key + 1)
+    return load({ silent: true })
   }, [load])
 
   const handleSubmit = React.useCallback(
@@ -152,6 +177,10 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         payload.paymentTermsDays =
           values.paymentTermsDays.trim() && Number.isInteger(termsDays) && termsDays >= 0 ? termsDays : null
         payload.autoSendInvoice = values.autoSendInvoice
+        if (values.billingMode === 'prepaid') {
+          payload.renewalGraceDays = graceDaysPayload(values.renewalGraceDays)
+          payload.installationGraceDays = graceDaysPayload(values.installationGraceDays)
+        }
         if (row.billing_mode === 'prepaid' && values.lowBalanceThreshold.trim()) {
           const threshold = Number.parseFloat(values.lowBalanceThreshold)
           if (Number.isFinite(threshold) && threshold >= 0) payload.lowBalanceThreshold = threshold
@@ -164,15 +193,10 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         })
         flash(t('billing.accounts.detail.save.success', 'Account updated'), 'success')
         setEditing(false)
-        void load({ silent: true })
+        void reloadAccount()
       } catch (err) {
         const { message, fieldErrors } = normalizeCrudServerError(err)
-        const fieldDetail =
-          fieldErrors && Object.keys(fieldErrors).length
-            ? Object.entries(fieldErrors)
-                .map(([field, msg]) => `${field}: ${msg}`)
-                .join('; ')
-            : null
+        const fieldDetail = accountFieldErrorsText(fieldErrors, t)
         const detailed =
           fieldDetail && message
             ? `${message} — ${fieldDetail}`
@@ -182,8 +206,19 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
         setSaving(false)
       }
     },
-    [load, row, t],
+    [reloadAccount, row, t],
   )
+
+  // Spec 2026-12-15 B2: the record ID is not on the Overview; this copies it.
+  const copyId = React.useCallback(async () => {
+    if (!row) return
+    try {
+      await navigator.clipboard.writeText(row.id)
+      flash(t('billing.accounts.detail.copy_id.done', 'Record ID copied'), 'success')
+    } catch {
+      flash(t('billing.accounts.detail.copy_id.failed', 'Could not copy the record ID'), 'error')
+    }
+  }, [row, t])
 
   const handleDelete = React.useCallback(async () => {
     if (!row) return
@@ -243,7 +278,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
             onCancel={() => setEditing(false)}
           />
         ) : (
-          <AccountView row={row} />
+          <AccountView row={row} grace={summary?.prepaid?.grace ?? null} />
         )
       case 'items':
         return <AccountItemsTab key={refreshKey} accountId={row.id} currencyCode={row.currency_code} />
@@ -254,7 +289,14 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
       case 'payments':
         return <AccountPaymentsSection accountId={row.id} currencyCode={row.currency_code} />
       case 'balance':
-        return <PrepaidPanel key={refreshKey} accountId={row.id} currencyCode={row.currency_code} />
+        return (
+          <PrepaidPanel
+            key={refreshKey}
+            accountId={row.id}
+            currencyCode={row.currency_code}
+            onChanged={reloadAccount}
+          />
+        )
       case 'statements':
         return <AccountStatementsTab accountId={row.id} refreshKey={refreshKey} />
       case 'runs':
@@ -324,55 +366,104 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
             ) : (
               <Tag variant="neutral">{t('billing.mode.postpaid', 'Postpaid')}</Tag>
             )}
+            <AccountFundingTag account={row} fundedPrepaid={summary?.prepaid?.grace != null} />
             {row.is_active ? <AccountBillingPill account={row} today={localTodayIso()} /> : null}
           </span>
         }
         actionsContent={
-          <>
-            <Button type="button" variant="outline" onClick={() => setRunDialogOpen(true)}>
-              <Play size={16} />
-              {t('billing.accounts.run.action', 'Run billing')}
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={`/backend/billing/items/create?billAccountId=${row.id}`}>
-                <Plus size={16} />
-                {t('billing.accounts.detail.add_item', 'Add item')}
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={`/backend/billing/usage/create?billAccountId=${row.id}`}>
-                <Plus size={16} />
-                {t('billing.accounts.detail.add_usage', 'Add usage')}
-              </Link>
-            </Button>
-            {!editing ? (
-              <Button
-                type="button"
-                onClick={() => {
-                  setEditing(true)
-                  selectTab('overview')
-                }}
-              >
-                <Pencil size={16} />
-                {t('billing.common.edit', 'Edit')}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleDelete}
-              disabled={deleting}
-            >
-              {deleting
-                ? t('billing.accounts.detail.delete.in_progress', 'Deleting…')
-                : t('billing.accounts.detail.delete.action', 'Soft delete')}
-            </Button>
-          </>
+          <DetailHeaderActions
+            spotId={BILLING_ACCOUNT_HEADER_ACTIONS.spotId}
+            context={{ recordId: accountId, record: row, reload: reloadAccount }}
+            actions={[
+              {
+                id: 'copy-id',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.copyId,
+                node: (
+                  <SimpleTooltip content={t('billing.accounts.detail.copy_id', 'Copy record ID')}>
+                    <IconButton
+                      type="button"
+                      variant="outline"
+                      aria-label={t('billing.accounts.detail.copy_id', 'Copy record ID')}
+                      onClick={() => void copyId()}
+                    >
+                      <Copy />
+                    </IconButton>
+                  </SimpleTooltip>
+                ),
+              },
+              {
+                id: 'run-billing',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.runBilling,
+                node: (
+                  <Button type="button" variant="outline" onClick={() => setRunDialogOpen(true)}>
+                    <Play size={16} />
+                    {t('billing.accounts.run.action', 'Run billing')}
+                  </Button>
+                ),
+              },
+              {
+                id: 'add-item',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.addItem,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/items/create?billAccountId=${row.id}`}>
+                      <Plus size={16} />
+                      {t('billing.accounts.detail.add_item', 'Add item')}
+                    </Link>
+                  </Button>
+                ),
+              },
+              {
+                id: 'add-usage',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.addUsage,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/usage/create?billAccountId=${row.id}`}>
+                      <Plus size={16} />
+                      {t('billing.accounts.detail.add_usage', 'Add usage')}
+                    </Link>
+                  </Button>
+                ),
+              },
+              {
+                id: 'edit',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.edit,
+                node: !editing ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setEditing(true)
+                      selectTab('overview')
+                    }}
+                  >
+                    <Pencil size={16} />
+                    {t('billing.common.edit', 'Edit')}
+                  </Button>
+                ) : null,
+              },
+              {
+                id: 'delete',
+                priority: BILLING_ACCOUNT_HEADER_ACTIONS.priorities.delete,
+                node: (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleDelete}
+                    disabled={deleting}
+                  >
+                    {deleting
+                      ? t('billing.accounts.detail.delete.in_progress', 'Deleting…')
+                      : t('billing.accounts.detail.delete.action', 'Soft delete')}
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>
         <div className="space-y-6">
-          <AccountSummaryCards accountId={row.id} refreshKey={refreshKey} cycle={accountCycleSpec(rowCycle(row))} />
+          <AccountSummaryCards summary={summary} cycle={accountCycleSpec(rowCycle(row))} />
           <Tabs value={currentTab} onValueChange={selectTab} variant="underline">
             <TabsList aria-label={t('billing.accounts.tabs.label', 'Account sections')}>
               {visibleTabs.map((tab) => (
@@ -397,7 +488,7 @@ export default function BillingAccountDetailPage(props: { params?: { id?: string
           onCompleted={() => {
             setRunDialogOpen(false)
             refresh()
-            void load({ silent: true })
+            void reloadAccount()
             selectTab('runs')
           }}
         />

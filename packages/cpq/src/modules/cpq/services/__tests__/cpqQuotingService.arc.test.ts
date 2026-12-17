@@ -378,3 +378,37 @@ describe('recalculate → freeze marker outside Amend mirror lines', () => {
     expect(lineConfig.mrcTotal).toBe('120')
   })
 })
+
+// ─── quote_type pricing-context key (spec 2026-12-11 Walix seams, item 1) ──
+
+describe('pricing configuration carries quote_type', () => {
+  it.each([
+    ['amend', 'amend'],
+    ['new', 'new'],
+  ])('recalculate prices a line of a %s quote with quote_type=%s', async (quoteType, expected) => {
+    const { em, pricingService, service } = makePricedService()
+    const { cpqConfig, lineConfig } = amendFixture({ port_size: '1G' })
+    cpqConfig.quoteType = quoteType
+    routeEm(em, cpqConfig, lineConfig)
+    pricingService.resolveProductCharges.mockResolvedValue([mrcCharge(120)])
+
+    await service.recalculate('cpq-1', { save: true }, SCOPE)
+
+    expect(pricingService.resolveProductCharges).toHaveBeenCalledWith(
+      expect.objectContaining({ configuration: expect.objectContaining({ quote_type: expected, port_size: '1G' }) }),
+    )
+  })
+
+  it('updateQuoteItem prices with the quote type of the quote', async () => {
+    const { em, pricingService, service } = makePricedService()
+    const { cpqConfig, lineConfig } = amendFixture({ port_size: '1G' })
+    routeEm(em, cpqConfig, lineConfig)
+    pricingService.resolveProductCharges.mockResolvedValue([mrcCharge(150)])
+
+    await service.updateQuoteItem('cpq-1', 'ql-1', { configuration: { port_size: '10G' }, quantity: 1 }, SCOPE)
+
+    expect(pricingService.resolveProductCharges).toHaveBeenCalledWith(
+      expect.objectContaining({ configuration: expect.objectContaining({ quote_type: 'amend', port_size: '10G' }) }),
+    )
+  })
+})

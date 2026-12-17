@@ -166,6 +166,125 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-15 - Walix iteration 2 UI findings: customer snapshot, reason code labels, dates
+
+All additive; no migration.
+
+- **Customer snapshot on CPQ sales documents.** The quote to order
+  conversion now writes `customerSnapshot`, `customerContactId`,
+  `billingAddressId` / `shippingAddressId` and their snapshots on the core
+  `SalesOrder`, copied from the sales quote as the core conversion does (a
+  quote without a snapshot gets one built from the customer record). ARC
+  quotes (`POST /api/cpq/quotes/from-subscription`) write the snapshot on
+  their `SalesQuote`. The core Sales order page then names the customer and
+  shows a person as a person, and the "New orders" widget stops saying "No
+  customer". The `cpq.subscription.activated` payload of new orders now also
+  carries `customerKind`, `invoiceEmail` and (when the quote has one)
+  `invoiceAddress`, which before were only sent for orders with a snapshot.
+  **Existing orders keep the gap** (no data migration: the snapshots are
+  encrypted per tenant, so a SQL copy is not safe); edit the customer on the
+  sales order page to write one.
+- **Status reason codes.** The subscription page shows a status reason as
+  the label of `cpq.statusReasonCodes.<reasonCode>` when a module ships that
+  key (README "Status reason codes"), else the stored text. Change-log status
+  entries carry the code in `lineChanges[].statusReasonCode` (unchanged
+  storage, now documented in the change-log `openApi`).
+- **Subscription start date (display only).** A subscription without a
+  `startDate` (no service start on its quote lines) shows its activation day
+  (UTC) as the Start Date on the subscription list, the subscription page and
+  the customer inventory widget (`lib/subscriptionStartDay.ts`). The stored
+  `startDate` is not written on activation: the ARC rule
+  `before_subscription_start` reads it, and a start set from the activation
+  refused amend quotes at creation. Sorting and filtering by start date
+  still use the stored column. No backfill needed.
+- **Dates in the UI language.** Every CPQ screen (lists, detail pages,
+  widgets) renders dates through `formatDisplayDate` /
+  `formatDisplayDateTime` with the UI locale instead of the browser locale;
+  date columns are formatted as their day (no UTC shift to the previous
+  day).
+
+### 2026-12-15 - Walix iteration 2: internal quotes, subscription list customer, card spot
+
+Spec: `.ai/specs/2026-12-15-walix-iteration-2-feedback.md` (C1 to C4). All
+additive; nothing changes for callers that do not opt in.
+
+- **Migration.** `Migration20261215100000_cpq_quote_internal` adds
+  `cpq_quote_configurations.is_internal` (boolean, not null, default false)
+  and the index `cpq_quote_configurations_internal_idx`
+  (`organization_id, tenant_id, is_internal`). Existing quotes read as not
+  internal. Run `yarn mercato db migrate` after the upgrade.
+- **Internal quotes (order entry).** `POST /api/cpq/quotes` accepts
+  `internal: true` for a quote an order-entry flow creates in the background
+  (then items, target prices, `accepted`, `POST /api/cpq/orders { quoteId }`,
+  activation, as before). The flag is stored on the quote configuration,
+  mirrored into `SalesQuote.metadata.cpqInternal`, returned as `internal` on
+  the quote and on list rows, and cannot change after create (the update
+  schema does not accept it). A clone is a standard quote.
+  `GET /api/cpq/quotes` and the `cpq.list_quotes` AI tool leave internal
+  quotes out unless `includeInternal=true` (tool: `includeInternal: true`).
+  The `cpq.create_quote` AI tool always creates standard quotes.
+- **`sourceQuoteInternal`.** `GET /api/cpq/orders/{id}`,
+  `GET /api/cpq/inventory/subscriptions?id=`,
+  `GET /api/cpq/inventory/assets?id=` and every change-log row answer
+  `sourceQuoteInternal: boolean`; the order, subscription and asset pages
+  hide their Source Quote link when it is true.
+- **Act if you use internal quotes:** the core Sales quotes list
+  (`/backend/sales/quotes`, `GET /api/sales/quotes`) cannot filter on the
+  metadata, so it still lists them. Revoke `sales.quotes.view` from the
+  roles of your operators (Walix does).
+- **Subscription list.** `GET /api/cpq/inventory/subscriptions` (list) and
+  `GET /api/cpq/inventory/subscriptions/expiring` rows add `customerName`
+  and `customerKind`; the inventory Subscriptions table shows a Customer
+  column. The AI tools that read these routes get the fields too.
+- **Change history.** Device details (`fulfillment` entries) are grouped by
+  asset: the device name once, then `{attribute}: {value}` or
+  `{attribute}: {from} → {to}` per attribute. The i18n keys
+  `cpq.inventory.subscriptions.detail.changeLog.fulfillmentInitialValue` and
+  `...fulfillmentValue` are replaced by `...fulfillmentAttributeValue` and
+  `...fulfillmentAttributeChange`; update app overrides of the old keys.
+- **New public spot.** `cpq.subscription.detail:cards`
+  (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT`, exported from
+  `@dainamite/cpq/header-actions`): full-width cards after the Subscription
+  Details / Pricing & References cards, `context`
+  `{ recordId, record, reload }` (as for the header actions), `data` = the
+  subscription. The spot id is a public contract.
+
+### 2026-12-11 - Walix manual-test findings (wizard step types, status reason codes, plan change)
+
+No migration, no schema change. Additive API changes, one tightened rule.
+
+- **Wizard step types (act if you create definitions through the API).**
+  `POST /api/cpq/wizards` now refuses a step `type` outside letters, digits,
+  `_` and `-` with 400 (`Validation error`, the issue on
+  `steps.<n>.type`), the same rule as `defineWizardStepType`: a dotted type
+  such as `acme.site_survey` could never be rendered. `PUT` refuses it only
+  for a type the definition did not already store, so stored definitions keep
+  saving. Rename such types (`acme_site_survey`) in new definitions and in
+  your `defineWizardStepType` calls.
+- **New public entries.** `@dainamite/cpq/wizard` and
+  `@dainamite/cpq/header-actions` (see the README, "Public entry points").
+  Replace deep imports of `modules/cpq/workflows/*` and
+  `modules/cpq/lib/detailHeaderActions` with them; the deep paths keep
+  working.
+- **Status actions.** `POST /api/cpq/inventory/subscriptions/actions` (and
+  the legacy `.../subscriptions/status`) accept an optional `reasonCode`;
+  the actions route also accepts `keepLaterStops` (resume only, opt-in).
+  Rows expose `statusReasonCode` (stored in `metadata.statusReasonCode`);
+  `scheduledStatuses[]` entries, `cpq.subscription_item.status_changed`,
+  `cpq.subscription.terminated` and `cancelledScheduled[]` entries carry
+  `reasonCode` when one was given. Nothing changes without them.
+- **Resume of a stop that has not started.** A resume dated on or before the
+  start of the stop in force now ends it at once (`effect: 'now'`) instead of
+  giving it an end date before its start.
+- **Read models.** `GET /api/cpq/orders/{id}` and
+  `GET /api/cpq/inventory/assets?id=` add `customerName`; the change log adds
+  `valueLabel` / `previousValueLabel` to `fulfillment` entries; amend change
+  logs gain device entries `move_asset` and a `name` on `retire_asset`.
+- **ARC behaviour.** An amend-added item takes its offering name; a plan
+  change moves a delivered / active device of the same kind to the new plan's
+  bundle item (no return, no new pending device); the subscription name
+  follows a plan swap. See `manuals/xd-250-arc-flow.md`.
+
 ### 2026-12-02 - Clean-up of rows left live behind deleted parents (XD-215, XD-223)
 
 **Migration (data only, irreversible).** Approved by Kamil on 2026-12-02 as

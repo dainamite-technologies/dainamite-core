@@ -1,10 +1,12 @@
 /**
- * `billing.list_accounts` + `billing.get_account`.
+ * `billing.list_accounts` + `billing.get_account` + `billing.get_customer_summary`.
  *
  * Read-only wrappers over `GET /api/billing/accounts` (CRUD list, also used
  * with `?id=` by the account detail page) and
  * `GET /api/billing/accounts/:id/summary` (receivables + prepaid balance
- * summary shown on the account workspace).
+ * summary shown on the account workspace), and over
+ * `GET /api/billing/customers/:id/summary` (totals of all accounts of one
+ * customer, shown on the customer's Billing tab).
  */
 import { z } from 'zod'
 import { defineAiTool } from '@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-tool-definition'
@@ -13,6 +15,7 @@ import {
   BILL_CYCLES,
   BILLING_MODES,
   CUSTOMER_KINDS,
+  FUNDING_STATES,
 } from '../data/validators'
 import {
   asRecordArray,
@@ -42,6 +45,25 @@ export const listAccountsInput = z.object({
     .describe('postpaid = invoiced after the fact; prepaid = charges debited from a balance.'),
   activeOnly: z.boolean().optional().describe('When true, only active accounts. Omit to include inactive ones.'),
   hasOverdue: z.boolean().optional().describe('When true, only accounts with at least one overdue invoice.'),
+  fundingState: z
+    .array(z.enum(FUNDING_STATES))
+    .min(1)
+    .optional()
+    .describe(
+      'Funding state of prepaid accounts in reserve mode: not_started, funded, grace (unfunded, still served until grace_until), lapsed (service stopped). Any of the given states.',
+    ),
+  hasShortfall: z
+    .boolean()
+    .optional()
+    .describe('When true, only accounts whose open reservation holds less money than the next period needs.'),
+  suspended: z
+    .boolean()
+    .optional()
+    .describe('When true, only accounts with a live billing item suspended today (line status set from CPQ or by an operator).'),
+  needsAttention: z
+    .boolean()
+    .optional()
+    .describe('When true, only accounts that need attention: a shortfall, funding grace or lapsed, a suspended item, or an overdue invoice.'),
 })
 
 export type ListAccountsInput = z.infer<typeof listAccountsInput>
@@ -52,7 +74,10 @@ export const listAccountsTool = defineApiBackedAiTool<ListAccountsInput, unknown
   description:
     'List billing accounts (who is billed, in which currency, on which cycle). Returns { items, total, page, pageSize, totalPages }; ' +
     'each item carries id, name, customer_id, customer_kind, currency_code, bill_cycle, billing_mode, next_bill_date, ' +
-    'last_bill_date, credit_limit, payment_terms_days, is_active. Balances are not included: use billing.get_account.',
+    'last_bill_date, credit_limit, payment_terms_days, is_active, balance_due and overdue_amount (open receivables), ' +
+    'funding_state (prepaid reserve mode, else null), grace_until, unfunded_from, shortfall (null without an open reservation) ' +
+    'and suspended_items. Use needsAttention=true to find accounts with a problem (shortfall, grace, lapsed, suspended, overdue). ' +
+    'The prepaid balance is not included: use billing.get_account.',
   inputSchema: listAccountsInput,
   requiredFeatures: [ACCOUNT_VIEW_FEATURE],
   toOperation: (input, ctx) => {
@@ -71,6 +96,11 @@ export const listAccountsTool = defineApiBackedAiTool<ListAccountsInput, unknown
         // "false" as true: only the positive filter is safe to send.
         isActive: input.activeOnly === true ? 'true' : undefined,
         hasOverdue: input.hasOverdue === undefined ? undefined : String(input.hasOverdue),
+        fundingState: input.fundingState?.length ? input.fundingState.join(',') : undefined,
+        // Positive filters only: `false` means "do not filter".
+        hasShortfall: input.hasShortfall === true ? 'true' : undefined,
+        suspended: input.suspended === true ? 'true' : undefined,
+        needsAttention: input.needsAttention === true ? 'true' : undefined,
       }),
     }
   },
@@ -95,7 +125,8 @@ export const getAccountTool = defineAiTool<GetAccountInput, GetAccountOutput>({
   description:
     'Fetch one billing account with its receivables summary: open / overdue amounts, last invoice, bill cycle and ' +
     'next bill date, and for prepaid accounts the current balance, balance status (ok / low / exhausted), credit ' +
-    'limit and last statement. Returns { found: false } when the account is missing or outside the caller scope.',
+    'limit, last statement and, in funded prepaid, the grace days in force (grace: installation_days / renewal_days, ' +
+    'each with its source: account or organization default). Returns { found: false } when the account is missing or outside the caller scope.',
   inputSchema: getAccountInput,
   requiredFeatures: [ACCOUNT_VIEW_FEATURE],
   tags: ['read', 'billing'],
@@ -129,9 +160,40 @@ export const getAccountTool = defineAiTool<GetAccountInput, GetAccountOutput>({
   },
 })
 
+export const getCustomerSummaryInput = z.object({
+  customerId: z.string().trim().min(1).max(255).describe('CRM person or company id.'),
+  customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Customer type: company or person. Omit for either.'),
+})
+
+export type GetCustomerSummaryInput = z.infer<typeof getCustomerSummaryInput>
+
+export const getCustomerSummaryTool = defineApiBackedAiTool<GetCustomerSummaryInput, unknown, unknown>({
+  name: 'billing.get_customer_summary',
+  displayName: 'Get customer billing summary',
+  description:
+    'Billing totals of one customer over all its billing accounts: accounts { total, active, needs_attention ' +
+    '(shortfall, grace, lapsed, suspended or overdue) }; totals, one row per currency { currency_code, prepaid_balance ' +
+    '(null without prepaid accounts), balance_due, overdue_amount }, never to be added across currencies; invoice_count ' +
+    'and payment_count (null when the user may not read invoices or payments). A customer without billing accounts, or ' +
+    'an unknown id, returns zeros and empty totals. For the records use billing.list_accounts, billing.list_invoices ' +
+    'and billing.list_payments with the same customerId.',
+  inputSchema: getCustomerSummaryInput,
+  requiredFeatures: [ACCOUNT_VIEW_FEATURE],
+  toOperation: (input, ctx) => {
+    assertTenantScope(ctx)
+    return {
+      method: 'GET',
+      path: `/billing/customers/${encodeURIComponent(input.customerId)}/summary`,
+      query: input.customerKind ? { customerKind: input.customerKind } : {},
+    }
+  },
+  mapResponse: (response) => response.data,
+})
+
 export const accountsAiTools: BillingAiToolDefinition[] = [
   asBillingTool(listAccountsTool),
   asBillingTool(getAccountTool),
+  asBillingTool(getCustomerSummaryTool),
 ]
 
 export default accountsAiTools

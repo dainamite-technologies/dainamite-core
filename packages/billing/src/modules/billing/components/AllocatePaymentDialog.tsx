@@ -4,11 +4,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Input } from '@open-mercato/ui/primitives/input'
 import { Kbd, KbdShortcut } from '@open-mercato/ui/primitives/kbd'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { apiCall, apiCallOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { flash } from '@open-mercato/ui/backend/FlashMessages'
 import { formatMoney } from './InvoicesTable'
+import { formatBillingDay } from '../lib/displayDate'
 
 /**
  * Manual allocation (Spec C): lists the open invoices / debit memos of the
@@ -44,6 +45,7 @@ export function AllocatePaymentDialog({
   currencyCode: string
 }) {
   const t = useT()
+  const locale = useLocale()
   const [invoices, setInvoices] = React.useState<OpenInvoice[]>([])
   const [amounts, setAmounts] = React.useState<Record<string, string>>({})
   const [saving, setSaving] = React.useState(false)
@@ -115,7 +117,7 @@ export function AllocatePaymentDialog({
         <DialogHeader>
           <DialogTitle>{t('billing.payments.allocate.title', 'Allocate payment')}</DialogTitle>
           <DialogDescription>
-            {t('billing.payments.allocate.help', 'Unallocated')}: {formatMoney(String(unallocated), currencyCode)}
+            {t('billing.payments.allocate.help', 'Unallocated')}: {formatMoney(String(unallocated), currencyCode, locale)}
           </DialogDescription>
         </DialogHeader>
         <div className="flex max-h-80 flex-col gap-2 overflow-auto py-2 text-sm">
@@ -127,10 +129,10 @@ export function AllocatePaymentDialog({
                 <div>
                   <div className="font-medium">{inv.number}</div>
                   <div className="text-xs text-muted-foreground">
-                    {t('billing.invoices.columns.due', 'Due')}: {inv.due_date?.slice(0, 10) ?? '—'}
+                    {t('billing.invoices.columns.due', 'Due')}: {formatBillingDay(inv.due_date, locale)}
                   </div>
                 </div>
-                <span className="tabular-nums text-muted-foreground">{formatMoney(inv.outstanding, inv.currency_code)}</span>
+                <span className="tabular-nums text-muted-foreground">{formatMoney(inv.outstanding, inv.currency_code, locale)}</span>
                 <Input
                   type="number"
                   min="0"
@@ -148,7 +150,7 @@ export function AllocatePaymentDialog({
         <DialogFooter>
           <div className="flex w-full items-center justify-between gap-3">
             <span className="text-xs text-muted-foreground">
-              {t('billing.payments.allocate.total', 'Total')}: {formatMoney(String(total), currencyCode)} ·{' '}
+              {t('billing.payments.allocate.total', 'Total')}: {formatMoney(String(total), currencyCode, locale)} ·{' '}
               <KbdShortcut keys={['Ctrl/⌘', 'Enter']} /> · <Kbd>Esc</Kbd>
             </span>
             <div className="flex items-center gap-2">

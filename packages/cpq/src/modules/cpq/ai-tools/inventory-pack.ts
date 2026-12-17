@@ -19,6 +19,7 @@ import {
   defaultChargeBehavior,
 } from '../services/types'
 import { inventoryStatusText, statusActionLabel } from '../lib/statusActionText'
+import { STATUS_REASON_CODE_PATTERN } from '../lib/statusSchedule'
 import { toolText, type ToolText } from './_i18n'
 import {
   compactQuery,
@@ -59,7 +60,7 @@ const listSubscriptionsTool = defineCpqApiTool<ListSubscriptionsInput, CpqPagedA
   name: 'cpq.list_subscriptions',
   displayName: 'List customer subscriptions',
   description:
-    'List customer subscriptions (the commercial wrapper created when a CPQ order is activated: contract term, billing cycle, status). Returns { items, total, page, pageSize, totalPages }.',
+    'List customer subscriptions (the commercial wrapper created when a CPQ order is activated: contract term, billing cycle, status). Each row names its customer (customerName, customerKind). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listSubscriptionsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({
@@ -115,7 +116,9 @@ export const listAssetsInput = z.object({
   subscriptionItemId: z.string().uuid().optional().describe('Only assets attached to this subscription item.'),
   assetType: z.enum(['one_time', 'license', 'physical', 'logical']).optional().describe('Asset type filter.'),
   status: z.string().trim().optional().describe('Asset status filter, for example "active".'),
-  search: z.string().trim().optional().describe('Free-text match on asset code, name or serial.'),
+  search: z.string().trim().optional().describe('Free-text match on asset code or name, or the exact value (case-insensitive) of a searchable device detail such as a serial number.'),
+  attributeKey: z.string().trim().min(1).optional().describe('Code of a searchable device detail (fulfillment-time attribute), for example "serial". With attributeValue, only that attribute is matched.'),
+  attributeValue: z.string().trim().min(1).optional().describe('Exact value (case-insensitive) of a searchable device detail, for example a serial number. Finds the device and, through its subscriptionId, its subscription.'),
   page: pageField,
   pageSize: pageSizeField,
 })
@@ -125,7 +128,7 @@ const listAssetsTool = defineCpqApiTool<ListAssetsInput, CpqPagedApiResponse, Re
   name: 'cpq.list_assets',
   displayName: 'List customer assets',
   description:
-    'List customer assets (hardware units, licenses, logical allocations, one-time items) from the installed base. Returns { items, total, page, pageSize, totalPages }.',
+    'List customer assets (hardware units, licenses, logical allocations, one-time items) from the installed base. Find a device by its serial with attributeValue (and attributeKey). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listAssetsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({
@@ -138,6 +141,8 @@ const listAssetsTool = defineCpqApiTool<ListAssetsInput, CpqPagedApiResponse, Re
       assetType: input.assetType,
       status: input.status,
       search: input.search,
+      attributeKey: input.attributeKey,
+      attributeValue: input.attributeValue,
       page: input.page,
       pageSize: input.pageSize,
     }),
@@ -157,7 +162,7 @@ type GetAssetInput = z.infer<typeof getAssetInput>
 const getAssetTool = defineCpqApiTool<GetAssetInput, Record<string, unknown>, { asset: Record<string, unknown> }>({
   name: 'cpq.get_asset',
   displayName: 'Get customer asset',
-  description: 'Fetch one customer asset with its status, type and subscription linkage. Returns { asset }.',
+  description: 'Fetch one customer asset with its status, type, subscription linkage and customer (`customerName`: the display name of a person or a company). Returns { asset }.',
   inputSchema: getAssetInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({
@@ -219,7 +224,7 @@ const listExpiringSubscriptionsTool = defineCpqApiTool<
   name: 'cpq.list_expiring_subscriptions',
   displayName: 'List expiring subscriptions',
   description:
-    'Renewal triage: list subscriptions whose current term ends within the next N days (default 30, active only). Returns { items, total, page, pageSize, totalPages }.',
+    'Renewal triage: list subscriptions whose current term ends within the next N days (default 30, active only). Each row names its customer (customerName, customerKind). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listExpiringSubscriptionsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({
@@ -256,7 +261,7 @@ const getSubscriptionChangeLogTool = defineCpqApiTool<
   name: 'cpq.get_subscription_change_log',
   displayName: 'Get subscription change log',
   description:
-    'List the amend / renew / cancel history of one subscription (which quote and order changed it, and how). Returns { items, total, page, pageSize, totalPages }.',
+    'List the amend / renew / cancel history of one subscription (which quote and order changed it, and how). Each entry has effectiveAt (when the change takes effect; an amendment can take effect on a later day), performedAt and the performer (performedByName, performedByEmail; null for system jobs). Device-detail entries carry valueLabel / previousValueLabel (the option label of a select value); show the label, not the raw value. A move_asset line change is a device kept on a plan change (moved under the new plan item). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: getSubscriptionChangeLogInput,
   requiredFeatures: ['cpq.arc.changelog.view'],
   toOperation: (input) => ({
@@ -285,6 +290,10 @@ export const changeSubscriptionStatusInput = z
     chargeBehavior: z.enum(STATUS_CHARGE_BEHAVIORS).optional()
       .describe('pause / suspend / grace only: charge or no_charge in billing. Default: pause → no_charge, suspend / grace → charge.'),
     reason: z.string().trim().max(500).optional().describe('Why the status changes (shown on the change log and billing credits).'),
+    reasonCode: z.string().trim().regex(STATUS_REASON_CODE_PATTERN).optional()
+      .describe('Structured reason beside `reason`, for integrations, e.g. "prepaid.insufficient_funds" (letters, digits, _ . : -; at most 64). Only when the operator or a process names one.'),
+    keepLaterStops: z.boolean().optional()
+      .describe('resume only: true ends only the stop in force on fromDate and keeps the stops scheduled after it. Omit (default) to cancel every scheduled stop dated on or after fromDate.'),
   })
   .strict()
 type ChangeSubscriptionStatusInput = z.infer<typeof changeSubscriptionStatusInput>
@@ -378,6 +387,7 @@ export async function buildStatusChangePreview(input: ChangeSubscriptionStatusIn
   const chargeBehavior = isStop ? input.chargeBehavior ?? defaultChargeBehavior(target as 'paused' | 'suspended' | 'grace') : null
   const currentStatus = (item ? item.status : sub.status) ?? ''
   const after = inventoryStatusText(t, target)
+  const keepsLaterStops = input.action === 'resume' && input.keepLaterStops === true
   const empty = t('cpq.ai.statusTool.none', 'None')
   const common = {
     customer: sub.customerName ?? t('cpq.ai.statusTool.unknownCustomer', 'Not available'),
@@ -401,15 +411,19 @@ export async function buildStatusChangePreview(input: ChangeSubscriptionStatusIn
     after: {
       ...common,
       items: itemsLine,
-      status: scheduled
-        ? t('cpq.ai.statusTool.scheduledStatus', '{status} from {date} (scheduled; the status stays until then)', { status: after, date: day(fromDate) })
-        : after,
+      status: keepsLaterStops
+        ? t('cpq.ai.statusTool.keepLaterStops', '{status}; the stops scheduled after {date} stay', { status: after, date: day(fromDate) })
+        : scheduled
+          ? t('cpq.ai.statusTool.scheduledStatus', '{status} from {date} (scheduled; the status stays until then)', { status: after, date: day(fromDate) })
+          : after,
       fromDate: day(fromDate),
       toDate: isStop && input.toDate ? day(input.toDate) : isStop ? t('cpq.ai.statusTool.openEnded', 'Open-ended') : empty,
       chargeBehavior: chargeBehavior === 'no_charge'
         ? t('cpq.inventory.statusActions.charge.noCharge', 'No charge for these days')
         : chargeBehavior === 'charge' ? t('cpq.inventory.statusActions.charge.charge', 'Keep charging') : empty,
-      reason: input.reason ?? empty,
+      reason: input.reason && input.reasonCode
+        ? `${input.reason} (${input.reasonCode})`
+        : input.reason ?? input.reasonCode ?? empty,
     },
     fieldLabels: {
       customer: t('cpq.ai.statusTool.fields.customer', 'Customer'),
@@ -476,7 +490,7 @@ changeSubscriptionStatusTool = defineCpqApiTool<ChangeSubscriptionStatusInput, R
   name: 'cpq.change_subscription_status',
   displayName: 'Change subscription status',
   description:
-    'Pause, suspend, put in grace, resume or terminate a whole subscription or one of its items, with dates, the billing charge behaviour and a reason. A fromDate after today schedules the change (the status changes on that day); a resume dated on or before a scheduled stop cancels it. Billing follows through the emitted event (no charge while paused by default; a terminate ends the billing items). Goes through the operator approval card before anything is saved. Returns { subscription: { id, name, status }, customer, action, effect, fromDate, items: [{ id, name, fromStatus, toStatus }] } with labels in the operator\'s language.',
+    'Pause, suspend, put in grace, resume or terminate a whole subscription or one of its items, with dates, the billing charge behaviour, a reason and an optional structured reasonCode. A fromDate after today schedules the change (the status changes on that day); a resume dated on or before a scheduled stop cancels it, unless keepLaterStops is true (then only the stop in force ends and the stops scheduled after the resume date stay). Billing follows through the emitted event (no charge while paused by default; a terminate ends the billing items). Goes through the operator approval card before anything is saved. Returns { subscription: { id, name, status }, customer, action, effect, fromDate, items: [{ id, name, fromStatus, toStatus }] } with labels in the operator\'s language.',
   inputSchema: changeSubscriptionStatusInput,
   requiredFeatures: ['cpq.inventory.manage', 'cpq.inventory.view'],
   isMutation: true,
@@ -507,6 +521,8 @@ changeSubscriptionStatusTool = defineCpqApiTool<ChangeSubscriptionStatusInput, R
         ...(input.toDate ? { toDate: input.toDate } : {}),
         ...(input.chargeBehavior ? { chargeBehavior: input.chargeBehavior } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
+        ...(input.reasonCode ? { reasonCode: input.reasonCode } : {}),
+        ...(input.action === 'resume' && input.keepLaterStops ? { keepLaterStops: true } : {}),
       },
     }
   },

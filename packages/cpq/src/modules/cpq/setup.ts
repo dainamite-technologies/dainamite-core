@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import type { EntityManager } from '@mikro-orm/postgresql'
 import { seedPriceAdjustmentDefaults } from './lib/priceAdjustmentDefaults'
+import { DEFAULT_STATUS_SCHEDULE_TIME, dailyCronAt, effectiveStatusScheduleTime, getCpqSettings } from './lib/cpqSettings'
 import type { ModuleSetupConfig } from '@open-mercato/shared/modules/setup'
 
 type SchedulerLike = { register: (registration: Record<string, unknown>) => Promise<void> }
@@ -11,34 +13,79 @@ export function statusScheduleId(organizationId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
+export type StatusScheduleRegistration = {
+  id: string
+  name: string
+  description: string
+  scopeType: 'organization'
+  organizationId: string
+  tenantId: string
+  scheduleType: 'cron'
+  scheduleValue: string
+  timezone: 'UTC'
+  targetType: 'queue'
+  targetQueue: string
+  targetPayload: { scope: { tenantId: string; organizationId: string } }
+  sourceType: 'module'
+  sourceModule: 'cpq'
+  isEnabled: true
+}
+
+/**
+ * The scheduler row of an organization's daily status job. Runs every day at
+ * `statusScheduleTime` (HH:MM UTC, CPQ settings, CD4); the default `00:15`
+ * gives the historical cron `15 0 * * *`. A malformed time falls back to the
+ * default.
+ */
+export function statusScheduleRegistration(
+  tenantId: string,
+  organizationId: string,
+  statusScheduleTime: string = DEFAULT_STATUS_SCHEDULE_TIME,
+): StatusScheduleRegistration {
+  const time = effectiveStatusScheduleTime(statusScheduleTime)
+  return {
+    id: statusScheduleId(organizationId),
+    name: 'CPQ subscription status dates',
+    description: `Applies scheduled pause / suspend / grace / terminate actions and resumes stops on their end date, every day at ${time} UTC (CPQ settings).`,
+    scopeType: 'organization',
+    organizationId,
+    tenantId,
+    scheduleType: 'cron',
+    scheduleValue: dailyCronAt(time),
+    timezone: 'UTC',
+    targetType: 'queue',
+    targetQueue: 'cpq-inventory-status-schedule',
+    targetPayload: { scope: { tenantId, organizationId } },
+    sourceType: 'module',
+    sourceModule: 'cpq',
+    isEnabled: true,
+  }
+}
+
 /**
  * Review #3: the daily job that applies scheduled subscription status changes
  * and ends stops on their end date (`workers/apply-scheduled-statuses.ts`).
- * Skipped when the scheduler module is not installed.
+ * Upserts the organization's row (stable id), so a new time moves the
+ * existing schedule. Skipped when the scheduler module is not installed
+ * (returns false). Scheduler errors are logged and swallowed, unless
+ * `throwOnError` is set (the settings save refuses then).
  */
-export async function registerStatusSchedule(container: ContainerLike | undefined, tenantId: string, organizationId: string): Promise<void> {
-  if (!container || typeof container.hasRegistration !== 'function' || !container.hasRegistration('schedulerService')) return
+export async function registerStatusSchedule(
+  container: ContainerLike | undefined,
+  tenantId: string,
+  organizationId: string,
+  statusScheduleTime: string = DEFAULT_STATUS_SCHEDULE_TIME,
+  options: { throwOnError?: boolean } = {},
+): Promise<boolean> {
+  if (!container || typeof container.hasRegistration !== 'function' || !container.hasRegistration('schedulerService')) return false
   try {
     const scheduler = container.resolve('schedulerService') as SchedulerLike
-    await scheduler.register({
-      id: statusScheduleId(organizationId),
-      name: 'CPQ subscription status dates',
-      description: 'Applies scheduled pause / suspend / grace / terminate actions and resumes stops on their end date, every day at 00:15 UTC.',
-      scopeType: 'organization',
-      organizationId,
-      tenantId,
-      scheduleType: 'cron',
-      scheduleValue: '15 0 * * *',
-      timezone: 'UTC',
-      targetType: 'queue',
-      targetQueue: 'cpq-inventory-status-schedule',
-      targetPayload: { scope: { tenantId, organizationId } },
-      sourceType: 'module',
-      sourceModule: 'cpq',
-      isEnabled: true,
-    })
+    await scheduler.register(statusScheduleRegistration(tenantId, organizationId, statusScheduleTime))
+    return true
   } catch (err) {
+    if (options.throwOnError) throw err
     console.warn('[cpq] could not register the subscription status schedule', err instanceof Error ? err.message : err)
+    return false
   }
 }
 
@@ -52,7 +99,8 @@ export async function registerStatusSchedule(container: ContainerLike | undefine
  * What still lives here:
  *   - `defaultRoleFeatures` — required for any tenant that has cpq enabled
  *   - structural defaults (price adjustment reasons and rollout toggle)
- *   - the daily subscription status job's schedule (`registerStatusSchedule`)
+ *   - the organization's CPQ settings row (`getCpqSettings`, created with defaults)
+ *   - the daily subscription status job's schedule (`registerStatusSchedule`), at the settings time
  *
  * What used to live here and moved out:
  *   - GIX product/pricing/charge/rule/bundle/wizard seed → `src/modules/demo_gix/`
@@ -63,7 +111,10 @@ export const setup: ModuleSetupConfig = {
   async seedDefaults({ em, tenantId, organizationId, container }) {
     if (tenantId && organizationId) {
       await seedPriceAdjustmentDefaults(em, { tenantId, organizationId })
-      await registerStatusSchedule(container as ContainerLike | undefined, tenantId, organizationId)
+      // The organization's CPQ settings row (defaults) and the daily status
+      // job at its time (CD4).
+      const settings = await getCpqSettings(em as EntityManager, { tenantId, organizationId })
+      await registerStatusSchedule(container as ContainerLike | undefined, tenantId, organizationId, settings.statusScheduleTime)
     }
   },
   defaultRoleFeatures: {
@@ -90,6 +141,9 @@ export const setup: ModuleSetupConfig = {
       'cpq.arc.renew.manage',
       'cpq.arc.cancel.manage',
       'cpq.arc.changelog.view',
+      // Spec 2026-12-10 (CD1): CPQ settings (future processing dates, status schedule time).
+      'cpq.settings.view',
+      'cpq.settings.manage',
     ],
     employee: [
       'cpq.quotes.view',

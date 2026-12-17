@@ -6,6 +6,8 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime } from '../../../../lib/displayDate'
 import { Page, PageBody } from '@open-mercato/ui/backend/Page'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
+import { BILLING_TOPUP_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
@@ -93,11 +95,23 @@ export default function BillingTopupDetailPage(props: { params?: { id?: string }
           </Tag>
         }
         actionsContent={
-          <Button asChild variant="outline">
-            <Link href={`/backend/billing/accounts/${row.bill_account_id}`}>
-              {t('billing.topups.detail.view_account', 'View account')}
-            </Link>
-          </Button>
+          <DetailHeaderActions
+            spotId={BILLING_TOPUP_HEADER_ACTIONS.spotId}
+            context={{ recordId: topupId, record: row }}
+            actions={[
+              {
+                id: 'view-account',
+                priority: BILLING_TOPUP_HEADER_ACTIONS.priorities.viewAccount,
+                node: (
+                  <Button asChild variant="outline">
+                    <Link href={`/backend/billing/accounts/${row.bill_account_id}`}>
+                      {t('billing.topups.detail.view_account', 'View account')}
+                    </Link>
+                  </Button>
+                ),
+              },
+            ]}
+          />
         }
       />
       <PageBody>

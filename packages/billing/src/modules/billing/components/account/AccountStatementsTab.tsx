@@ -2,10 +2,11 @@
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { formatMoney } from '../InvoicesTable'
+import { formatBillingDay } from '../../lib/displayDate'
 
 /**
  * Statements tab of a prepaid account workspace (Spec E §4 / Spec F, F8):
@@ -31,12 +32,9 @@ type ListResponse = { items: StatementRow[]; total: number; totalPages: number }
 
 const PAGE_SIZE = 20
 
-function day(value: string): string {
-  return value ? value.slice(0, 10) : '—'
-}
-
 export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId: string; refreshKey?: number }) {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
   const [rows, setRows] = React.useState<StatementRow[]>([])
   const [page, setPage] = React.useState(1)
@@ -76,41 +74,42 @@ export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId:
       {
         accessorKey: 'period_start',
         header: t('billing.statements.columns.period', 'Period'),
-        cell: ({ row }) => `${day(row.original.period_start)} – ${day(row.original.period_end)}`,
+        cell: ({ row }) =>
+          `${formatBillingDay(row.original.period_start, locale)} - ${formatBillingDay(row.original.period_end, locale)}`,
       },
       {
         accessorKey: 'opening_balance',
         header: t('billing.statements.columns.opening', 'Opening'),
-        cell: ({ row }) => formatMoney(row.original.opening_balance, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.opening_balance, row.original.currency_code, locale),
       },
       {
         accessorKey: 'total_topups',
         header: t('billing.statements.columns.topups', 'Top-ups'),
-        cell: ({ row }) => formatMoney(row.original.total_topups, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.total_topups, row.original.currency_code, locale),
       },
       {
         accessorKey: 'total_usage',
         header: t('billing.statements.columns.usage', 'Usage'),
-        cell: ({ row }) => formatMoney(row.original.total_usage, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.total_usage, row.original.currency_code, locale),
       },
       {
         accessorKey: 'total_adjustments',
         header: t('billing.statements.columns.adjustments', 'Adjustments'),
-        cell: ({ row }) => formatMoney(row.original.total_adjustments, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.total_adjustments, row.original.currency_code, locale),
       },
       {
         // Charges are taken AT the bill date — in-advance ones cover the next period (#138).
         accessorKey: 'total_recurring',
         header: t('billing.statements.columns.charges_on_bill_date', 'Charges (taken on bill date)'),
-        cell: ({ row }) => formatMoney(row.original.total_recurring, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.total_recurring, row.original.currency_code, locale),
       },
       {
         accessorKey: 'closing_balance',
         header: t('billing.statements.columns.closing', 'Closing'),
-        cell: ({ row }) => formatMoney(row.original.closing_balance, row.original.currency_code),
+        cell: ({ row }) => formatMoney(row.original.closing_balance, row.original.currency_code, locale),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   return (

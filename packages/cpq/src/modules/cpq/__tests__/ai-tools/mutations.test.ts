@@ -16,6 +16,7 @@ import { quoteRecordVersion, type CpqQuoteSnapshot } from '../../ai-tools/_share
 import { CPQ_QUOTE_MUTATION_TOOL_NAMES, mergeLinePatch } from '../../ai-tools/quotes-pack'
 import { CPQ_CATALOG_WRITE_TOOL_NAMES } from '../../ai-tools/catalog-write-pack'
 import { CPQ_INVENTORY_WRITE_TOOL_NAMES } from '../../ai-tools/inventory-pack'
+import { CPQ_SETTINGS_WRITE_TOOL_NAMES } from '../../ai-tools/settings-pack'
 import { CPQ_PRICE_MUTATION_TOOL_NAMES } from '../../ai-tools/price-adjustments-pack'
 import { cpqOfferingComponentCreateSchema, cpqProductOfferingCreateSchema } from '../../data/validators'
 import { aiTools } from '../../ai-tools'
@@ -80,11 +81,13 @@ describe('mutation flags', () => {
       'cpq.create_offering',
       'cpq.create_quote',
       'cpq.remove_bundle_component',
+      'cpq.run_status_schedule',
       'cpq.set_line_price',
       'cpq.submit_quote_for_approval',
       'cpq.update_quote_line',
+      'cpq.update_settings',
     ])
-    expect([...CPQ_QUOTE_MUTATION_TOOL_NAMES, ...CPQ_PRICE_MUTATION_TOOL_NAMES, ...CPQ_CATALOG_WRITE_TOOL_NAMES, ...CPQ_INVENTORY_WRITE_TOOL_NAMES].sort()).toEqual(mutations)
+    expect([...CPQ_QUOTE_MUTATION_TOOL_NAMES, ...CPQ_PRICE_MUTATION_TOOL_NAMES, ...CPQ_CATALOG_WRITE_TOOL_NAMES, ...CPQ_INVENTORY_WRITE_TOOL_NAMES, ...CPQ_SETTINGS_WRITE_TOOL_NAMES].sort()).toEqual(mutations)
   })
 
   it('gives every mutation tool a preview resolver and no read tool one', () => {

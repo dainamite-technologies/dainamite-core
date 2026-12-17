@@ -118,6 +118,7 @@ import { FormHeader, FormFooter, FormActionButtons, ActionsDropdown } from '@ope
 
 - **`FormHeader mode="edit"`** — compact header for CrudForm pages
 - **`FormHeader mode="detail"`** — large header for view/detail pages with entity type label, title, status badge, and Actions dropdown
+  - In a `@dainamite/*` package, pass the header buttons through `DetailHeaderActions` as `actionsContent` so other modules can inject buttons into the same row: see `.ai/skills/record-header-actions/SKILL.md`.
 - **`FormFooter`** — footer wrapping `FormActionButtons`
 - **`ActionsDropdown`** — groups additional context actions (Convert, Send, Print). Delete is never inside the dropdown.
 

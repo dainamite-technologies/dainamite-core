@@ -1,7 +1,7 @@
 # Billing — Cycle Semantics: In-Advance Charging, Proration, Always-Catch-Up (Spec A)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -204,6 +204,7 @@ Breaking changes are noted in `packages/billing/CHANGELOG.md` (0.21.0).
 - 2026-11-14 — Amended by Spec 0 (billing-owned invoice ledger).
 - 2026-11-14 — Execution plan: `.ai/runs/2026-11-14-billing-cycle-semantics/PLAN.md`. Runs **before** Spec 0 at the user's request; storage-specific code is isolated in the writer + dedupe helper. Prepaid test/dry stay single-cycle (A-D1).
 - 2026-11-15 — A-D1 superseded by Spec F (F-D4): prepaid period close uses `computeRecurringLines`; test / dry simulate every cycle.
+- 2026-12-09: spec-keeper sync with main `f2607504` (billing 2.0.0): As-built note on the chunked engine (dedupe read, unrated-usage precheck, line order).
 
 ## Implementation Status
 
@@ -224,9 +225,10 @@ Breaking changes are noted in `packages/billing/CHANGELOG.md` (0.21.0).
 
 ## As-built notes
 
-Verified against main (bafe00d) on 2026-12-01.
+Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (billing 2.0.0) on 2026-12-09 for the changes of PR #172 and since 2026-12-01.
 
 - **A-D1 superseded.** Prepaid period close uses `computeRecurringLines` and test / dry runs simulate every cycle (Spec F, F-D4; `lib/prepaidPeriodClose.ts`). `itemSelector` is still imported by both engines for the non-recurring paths.
 - **Cycle advance changed by the bill cycle day spec.** Each advance is re-pinned to `bill_cycle_day`, the cycle is unit x `bill_cycle_interval`, and arrears periods start at `last_bill_date + 1` (`lib/billCycle.ts`, `lib/accountCycle.ts`; [`2026-11-16-billing-operator-polish-and-bill-cycle-day.md`](2026-11-16-billing-operator-polish-and-bill-cycle-day.md)). Read the period examples above with that change in mind.
 - **Credit lines can carry a reason.** An ended item's `credit_reason` is copied into the credit line's `metadata.credit_reason` (same spec, Part 2; `lib/creditReason.ts`).
 - **Scheduled runs (umbrella D11): built 2026-12-01, opt-in.** An organization can turn on a daily real run (`billing_settings.scheduled_run_enabled` / `scheduled_run_time`, UTC). It goes through the same engine, so "scheduled runs catch up too" holds: every due bill date up to today, capped by `CATCH_UP_HARD_CAP`. Details: [xd-249 As-built notes](../../specs/implementation/xd-249-billing-spec.md#as-built-notes).
+- **The engine of Phase 3 runs in chunks since billing 2.0.0 (PR #172; [performance spec](2026-12-08-billing-performance-100k.md) Phases 1, 2, 5, 10, 12).** The cycle rules of this spec are unchanged (same drafts, account dates, item watermarks and ledger on the 100k load test). What changed around them: accounts are processed in chunks of 500, each chunk committed on its own (up to `BILLING_RUN_CONCURRENCY` chunks at once); the `bill_date` dedupe reads a map preloaded per chunk (`preloadBillRunChunk`, `lib/billRunPreload.ts`; same filter: any status, `document_type = 'invoice'`, not deleted; `billing_invoices_bill_date_uq` still stops a concurrent writer); a chunk reads once which accounts have unrated usage and skips the usage query for the others, so a record ingested between that read and the account's turn is billed in the next cycle instead of this run; lines on a draft follow the items' `created_at`, then `id` (before: unspecified order). A run stopped by a code error keeps its committed chunks and ends `failed`; the accounts it did not reach stay due and the next run catches them up, as the catch-up rules above describe.

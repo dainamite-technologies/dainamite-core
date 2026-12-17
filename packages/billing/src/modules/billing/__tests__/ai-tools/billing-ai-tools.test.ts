@@ -26,6 +26,8 @@ jest.mock('@open-mercato/ai-assistant/modules/ai_assistant/lib/ai-api-operation-
 import { aiTools } from '../../ai-tools'
 import { features } from '../../acl'
 import { makeToolContext, readRouteFeatures, routeHasOpenApi } from './helpers'
+import * as i18nServer from '@open-mercato/shared/lib/i18n/server'
+import plMessages from '../../i18n/pl.json'
 
 const ACCOUNT_ID = '44444444-4444-4444-8444-444444444444'
 const RUN_ID = '55555555-5555-4555-8555-555555555555'
@@ -60,12 +62,14 @@ beforeEach(() => {
 const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.list_accounts', [['GET', 'api/accounts/route.ts']]],
   ['billing.get_account', [['GET', 'api/accounts/route.ts'], ['GET', 'api/accounts/[id]/summary/route.ts']]],
+  ['billing.get_customer_summary', [['GET', 'api/customers/[id]/summary/route.ts']]],
   ['billing.list_items', [['GET', 'api/items/route.ts']]],
   ['billing.list_usage', [['GET', 'api/usage/route.ts']]],
   ['billing.list_invoices', [['GET', 'api/invoices/route.ts']]],
   ['billing.get_invoice', [['GET', 'api/invoices/[id]/route.ts']]],
   ['billing.list_payments', [['GET', 'api/payments/route.ts']]],
   ['billing.get_payment', [['GET', 'api/payments/[id]/route.ts']]],
+  ['billing.get_payment_import', [['GET', 'api/payment-imports/[id]/route.ts']]],
   ['billing.list_transactions', [['GET', 'api/transactions/route.ts']]],
   ['billing.list_statements', [['GET', 'api/statements/route.ts']]],
   ['billing.get_statement', [['GET', 'api/statements/route.ts']]],
@@ -74,6 +78,18 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.list_run_outcomes', [['GET', 'api/run-outcomes/route.ts']]],
   ['billing.trigger_bill_run', [['POST', 'api/runs/route.ts']]],
   ['billing.record_payment', [['POST', 'api/payments/route.ts']]],
+  ['billing.record_wallet_payment', [['POST', 'api/wallet-payments/route.ts']]],
+  ['billing.bulk_create_usage', [['POST', 'api/usage/bulk/route.ts']]],
+  ['billing.import_payments', [['POST', 'api/payments/import/route.ts']]],
+  ['billing.retry_payment_import', [
+    ['POST', 'api/payment-imports/[id]/retry/route.ts'],
+    ['GET', 'api/payment-imports/[id]/route.ts'],
+  ]],
+  ['billing.post_bill_run_drafts', [
+    ['POST', 'api/runs/[id]/post-drafts/route.ts'],
+    ['GET', 'api/runs/route.ts'],
+    ['GET', 'api/invoices/route.ts'],
+  ]],
   ['billing.list_item_status_periods', [['GET', 'api/items/status-periods/route.ts']]],
   ['billing.get_item_schedule', [['GET', 'api/items/route.ts']]],
   ['billing.update_item_schedule', [['PUT', 'api/items/route.ts'], ['GET', 'api/items/route.ts']]],
@@ -84,6 +100,11 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
     ['GET', 'api/items/route.ts'],
     ['GET', 'api/accounts/route.ts'],
   ]],
+  ['billing.get_account_funding', [['GET', 'api/accounts/[id]/funding/route.ts']]],
+  ['billing.preview_reservation', [['POST', 'api/accounts/[id]/reservation/preview/route.ts']]],
+  ['billing.increase_reservation', [['POST', 'api/accounts/[id]/reservation/increase/route.ts']]],
+  ['billing.release_reservation_increase', [['POST', 'api/accounts/[id]/reservation/release-increase/route.ts']]],
+  ['billing.run_funding_check', [['POST', 'api/funding-check/route.ts']]],
 ]
 
 describe('billing AI tool registry', () => {
@@ -117,8 +138,16 @@ describe('billing AI tool registry', () => {
   it('flags only the write tools as mutations, all destructive with a preview resolver', () => {
     const mutations = aiTools.filter((entry) => entry.isMutation === true).map((entry) => entry.name)
     expect(mutations.sort()).toEqual([
+      'billing.bulk_create_usage',
       'billing.end_item_status',
+      'billing.import_payments',
+      'billing.increase_reservation',
+      'billing.post_bill_run_drafts',
       'billing.record_payment',
+      'billing.record_wallet_payment',
+      'billing.release_reservation_increase',
+      'billing.retry_payment_import',
+      'billing.run_funding_check',
       'billing.set_account_lines_status',
       'billing.set_item_status',
       'billing.trigger_bill_run',
@@ -182,6 +211,33 @@ describe('billing list tools', () => {
     expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25 })
   })
 
+  it('billing.list_accounts maps the attention filters (spec 2026-12-15 B1)', async () => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool('billing.list_accounts').inputSchema.parse({
+      fundingState: ['grace', 'lapsed'],
+      hasShortfall: true,
+      suspended: true,
+      needsAttention: true,
+    })
+    await tool('billing.list_accounts').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({
+      page: 1,
+      pageSize: 25,
+      fundingState: 'grace,lapsed',
+      hasShortfall: 'true',
+      suspended: 'true',
+      needsAttention: 'true',
+    })
+  })
+
+  it('billing.list_accounts sends no attention filter for false and rejects an unknown funding state', async () => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool('billing.list_accounts').inputSchema.parse({ hasShortfall: false, suspended: false, needsAttention: false })
+    await tool('billing.list_accounts').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25 })
+    expect(() => tool('billing.list_accounts').inputSchema.parse({ fundingState: ['unfunded'] })).toThrow()
+  })
+
   it('billing.list_invoices sends testRun / overdue as literal booleans', async () => {
     mockRun.mockResolvedValueOnce(ok(pagedEmpty))
     const input = tool('billing.list_invoices').inputSchema.parse({
@@ -205,6 +261,26 @@ describe('billing list tools', () => {
         dueTo: '2026-11-30',
       },
     })
+  })
+
+  it.each(['billing.list_invoices', 'billing.list_payments'])('%s passes the customer filter on', async (name) => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool(name).inputSchema.parse({ customerId: 'cust-1', customerKind: 'person' })
+    await tool(name).handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25, customerId: 'cust-1', customerKind: 'person' })
+  })
+
+  it('billing.get_customer_summary reads the summary route and returns it unchanged', async () => {
+    const summary = { accounts: { total: 1, active: 1, needs_attention: 0 }, totals: [], invoice_count: null, payment_count: 0 }
+    mockRun.mockResolvedValueOnce(ok(summary))
+    const input = tool('billing.get_customer_summary').inputSchema.parse({ customerId: 'a/b', customerKind: 'company' })
+    const result = await tool('billing.get_customer_summary').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0]).toEqual({
+      method: 'GET',
+      path: '/billing/customers/a%2Fb/summary',
+      query: { customerKind: 'company' },
+    })
+    expect(result).toEqual(summary)
   })
 
   it('rejects malformed filters before calling the route', () => {
@@ -275,9 +351,10 @@ describe('billing get tools', () => {
     mockRun.mockResolvedValueOnce(
       ok({
         invoice: { id: INVOICE_ID, number: 'FV/1', metadata: { x: 1 }, buyer_snapshot: { name: 'B' }, seller_snapshot: { name: 'S' } },
-        lines: [{ id: 'l1', description: 'Plan', metadata: { y: 2 } }],
+        lines: [{ id: 'l1', description: 'Plan', tax_category_code: 'exempt', tax_category_label: 'Exempt', metadata: { y: 2 } }],
         allocations: [{ id: 'a1' }],
         corrections: [],
+        vat_summary: [{ rate: '0', net: '10.0000', tax: '0.0000', gross: '10.0000', category: 'exempt', categoryLabel: 'Exempt' }],
       }),
     )
     const result = await tool('billing.get_invoice').handler({ invoiceId: INVOICE_ID }, makeToolContext())
@@ -285,9 +362,10 @@ describe('billing get tools', () => {
     expect(result).toEqual({
       found: true,
       invoice: { id: INVOICE_ID, number: 'FV/1' },
-      lines: [{ id: 'l1', description: 'Plan' }],
+      lines: [{ id: 'l1', description: 'Plan', tax_category_code: 'exempt', tax_category_label: 'Exempt' }],
       allocations: [{ id: 'a1' }],
       corrections: [],
+      vatSummary: [{ rate: '0', net: '10.0000', tax: '0.0000', gross: '10.0000', category: 'exempt', categoryLabel: 'Exempt' }],
     })
   })
 
@@ -356,7 +434,7 @@ describe('billing.trigger_bill_run', () => {
   it('accepts only dry and test modes and rejects unknown keys', () => {
     expect(triggerTool().inputSchema.safeParse({ mode: 'dry' }).success).toBe(true)
     expect(triggerTool().inputSchema.safeParse({ mode: 'test', asOfDate: '2026-11-30' }).success).toBe(true)
-    expect(triggerTool().inputSchema.safeParse({ mode: 'real' }).success).toBe(false)
+    expect(triggerTool().inputSchema.safeParse({ mode: 'Real' }).success).toBe(false)
     expect(triggerTool().inputSchema.safeParse({}).success).toBe(false)
     expect(triggerTool().inputSchema.safeParse({ mode: 'dry', catchUp: true }).success).toBe(false)
   })
@@ -393,7 +471,7 @@ describe('billing.trigger_bill_run', () => {
 
   it('re-validates the input at execution time (never a real run)', async () => {
     await expect(
-      triggerTool().handler({ mode: 'real' } as never, makeToolContext({ approvedPendingActionId: 'pa-1' })),
+      triggerTool().handler({ mode: 'Real' } as never, makeToolContext({ approvedPendingActionId: 'pa-1' })),
     ).rejects.toThrow()
     expect(mockRun).not.toHaveBeenCalled()
   })
@@ -440,6 +518,349 @@ describe('billing.record_payment', () => {
       body: { receivedAt: '2026-11-15', amount: 120.5, currencyCode: 'EUR', billAccountId: ACCOUNT_ID },
     })
     expect(result).toEqual({ paymentId: 'p1', status: 'matched', unallocatedAmount: '0.0000' })
+  })
+})
+
+describe('billing.record_wallet_payment', () => {
+  const walletTool = () => tool('billing.record_wallet_payment')
+  const valid = {
+    accountId: ACCOUNT_ID,
+    amount: 59900,
+    currencyCode: 'cop',
+    receivedAt: '2026-12-05',
+    method: 'cash',
+    externalReference: 'DEMO-CASH-001',
+  }
+
+  it('requires the method; the reference is optional', () => {
+    expect(walletTool().inputSchema.safeParse(valid).success).toBe(true)
+    expect(walletTool().inputSchema.safeParse({ ...valid, externalReference: undefined }).success).toBe(true)
+    expect(walletTool().inputSchema.safeParse({ ...valid, method: undefined }).success).toBe(false)
+    expect(walletTool().inputSchema.safeParse({ ...valid, amount: 0 }).success).toBe(false)
+  })
+
+  it('fails closed without approval and posts once approved', async () => {
+    const input = walletTool().inputSchema.parse(valid)
+    await expect(walletTool().handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(
+      ok({ paymentId: 'p1', status: 'converted_to_topup', topupId: 't1', allocatedAmount: '0.0000', creditedAmount: '59900.0000', replayed: false }),
+    )
+    const result = await walletTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-9' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/billing/wallet-payments',
+      body: { ...valid, currencyCode: 'COP' },
+    })
+    expect(result).toMatchObject({ paymentId: 'p1', topupId: 't1', replayed: false })
+  })
+})
+
+describe('funded prepaid tools (spec 2026-12-10, UC-B2)', () => {
+  it('billing.get_account_funding reads the funding route and maps a 404 to found: false', async () => {
+    mockRun.mockResolvedValueOnce(ok({ mode: 'reserve', state: 'funded', reservation: { reserved: '100.0000' } }))
+    const result = await tool('billing.get_account_funding').handler({ accountId: ACCOUNT_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: `/billing/accounts/${ACCOUNT_ID}/funding` })
+    expect(result).toEqual({ found: true, funding: { mode: 'reserve', state: 'funded', reservation: { reserved: '100.0000' } } })
+
+    mockRun.mockResolvedValueOnce(fail(404, 'Billing account not found'))
+    await expect(tool('billing.get_account_funding').handler({ accountId: ACCOUNT_ID }, makeToolContext())).resolves.toEqual({
+      found: false,
+      accountId: ACCOUNT_ID,
+    })
+  })
+
+  it('describes reactivation of a lapsed account (UC-B4) to the assistant', () => {
+    expect(tool('billing.get_account_funding').description).toContain('reactivation')
+    expect(tool('billing.get_account_funding').description).toContain('unfundedWindows')
+    expect(tool('billing.record_wallet_payment').description).toContain('reactivates a lapsed account')
+  })
+
+  it('billing.preview_reservation posts the proposal and is not a mutation', async () => {
+    const previewTool = tool('billing.preview_reservation')
+    expect(previewTool.isMutation).not.toBe(true)
+    const input = previewTool.inputSchema.parse({
+      accountId: ACCOUNT_ID,
+      addItems: [{ type: 'recurring', billStartDate: '2026-12-10', rateJson: { unit_price: 20000 } }],
+    })
+    mockRun.mockResolvedValueOnce(ok({ requirement: '79900.0000', requirementIncrease: '20000.0000' }))
+    const result = await previewTool.handler(input, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/accounts/${ACCOUNT_ID}/reservation/preview`,
+      body: { addItems: [{ type: 'recurring', billStartDate: '2026-12-10', rateJson: { unit_price: 20000 } }], endItems: [] },
+    })
+    expect(result).toEqual({ requirement: '79900.0000', requirementIncrease: '20000.0000' })
+  })
+
+  it('billing.increase_reservation fails closed without approval and posts once approved', async () => {
+    const increaseTool = tool('billing.increase_reservation')
+    const input = increaseTool.inputSchema.parse({ accountId: ACCOUNT_ID, amount: 20000, reason: 'Upgrade', idempotencyKey: 'up-1' })
+    await expect(increaseTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(ok({ reserved: '79900.0000', available: '0.0000', shortfall: '0.0000', replayed: false }))
+    const result = await increaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-10' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/accounts/${ACCOUNT_ID}/reservation/increase`,
+      body: { amount: 20000, reason: 'Upgrade', idempotencyKey: 'up-1' },
+    })
+    expect(result).toMatchObject({ reserved: '79900.0000', replayed: false })
+
+    mockRun.mockResolvedValueOnce(fail(409, 'The wallet does not hold enough available money for this increase'))
+    await expect(increaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-11' }))).rejects.toThrow(/available money/)
+  })
+
+  it('billing.run_funding_check fails closed without approval and posts the processing date once approved', async () => {
+    const checkTool = tool('billing.run_funding_check')
+    const input = checkTool.inputSchema.parse({ asOfDate: '2027-01-06' })
+    await expect(checkTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+    mockRun.mockResolvedValueOnce(ok({ mode: 'reserve', asOfDate: '2027-01-06', checked: 1, lapsed: 1, restored: 0 }))
+    const result = await checkTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-20' }))
+    expect(mockRun).toHaveBeenCalledWith({ method: 'POST', path: '/billing/funding-check', body: { asOfDate: '2027-01-06' } })
+    expect(result).toMatchObject({ lapsed: 1 })
+  })
+
+  it('billing.release_reservation_increase fails closed without approval and posts the key once approved', async () => {
+    const releaseTool = tool('billing.release_reservation_increase')
+    const input = releaseTool.inputSchema.parse({ accountId: ACCOUNT_ID, idempotencyKey: 'up-1' })
+    await expect(releaseTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    mockRun.mockResolvedValueOnce(ok({ reserved: '59900.0000', released: true }))
+    await releaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-12' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/accounts/${ACCOUNT_ID}/reservation/release-increase`,
+      body: { idempotencyKey: 'up-1' },
+    })
+  })
+})
+
+describe('billing.bulk_create_usage', () => {
+  const usageTool = () => tool('billing.bulk_create_usage')
+  const OTHER_ACCOUNT = '77777777-7777-4777-8777-777777777777'
+  const record = (overrides: Record<string, unknown> = {}) => ({
+    billAccountId: ACCOUNT_ID,
+    uomCode: 'GB',
+    quantity: 12,
+    periodStart: '2026-12-01',
+    periodEnd: '2026-12-01',
+    ...overrides,
+  })
+
+  it('validates 1 to 1,000 records with the single-record shape', () => {
+    const schema = usageTool().inputSchema
+    expect(schema.safeParse({ records: [record({ sourceRef: 'm-1', lineDescription: 'Storage' })] }).success).toBe(true)
+    expect(schema.safeParse({ records: Array.from({ length: 1000 }, () => record()) }).success).toBe(true)
+    expect(schema.safeParse({ records: Array.from({ length: 1001 }, () => record()) }).success).toBe(false)
+    expect(schema.safeParse({ records: [] }).success).toBe(false)
+    expect(schema.safeParse({ records: [record({ quantity: -1 })] }).success).toBe(false)
+    expect(schema.safeParse({ records: [record({ periodEnd: '2026-11-30' })] }).success).toBe(false)
+    expect(schema.safeParse({ records: [record({ periodStart: '01.12.2026' })] }).success).toBe(false)
+    expect(schema.safeParse({ records: [record({ tenantId: ACCOUNT_ID })] }).success).toBe(false)
+  })
+
+  it('previews counts, units and the period, never account ids', async () => {
+    const input = usageTool().inputSchema.parse({
+      records: [
+        record({ sourceRef: 'm-1' }),
+        record({ quantity: 3, periodStart: '2026-12-02', periodEnd: '2026-12-03' }),
+        record({ billAccountId: OTHER_ACCOUNT, uomCode: 'api_call', quantity: 500 }),
+      ],
+    })
+    const preview = await usageTool().loadBeforeRecord!(input, makeToolContext())
+    expect(preview).toMatchObject({
+      entityType: 'billing:billing_account_usage',
+      before: {},
+      after: { records: 3, accounts: 2, quantities: 'GB: 15, api_call: 500', period: '2026-12-01 to 2026-12-03', withSourceRef: 1 },
+    })
+    expect(JSON.stringify(preview)).not.toContain(ACCOUNT_ID)
+  })
+
+  it('fails closed without approval and posts once approved', async () => {
+    const input = usageTool().inputSchema.parse({ records: [record({ sourceRef: 'm-1' }), record()] })
+    await expect(usageTool().handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    const results = [
+      { index: 0, id: RUN_ID, deduplicated: false },
+      { index: 1, id: null, deduplicated: false, error: { code: 'billing.usage.account_not_found', message: 'Billing account not found' } },
+    ]
+    mockRun.mockResolvedValueOnce(ok({ created: 1, deduplicated: 0, failed: 1, results }))
+    const result = await usageTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-3' }))
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/billing/usage/bulk',
+      body: { records: [record({ sourceRef: 'm-1' }), record()] },
+    })
+    expect(result).toEqual({ created: 1, deduplicated: 0, failed: 1, results })
+  })
+
+  it('surfaces a refused call', async () => {
+    mockRun.mockResolvedValueOnce(fail(400, 'Invalid request'))
+    const input = usageTool().inputSchema.parse({ records: [record()] })
+    await expect(usageTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-4' }))).rejects.toThrow(
+      'Invalid request',
+    )
+  })
+})
+
+describe('billing.import_payments', () => {
+  const importTool = () => tool('billing.import_payments')
+  const IMPORT_ID = '88888888-8888-4888-8888-888888888888'
+  const csv = [
+    'date,amount,currency,reference,payer_name,payer_account',
+    '2026-12-01,100.00,PLN,INV/2026/12/0001,ACME,',
+    '2026-12-02,20.50,PLN,INV/2026/12/0002,ACME,',
+    '2026-12-02,10.00,EUR,misc,Globex,',
+    '2026-12-03,-5,PLN,bad,,',
+  ].join('\n')
+
+  it('previews the file: lines, rejected lines and totals per currency', async () => {
+    const input = importTool().inputSchema.parse({ fileName: 'bank.csv', content: csv })
+    const preview = await importTool().loadBeforeRecord!(input, makeToolContext())
+    expect(preview).toMatchObject({
+      entityType: 'billing:billing_payment_import',
+      before: {},
+      after: { fileName: 'bank.csv', rows: 3, rejectedRows: 1, totals: '120.50 PLN, 10.00 EUR', fileError: null },
+    })
+  })
+
+  it('rejects extra keys and an empty file', () => {
+    const schema = importTool().inputSchema
+    expect(schema.safeParse({ fileName: 'a.csv', content: csv, tenantId: ACCOUNT_ID }).success).toBe(false)
+    expect(schema.safeParse({ fileName: 'a.csv', content: '' }).success).toBe(false)
+  })
+
+  it('fails closed without approval and posts the file once approved', async () => {
+    const input = importTool().inputSchema.parse({ fileName: 'bank.csv', content: csv })
+    await expect(importTool().handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(ok({ ok: true, importId: IMPORT_ID, progressJobId: null, fileName: 'bank.csv', rowCount: 4, status: 'queued' }))
+    const result = await importTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-5' }))
+    expect(mockRun).toHaveBeenCalledWith({ method: 'POST', path: '/billing/payments/import', body: { fileName: 'bank.csv', content: csv } })
+    expect(result).toEqual({ importId: IMPORT_ID, status: 'queued', rowCount: 4 })
+  })
+
+  it('surfaces a refused file', async () => {
+    mockRun.mockResolvedValueOnce(fail(400, 'Missing header'))
+    const input = importTool().inputSchema.parse({ fileName: 'bank.csv', content: 'nope' })
+    await expect(importTool().handler(input, makeToolContext({ approvedPendingActionId: 'pa-6' }))).rejects.toThrow('Missing header')
+  })
+})
+
+describe('billing.retry_payment_import', () => {
+  const retryTool = () => tool('billing.retry_payment_import')
+  const IMPORT_ID = '88888888-8888-4888-8888-888888888888'
+  const failedImport = {
+    id: IMPORT_ID,
+    file_name: 'bank.csv',
+    row_count: 120,
+    status: 'failed',
+    error_message: 'Worker stopped',
+    file_stored: true,
+  }
+
+  it('accepts only an import uuid', () => {
+    const schema = retryTool().inputSchema
+    expect(schema.safeParse({ importId: IMPORT_ID }).success).toBe(true)
+    expect(schema.safeParse({ importId: 'imp-1' }).success).toBe(false)
+    expect(schema.safeParse({ importId: IMPORT_ID, tenantId: ACCOUNT_ID }).success).toBe(false)
+  })
+
+  it('previews the failed import: file, rows, failure reason and that it can be retried', async () => {
+    mockRun.mockResolvedValueOnce(ok({ import: failedImport }))
+    const preview = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: `/billing/payment-imports/${IMPORT_ID}` })
+    expect(preview).toMatchObject({
+      recordId: IMPORT_ID,
+      entityType: 'billing:billing_payment_import',
+      before: { status: 'Failed' },
+      after: { fileName: 'bank.csv', status: 'Queued', rows: 120, failureReason: 'Worker stopped', retryable: 'Yes' },
+    })
+  })
+
+  it('says on the card when the import cannot be retried', async () => {
+    mockRun.mockResolvedValueOnce(ok({ import: { ...failedImport, file_stored: false } }))
+    const purged = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(purged?.after).toMatchObject({ retryable: 'No, the file is no longer stored; upload it again' })
+
+    mockRun.mockResolvedValueOnce(ok({ import: { ...failedImport, status: 'completed', error_message: null } }))
+    const completed = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(completed?.after).toMatchObject({ retryable: 'No, only a failed import can be retried', failureReason: '' })
+  })
+
+  it('tells a missing import from one that could not be loaded', async () => {
+    mockRun.mockResolvedValueOnce(fail(404, 'Import not found'))
+    const missing = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(missing?.after).toEqual({ fileName: 'Import not found' })
+
+    mockRun.mockResolvedValueOnce(fail(500, 'Internal error'))
+    const broken = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+    expect(broken?.after).toEqual({ fileName: 'Could not load the import' })
+  })
+
+  it('builds the approval card in the operator language (pl)', async () => {
+    const messages = plMessages as Record<string, string>
+    const spy = jest.spyOn(i18nServer, 'resolveTranslations').mockResolvedValue({
+      locale: 'pl',
+      translate: (key: string, fallback?: string, params?: Record<string, unknown>) =>
+        (messages[key] ?? fallback ?? key).replace(/\{(\w+)\}/g, (_m: string, name: string) => String(params?.[name] ?? '')),
+    } as unknown as Awaited<ReturnType<typeof i18nServer.resolveTranslations>>)
+    try {
+      mockRun.mockResolvedValueOnce(ok({ import: failedImport }))
+      const preview = await retryTool().loadBeforeRecord!({ importId: IMPORT_ID }, makeToolContext())
+      expect(preview?.after).toMatchObject({ retryable: 'Tak' })
+      expect(preview?.display?.fieldLabels).toMatchObject({
+        fileName: 'Import płatności',
+        rows: 'Wiersze płatności',
+        failureReason: 'Przyczyna błędu',
+        retryable: 'Można ponowić',
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('fails closed without approval and queues the import once approved', async () => {
+    await expect(retryTool().handler({ importId: IMPORT_ID }, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    mockRun.mockResolvedValueOnce(
+      ok({ ok: true, importId: IMPORT_ID, progressJobId: null, fileName: 'bank.csv', rowCount: 120, status: 'queued' }, 202),
+    )
+    const result = await retryTool().handler({ importId: IMPORT_ID }, makeToolContext({ approvedPendingActionId: 'pa-7' }))
+    expect(mockRun).toHaveBeenCalledWith({ method: 'POST', path: `/billing/payment-imports/${IMPORT_ID}/retry`, body: {} })
+    expect(result).toEqual({ importId: IMPORT_ID, status: 'queued', rowCount: 120 })
+    expect(mockRunnerContexts[0]?.tool?.name).toBe('billing.retry_payment_import')
+  })
+
+  it('surfaces a refused retry', async () => {
+    mockRun.mockResolvedValueOnce(fail(409, 'The file of this import is no longer stored; upload it again'))
+    await expect(
+      retryTool().handler({ importId: IMPORT_ID }, makeToolContext({ approvedPendingActionId: 'pa-8' })),
+    ).rejects.toThrow('no longer stored')
+  })
+})
+
+describe('billing.get_payment_import', () => {
+  const IMPORT_ID = '88888888-8888-4888-8888-888888888888'
+
+  it('reads one import by id', async () => {
+    const batch = { id: IMPORT_ID, file_name: 'bank.csv', status: 'completed', counts: { allocated: 2 } }
+    mockRun.mockResolvedValueOnce(ok({ import: batch }))
+    const result = await tool('billing.get_payment_import').handler({ importId: IMPORT_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({ method: 'GET', path: `/billing/payment-imports/${IMPORT_ID}` })
+    expect(result).toEqual({ found: true, import: batch })
+  })
+
+  it('answers found: false on 404', async () => {
+    mockRun.mockResolvedValueOnce(fail(404, 'Import not found'))
+    const result = await tool('billing.get_payment_import').handler({ importId: IMPORT_ID }, makeToolContext())
+    expect(result).toEqual({ found: false, importId: IMPORT_ID })
   })
 })
 
@@ -749,5 +1170,229 @@ describe('billing line status write tools', () => {
       path: '/billing/items/status-periods/bulk',
       body: { billAccountId: ACCOUNT_ID, status: 'suspended', fromDate: '2027-02-01', chargeBehavior: 'no_charge' },
     })
+  })
+})
+
+describe('billing.post_bill_run_drafts', () => {
+  const postTool = () => tool('billing.post_bill_run_drafts')
+  const NEXT_ID = '99999999-9999-4999-8999-999999999999'
+
+  it('builds the approval card in the operator language (pl)', async () => {
+    const messages = plMessages as Record<string, string>
+    const spy = jest.spyOn(i18nServer, 'resolveTranslations').mockResolvedValue({
+      locale: 'pl',
+      translate: (key: string, fallback?: string, params?: Record<string, unknown>) =>
+        (messages[key] ?? fallback ?? key).replace(/\{(\w+)\}/g, (_m: string, name: string) => String(params?.[name] ?? '')),
+    } as unknown as Awaited<ReturnType<typeof i18nServer.resolveTranslations>>)
+    try {
+      mockRun.mockImplementation(async (request) =>
+        request.path === '/billing/runs'
+          ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: true }], total: 1 })
+          : ok({ items: [], total: 0 }),
+      )
+      const preview = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+      expect(preview?.after).toMatchObject({
+        mode: 'Testowy (nie ma czego księgować)',
+        continuesBatch: 'Nie, pierwsza paczka',
+      })
+      expect(String(preview?.after?.billRun)).toMatch(/^BILL_RUN_2026-12-01 \(.*2026.*\)$/)
+      expect(preview?.display?.fieldLabels).toMatchObject({
+        billRun: 'Przebieg',
+        draftsWaiting: 'Faktury robocze do zaksięgowania',
+        toPost: 'Faktury księgowane teraz (najwyżej)',
+      })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('validates the input: run id, cursor, limit 1..100, no extra keys', () => {
+    const schema = postTool().inputSchema
+    expect(schema.safeParse({ billRunId: RUN_ID }).success).toBe(true)
+    expect(schema.safeParse({ billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 100 }).success).toBe(true)
+    expect(schema.safeParse({ billRunId: 'run-1' }).success).toBe(false)
+    expect(schema.safeParse({ billRunId: RUN_ID, limit: 101 }).success).toBe(false)
+    expect(schema.safeParse({ billRunId: RUN_ID, limit: 0 }).success).toBe(false)
+    expect(schema.safeParse({ billRunId: RUN_ID, tenantId: ACCOUNT_ID }).success).toBe(false)
+  })
+
+  it('previews the run date, mode and drafts waiting from the run and invoice lists', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: false }], total: 1 })
+        : ok({ items: [], total: 40, page: 1, pageSize: 1, totalPages: 40 }),
+    )
+    const preview = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/billing/runs',
+      query: { id: RUN_ID, page: 1, pageSize: 1 },
+    })
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'GET',
+      path: '/billing/invoices',
+      query: { billRunId: RUN_ID, status: 'draft', documentType: 'invoice', page: 1, pageSize: 1 },
+    })
+    expect(preview).toMatchObject({
+      recordId: RUN_ID,
+      entityType: 'billing:billing_run',
+      before: {},
+      after: {
+        billRun: 'BILL_RUN_2026-12-01 (Dec 1, 2026)',
+        mode: 'Real',
+        draftsWaiting: 40,
+        toPost: 25,
+        continuesBatch: 'No, first batch',
+      },
+    })
+  })
+
+  it('previews a test run and a missing run without throwing', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: true }], total: 1 })
+        : ok({ items: [], total: 0 }),
+    )
+    const testPreview = await postTool().loadBeforeRecord!(
+      { billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 10 },
+      makeToolContext(),
+    )
+    expect(testPreview?.after).toMatchObject({ mode: 'Test (nothing to post)', draftsWaiting: 0, toPost: 0, continuesBatch: 'Yes, next batch' })
+
+    mockRun.mockReset()
+    mockRun.mockResolvedValue(fail(404, 'Not found'))
+    const missing = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(missing?.after).toMatchObject({ billRun: 'Bill Run not found', mode: 'Bill Run not found', draftsWaiting: 0 })
+  })
+
+  it('says the run could not be loaded on a 5xx, not that it does not exist (404 / 403 read as not visible)', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs' ? fail(500, 'Internal error') : ok({ items: [], total: 3 }),
+    )
+    const preview = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(preview?.after).toMatchObject({ billRun: 'Failed to load run', mode: 'Failed to load run', draftsWaiting: 3 })
+  })
+
+  it('fails closed without an approved pending action', async () => {
+    await expect(postTool().handler({ billRunId: RUN_ID }, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+  })
+
+  it('posts one batch through the route once approved and maps the result', async () => {
+    mockRun.mockResolvedValueOnce(
+      ok({
+        posted: 9,
+        failed: [{ invoiceId: INVOICE_ID, number: 'DRAFT-1', error: 'Account missing', code: 'billing.invoice.account_missing' }],
+        nextCursor: NEXT_ID,
+        remaining: 30,
+        stoppedReason: null,
+      }),
+    )
+    const result = await postTool().handler(
+      { billRunId: RUN_ID, afterInvoiceId: INVOICE_ID, limit: 10 },
+      makeToolContext({ approvedPendingActionId: 'pa-9' }),
+    )
+    expect(mockRun).toHaveBeenCalledWith({
+      method: 'POST',
+      path: `/billing/runs/${RUN_ID}/post-drafts`,
+      body: { afterInvoiceId: INVOICE_ID, limit: 10 },
+    })
+    expect(result).toEqual({
+      posted: 9,
+      failed: [{ invoiceId: INVOICE_ID, number: 'DRAFT-1', error: 'Account missing', code: 'billing.invoice.account_missing' }],
+      nextCursor: NEXT_ID,
+      remaining: 30,
+      stoppedReason: null,
+    })
+    expect(mockRunnerContexts[0]?.tool?.name).toBe('billing.post_bill_run_drafts')
+  })
+
+  it('sends an empty body for the first default batch and surfaces route errors', async () => {
+    mockRun.mockResolvedValueOnce(fail(422, 'billing.run.not_real'))
+    await expect(
+      postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' })),
+    ).rejects.toThrow('billing.run.not_real')
+    expect(mockRun.mock.calls[0][0]).toEqual({ method: 'POST', path: `/billing/runs/${RUN_ID}/post-drafts`, body: {} })
+  })
+
+  it('requires exactly the post feature of the route plus the view features of the preview reads', async () => {
+    const routeFeatures = new Set<string>([
+      ...(await readRouteFeatures('api/runs/[id]/post-drafts/route.ts', 'POST')),
+      ...(await readRouteFeatures('api/runs/route.ts', 'GET')),
+      ...(await readRouteFeatures('api/invoices/route.ts', 'GET')),
+    ])
+    expect([...(postTool().requiredFeatures ?? [])].sort()).toEqual([...routeFeatures].sort())
+    expect(postTool().requiredFeatures).toEqual(['billing.invoice.post', 'billing.run.view', 'billing.invoice.view'])
+  })
+
+  it('refuses without a tenant scope even when approved, before calling the route', async () => {
+    await expect(
+      postTool().handler(
+        { billRunId: RUN_ID },
+        makeToolContext({ tenantId: null, approvedPendingActionId: 'pa-9' }),
+      ),
+    ).rejects.toThrow(/Tenant context is required/)
+    expect(mockRun).not.toHaveBeenCalled()
+  })
+
+  it('re-validates the input in the handler, so an approved call with limit 101 never reaches the route', async () => {
+    await expect(
+      postTool().handler(
+        { billRunId: RUN_ID, limit: 101 } as never,
+        makeToolContext({ approvedPendingActionId: 'pa-9' }),
+      ),
+    ).rejects.toMatchObject({ name: 'ZodError' })
+    expect(mockRun).not.toHaveBeenCalled()
+  })
+
+  it('maps a sparse route body to safe defaults and drops non-object failed rows', async () => {
+    mockRun.mockResolvedValueOnce(ok({ failed: ['junk', null, { invoiceId: INVOICE_ID, error: 'x' }] }))
+    const result = await postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' }))
+    expect(result).toEqual({
+      posted: 0,
+      failed: [{ invoiceId: INVOICE_ID, error: 'x' }],
+      nextCursor: null,
+      remaining: 0,
+      stoppedReason: null,
+    })
+  })
+
+  it('passes through stoppedReason when seller settings are incomplete', async () => {
+    mockRun.mockResolvedValueOnce(
+      ok({ posted: 0, failed: [], nextCursor: null, remaining: 40, stoppedReason: 'billing.settings.incomplete' }),
+    )
+    const result = await postTool().handler({ billRunId: RUN_ID }, makeToolContext({ approvedPendingActionId: 'pa-9' }))
+    expect(result).toEqual({
+      posted: 0,
+      failed: [],
+      nextCursor: null,
+      remaining: 40,
+      stoppedReason: 'billing.settings.incomplete',
+    })
+  })
+
+  it('previews a dry run, caps toPost at the requested limit, and shows 0 drafts when the invoice read fails', async () => {
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01T00:00:00.000Z', dry_run: true, test_mode: false }], total: 1 })
+        : ok({ items: [], total: 40 }),
+    )
+    const dry = await postTool().loadBeforeRecord!({ billRunId: RUN_ID, limit: 10 }, makeToolContext())
+    expect(dry?.after).toMatchObject({
+      billRun: 'BILL_RUN_2026-12-01 (Dec 1, 2026)',
+      mode: 'Dry-run (nothing to post)',
+      draftsWaiting: 40,
+      toPost: 10,
+    })
+    expect(dry?.display?.fieldLabels).toMatchObject({ draftsWaiting: 'Draft invoices waiting' })
+
+    mockRun.mockReset()
+    mockRun.mockImplementation(async (request) =>
+      request.path === '/billing/runs'
+        ? ok({ items: [{ id: RUN_ID, as_of_date: '2026-12-01', dry_run: false, test_mode: false }], total: 1 })
+        : fail(403, 'Forbidden'),
+    )
+    const noInvoices = await postTool().loadBeforeRecord!({ billRunId: RUN_ID }, makeToolContext())
+    expect(noInvoices?.after).toMatchObject({ mode: 'Real', draftsWaiting: 0, toPost: 0 })
   })
 })

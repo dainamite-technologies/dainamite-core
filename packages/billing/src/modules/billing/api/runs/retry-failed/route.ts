@@ -83,7 +83,9 @@ export const openApi = createBillingCrudOpenApi({
       'Re-runs the failed accounts of an earlier Bill Run. The new run ' +
       'inherits the parent run\'s `asOfDate` (and, like every run, bills all due ' +
       'cycles up to it); its ' +
-      '`parent_run_id` points back at the source. Returns 409 if there ' +
+      '`parent_run_id` points back at the source. Like every run it commits in chunks of 500 accounts: ' +
+      'the new run row is visible as `running` with `summary.progress` while it works, and on an error ' +
+      'it ends `failed` with `summary.error` while the chunks committed before stay. Returns 409 if there ' +
       'are no failed outcomes or if another run is in flight.',
   },
 })

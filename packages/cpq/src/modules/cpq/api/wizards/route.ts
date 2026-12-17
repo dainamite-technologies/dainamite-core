@@ -154,12 +154,19 @@ export const openApi: OpenApiRouteDoc = {
     },
     POST: {
       summary: 'Create a CPQ wizard definition',
+      description:
+        'Each step `type` must be a type `defineWizardStepType` can register: letters, digits, `_` and `-` ' +
+        '(e.g. `acme_site_survey`, not `acme.site_survey`). Any other type answers 400 `Validation error` with the issue on `steps.<n>.type`.',
       requestBody: { schema: cpqWizardDefinitionCreateSchema },
       responses: [{ status: 201, description: 'Created wizard definition' }],
       errors: CPQ_CRUD_WRITE_ERRORS,
     },
     PUT: {
       summary: 'Update a CPQ wizard definition',
+      description:
+        'A step `type` the definition does not store yet must follow the create rule (letters, digits, `_` and `-`); ' +
+        'step types it already stores are kept as they are, so a definition saved before the rule stays editable. ' +
+        'A new invalid type answers 400 `Validation error` with the issue on `steps.<n>.type`.',
       requestBody: { schema: cpqWizardDefinitionUpdateSchema },
       responses: [{ status: 200, description: 'Updated wizard definition' }],
       errors: CPQ_CRUD_BY_ID_ERRORS,

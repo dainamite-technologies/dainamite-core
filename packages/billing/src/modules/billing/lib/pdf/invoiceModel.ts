@@ -13,8 +13,9 @@
  */
 
 import { invoiceIntlLocale } from '../invoiceLanguages'
-import { lineServicePeriod, localizeDescriptionPeriod } from '../linePeriod'
+import { PERIOD_DATE_SEPARATOR, displayPeriodEnd, lineServicePeriod, localizeDescriptionPeriod, type ServicePeriodEndDisplay } from '../linePeriod'
 import { creditReasonText, type CreditReason } from '../creditReason'
+import { groupVatSummary } from '../vatSummary'
 
 export type DocumentTranslate =(key: string, fallback: string) => string
 
@@ -74,6 +75,9 @@ export type PdfLine = {
   servicePeriodEnd: Date | string | null
   /** Part 2: why this credit line exists (from line metadata), rendered in the document language. */
   creditReason?: CreditReason | null
+  /** UC-B11: VAT category snapshot of the line (null / omitted without one). */
+  taxCategoryCode?: string | null
+  taxCategoryLabel?: string | null
 }
 
 export type InvoiceDocumentModel = {
@@ -90,7 +94,8 @@ export type InvoiceDocumentModel = {
     align: Array<'left' | 'right'>
     rows: string[][]
   }
-  vatSummary: { heading: string; headers: string[]; rows: string[][] }
+  /** `categorized`: some row carries a VAT category label (UC-B11); the template widens the rate column. */
+  vatSummary: { heading: string; headers: string[]; rows: string[][]; categorized?: boolean }
   totals: Array<[string, string]>
   payment: { heading: string; lines: string[] } | null
   footer: string[]
@@ -170,8 +175,12 @@ export function buildInvoiceDocumentModel(params: {
   buyer: PdfBuyer
   language: string
   translate: DocumentTranslate
+  /** Billing setting `servicePeriodEndDisplay` (display only); default `last_day`. */
+  periodEndDisplay?: ServicePeriodEndDisplay
 }): InvoiceDocumentModel {
   const { invoice, lines, seller, buyer, translate: t } = params
+  const endDisplay = params.periodEndDisplay ?? 'last_day'
+  const periodEnd = (value: Date | string) => displayPeriodEnd(value, endDisplay)
   const locale = documentLocale(params.language)
   const money = (value: string | number) => plain(formatDocumentMoney(value, invoice.currencyCode, locale))
   const date = (value: Date | string | null | undefined) => plain(formatDocumentDate(value, locale))
@@ -187,7 +196,7 @@ export function buildInvoiceDocumentModel(params: {
   if (invoice.periodStart && invoice.periodEnd) {
     meta.push([
       t('billing.pdf.meta.service_period', 'Service period'),
-      `${date(invoice.periodStart)} – ${date(invoice.periodEnd)}`,
+      `${date(invoice.periodStart)}${PERIOD_DATE_SEPARATOR}${date(periodEnd(invoice.periodEnd))}`,
     ])
   }
   if (invoice.correctsNumber) {
@@ -216,11 +225,15 @@ export function buildInvoiceDocumentModel(params: {
   const rows = lines.map((line, index) => {
     const servicePeriod = lineServicePeriod(line)
     const described = servicePeriod
-      ? `${line.description} (${date(servicePeriod.start)} – ${date(servicePeriod.end)})`
-      : localizeDescriptionPeriod(line.description, (day) => date(day))
-    const description = line.creditReason
+      ? `${line.description} (${date(servicePeriod.start)}${PERIOD_DATE_SEPARATOR}${date(periodEnd(servicePeriod.end))})`
+      : localizeDescriptionPeriod(line.description, (day) => date(day), endDisplay)
+    const withReason = line.creditReason
       ? `${described}\n${t('billing.pdf.credit_reason', 'Reason')}: ${creditReasonText(line.creditReason, t, (day) => date(day))}`
       : described
+    // UC-B11: the line's VAT category, so a reader can match it to its summary row.
+    const description = line.taxCategoryCode
+      ? `${withReason}\n${t('billing.pdf.tax_category', 'VAT category')}: ${line.taxCategoryLabel || line.taxCategoryCode}`
+      : withReason
     return [
       String(index + 1),
       description,
@@ -233,20 +246,18 @@ export function buildInvoiceDocumentModel(params: {
     ]
   })
 
-  // VAT summary: sums of the (already rounded) line amounts per rate, so the
-  // summary always adds up to the document totals (B-D2).
-  const byRate = new Map<number, { net: number; tax: number; gross: number }>()
-  for (const line of lines) {
-    const rate = Number.parseFloat(line.taxRate) || 0
-    const bucket = byRate.get(rate) ?? { net: 0, tax: 0, gross: 0 }
-    bucket.net += Number.parseFloat(line.netAmount) || 0
-    bucket.tax += Number.parseFloat(line.taxAmount) || 0
-    bucket.gross += Number.parseFloat(line.grossAmount) || 0
-    byRate.set(rate, bucket)
-  }
-  const vatRows = [...byRate.entries()]
-    .sort(([a], [b]) => b - a)
-    .map(([rate, sums]) => [plain(formatPercent(rate, locale)), money(sums.net), money(sums.tax), money(sums.gross)])
+  // VAT summary: sums of the (already rounded) line amounts per rate and VAT
+  // category (UC-B11), so the summary always adds up to the document totals
+  // (B-D2). A category row prints its label next to the rate.
+  const vatGroups = groupVatSummary(lines)
+  const vatRows = vatGroups.map((group) => [
+    group.category
+      ? `${plain(formatPercent(group.rate, locale))} (${group.categoryLabel ?? group.category})`
+      : plain(formatPercent(group.rate, locale)),
+    money(group.net),
+    money(group.tax),
+    money(group.gross),
+  ])
 
   const isCredit = invoice.documentType === 'credit_memo'
   const totals: Array<[string, string]> = [
@@ -324,6 +335,7 @@ export function buildInvoiceDocumentModel(params: {
         t('billing.pdf.columns.gross', 'Gross'),
       ],
       rows: vatRows,
+      categorized: vatGroups.some((group) => group.category !== null),
     },
     totals,
     payment,

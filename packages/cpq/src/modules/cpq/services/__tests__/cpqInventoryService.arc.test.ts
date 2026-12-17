@@ -447,7 +447,7 @@ describe('applyAmendment with devices (assets, #126)', () => {
     // The device line never touches a subscription item.
     expect(bundle.status).toBe('active')
     expect(result.changeLog.lineChanges).toEqual([
-      { action: 'retire_asset', assetId: 'asset-ont', quoteLineId: 'ql-ont', status: 'returned' },
+      { action: 'retire_asset', assetId: 'asset-ont', quoteLineId: 'ql-ont', status: 'returned', name: 'ONT' },
     ])
   })
 
@@ -536,6 +536,118 @@ describe('applyAmendment: device returned by its item cancel (#126 review)', () 
 
     expect(device.status).toBe('returned')
     const retired = (result.changeLog.lineChanges as Array<Record<string, unknown>>).filter((c) => c.action === 'retire_asset')
-    expect(retired).toEqual([{ action: 'retire_asset', assetId: 'asset-ont', quoteLineId: null, status: 'returned' }])
+    expect(retired).toEqual([{ action: 'retire_asset', assetId: 'asset-ont', quoteLineId: null, status: 'returned', name: 'ONT' }])
+  })
+})
+
+describe('applyAmendment: plan change keeps the loaned device and renames the subscription (Walix items 4, 5)', () => {
+  /**
+   * SUB-1 "Walix Plus 600 Mbps, ONT de fibra" with the plan item (bundle) and
+   * its installed ONT. The amend removes the old plan (and the mirrored ONT
+   * line) and adds the new plan with its default ONT line.
+   */
+  function arrangePlanChange(opts: { ontStatus?: string; newOntOfferingId?: string; keepBundle?: boolean } = {}) {
+    const { em, service } = makeService()
+    const sub = fakeSub({ name: 'Walix Plus 600 Mbps, ONT de fibra', mrcAmount: '60' })
+    const oldPlan = fakeItem({ id: 'item-600', name: 'Walix Plus 600 Mbps', mrcAmount: '60', offeringId: 'off-600' })
+    const ont = {
+      id: 'asset-ont', subscriptionId: 'sub-1', subscriptionItemId: 'item-600', name: 'ONT de fibra', code: 'AST-1',
+      offeringId: 'off-ont', productId: 'prod-ont', specId: 'spec-ont', status: opts.ontStatus ?? 'active', quantity: 1,
+      configuration: { serial: 'ZTEG12345678', brand: 'zte', model: 'zte_f670l' },
+    }
+    const items = new Map<string, Record<string, unknown>>([[oldPlan.id, oldPlan]])
+    em.findOne.mockImplementation(async (entity: unknown, where: Record<string, unknown>) => {
+      const name = (entity as { name?: string }).name
+      if (name === 'CpqInventorySubscription') return sub
+      if (name === 'CpqInventorySubscriptionItem') return items.get(String(where.id)) ?? null
+      if (name === 'CpqInventoryAsset') return where.id === ont.id ? ont : null
+      return null
+    })
+    em.find.mockImplementation(async (entity: unknown, where: Record<string, unknown>) => {
+      const name = (entity as { name?: string }).name
+      if (name === 'CpqProductSpecification') return [{ id: 'spec-900', isAssetizable: false }, { id: 'spec-ont', isAssetizable: true }]
+      if (name === 'CpqInventoryAsset') {
+        const byItem = where.subscriptionItemId as { $in?: string[] } | string | undefined
+        const itemIds = typeof byItem === 'string' ? [byItem] : byItem?.$in
+        if (itemIds && !itemIds.includes(ont.subscriptionItemId as string)) return []
+        return [ont]
+      }
+      if (name === 'CpqInventorySubscriptionItem') return Array.from(items.values())
+      return []
+    })
+    const lineChanges: ArcLineChange[] = opts.keepBundle
+      ? [
+          { action: 'modify', sourceSubscriptionItemId: 'item-600', quoteLineId: 'ql-600', modifyPatch: {} },
+          { action: 'cancel', sourceAssetId: ont.id, quoteLineId: 'ql-ont-old' },
+          {
+            action: 'add', quoteLineId: 'ql-ont-new', parentQuoteLineId: 'ql-600',
+            itemInput: { name: 'ONT de fibra', specId: 'spec-ont', offeringId: 'off-ont', nrcAmount: 0, mrcAmount: 0 },
+          },
+        ]
+      : [
+          { action: 'cancel', sourceSubscriptionItemId: 'item-600', quoteLineId: 'ql-600' },
+          { action: 'cancel', sourceAssetId: ont.id, quoteLineId: 'ql-ont-old' },
+          {
+            action: 'add', quoteLineId: 'ql-900',
+            itemInput: { name: 'Walix Plus 900 Mbps', specId: 'spec-900', offeringId: 'off-900', mrcAmount: 90, nrcAmount: 0 },
+          },
+          {
+            action: 'add', quoteLineId: 'ql-ont-new', parentQuoteLineId: 'ql-900',
+            itemInput: { name: 'ONT de fibra', specId: 'spec-ont', offeringId: opts.newOntOfferingId ?? 'off-ont', nrcAmount: 0, mrcAmount: 0 },
+          },
+        ]
+    const run = () =>
+      service.applyAmendment(
+        { subscriptionId: 'sub-1', sourceQuoteId: 'q', sourceOrderId: 'o', performedByUserId: null, lineChanges },
+        SCOPE,
+      )
+    return { em, sub, oldPlan, ont, run }
+  }
+
+  const createdAssets = (em: ReturnType<typeof makeService>['em']) =>
+    em.create.mock.calls.map(([, data]) => data as Record<string, unknown>).filter((data) => data.code !== undefined && data.assetType !== undefined)
+
+  it('moves the installed device under the new plan item, with its details, instead of returning it', async () => {
+    const { em, sub, oldPlan, ont, run } = arrangePlanChange()
+    const result = await run()
+
+    expect(oldPlan.status).toBe('terminated')
+    expect(ont.status).toBe('active')
+    expect(ont.configuration).toEqual({ serial: 'ZTEG12345678', brand: 'zte', model: 'zte_f670l' })
+    const newPlan = em.create.mock.calls.map(([, data]) => data as Record<string, unknown>).find((data) => data.name === 'Walix Plus 900 Mbps')
+    expect(newPlan).toBeDefined()
+    expect(ont.subscriptionItemId).toBe(newPlan!.id)
+    expect(createdAssets(em)).toEqual([])
+
+    const summary = result.changeLog.lineChanges as Array<Record<string, unknown>>
+    expect(summary.filter((c) => c.action === 'retire_asset' || c.action === 'add_asset')).toEqual([])
+    expect(summary).toContainEqual({
+      action: 'move_asset', assetId: 'asset-ont', quoteLineId: 'ql-ont-new', fromItemId: 'item-600', toItemId: newPlan!.id, name: 'ONT de fibra', status: 'active',
+    })
+    // Item 5: the subscription is named after the new plan.
+    expect(sub.name).toBe('Walix Plus 900 Mbps, ONT de fibra')
+  })
+
+  it('still returns the device and adds a pending one when the new plan brings another device', async () => {
+    const { em, ont, run } = arrangePlanChange({ newOntOfferingId: 'off-ont-wifi6' })
+    const result = await run()
+    expect(ont.status).toBe('returned')
+    expect(createdAssets(em)).toEqual([expect.objectContaining({ offeringId: 'off-ont-wifi6', status: 'pending' })])
+    expect((result.changeLog.lineChanges as Array<Record<string, unknown>>).some((c) => c.action === 'move_asset')).toBe(false)
+  })
+
+  it('does not carry over a device that was never delivered', async () => {
+    const { em, ont, run } = arrangePlanChange({ ontStatus: 'pending' })
+    await run()
+    expect(ont.status).toBe('cancelled')
+    expect(createdAssets(em)).toEqual([expect.objectContaining({ offeringId: 'off-ont', status: 'pending' })])
+  })
+
+  it('keeps a device swap under a kept plan a swap (return + new pending device)', async () => {
+    const { em, sub, ont, run } = arrangePlanChange({ keepBundle: true })
+    await run()
+    expect(ont.status).toBe('returned')
+    expect(createdAssets(em)).toEqual([expect.objectContaining({ offeringId: 'off-ont', status: 'pending', subscriptionItemId: 'item-600' })])
+    expect(sub.name).toBe('Walix Plus 600 Mbps, ONT de fibra')
   })
 })

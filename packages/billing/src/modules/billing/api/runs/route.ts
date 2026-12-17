@@ -172,7 +172,10 @@ export const openApi = createBillingCrudOpenApi({
       '`mode=real` (default) persists drafts and advances state; `mode=test` persists ' +
       'test-flagged drafts for every cycle without advancing state; `mode=dry` simulates ' +
       'every cycle in memory and persists nothing. Per-cycle results are on each outcome\'s ' +
-      '`cycles`. Returns HTTP 409 (`billing.run.lock_busy`) when another run is in flight ' +
-      'for the same tenant.',
+      '`cycles`. The run row is written first with status `running` and the accounts are ' +
+      'committed in chunks of 500, so `summary.progress { done, total }` and the outcomes ' +
+      'are visible while it runs; on an error the run ends `failed` with `summary.error` and ' +
+      'keeps the chunks already committed. Returns HTTP 409 (`billing.run.lock_busy`) when ' +
+      'another run is in flight for the same tenant.',
   },
 })

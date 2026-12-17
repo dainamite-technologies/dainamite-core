@@ -108,8 +108,9 @@ export const openApi = {
         '`scheduledRunEnabled` (opt-in daily real Bill Run, default false) and `scheduledRunTime` ' +
         '(`HH:MM`, 24-hour, UTC, default `02:00`), `capabilities.gatewayTopups`, ' +
         '`capabilities.scheduledRuns` (the scheduler module is installed) and ' +
-        '`completeness { ready, missing[] }` (posting needs `legalName`, `sellerAddress`, `taxId`, `iban`). ' +
-        'The row is created with defaults on first read.',
+        '`completeness { ready, missing[] }` (posting needs `legalName`, `sellerAddress`, `taxId`, `iban`), ' +
+        '`allowFutureProcessingDates` and `taxCategories` (VAT categories: `[{ code, labels: { en, es, de, pl } }]`, ' +
+        'default `[]`). The row is created with defaults on first read.',
     },
     PUT: {
       tags: ['Billing'],
@@ -124,7 +125,11 @@ export const openApi = {
         '`triggeredBy: schedule`; a bad time gives 400 `billing.settings.error.schedule_time_invalid`. ' +
         'Turning it on gives 422 `billing.settings.error.scheduler_unavailable` without the scheduler module, ' +
         'or 422 `billing.settings.error.schedule_rejected` when the scheduler refuses the entry (for example ' +
-        'its active schedule limit); nothing is saved then.',
+        'its active schedule limit); nothing is saved then. `taxCategories` REPLACES the VAT category list ' +
+        '(max 20; `code` lowercase `[a-z][a-z0-9_]{0,31}`, unique; `labels` per invoice language, empty ones dropped): ' +
+        '400 `billing.settings.error.tax_category_code_invalid` / `billing.settings.error.tax_category_duplicate`; ' +
+        'removing a code still set on a billing item answers 409 `billing.settings.error.tax_category_in_use` ' +
+        'with `codes[]`. A category never changes amounts.',
       requestBody: { schema: billingSettingsUpdateSchema },
     },
   },

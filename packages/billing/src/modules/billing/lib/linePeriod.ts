@@ -64,7 +64,30 @@ const PERIOD_SUFFIX = / · (\d{4}-\d{2}-\d{2}) – (\d{4}-\d{2}-\d{2})$/
 export function localizeDescriptionPeriod(
   description: string | null | undefined,
   formatDay: (isoDay: string) => string,
+  periodEndDisplay: ServicePeriodEndDisplay = 'last_day',
 ): string {
   if (!description) return description ?? ''
-  return description.replace(PERIOD_SUFFIX, (_match, start: string, end: string) => ` · ${formatDay(start)}${PERIOD_DATE_SEPARATOR}${formatDay(end)}`)
+  return description.replace(
+    PERIOD_SUFFIX,
+    (_match, start: string, end: string) =>
+      ` · ${formatDay(start)}${PERIOD_DATE_SEPARATOR}${formatDay(String(displayPeriodEnd(end, periodEndDisplay)))}`,
+  )
+}
+
+/**
+ * How a customer document prints the end of a service period (billing
+ * setting `servicePeriodEndDisplay`, display only). Periods are stored with
+ * their last billed day as the end; `next_day` prints the day after it, so a
+ * monthly period reads "14 Dec - 14 Jan" instead of "14 Dec - 13 Jan".
+ */
+export type ServicePeriodEndDisplay = 'last_day' | 'next_day'
+
+/** The period end to print: the stored last day, or the day after it (`next_day`), as `YYYY-MM-DD`. */
+export function displayPeriodEnd(end: Date | string, mode: ServicePeriodEndDisplay = 'last_day'): Date | string {
+  if (mode !== 'next_day') return end
+  const day = end instanceof Date ? end.toISOString().slice(0, 10) : String(end).slice(0, 10)
+  const date = new Date(`${day}T00:00:00.000Z`)
+  if (Number.isNaN(date.getTime())) return end
+  date.setUTCDate(date.getUTCDate() + 1)
+  return date.toISOString().slice(0, 10)
 }

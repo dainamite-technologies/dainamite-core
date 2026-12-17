@@ -2,6 +2,7 @@
 import * as React from 'react'
 import type { RowData } from '@tanstack/react-table'
 import { DataTable, type DataTableProps } from '@open-mercato/ui/backend/DataTable'
+import { useSavedViewFilters } from './useSavedViewFilters'
 
 /**
  * Billing's DataTable, with two billing-wide layout defaults:
@@ -16,8 +17,12 @@ import { DataTable, type DataTableProps } from '@open-mercato/ui/backend/DataTab
  *     item terms off mid-word while the rest of the row stayed empty. Billing
  *     columns wrap instead; a column can still opt back in with
  *     `meta: { truncate: true }`.
+ *  3. Saved views keep their filters: a list with `perspective` and FilterBar
+ *     `filters` stores them as the advanced-filter tree the framework keeps
+ *     and restores them from it (`useSavedViewFilters`).
  */
-export function BillingDataTable<T extends RowData>(props: DataTableProps<T>) {
+export function BillingDataTable<T extends RowData>(input: DataTableProps<T>) {
+  const { props, overlay } = useSavedViewFilters(input)
   const columns = React.useMemo(
     () =>
       props.columns.map((column) => {
@@ -28,7 +33,12 @@ export function BillingDataTable<T extends RowData>(props: DataTableProps<T>) {
     [props.columns],
   ) as DataTableProps<T>['columns']
 
-  const table = <DataTable<T> {...props} columns={columns} />
+  const table = (
+    <>
+      <DataTable<T> {...props} columns={columns} />
+      {overlay}
+    </>
+  )
   if (props.embedded) return table
   return <div className="-mx-1 sm:-mx-2">{table}</div>
 }

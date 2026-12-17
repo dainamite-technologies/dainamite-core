@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { BillingItemPhase, BillingItemStatusPeriod, type BillingItem } from '../data/entities'
-import type { ItemBillingPeriod, ItemStatusPeriodState } from './servicePeriods'
+import type { AccountWindowState, ItemBillingPeriod, ItemStatusPeriodState } from './servicePeriods'
 import { resolvePhases, type PhaseDefinition, type ResolvedPhase } from './pricePhases'
 import { toIsoDate } from './dateOnly'
 import type { BillCycle } from './billCycle'
@@ -184,14 +184,30 @@ export type RecurringSchedules = {
   persist(updates: readonly import('./servicePeriods').StatusAppliedUpdate[], now: Date): void
 }
 
+/**
+ * `preloaded` hands in rows the Bill Run already read for its whole chunk
+ * (`billRunPreload.ts`); the status periods must be managed by `em`, which
+ * flushes their applied ranges.
+ */
 export async function loadRecurringSchedules(
   em: EntityManager,
   scope: Scope,
   items: readonly BillingItem[],
+  preloaded?: {
+    phases: Map<string, BillingItemPhase[]>
+    statuses: Map<string, BillingItemStatusPeriod[]>
+  },
+  /**
+   * Spec 2026-12-10 UC-B4: the account's unfunded windows (funded prepaid
+   * only, `lib/fundingReactivation.ts` `loadAccountWindows`), applied to
+   * every recurring item of the account. Omitted or empty = none.
+   */
+  accountWindows?: readonly AccountWindowState[],
 ): Promise<RecurringSchedules> {
   const ids = items.map((item) => item.id)
-  const phases = await loadPhasesByItem(em, scope, ids)
-  const statuses = await loadStatusPeriodsByItem(em, scope, ids, { includeDeletedApplied: true })
+  const phases = preloaded?.phases ?? (await loadPhasesByItem(em, scope, ids))
+  const statuses =
+    preloaded?.statuses ?? (await loadStatusPeriodsByItem(em, scope, ids, { includeDeletedApplied: true }))
   const rowsById = new Map<string, BillingItemStatusPeriod>()
   for (const list of statuses.values()) for (const row of list) rowsById.set(row.id, row)
   const applied = new Map<string, { appliedFrom: Date | string | null; appliedTo: Date | string | null }>()
@@ -215,6 +231,7 @@ export async function loadRecurringSchedules(
           ...statusRowToState(row),
           ...(applied.get(row.id) ?? {}),
         })),
+        ...(accountWindows && accountWindows.length > 0 ? { accountWindows } : {}),
       }
     },
     remember(updates) {

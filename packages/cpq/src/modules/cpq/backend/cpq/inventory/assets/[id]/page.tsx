@@ -1,11 +1,15 @@
 "use client"
 import * as React from 'react'
 import { useRouter, useParams } from 'next/navigation'
-import { useT } from '@open-mercato/shared/lib/i18n/context'
+import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { formatDisplayDate, formatDisplayDateTime } from '@open-mercato/ui/primitives/date-format'
 import { Alert } from '@open-mercato/ui/primitives/alert'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { FormHeader } from '@open-mercato/ui/backend/forms'
+import { CustomerLink } from '../../../../../components/CustomerLink'
+import { DetailHeaderActions } from '../../../../../components/DetailHeaderActions'
+import { CPQ_ASSET_HEADER_ACTIONS } from '../../../../../lib/detailHeaderActions'
 import {
   assetStatusMap,
   type AssetStatus,
@@ -13,10 +17,19 @@ import {
 import { StatusPath } from '../../../../../components/StatusPath'
 import { buildInventoryStatusLabels, inventoryStatusLabel } from '../../shared'
 import { assetTypeLabel, chargeTypeLabel, configurationEntries, type ConfigurationAttribute } from '../../../../../lib/viewText'
+import { activeFulfillmentAttributes, type FulfillmentAttributeView } from '../../../../../lib/fulfillmentAttributes'
+import { formatDesignTimeValue } from '../../../../../lib/designTimeAttributes'
+import { AssetDeviceDetailsDialog } from './_components/AssetDeviceDetailsDialog'
+
+/** A specification attribute as the spec route returns it (fulfillment fields included, UC-C2). */
+type SpecAttribute = ConfigurationAttribute & FulfillmentAttributeView
 
 type AssetDetail = {
   id: string
   customerId: string
+  /** Customer display name (person or company), resolved by the GET; null when it cannot be read. */
+  customerName?: string | null
+  customerKind?: 'person' | 'company' | null
   subscriptionId: string | null
   subscriptionItemId: string | null
   productId: string | null
@@ -35,6 +48,8 @@ type AssetDetail = {
   configuration: Record<string, unknown>
   charges: Array<Record<string, unknown>> | null
   sourceQuoteId: string | null
+  /** The source quote is internal (order entry, spec 2026-12-15 C1): no Source Quote field. */
+  sourceQuoteInternal?: boolean
   sourceOrderId: string | null
   sourceQuoteLineId: string | null
   metadata: Record<string, unknown> | null
@@ -58,6 +73,7 @@ function fmt(amount: number | string, currency: string): string {
 
 export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
+  const locale = useLocale()
   const router = useRouter()
   const urlParams = useParams()
   const assetId = (props.params?.id ?? urlParams?.id) as string
@@ -66,13 +82,15 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const [customerName, setCustomerName] = React.useState<string | null>(null)
+  const [customerKind, setCustomerKind] = React.useState<'person' | 'company' | null>(null)
   const [subscriptionName, setSubscriptionName] = React.useState<string | null>(null)
   // Resolved names for the other ID references on the page.
   const [productName, setProductName] = React.useState<string | null>(null)
   const [offeringName, setOfferingName] = React.useState<string | null>(null)
   const [specName, setSpecName] = React.useState<string | null>(null)
   // The specification's attributes name the configuration keys and options.
-  const [specAttributes, setSpecAttributes] = React.useState<ConfigurationAttribute[]>([])
+  const [specAttributes, setSpecAttributes] = React.useState<SpecAttribute[]>([])
+  const [deviceDetailsOpen, setDeviceDetailsOpen] = React.useState(false)
   const [sourceQuoteNumber, setSourceQuoteNumber] = React.useState<string | null>(null)
   const [sourceOrderNumber, setSourceOrderNumber] = React.useState<string | null>(null)
   const [transitioning, setTransitioning] = React.useState(false)
@@ -107,16 +125,12 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
         if (!cancelled) {
           setAsset(data)
 
-          // Resolve names for every FK reference. Each lookup is fire-and-
+          // The GET resolves the customer's name, for a person and a company alike.
+          setCustomerName(data.customerName ?? null)
+          setCustomerKind(data.customerKind ?? null)
+
+          // Resolve names for the other FK references. Each lookup is fire-and-
           // forget; the UI falls back to a short UUID until the name lands.
-          fetch(`/api/customers/companies?id=${data.customerId}&pageSize=1`)
-            .then((r) => r.json())
-            .then((result) => {
-              const items = result.items ?? result ?? []
-              const c = items[0]
-              if (c && !cancelled) setCustomerName(c.display_name || c.displayName || c.name || null)
-            })
-            .catch(() => {})
 
           if (data.subscriptionId) {
             fetch(`/api/cpq/inventory/subscriptions?id=${data.subscriptionId}`)
@@ -158,7 +172,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
               })
               .catch(() => {})
           }
-          if (data.sourceQuoteId) {
+          if (data.sourceQuoteId && !data.sourceQuoteInternal) {
             fetch(`/api/cpq/quotes/${data.sourceQuoteId}`)
               .then((r) => (r.ok ? r.json() : null))
               .then((q) => {
@@ -206,7 +220,11 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   const currency = asset.currencyCode || 'USD'
   const statusTransitions = ALLOWED_TRANSITIONS[asset.status] ?? []
   const statusLabels = buildInventoryStatusLabels(t, ASSET_STATUSES)
-  const configuration = configurationEntries(t, asset.configuration, specAttributes)
+  // UC-C2: device details captured at installation get their own section.
+  const deviceAttributes = activeFulfillmentAttributes(specAttributes)
+  const deviceKeys = new Set(deviceAttributes.map((attribute) => attribute.code))
+  const configuration = configurationEntries(t, asset.configuration, specAttributes).filter((entry) => !deviceKeys.has(entry.key))
+  const yesNo = { yes: t('cpq.common.yes', 'Yes'), no: t('cpq.common.no', 'No') }
 
   return (
     <div className="space-y-6">
@@ -228,6 +246,13 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <Tag variant="brand">{assetTypeLabel(t, asset.assetType)}</Tag>
             {transitioning && <Spinner />}
           </div>
+        }
+        actionsContent={
+          <DetailHeaderActions
+            spotId={CPQ_ASSET_HEADER_ACTIONS.spotId}
+            context={{ recordId: assetId, record: asset }}
+            actions={[]}
+          />
         }
       />
 
@@ -260,8 +285,8 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <Field label={t('cpq.inventory.assets.detail.fields.assetType', 'Asset Type')} value={assetTypeLabel(t, asset.assetType)} />
             <Field label={t('cpq.inventory.assets.detail.fields.currency', 'Currency')} value={currency} />
             <Field label={t('cpq.inventory.assets.detail.fields.quantity', 'Quantity')} value={String(asset.quantity)} />
-            {asset.purchaseDate && <Field label={t('cpq.inventory.assets.detail.fields.purchaseDate', 'Purchase Date')} value={new Date(asset.purchaseDate).toLocaleDateString()} />}
-            {asset.deliveryDate && <Field label={t('cpq.inventory.assets.detail.fields.deliveryDate', 'Delivery Date')} value={new Date(asset.deliveryDate).toLocaleDateString()} />}
+            {asset.purchaseDate && <Field label={t('cpq.inventory.assets.detail.fields.purchaseDate', 'Purchase Date')} value={formatDisplayDate(asset.purchaseDate.slice(0, 10), locale) ?? asset.purchaseDate} />}
+            {asset.deliveryDate && <Field label={t('cpq.inventory.assets.detail.fields.deliveryDate', 'Delivery Date')} value={formatDisplayDate(asset.deliveryDate.slice(0, 10), locale) ?? asset.deliveryDate} />}
           </div>
           {asset.description && (
             <div className="pt-1">
@@ -278,8 +303,8 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
             <p className="text-lg font-semibold font-mono">{fmt(asset.purchasePrice, currency)}</p>
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
-            <Field label={t('cpq.inventory.assets.detail.fields.customer', 'Customer')} value={customerName ?? `${asset.customerId.slice(0, 12)}…`} />
-            <Field label={t('cpq.inventory.assets.detail.fields.created', 'Created')} value={new Date(asset.createdAt).toLocaleString()} />
+            <Field label={t('cpq.inventory.assets.detail.fields.customer', 'Customer')} value={<CustomerLink customerId={asset.customerId} customerKind={customerKind} name={customerName} />} />
+            <Field label={t('cpq.inventory.assets.detail.fields.created', 'Created')} value={formatDisplayDateTime(asset.createdAt, locale) ?? asset.createdAt} />
             {asset.subscriptionId && (
               <RefField
                 label={t('cpq.inventory.assets.detail.fields.linkedSubscription', 'Linked Subscription')}
@@ -312,7 +337,7 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
                 onClick={() => router.push(`/backend/catalog/products/${asset.productId}`)}
               />
             )}
-            {asset.sourceQuoteId && (
+            {asset.sourceQuoteId && !asset.sourceQuoteInternal && (
               <RefField
                 label={t('cpq.inventory.assets.detail.fields.sourceQuote', 'Source Quote')}
                 name={sourceQuoteNumber ?? undefined}
@@ -331,6 +356,44 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
           </div>
         </div>
       </div>
+
+      {/* Device details (spec 2026-12-10 UC-C2): fulfillment-time values, editable after installation. */}
+      {deviceAttributes.length > 0 && (
+        <div className="rounded-lg border bg-card p-4" data-testid="cpq-asset-device-details">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <h3 className="text-sm font-medium">{t('cpq.inventory.assets.deviceDetails.title', 'Device details')}</h3>
+            <Button type="button" variant="outline" size="sm" onClick={() => setDeviceDetailsOpen(true)} data-testid="cpq-asset-device-details-edit">
+              {t('cpq.common.edit', 'Edit')}
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1">
+            {deviceAttributes.map((attribute) => {
+              const text = formatDesignTimeValue(
+                { attributeType: attribute.attributeType ?? 'text', defaultValue: null },
+                asset.configuration?.[attribute.code],
+                [...(attribute.options ?? [])],
+                yesNo,
+              )
+              return (
+                <div key={attribute.code} className="text-xs">
+                  <span className="text-muted-foreground">{attribute.name}: </span>
+                  <span className="font-medium">{text || '-'}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {deviceDetailsOpen && (
+        <AssetDeviceDetailsDialog<AssetDetail>
+          assetId={asset.id}
+          attributes={deviceAttributes}
+          configuration={asset.configuration ?? {}}
+          onClose={() => setDeviceDetailsOpen(false)}
+          onSaved={(saved) => setAsset((prev) => (prev ? { ...prev, ...saved } : saved))}
+        />
+      )}
 
       {/* Configuration */}
       {configuration.length > 0 && (
@@ -394,11 +457,11 @@ export default function AssetDetailPage(props: { params?: { id?: string } }) {
   )
 }
 
-function Field({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function Field({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
   return (
     <div>
       <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</p>
+      <div className={`text-sm ${mono ? 'font-mono' : ''}`}>{value}</div>
     </div>
   )
 }

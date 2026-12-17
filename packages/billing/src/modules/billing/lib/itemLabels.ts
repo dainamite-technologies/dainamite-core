@@ -28,6 +28,29 @@ export function itemTypeLabel(t: LabelTranslate, type: string | null | undefined
   }
 }
 
+/**
+ * Short line type for a tag (invoice and statement lines, the items list):
+ * "Recurring", "One-time", "Usage", and on invoice lines "Top-up" (receipt)
+ * and "Manual". An unknown type reads "Unknown type".
+ */
+export function itemTypeTagLabel(t: LabelTranslate, type: string | null | undefined): string {
+  switch (type) {
+    case 'one_time':
+      return t('billing.items.type.one_time', 'One-time')
+    case 'recurring':
+      return t('billing.items.type.recurring', 'Recurring')
+    case 'usage':
+      return t('billing.items.type.usage', 'Usage')
+    // Invoice lines only: a top-up receipt line and an operator-added line.
+    case 'receipt':
+      return t('billing.items.type.receipt', 'Top-up')
+    case 'manual':
+      return t('billing.items.type.manual', 'Manual')
+    default:
+      return t('billing.items.type.unknown', 'Unknown type')
+  }
+}
+
 export function statusLabel(t: LabelTranslate, status: ItemStatus | string | null | undefined): string {
   switch (status) {
     case 'paused':

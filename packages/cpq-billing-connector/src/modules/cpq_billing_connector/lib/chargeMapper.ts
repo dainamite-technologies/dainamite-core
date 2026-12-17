@@ -61,6 +61,12 @@ export type CpqCharge = {
   amount?: number
   unitPrice?: number
   description: string
+  /**
+   * The CPQ charge name(s) behind this charge (e.g. "Servicio mensual"), sent
+   * by CPQ when every contributing charge has one. Used as the item text only
+   * with the `invoice_line_charge_names` setting (`lib/invoiceLineDescriptions.ts`).
+   */
+  name?: string
   billingPeriod?: CpqChargeBillingPeriod
   phases?: CpqChargePhase[]
 }

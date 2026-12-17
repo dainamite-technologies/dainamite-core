@@ -8,12 +8,18 @@ import {
   resolveActiveOrganizationId,
 } from '@open-mercato/shared/lib/auth/organizationScope'
 import { buildQueryParams } from '@open-mercato/shared/lib/crud/query-params'
-import { billingPaymentListQuerySchema } from '../../data/validators'
+import {
+  billingPaymentListQuerySchema,
+  paymentExternalReferenceSchema,
+  paymentMethodSchema,
+  requireMethodWithReference,
+} from '../../data/validators'
+import { customerAccountsClause } from '../../lib/customerAccountsFilter'
 import { runCommandRoute } from '../../lib/commandRoute'
 
 /**
  * `GET /api/billing/payments` — the payment register (Spec C), newest first.
- * Filters: status, billAccountId, importId, receivedFrom / receivedTo,
+ * Filters: status, billAccountId, customerId (+ customerKind), importId, receivedFrom / receivedTo,
  * search (reference / payer name / payer account). Rows carry the account
  * name (joined). Hand-written SQL like the invoice list.
  *
@@ -69,6 +75,11 @@ export async function GET(req: Request) {
       where.push(clause)
       params.push(value)
     }
+    const customer = customerAccountsClause('p.bill_account_id', { tenantId: auth.tenantId, organizationId }, query)
+    if (customer) {
+      where.push(customer.sql)
+      params.push(...customer.params)
+    }
     if (query.search) {
       const like = `%${query.search.replace(/[%_\\]/g, (m) => `\\${m}`)}%`
       where.push('(p.reference ILIKE ? OR p.payer_name ILIKE ? OR p.payer_account ILIKE ?)')
@@ -110,7 +121,9 @@ const createBodySchema = z.object({
   payerName: z.string().trim().max(255).optional(),
   payerAccount: z.string().trim().max(64).optional(),
   billAccountId: z.string().uuid().optional(),
-})
+  method: paymentMethodSchema.optional(),
+  externalReference: paymentExternalReferenceSchema.optional(),
+}).superRefine(requireMethodWithReference)
 
 export async function POST(req: Request) {
   return runCommandRoute(req, {
@@ -130,18 +143,22 @@ export const openApi = {
       description:
         'Payment register (bank CSV lines, manual entries, gateway captures). Filters: status ' +
         '(`unmatched | matched | partially_allocated | allocated | ignored | converted_to_topup`), billAccountId, ' +
-        'importId, receivedFrom / receivedTo (YYYY-MM-DD), search (reference, payer). pageSize ≤ 100.',
+        'customerId (all not deleted accounts of one CRM person or company; optional customerKind narrows it; payments ' +
+        'without an account have no customer), importId, receivedFrom / receivedTo (YYYY-MM-DD), search (reference, payer). pageSize ≤ 100.',
       query: billingPaymentListQuerySchema,
+      errors: [{ status: 400, description: 'Invalid query (for example customerKind without customerId)' }],
     },
     POST: {
       tags: ['Billing'],
       summary: 'Record a payment manually',
       description:
         'Creates a manual payment. With `billAccountId` it is matched and applied as credit to the ' +
-        "account's open invoices (oldest due first); otherwise it stays unmatched.",
+        "account's open invoices (oldest due first); otherwise it stays unmatched. With `method` and " +
+        '`externalReference` (both or neither) the entry is idempotent: the same reference with the same data ' +
+        'returns the original payment, with different data it is refused (409 `billing.payment.reference_conflict`).',
       requestBody: { schema: createBodySchema },
       responses: [{ status: 200, description: '`{ paymentId, status, unallocatedAmount }`' }],
-      errors: [{ status: 409, description: '`billing.payment.currency_mismatch`' }],
+      errors: [{ status: 409, description: '`billing.payment.currency_mismatch` / `reference_conflict`' }],
     },
   },
 }

@@ -2,6 +2,8 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A package Turbopack keeps external must be hoisted to the same path in the Dockerfile's `builder` and `runner` installs, or the container dies with `Failed to load external module <name>-<hash>`.** (2026-12-17, `Dockerfile`, Open Mercato 0.10.1 upgrade)
+  `.mercato/next/node_modules/<name>-<hash>` is a symlink to the path in the full install; `yarn workspaces focus --all --production` can hoist differently (0.10.1 moved `postcss`; `prettier`, used by `@react-email/render`, was already off). The `runner` stage now fails on dangling links. Fix one by adding the package to the root `dependencies`; do not remove `postcss` / `prettier` there as "unused".
 - **Never run `next build` on the host that serves the app; skipping its type check does not make it small.** (2026-12-16, `.github/workflows/docker-image.yml`)
   A Coolify build on the VPS (about 6.5 GB already in use) stalled at `Running TypeScript` and hung the server. Peak physical footprint of the build on a 10-core Mac: 7.1 GB as is, 9.4 GB with `ignoreBuildErrors` (9 page-data workers start while Turbopack's ~5 GB is still held), 7.0 GB with that plus `experimental.cpus: 2`. Build the image in GitHub Actions and let the server pull it.
 - **To test the Dockerfile's `runner` stage without a full `next build`, replace the builder stage with a local folder.** (2026-12-16, `Dockerfile`)

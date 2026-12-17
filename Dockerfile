@@ -121,6 +121,18 @@ COPY --chown=omuser:omuser --from=builder /app/public ./public
 COPY --chown=omuser:omuser --from=builder /app/src ./src
 COPY --chown=omuser:omuser --from=builder /app/types ./types
 COPY --chown=omuser:omuser --from=builder /app/.mercato ./.mercato
+# Turbopack links each external package by its node_modules path in the builder
+# (.mercato/next/node_modules/<name>-<hash>). This stage installs production
+# packages only, so yarn can hoist the same package elsewhere and leave the link
+# dangling: the server then fails with "Failed to load external module". Fail the
+# build instead. Fix: make the package a direct dependency in package.json (why
+# `postcss` and `prettier` are there), so both installs put it at the root.
+RUN broken="$(find .mercato/next/node_modules -type l ! -exec test -e {} \; -print)"; \
+    if [ -n "$broken" ]; then \
+      echo "Dangling Turbopack externals (hoisted differently in this stage):"; \
+      for link in $broken; do echo "  $link -> $(readlink "$link")"; done; \
+      exit 1; \
+    fi
 COPY --chown=omuser:omuser --from=builder /app/next.config.ts ./next.config.ts
 COPY --chown=omuser:omuser --from=builder /app/postcss.config.mjs ./postcss.config.mjs
 COPY --chown=omuser:omuser --from=builder /app/components.json ./components.json

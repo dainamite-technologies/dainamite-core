@@ -6,7 +6,8 @@
  *     (a later failed resend does not undo it, the customer has the document);
  *   - `failed`: every attempt failed (the reason is in the log);
  *   - `not_sent`: a posted, real document with no attempt yet;
- *   - `null`: not applicable, drafts and test-run documents are never emailed.
+ *   - `null`: not applicable, drafts, test-run documents and top-up receipts
+ *     are never emailed (auto-send skips receipts, the detail has no Send).
  *
  * `sent` means "accepted by the provider", not "delivered to the inbox":
  * bounces arrive later and are not tracked yet.
@@ -23,7 +24,7 @@ function deliveriesSql(alias: string): string {
 }
 
 function applicableSql(alias: string): string {
-  return `(${alias}.status <> 'draft' AND NOT ${alias}.test_run)`
+  return `(${alias}.status <> 'draft' AND NOT ${alias}.test_run AND ${alias}.document_type <> 'receipt')`
 }
 
 function hasSentSql(alias: string): string {
@@ -44,7 +45,7 @@ export function deliveryStatusSql(alias: string): string {
   )
 }
 
-/** WHERE clause for `?delivery=<state>`; drafts and test documents never match. */
+/** WHERE clause for `?delivery=<state>`; drafts, test documents and receipts never match. */
 export function deliveryFilterSql(alias: string, state: InvoiceDeliveryState): string {
   const applicable = applicableSql(alias)
   switch (state) {

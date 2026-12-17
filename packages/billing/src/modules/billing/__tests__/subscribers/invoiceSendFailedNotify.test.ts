@@ -62,3 +62,26 @@ describe('invoice send failed notification', () => {
     expect(createForFeature).not.toHaveBeenCalled()
   })
 })
+
+describe('invoice send failed subscriber handle', () => {
+  const createForFeature = jest.fn()
+  beforeAll(() => {
+    jest.doMock('@open-mercato/core/modules/notifications/lib/notificationService', () => ({
+      resolveNotificationService: () => ({ createForFeature }),
+    }))
+  })
+
+  it('never throws when the notification cannot be created (persistent subscribers must not re-run)', async () => {
+    const { createRequestContainer } = jest.requireMock('@open-mercato/shared/lib/di/container') as {
+      createRequestContainer: jest.Mock
+    }
+    createRequestContainer.mockResolvedValue({ resolve: () => null })
+    createForFeature.mockRejectedValueOnce(new Error('db down'))
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { default: handle } = await import('../../subscribers/invoice-send-failed-notify')
+    await expect(handle(payload)).resolves.toBeUndefined()
+    expect(createForFeature).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+})

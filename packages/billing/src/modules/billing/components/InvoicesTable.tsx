@@ -54,7 +54,7 @@ export type BillingInvoiceRow = {
   paid_total: string
   outstanding: string
   days_overdue: number
-  /** Null for drafts and test documents, which are never emailed. */
+  /** Null for drafts, test documents and top-up receipts, which are never emailed. */
   delivery_status: InvoiceDeliveryState | null
   created_at: string
   updated_at: string

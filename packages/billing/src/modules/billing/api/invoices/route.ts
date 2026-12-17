@@ -19,7 +19,8 @@ import { deliveryFilterSql, deliveryStatusSql, type InvoiceDeliveryState } from 
  * `dueTo` (due-date window). Each row carries `bill_account_name` (joined)
  * and `days_overdue` (0 when not overdue).
  * `delivery` (`not_sent` / `sent` / `failed`) filters on the email delivery
- * log; each row carries `delivery_status` (null for drafts and test documents).
+ * log; each row carries `delivery_status` (null for drafts, test documents and
+ * top-up receipts, which are never emailed).
  *
  * Hand-written SQL instead of the CRUD factory: documents are written by the
  * bill-run engine without query-index side effects, so the factory's
@@ -171,8 +172,8 @@ export const openApi = {
         '`billing_invoices`. Filters: status, documentType, billRunId, billAccountId, customerId ' +
         '(all not deleted accounts of one CRM person or company; optional customerKind narrows it), testRun (`true`/`false`), id, number search, `overdue` (`true`/`false` — posted or partially paid, ' +
         'past due, outstanding > 0), `dueFrom` / `dueTo` (YYYY-MM-DD), `delivery` (`not_sent`/`sent`/`failed`: email ' +
-        'delivery log; drafts and test documents never match). Each row adds `days_overdue` and `delivery_status` ' +
-        '(null for drafts and test documents). ' +
+        'delivery log; drafts, test documents and receipts never match). Each row adds `days_overdue` and ' +
+        '`delivery_status` (null for drafts, test documents and receipts). ' +
         'Fields use billing names: `number`, `document_type`, ' +
         '`total_gross`, `outstanding`, `bill_date`, `period_start/end`, `bill_account_name`, … ' +
         '(0.21.0 renamed them from the core-sales names — see MIGRATION.md).',

@@ -2,8 +2,8 @@ import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { invoiceDetailHref } from '../lib/navigation'
 
 /**
- * `billing.invoice.send_failed` → in-app notification when an AUTOMATIC
- * invoice email failed (auto-send on post). Nobody watches those sends, so
+ * `billing.invoice.send_failed` -> in-app notification when an AUTOMATIC
+ * document email (invoice, credit or debit memo) failed (auto-send on post). Nobody watches those sends, so
  * without it a failed one is visible only on the invoice detail. A manual
  * send shows its result to the operator who clicked, so it is not notified.
  *
@@ -96,5 +96,12 @@ export default async function handle(payload: InvoiceSendFailedPayload): Promise
     console.warn('[billing.invoice.send_failed] notification service unavailable', err instanceof Error ? err.message : err)
     return
   }
-  await notifyInvoiceSendFailed(payload, notifications)
+  try {
+    await notifyInvoiceSendFailed(payload, notifications)
+  } catch (err) {
+    // Never throw: a throwing persistent subscriber makes the events worker re-run every
+    // persistent subscriber of this event (workflow triggers included). The failure itself
+    // stays on the invoice's delivery log.
+    console.warn('[billing.invoice.send_failed] could not send the notification', payload.invoiceId, err instanceof Error ? err.message : err)
+  }
 }

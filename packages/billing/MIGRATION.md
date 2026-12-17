@@ -12,6 +12,30 @@ billing data.
 
 ---
 
+## Invoice email delivery visibility (2026-12-17)
+
+**Migration:** `Migration20261217100000_billing_invoice_delivery_status`. Run
+`yarn mercato db migrate`. It adds the nullable column
+`billing_invoices.delivery_status` (`sent` / `failed` / null), backfills it from
+the existing `metadata.deliveries` log and creates the index
+`billing_invoices_delivery_idx`. Additive and idempotent.
+
+- `delivery_status` is written only by `sendInvoice` (`appendDelivery`), in the
+  same UPDATE as the log entry. Code outside the package that appends to
+  `metadata.deliveries` directly must set the column too, or the invoice list
+  shows the old state.
+- `GET /api/billing/invoices`: each row adds `delivery_status` (`not_sent`,
+  `sent`, `failed`; null for drafts, test documents and top-up receipts) and the
+  list takes the optional filter `delivery=not_sent|sent|failed` (any other value
+  answers 400). Same filter on the AI tool `billing.list_invoices`.
+- New in-app notification type `billing.invoice.send_failed` (users with
+  `billing.invoice.send` of the organization) when an automatic document email
+  fails; a later successful send removes it. Two new persistent subscribers
+  (`billing-invoice-send-failed-notify`, `billing-invoice-sent-clear-notify`):
+  deployments with separate event workers pick them up after the upgrade.
+
+---
+
 ## Grace visibility, customer Billing tab (2026-12-15, Walix iteration 3)
 
 **No migration.** Additive, with one label change on the customer page.

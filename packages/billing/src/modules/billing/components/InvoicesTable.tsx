@@ -326,7 +326,7 @@ export function InvoicesTable({
         header: t('billing.invoices.columns.delivery', 'Email'),
         cell: ({ row }) =>
           row.original.delivery_status ? (
-            <Tag variant={deliveryStatusVariant(row.original.delivery_status)}>
+            <Tag variant={deliveryStatusVariant(row.original.delivery_status)} className="whitespace-nowrap">
               {deliveryLabel(row.original.delivery_status)}
             </Tag>
           ) : (

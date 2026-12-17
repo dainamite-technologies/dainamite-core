@@ -34,6 +34,7 @@ describe('invoice send failed notification', () => {
       severity: 'error',
       linkHref: `/backend/billing/invoices/${INVOICE_ID}`,
       groupKey: `billing:invoice_send_failed:${INVOICE_ID}`,
+      sourceEntityType: 'billing:invoice_delivery',
       sourceEntityId: INVOICE_ID,
       bodyVariables: { number: 'INV/2026/12/0001', to: 'ap@acme.test', error: 'RESEND_SEND_FAILED: domain not verified' },
     })
@@ -52,13 +53,14 @@ describe('invoice send failed notification', () => {
 
   it('sends it in the invoice scope, and does nothing for a manual send', async () => {
     const createForFeature = jest.fn(async () => [])
-    await expect(notifyInvoiceSendFailed(payload, { createForFeature })).resolves.toBe(true)
+    const deleteBySource = jest.fn(async () => 0)
+    await expect(notifyInvoiceSendFailed(payload, { createForFeature, deleteBySource })).resolves.toBe(true)
     expect(createForFeature).toHaveBeenCalledWith(expect.objectContaining({ type: 'billing.invoice.send_failed' }), {
       tenantId: 't-1',
       organizationId: 'o-1',
     })
     createForFeature.mockClear()
-    await expect(notifyInvoiceSendFailed({ ...payload, trigger: 'manual' }, { createForFeature })).resolves.toBe(false)
+    await expect(notifyInvoiceSendFailed({ ...payload, trigger: 'manual' }, { createForFeature, deleteBySource })).resolves.toBe(false)
     expect(createForFeature).not.toHaveBeenCalled()
   })
 })
@@ -67,7 +69,7 @@ describe('invoice send failed subscriber handle', () => {
   const createForFeature = jest.fn()
   beforeAll(() => {
     jest.doMock('@open-mercato/core/modules/notifications/lib/notificationService', () => ({
-      resolveNotificationService: () => ({ createForFeature }),
+      resolveNotificationService: () => ({ createForFeature, deleteBySource: jest.fn() }),
     }))
   })
 
@@ -83,5 +85,20 @@ describe('invoice send failed subscriber handle', () => {
     expect(createForFeature).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('invoice sent clears the send-failed notification', () => {
+  it('deletes only the delivery notifications of that document, in its scope', async () => {
+    const { clearInvoiceSendFailedNotification, metadata: sentMetadata } = await import(
+      '../../subscribers/invoice-sent-clear-notify'
+    )
+    expect(sentMetadata.event).toBe('billing.invoice.sent')
+    const deleteBySource = jest.fn(async () => 2)
+    await expect(clearInvoiceSendFailedNotification(payload, { deleteBySource })).resolves.toBe(2)
+    expect(deleteBySource).toHaveBeenCalledWith('billing:invoice_delivery', INVOICE_ID, { tenantId: 't-1', organizationId: 'o-1' })
+    deleteBySource.mockClear()
+    await expect(clearInvoiceSendFailedNotification({ ...payload, invoiceId: undefined }, { deleteBySource })).resolves.toBe(0)
+    expect(deleteBySource).not.toHaveBeenCalled()
   })
 })

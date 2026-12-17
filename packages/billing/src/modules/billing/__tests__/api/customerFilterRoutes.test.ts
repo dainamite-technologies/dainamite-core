@@ -81,7 +81,7 @@ it('filters invoices on the email delivery state without shifting parameters', a
   const res = await listInvoices(new Request('http://localhost/api/billing/invoices?delivery=failed&search=INV'))
   expect(res.status).toBe(200)
   const [countSql, countParams] = execute.mock.calls[0]
-  expect(countSql).toContain(`"status":"failed"`)
+  expect(countSql).toContain(`i.delivery_status = 'failed'`)
   expect(countParams).toEqual(['t-1', 'o-1', '%INV%'])
   const [itemsSql, itemsParams] = execute.mock.calls[1]
   expect(itemsSql).toContain('AS delivery_status')

@@ -1435,6 +1435,12 @@ export type DraftInvoiceEdit = BillingDraftInvoiceEdit
 })
 @Index({ name: 'billing_invoices_corrects_idx', properties: ['correctsInvoiceId'] })
 @Index({ name: 'billing_invoices_topup_idx', properties: ['topupId'] })
+@Index({
+  name: 'billing_invoices_delivery_idx',
+  properties: ['tenantId', 'organizationId', 'deliveryStatus', 'createdAt'],
+  expression:
+    'CREATE INDEX "billing_invoices_delivery_idx" ON "billing_invoices" ("tenant_id", "organization_id", "delivery_status", "created_at" DESC) WHERE "deleted_at" IS NULL',
+})
 export class BillingInvoice {
   [OptionalProps]?:
     | 'documentType'
@@ -1463,6 +1469,7 @@ export class BillingInvoice {
     | 'topupId'
     | 'settledFromWallet'
     | 'postedAt'
+    | 'deliveryStatus'
     | 'metadata'
     | 'createdAt'
     | 'updatedAt'
@@ -1575,6 +1582,13 @@ export class BillingInvoice {
 
   @Property({ name: 'posted_at', type: Date, nullable: true })
   postedAt?: Date | null
+
+  // Email delivery rollup of `metadata.deliveries`, kept in step by
+  // `appendDelivery` (lib/invoiceDelivery.ts): 'sent' once any attempt was
+  // accepted by the provider, else 'failed' once one failed, null before the
+  // first attempt. The invoice list filters on it (`delivery=`).
+  @Property({ name: 'delivery_status', type: 'text', nullable: true })
+  deliveryStatus?: 'sent' | 'failed' | null
 
   // Free-form extras only (delivery log, …) — never a query key.
   @Property({ type: 'jsonb', nullable: true })

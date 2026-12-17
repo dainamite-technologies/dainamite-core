@@ -10,6 +10,7 @@ import { invoiceDetailHref } from '../lib/navigation'
  * Recipients: users with `billing.invoice.send` (they can fix the address
  * and resend) of the invoice's organization. One active notification per
  * invoice (`groupKey`): a repeated failure updates it instead of stacking.
+ * A later successful send removes it (`invoice-sent-clear-notify.ts`).
  */
 
 export const metadata = {
@@ -20,6 +21,8 @@ export const metadata = {
 
 export const INVOICE_SEND_FAILED_NOTIFICATION = 'billing.invoice.send_failed'
 export const INVOICE_SEND_FAILED_NOTIFY_FEATURE = 'billing.invoice.send'
+/** Source of these notifications only, so clearing them never touches others about the invoice. */
+export const INVOICE_DELIVERY_NOTIFICATION_SOURCE = 'billing:invoice_delivery'
 
 const MAX_ERROR_LENGTH = 300
 
@@ -33,9 +36,11 @@ export type InvoiceSendFailedPayload = {
   organizationId?: string
 }
 
-type NotificationService = {
+export type InvoiceDeliveryNotificationService = {
   createForFeature(input: Record<string, unknown>, ctx: { tenantId: string; organizationId?: string | null }): Promise<unknown>
+  deleteBySource(sourceEntityType: string, sourceEntityId: string, ctx: { tenantId: string; organizationId?: string | null }): Promise<number>
 }
+type NotificationService = InvoiceDeliveryNotificationService
 
 /** The notification for a failed automatic invoice email, or null when none is due (pure). */
 export function invoiceSendFailedNotification(payload: InvoiceSendFailedPayload): Record<string, unknown> | null {
@@ -63,7 +68,7 @@ export function invoiceSendFailedNotification(payload: InvoiceSendFailedPayload)
     icon: 'mail',
     severity: 'error',
     sourceModule: 'billing',
-    sourceEntityType: 'billing:invoice',
+    sourceEntityType: INVOICE_DELIVERY_NOTIFICATION_SOURCE,
     sourceEntityId: payload.invoiceId,
     linkHref,
     actions: [{ id: 'view', label: 'common.view', labelKey: 'common.view', variant: 'outline', href: linkHref, icon: 'external-link' }],
@@ -84,18 +89,23 @@ export async function notifyInvoiceSendFailed(
   return true
 }
 
-export default async function handle(payload: InvoiceSendFailedPayload): Promise<void> {
-  if (!invoiceSendFailedNotification(payload)) return
-  let notifications: NotificationService | null = null
+/** The core notification service, or null when the notifications module is unavailable (optional). */
+export async function resolveInvoiceDeliveryNotifications(logTag: string): Promise<NotificationService | null> {
   try {
     const container = await createRequestContainer()
     const { resolveNotificationService } = await import('@open-mercato/core/modules/notifications/lib/notificationService')
-    notifications = resolveNotificationService(container as never) as unknown as NotificationService
+    return resolveNotificationService(container as never) as unknown as NotificationService
   } catch (err) {
-    // The notifications module is optional: the failure stays on the invoice's delivery log.
-    console.warn('[billing.invoice.send_failed] notification service unavailable', err instanceof Error ? err.message : err)
-    return
+    // The notifications module is optional: the delivery log on the invoice stays the record.
+    console.warn(`[${logTag}] notification service unavailable`, err instanceof Error ? err.message : err)
+    return null
   }
+}
+
+export default async function handle(payload: InvoiceSendFailedPayload): Promise<void> {
+  if (!invoiceSendFailedNotification(payload)) return
+  const notifications = await resolveInvoiceDeliveryNotifications('billing.invoice.send_failed')
+  if (!notifications) return
   try {
     await notifyInvoiceSendFailed(payload, notifications)
   } catch (err) {

@@ -79,7 +79,10 @@ describe('sendInvoice', () => {
     expect(JSON.parse(append!.params[0] as string)).toEqual([
       { at: '2026-11-14T12:00:00.000Z', to: 'jan@example.com', status: 'sent', error: null, trigger: 'manual' },
     ])
-    expect(append!.params.slice(1)).toEqual(['inv-1', 't-1', 'o-1'])
+    expect(append!.params.slice(1)).toEqual(['sent', 'inv-1', 't-1', 'o-1'])
+    // The list's rollup column is written in the same UPDATE as the log entry.
+    expect(append!.sql).toContain(`delivery_status = CASE WHEN delivery_status = 'sent' OR ? = 'sent' THEN 'sent' ELSE 'failed' END`)
+    expect(invoice.deliveryStatus).toBe('sent')
     expect(emitBillingEvent).toHaveBeenCalledWith('billing.invoice.sent', expect.objectContaining({ invoiceId: 'inv-1', trigger: 'manual' }))
     expect(hasSuccessfulDelivery(invoice)).toBe(true)
   })
@@ -93,6 +96,7 @@ describe('sendInvoice', () => {
     const result = await sendInvoice(em as never, { invoiceId: 'inv-1', ...scope, trigger: 'manual' }, { sendEmail, loadTranslator, now })
     expect(result).toMatchObject({ status: 'failed', error: 'EMAIL_TRANSPORT_NOT_CONFIGURED' })
     expect(JSON.parse(executed[0].params[0] as string)[0]).toMatchObject({ status: 'failed', error: 'EMAIL_TRANSPORT_NOT_CONFIGURED' })
+    expect(executed[0].params[1]).toBe('failed')
     expect(emitBillingEvent).toHaveBeenCalledWith('billing.invoice.send_failed', expect.anything())
     spy.mockRestore()
   })

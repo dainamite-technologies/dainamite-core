@@ -105,6 +105,35 @@ describe('invoice send failed subscriber handle', () => {
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
   })
+
+  it('skips the notification when the invoice was already sent (out-of-order jobs)', async () => {
+    const { createRequestContainer } = jest.requireMock('@open-mercato/shared/lib/di/container') as {
+      createRequestContainer: jest.Mock
+    }
+    const execute = jest.fn().mockResolvedValue([{ delivery_status: 'sent' }])
+    createRequestContainer.mockResolvedValue({ resolve: (name: string) => (name === 'em' ? { execute } : null) })
+    createForFeature.mockClear()
+    const { default: handle } = await import('../../subscribers/invoice-send-failed-notify')
+    await expect(handle(payload)).resolves.toBeUndefined()
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('SELECT delivery_status FROM billing_invoices'), [
+      payload.invoiceId,
+      payload.tenantId,
+      payload.organizationId,
+    ])
+    expect(createForFeature).not.toHaveBeenCalled()
+  })
+
+  it('still notifies when the invoice is not sent', async () => {
+    const { createRequestContainer } = jest.requireMock('@open-mercato/shared/lib/di/container') as {
+      createRequestContainer: jest.Mock
+    }
+    const execute = jest.fn().mockResolvedValue([{ delivery_status: 'failed' }])
+    createRequestContainer.mockResolvedValue({ resolve: (name: string) => (name === 'em' ? { execute } : null) })
+    createForFeature.mockReset().mockResolvedValue(undefined)
+    const { default: handle } = await import('../../subscribers/invoice-send-failed-notify')
+    await handle(payload)
+    expect(createForFeature).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('invoice sent clears the send-failed notification', () => {

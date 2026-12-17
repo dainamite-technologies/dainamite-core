@@ -13,7 +13,8 @@ import { INVOICES_LIST_HREF, invoiceDetailHref } from '../lib/navigation'
  * Errors that mean email is not set up at all (`isEmailSetupError`) collapse
  * into one notification per organization, so a Bill Run on an instance
  * without email raises one notification, not one per document.
- * A later successful send removes it (`invoice-sent-clear-notify.ts`).
+ * A later successful send removes it (`invoice-sent-clear-notify.ts`); a
+ * failure job processed after that send is skipped (`isInvoiceAlreadySent`).
  */
 
 export const metadata = {
@@ -123,8 +124,28 @@ export async function resolveInvoiceDeliveryNotifications(logTag: string): Promi
   }
 }
 
+/**
+ * True when the invoice's rollup already says `sent`. Event jobs can run out of
+ * order: a `send_failed` processed after a later successful send would raise a
+ * notification nothing clears. Any read error answers false (notify anyway).
+ */
+export async function isInvoiceAlreadySent(payload: InvoiceSendFailedPayload): Promise<boolean> {
+  try {
+    const container = await createRequestContainer()
+    const em = container.resolve('em') as { execute(sql: string, params: unknown[]): Promise<Array<{ delivery_status?: string | null }>> }
+    const rows = await em.execute(
+      'SELECT delivery_status FROM billing_invoices WHERE id = ? AND tenant_id = ? AND organization_id = ?',
+      [payload.invoiceId, payload.tenantId, payload.organizationId],
+    )
+    return rows?.[0]?.delivery_status === 'sent'
+  } catch {
+    return false
+  }
+}
+
 export default async function handle(payload: InvoiceSendFailedPayload): Promise<void> {
   if (!invoiceSendFailedNotification(payload)) return
+  if (await isInvoiceAlreadySent(payload)) return
   const notifications = await resolveInvoiceDeliveryNotifications('billing.invoice.send_failed')
   if (!notifications) return
   try {

@@ -163,6 +163,7 @@ describe('shipped registry — generated/entities.ids.generated.ts', () => {
           quiet: true,
           resolver: {
             isMonorepo: () => false,
+            getAppDir: () => repoRoot,
             getOutputDir: () => out,
             getPackageOutputDir: () => out,
             loadEnabledModules: () => [{ id: 'billing', from: '@dainamite/billing' }],
@@ -199,20 +200,20 @@ describe('entity id → ORM table (resolveRegisteredEntityTableName)', () => {
 
   it.each(ALL_IDS)('%s matches its entity class name', (id) => {
     // The class-name lookup is the only path that works on Open Mercato 0.9
-    // (see the canary below). `billing_run` was `BillRun` until 0.20.0.
+    // (see the fallback test below). `billing_run` was `BillRun` until 0.20.0.
     expect(classNameOf(id) in billingEntities).toBe(true)
     // Look up by class-name string, as the framework does (MikroORM 7 types
     // only admit class references here, but the runtime accepts names).
     expect(orm.getMetadata().find(classNameOf(id) as never)?.tableName).toBe(EXPECTED_TABLES[id])
   })
 
-  it('canary: the framework table-name fallback never matches on MikroORM 7', () => {
-    // `billing:runs` → candidate table `billing_runs`, which exists. The
-    // fallback iterates `MetadataStorage.getAll()` as an array, but MikroORM 7
-    // returns a Map, so it finds nothing. If this starts failing, upstream
-    // fixed it — the class-name rule in scripts/generate-entity-registry.mjs
-    // can then be relaxed.
-    expect(resolveRegisteredEntityTableName(em, 'billing:runs')).toBeNull()
+  it('the framework table-name fallback matches on Open Mercato 0.10', () => {
+    // `billing:runs` → candidate table `billing_runs`, which exists. On 0.9
+    // the fallback iterated `MetadataStorage.getAll()` as an array, but
+    // MikroORM 7 returns a Map, so it found nothing; 0.10 fixed it. Keep the
+    // class-name rule in scripts/generate-entity-registry.mjs while the peer
+    // range still admits 0.9.
+    expect(resolveRegisteredEntityTableName(em, 'billing:runs')).toBe('billing_runs')
   })
 })
 

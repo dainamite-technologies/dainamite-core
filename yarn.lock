@@ -3812,7 +3812,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@modelcontextprotocol/sdk@npm:^1.30.0":
+"@modelcontextprotocol/sdk@npm:^1.30.0, @modelcontextprotocol/sdk@npm:^1.32.0":
   version: 1.32.2
   resolution: "@modelcontextprotocol/sdk@npm:1.32.2"
   dependencies:
@@ -4311,15 +4311,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@open-mercato/ai-assistant@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/ai-assistant@npm:0.9.0"
+"@open-mercato/ai-assistant@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/ai-assistant@npm:0.10.1"
   dependencies:
     "@ai-sdk/anthropic": "npm:^4.0.44"
     "@ai-sdk/azure": "npm:^4.0.0"
     "@ai-sdk/google": "npm:^4.0.56"
     "@ai-sdk/openai": "npm:^4.0.50"
-    "@modelcontextprotocol/sdk": "npm:^1.30.0"
+    "@modelcontextprotocol/sdk": "npm:^1.32.0"
     ai: "npm:^7.0.83"
     cmdk: "npm:^1.0.0"
     framer-motion: "npm:^13.1.1"
@@ -4328,18 +4328,18 @@ __metadata:
     react-markdown: "npm:^10.1.0"
     zod-to-json-schema: "npm:^3.25.2"
   peerDependencies:
-    "@open-mercato/shared": 0.9.0
-    "@open-mercato/ui": 0.9.0
+    "@open-mercato/shared": 0.10.1
+    "@open-mercato/ui": 0.10.1
     react: ^19.0.0
     react-dom: ^19.0.0
     zod: ">=3.23.0"
-  checksum: 10c0/6ac4b494108f237c667b02b71def150f34188b3bb997529a4ecd79320d0f7d2712771af8e462e0a921a852b92bfe0bcfecc362bb96fcac450b38fe453df434ae
+  checksum: 10c0/fb2354f57ac8d364001e908899313653ad7a6dd751464e60eed4cfc5d54ea14343b4b2a80e49806d0abbbef1d165b980caaa0a62de1b0fdf5a5d932cc50c970a
   languageName: node
   linkType: hard
 
-"@open-mercato/cache@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/cache@npm:0.9.0"
+"@open-mercato/cache@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/cache@npm:0.10.1"
   dependencies:
     "@types/better-sqlite3": "npm:^7.6.13"
   peerDependencies:
@@ -4350,40 +4350,41 @@ __metadata:
       optional: true
     ioredis:
       optional: true
-  checksum: 10c0/f7167228cb7740454952fb73715d28a515a8e1846af8f5a890650779f7849a14346663e01481a8ef05bf665ffd9f5758d9d9656fb9de144a5fc39fcab8f3b148
+  checksum: 10c0/a84b4567c6e1b24ce34eff4b05bc0bf342d70912e2d254df068ea20692602614285d032fb1e4a974bde90004462ab728fbf07f1aeca9b017e106882cbf2b9247
   languageName: node
   linkType: hard
 
-"@open-mercato/channel-resend@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/channel-resend@npm:0.9.0"
+"@open-mercato/channel-resend@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/channel-resend@npm:0.10.1"
   dependencies:
-    "@open-mercato/core": "npm:0.9.0"
+    "@open-mercato/core": "npm:0.10.1"
     resend: "npm:^6.24.0"
   peerDependencies:
     "@mikro-orm/postgresql": ^7.0.14
-    "@open-mercato/ai-assistant": 0.9.0
-    "@open-mercato/shared": 0.9.0
-    "@open-mercato/ui": 0.9.0
+    "@open-mercato/ai-assistant": 0.10.1
+    "@open-mercato/shared": 0.10.1
+    "@open-mercato/ui": 0.10.1
     react: ^19.0.0
     react-dom: ^19.0.0
-  checksum: 10c0/578e6acf2b5182cfbfcbdce4a89567d427d61f91cbc74fe6b67b23a8b1ca4a29818f4fdf8c595d728ea53457ef6d8f37975d32514aaf8be8e73633310761769a
+  checksum: 10c0/aafc629e8b13165c923d89cfbe965fac00304bda16413a9152841d09304f8debe62962b381bde998af45f77e404b8813e3a7072795cada477b2073d049ac98a5
   languageName: node
   linkType: hard
 
-"@open-mercato/cli@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/cli@npm:0.9.0"
+"@open-mercato/cli@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/cli@npm:0.10.1"
   dependencies:
     "@mikro-orm/core": "npm:^7.1.14"
     "@mikro-orm/decorators": "npm:^7.1.14"
     "@mikro-orm/migrations": "npm:^7.1.14"
     "@mikro-orm/postgresql": "npm:^7.1.14"
-    "@open-mercato/events": "npm:0.9.0"
-    "@open-mercato/queue": "npm:0.9.0"
-    "@open-mercato/shared": "npm:0.9.0"
-    "@open-mercato/telemetry": "npm:0.9.0"
+    "@open-mercato/events": "npm:0.10.1"
+    "@open-mercato/queue": "npm:0.10.1"
+    "@open-mercato/shared": "npm:0.10.1"
+    "@open-mercato/telemetry": "npm:0.10.1"
     cross-spawn: "npm:^7.0.6"
+    minisearch: "npm:7.2.0"
     pg: "npm:8.23.0"
     semver: "npm:^7.8.5"
     testcontainers: "npm:^12.0.4"
@@ -4392,16 +4393,16 @@ __metadata:
     typescript: "npm:7.0.2"
     typescript-js: "npm:typescript@6.0.3"
   peerDependencies:
-    "@open-mercato/shared": 0.9.0
+    "@open-mercato/shared": 0.10.1
   bin:
     mercato: bin/mercato
-  checksum: 10c0/7c89b1aad79d7d1dacbcd49f7244f0a2dd55d9c34f62b5886ed25218d8bc7af3a541d4c3a369dbedcae122fa4a5b67f7184137aeb068a2ea82985caa7bafc1cc
+  checksum: 10c0/d4fb8479c87cc4354e35e1b75a8ba889bb409e04448fadbaa1504dd4038c5fd85cec2946d8629e4193346935e090f0e6db04d387b7e3626a933c6729994a2e8c
   languageName: node
   linkType: hard
 
-"@open-mercato/core@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/core@npm:0.9.0"
+"@open-mercato/core@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/core@npm:0.10.1"
   dependencies:
     "@dagrejs/dagre": "npm:^3.0.0"
     "@mikro-orm/core": "npm:^7.1.14"
@@ -4409,6 +4410,7 @@ __metadata:
     "@mikro-orm/postgresql": "npm:^7.1.14"
     "@types/leaflet": "npm:^1.9.12"
     "@types/leaflet.markercluster": "npm:^1.5.5"
+    "@types/nodemailer": "npm:^8.0.1"
     "@types/sanitize-html": "npm:^2.13.0"
     "@types/semver": "npm:^7.8.0"
     "@xyflow/react": "npm:^12.11.5"
@@ -4420,64 +4422,65 @@ __metadata:
     leaflet: "npm:^1.9.4"
     leaflet.markercluster: "npm:^1.5.3"
     mammoth: "npm:^1.9.0"
+    nodemailer: "npm:^10.1.4"
     pdf-lib: "npm:^1.17.1"
     pdfjs-dist: "npm:^6.2.108"
     resend: "npm:^6.24.0"
-    sanitize-html: "npm:2.17.5"
+    sanitize-html: "npm:2.18.1"
     semver: "npm:^7.8.5"
     sharp: "npm:^0.35.3"
     svix: "npm:^1.99.1"
     ts-pattern: "npm:^5.0.0"
-    zod: "npm:^4.4.3"
+    zod: "npm:^4.6.6"
   peerDependencies:
-    "@open-mercato/ai-assistant": 0.9.0
-    "@open-mercato/shared": 0.9.0
-    "@open-mercato/ui": 0.9.0
+    "@open-mercato/ai-assistant": 0.10.1
+    "@open-mercato/shared": 0.10.1
+    "@open-mercato/ui": 0.10.1
     react: ^19.0.0
     react-dom: ^19.0.0
-  checksum: 10c0/470347bd15e6ee4c97b3763ae2736adee30e68fc8937660efa320ccfa82507ba696dc5ca9b1302537d474ae2e2b840ac883bfeb2d5dab45e31aba746340ea496
+  checksum: 10c0/b13fa7164bd908cfd0c63fcfab563ac0971c0ad35956d32d19bddc1304df3a08516fba0606751cbad3296666ba34d9a378a866d3ea47d2e4924ba3424effb66e
   languageName: node
   linkType: hard
 
-"@open-mercato/events@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/events@npm:0.9.0"
+"@open-mercato/events@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/events@npm:0.10.1"
   dependencies:
-    "@open-mercato/queue": "npm:0.9.0"
-    "@open-mercato/shared": "npm:0.9.0"
+    "@open-mercato/queue": "npm:0.10.1"
+    "@open-mercato/shared": "npm:0.10.1"
     pg: "npm:8.23.0"
-  checksum: 10c0/097a320a0c6800b3507336cdcd6075b3dab5d7c9734da9bb9c5ae6ba78469fe90b18cb5b311567b9b1717e6b56ea17640db23e99a260b8fb77787126873100f9
+  checksum: 10c0/15e6ef562c3b99fec7ba503875385d764dac1da8cd1c25ab9df7392f2f2f5bb322934a040300605acfb76e0dfdaf8b64e7e18d4ae58466f27a9070bd3ee84f2c
   languageName: node
   linkType: hard
 
-"@open-mercato/queue@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/queue@npm:0.9.0"
+"@open-mercato/queue@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/queue@npm:0.10.1"
   dependencies:
-    "@open-mercato/shared": "npm:0.9.0"
-    "@open-mercato/telemetry": "npm:0.9.0"
+    "@open-mercato/shared": "npm:0.10.1"
+    "@open-mercato/telemetry": "npm:0.10.1"
   peerDependencies:
-    bullmq: ^5.0.0 || ^6.0.0
-    bullmq-otel: ^1.3.0
+    bullmq: ^5.72.0 || ^6.0.0
+    bullmq-otel: ^1.3.0 || ^2.0.0
   peerDependenciesMeta:
     bullmq:
       optional: true
     bullmq-otel:
       optional: true
-  checksum: 10c0/f0b5c9337328e33336f743ee6554cd57eb309ead998842b6dacf63723412d020282f3757e3372e74ee8bd812e2b92435525815e89dbd3513aa8eced24e9b352e
+  checksum: 10c0/96876502ca0a873c9f3e6adb5bbcedaa389580a14be54abc05e4d889bc40afdf3b8f60418e4742fd2c013dbf3afe1ce29fccb5d64066ef6b8cbd35097edbca7b
   languageName: node
   linkType: hard
 
-"@open-mercato/scheduler@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/scheduler@npm:0.9.0"
+"@open-mercato/scheduler@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/scheduler@npm:0.10.1"
   dependencies:
-    "@open-mercato/events": "npm:0.9.0"
-    "@open-mercato/queue": "npm:0.9.0"
+    "@open-mercato/events": "npm:0.10.1"
+    "@open-mercato/queue": "npm:0.10.1"
     cron-parser: "npm:^5.6.2"
   peerDependencies:
     "@mikro-orm/core": ^7.0.14
-    "@open-mercato/shared": 0.9.0
+    "@open-mercato/shared": 0.10.1
     bullmq: ^5.0.0 || ^6.0.0
     ioredis: ^5.0.0 || ^6.0.0
     zod: ">=3.23.0"
@@ -4486,13 +4489,13 @@ __metadata:
       optional: true
     ioredis:
       optional: true
-  checksum: 10c0/d1ea266f234185b1686347d7d956257a6b23862ad3e355c6bd43d9de4a618a8b8923eebba8a022ae1604b434f38f014dea0204192f9042492f0833fce45b1c29
+  checksum: 10c0/afaaf4d12fe046bec3ad7e2c29fc1d9e2d0579d6bd66ae2944fe6bc62d14941839a08b0dc900b9b541ecb64777b08580371b90323d5d308f1fbb538245f25746
   languageName: node
   linkType: hard
 
-"@open-mercato/search@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/search@npm:0.9.0"
+"@open-mercato/search@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/search@npm:0.10.1"
   dependencies:
     "@ai-sdk/amazon-bedrock": "npm:^5.0.2"
     "@ai-sdk/cohere": "npm:^4.0.14"
@@ -4503,44 +4506,46 @@ __metadata:
     ai-sdk-ollama: "npm:4.1.0"
     meilisearch: "npm:^0.60.0"
     pg: "npm:8.23.0"
-    zod: "npm:^4.4.3"
+    zod: "npm:^4.6.6"
   peerDependencies:
-    "@open-mercato/core": 0.9.0
-    "@open-mercato/queue": 0.9.0
-    "@open-mercato/shared": 0.9.0
-  checksum: 10c0/5dfbef7f06b2d33ef040df91c83397602f50d999ddc1e78bb1278710126268456e1cfbe2de998702559c281ceba218ed8ff1c3256ab6848a8900cdfb6eb411a9
+    "@open-mercato/core": 0.10.1
+    "@open-mercato/queue": 0.10.1
+    "@open-mercato/shared": 0.10.1
+  checksum: 10c0/e775f0c439ef574c776e2d9718404194bc6ed7c641ce1d9a2431aaf3a8b9ff18d0c09afc39e4eeb6d79b9b8257d89bbe4367ec3597cee7457647014cb0b47bff
   languageName: node
   linkType: hard
 
-"@open-mercato/shared@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/shared@npm:0.9.0"
+"@open-mercato/shared@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/shared@npm:0.10.1"
   dependencies:
     "@mikro-orm/core": "npm:^7.1.14"
     "@mikro-orm/decorators": "npm:^7.1.14"
     "@mikro-orm/postgresql": "npm:^7.1.14"
-    "@open-mercato/cache": "npm:0.9.0"
+    "@open-mercato/cache": "npm:0.10.1"
+    "@types/big.js": "npm:^7.0.0"
     "@types/html-to-text": "npm:^9.0.4"
     "@types/sanitize-html": "npm:^2.16.1"
+    big.js: "npm:^7.0.1"
     dotenv: "npm:^17.4.2"
     gpt-tokenizer: "npm:^3.4.0"
     html-to-text: "npm:^10.0.0"
     pino: "npm:^10.3.1"
     rate-limiter-flexible: "npm:^11.2.0"
-    re2js: "npm:2.8.6"
+    re2js: "npm:2.8.7"
     reflect-metadata: "npm:^0.2.2"
-    sanitize-html: "npm:2.17.5"
-    undici: "npm:^8.11.2"
-  checksum: 10c0/ca25ef98ee843c55af28f6ba9a7ada48e5ebae9f8eaa75fe66cef650f9c632ff2d19a486310fa680183190b8a70326db6b74455763e38e3f09e1abc92ea476b9
+    sanitize-html: "npm:2.18.1"
+    undici: "npm:^8.12.2"
+  checksum: 10c0/508aaa3ac19265aa071cab938151457f64d8e360bf403c475af80cfe16d7690b92ac4ff6ea3f717850f8458e6372f5d1565403243ad26c97f184e20daf49ce51
   languageName: node
   linkType: hard
 
-"@open-mercato/telemetry@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/telemetry@npm:0.9.0"
+"@open-mercato/telemetry@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/telemetry@npm:0.10.1"
   dependencies:
-    "@open-mercato/shared": "npm:0.9.0"
-    "@opentelemetry/api": "npm:^1.9.1"
+    "@open-mercato/shared": "npm:0.10.1"
+    "@opentelemetry/api": "npm:~1.9.1"
     "@opentelemetry/api-logs": "npm:^0.220.0"
     "@opentelemetry/core": "npm:^2.9.0"
     "@opentelemetry/exporter-logs-otlp-http": "npm:^0.220.0"
@@ -4549,7 +4554,7 @@ __metadata:
     "@opentelemetry/instrumentation": "npm:^0.220.0"
     "@opentelemetry/instrumentation-document-load": "npm:^0.65.0"
     "@opentelemetry/instrumentation-fetch": "npm:^0.220.0"
-    "@opentelemetry/instrumentation-pg": "npm:^0.71.0"
+    "@opentelemetry/instrumentation-pg": "npm:^0.73.0"
     "@opentelemetry/instrumentation-undici": "npm:^0.29.0"
     "@opentelemetry/resources": "npm:^2.9.0"
     "@opentelemetry/sdk-logs": "npm:^0.220.0"
@@ -4603,14 +4608,15 @@ __metadata:
   peerDependenciesMeta:
     react:
       optional: true
-  checksum: 10c0/33118c034b3dc030c07b7abf3ed7419d3a9100254c3efc4f351e086eb9a4152a2b859bc4bb9838c5c2d730577bee6a8e5ee59e62f4b9305bbc5c1a72df5f359c
+  checksum: 10c0/99292a130e8d5969453e89c87dbb6dca5d8271914b539bdba7f972b8a6536f938126ead572ad779e6a77eea13b2aa9bf733f72f3d1b607dee964d03d2ec67322
   languageName: node
   linkType: hard
 
-"@open-mercato/ui@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/ui@npm:0.9.0"
+"@open-mercato/ui@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/ui@npm:0.10.1"
   dependencies:
+    "@codemirror/view": "npm:^6.23.0"
     "@dnd-kit/core": "npm:^6.3.1"
     "@dnd-kit/sortable": "npm:^10.0.0"
     "@dnd-kit/utilities": "npm:^3.2.2"
@@ -4632,20 +4638,20 @@ __metadata:
     recharts: "npm:^3.10.1"
     remark-gfm: "npm:^4.0.1"
   peerDependencies:
-    "@open-mercato/shared": 0.9.0
+    "@open-mercato/shared": 0.10.1
     react: ">=18.0.0"
     react-dom: ">=18.0.0"
     react-is: ">=18.0.0"
-  checksum: 10c0/a81dc51ab6fa2e0551d4e6148eece74c519c6aacf3a295eb6773de3bddd0893a381b25ea3f1d28fcfe3a592e12a584efeb4532398cda7b5cfc3f772a8479fb46
+  checksum: 10c0/b09f819df8333add1b16d03430600f4e0f2aecea8f5c0d150a1db624be4a98c5bd99160d9df9eae6591e52c59068e50a10ed2e32f1893a54e6a4a1a0224c706d
   languageName: node
   linkType: hard
 
-"@open-mercato/web-research@npm:0.9.0":
-  version: 0.9.0
-  resolution: "@open-mercato/web-research@npm:0.9.0"
+"@open-mercato/web-research@npm:0.10.1":
+  version: 0.10.1
+  resolution: "@open-mercato/web-research@npm:0.10.1"
   dependencies:
-    zod: "npm:^4.4.3"
-  checksum: 10c0/ca30ad31008e6418d0ffc0aa68141dae9ce426b4cc244bddb80f6d68cadb920c307cc4d62726f5fa601ea66d7e09904551aa7fe0f7819a7ccac9e3a912de9de9
+    zod: "npm:^4.6.6"
+  checksum: 10c0/172d691d8c726f0ec01add0633bb305d46ab6998c86ee3bcc579c7ad9985addc9d9d1c326e6fcf80d96e983736664d3558d77675a15a45dba2467d46d0e063fa
   languageName: node
   linkType: hard
 
@@ -4685,7 +4691,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/api@npm:^1.3.0, @opentelemetry/api@npm:^1.9.0":
+"@opentelemetry/api-logs@npm:0.221.0":
+  version: 0.221.0
+  resolution: "@opentelemetry/api-logs@npm:0.221.0"
+  dependencies:
+    "@opentelemetry/api": "npm:^1.3.0"
+  checksum: 10c0/fdbd3e761a59b58faa9b3204b85ddbdab1e436e44535a7dfa2f8e539b94fc8e6e43a483d2178b5fdd316a4ffcb48dc852f8d6de4c3e860821a8d82552dd0322d
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/api@npm:^1.3.0, @opentelemetry/api@npm:^1.9.0, @opentelemetry/api@npm:~1.9.1":
   version: 1.9.1
   resolution: "@opentelemetry/api@npm:1.9.1"
   checksum: 10c0/c608485fc8b5a91e1f7e05e843b45b509307456b31cd2ad365933d90813e40ebfedf179f1451c762037e82d7c76aa8500e95d2da3609f640a1206cde5322cd14
@@ -4998,19 +5013,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@opentelemetry/instrumentation-pg@npm:^0.71.0":
-  version: 0.71.0
-  resolution: "@opentelemetry/instrumentation-pg@npm:0.71.0"
+"@opentelemetry/instrumentation-pg@npm:^0.73.0":
+  version: 0.73.0
+  resolution: "@opentelemetry/instrumentation-pg@npm:0.73.0"
   dependencies:
-    "@opentelemetry/core": "npm:^2.0.0"
-    "@opentelemetry/instrumentation": "npm:^0.219.0"
+    "@opentelemetry/core": "npm:^2.9.0"
+    "@opentelemetry/instrumentation": "npm:^0.221.0"
     "@opentelemetry/semantic-conventions": "npm:^1.34.0"
     "@opentelemetry/sql-common": "npm:^0.42.0"
     "@types/pg": "npm:8.15.6"
     "@types/pg-pool": "npm:2.0.7"
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
-  checksum: 10c0/39599e5007d05362dd386582b1f176343db88e505b7ed71d0fb4142ed53dacdd6db7afbda30b8452bcebcec9ee1cb488dc1caadcb470550dd12dc2074ed58a3d
+  checksum: 10c0/80706f48d6e3f15f8e39de4c134457143ecaa6880df78a760f84f1d6910efa5b0fa47fe011bd10a0b24e0160358e572228f819945b0d0f4469a028d0957599bb
   languageName: node
   linkType: hard
 
@@ -5050,6 +5065,19 @@ __metadata:
   peerDependencies:
     "@opentelemetry/api": ^1.3.0
   checksum: 10c0/5d0bd6c3d87f4eb4057f84c8e87ba4e895f6154b411201ecec42c165b6de8a8f8ab591d87ef2c879b37ab4aecee7582cb5a909666dd9654f3e9f0d69126ff864
+  languageName: node
+  linkType: hard
+
+"@opentelemetry/instrumentation@npm:^0.221.0":
+  version: 0.221.0
+  resolution: "@opentelemetry/instrumentation@npm:0.221.0"
+  dependencies:
+    "@opentelemetry/api-logs": "npm:0.221.0"
+    import-in-the-middle: "npm:^3.0.0"
+    require-in-the-middle: "npm:^8.0.0"
+  peerDependencies:
+    "@opentelemetry/api": ^1.3.0
+  checksum: 10c0/0a5ecc7a96b4155223b77f21716d12231f15a5a505b1a7304e4d555c6cc256a4f351db0e76e2b741e23b713445ffc5adb08694d3695f78b3b7b1f00ce7da4f3d
   languageName: node
   linkType: hard
 
@@ -8343,6 +8371,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/big.js@npm:^7.0.0":
+  version: 7.0.0
+  resolution: "@types/big.js@npm:7.0.0"
+  checksum: 10c0/d6cc629c7eefe86e2dcc8beb2c8ee41deaaab3bd761e5d2401b51a23f171caa36753e56002e1e5d9d7e671a922f303dcb52907725e15499faac7f7b533e556f2
+  languageName: node
+  linkType: hard
+
 "@types/cors@npm:^2.8.12":
   version: 2.8.19
   resolution: "@types/cors@npm:2.8.19"
@@ -8639,6 +8674,15 @@ __metadata:
   dependencies:
     undici-types: "npm:~7.16.0"
   checksum: 10c0/710050c42f89075c4479e4e1e4c2532486b0c41b1e2a8a13ad88641c88b88cdaea87414e19224f30028719737bd70e327edcaa184d50e86b9418941edd7eb02b
+  languageName: node
+  linkType: hard
+
+"@types/nodemailer@npm:^8.0.1":
+  version: 8.0.2
+  resolution: "@types/nodemailer@npm:8.0.2"
+  dependencies:
+    "@types/node": "npm:*"
+  checksum: 10c0/1ad3f83ac130cf9af65ce9eb7985b08b27b4723316c2be621522effc31c63d7d2d76880815490499fbe8b1aff3da889d24b54b3db892526d1166b12702404ff0
   languageName: node
   linkType: hard
 
@@ -10133,6 +10177,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"big.js@npm:^7.0.1":
+  version: 7.0.1
+  resolution: "big.js@npm:7.0.1"
+  checksum: 10c0/2ea2c2e263db37b2d5c6ad6246408eabf13ba07776cfd92bf464db201ef9aa9aa1712accbfe97f4aba5d358567ebefe768e8a50102cde11f35ef3497ddc2747c
+  languageName: node
+  linkType: hard
+
 "bignumber.js@npm:^9.0.0":
   version: 9.3.1
   resolution: "bignumber.js@npm:9.3.1"
@@ -11122,19 +11173,19 @@ __metadata:
     "@mikro-orm/postgresql": "npm:^7.1.14"
     "@modelcontextprotocol/sdk": "npm:^1.30.0"
     "@napi-rs/canvas": "npm:^0.1.78"
-    "@open-mercato/ai-assistant": "npm:0.9.0"
-    "@open-mercato/cache": "npm:0.9.0"
-    "@open-mercato/channel-resend": "npm:0.9.0"
-    "@open-mercato/cli": "npm:0.9.0"
-    "@open-mercato/core": "npm:0.9.0"
-    "@open-mercato/events": "npm:0.9.0"
-    "@open-mercato/queue": "npm:0.9.0"
-    "@open-mercato/scheduler": "npm:0.9.0"
-    "@open-mercato/search": "npm:0.9.0"
-    "@open-mercato/shared": "npm:0.9.0"
-    "@open-mercato/telemetry": "npm:0.9.0"
-    "@open-mercato/ui": "npm:0.9.0"
-    "@open-mercato/web-research": "npm:0.9.0"
+    "@open-mercato/ai-assistant": "npm:0.10.1"
+    "@open-mercato/cache": "npm:0.10.1"
+    "@open-mercato/channel-resend": "npm:0.10.1"
+    "@open-mercato/cli": "npm:0.10.1"
+    "@open-mercato/core": "npm:0.10.1"
+    "@open-mercato/events": "npm:0.10.1"
+    "@open-mercato/queue": "npm:0.10.1"
+    "@open-mercato/scheduler": "npm:0.10.1"
+    "@open-mercato/search": "npm:0.10.1"
+    "@open-mercato/shared": "npm:0.10.1"
+    "@open-mercato/telemetry": "npm:0.10.1"
+    "@open-mercato/ui": "npm:0.10.1"
+    "@open-mercato/web-research": "npm:0.10.1"
     "@playwright/test": "npm:^1.64.1"
     "@radix-ui/react-checkbox": "npm:^1.3.3"
     "@radix-ui/react-dialog": "npm:^1.0.5"
@@ -11294,7 +11345,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"dayjs@npm:^1.11.21":
+"dayjs@npm:^1.11.21, dayjs@npm:^1.11.23":
   version: 1.11.23
   resolution: "dayjs@npm:1.11.23"
   checksum: 10c0/69ab04bf19c676e44ab50cc2fca223d265f3dafd107151ef3b0f3ad74d360c37caa602abe62f87cb25d90bd9f6bee003698af47df5b0dbf10a998b7b5f3bb3f1
@@ -14254,6 +14305,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"is-plain-object@npm:^5.1.0":
+  version: 5.1.0
+  resolution: "is-plain-object@npm:5.1.0"
+  checksum: 10c0/21d6e5b182aaf56b18fdc3829bf39ed6c1ebdf9fd312549a56846942307e5699fb3c5841e60622c409951f670900980d7e402c22d4f7659a78e32e016442ba7a
+  languageName: node
+  linkType: hard
+
 "is-promise@npm:^4.0.0":
   version: 4.0.0
   resolution: "is-promise@npm:4.0.0"
@@ -15193,6 +15251,15 @@ __metadata:
   dependencies:
     dayjs: "npm:^1.11.7"
   checksum: 10c0/c4884c08cc5a1a19cbec840aac7fa97db4928c25fc99ea2981a0482df3ebdbf1cf6605226a3c968e3281025126ff10055686e81f428ecc0e8f8666ca05bae8cc
+  languageName: node
+  linkType: hard
+
+"launder@npm:^1.7.2":
+  version: 1.7.2
+  resolution: "launder@npm:1.7.2"
+  dependencies:
+    dayjs: "npm:^1.11.23"
+  checksum: 10c0/833f6c8d26d080056a76b545f749e880c6ae4ca5804237780bddd392489db1be3651c9158df031deaaed5c7923d2655f0091669ec18db971acfd2a8d419ff96b
   languageName: node
   linkType: hard
 
@@ -16601,6 +16668,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"minisearch@npm:7.2.0":
+  version: 7.2.0
+  resolution: "minisearch@npm:7.2.0"
+  checksum: 10c0/64efaf30ead2acb19eb8be49c78352c527812dd2927a0981c9d666339d5d206d132b83038d2bfa756f5161cae5d98f15b07cc7e7b7be6b8278d35d2ecdc2628c
+  languageName: node
+  linkType: hard
+
 "minizlib@npm:^3.1.0":
   version: 3.1.0
   resolution: "minizlib@npm:3.1.0"
@@ -16740,7 +16814,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"nanoid@npm:^3.3.16":
+"nanoid@npm:^3.3.16, nanoid@npm:^3.3.20":
   version: 3.3.20
   resolution: "nanoid@npm:3.3.20"
   bin:
@@ -17014,6 +17088,13 @@ __metadata:
   version: 2.0.38
   resolution: "node-releases@npm:2.0.38"
   checksum: 10c0/db9909234ed750c5b9d0075f83214cd16b76370b54eab50e3554f3ba939ba7ac39f3aca2ddf93471ae8553dbde2ea9354b0ae380c9cff1f8e53b55e414903413
+  languageName: node
+  linkType: hard
+
+"nodemailer@npm:^10.1.4":
+  version: 10.6.7
+  resolution: "nodemailer@npm:10.6.7"
+  checksum: 10c0/1934eda4d79a7c0767ef2a964bcd312eb1d38e578da4e29500935b029b5e146d7e8eb995f64b2305bae92156a063603d80b176ab352e355d31d5e45580851b06
   languageName: node
   linkType: hard
 
@@ -17824,6 +17905,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"postcss@npm:^8.5.27":
+  version: 8.5.35
+  resolution: "postcss@npm:8.5.35"
+  dependencies:
+    nanoid: "npm:^3.3.20"
+    picocolors: "npm:^1.1.1"
+    source-map-js: "npm:^1.3.0"
+  checksum: 10c0/18ccb23e09799740b784e8ed2d17c0a925f5f200b333da39527b6d97ffeac062eff782215c4421f38cfa7b9d1bc7fbe3e9a7a4f211429e62dd6b3b245d95f70a
+  languageName: node
+  linkType: hard
+
 "postgres-array@npm:3.0.4":
   version: 3.0.4
   resolution: "postgres-array@npm:3.0.4"
@@ -18191,10 +18283,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"re2js@npm:2.8.6":
-  version: 2.8.6
-  resolution: "re2js@npm:2.8.6"
-  checksum: 10c0/70a7ae4778429ddd8dfef6af3ee65e152999e31a894f19f3eb4820f5267d2ac0c5797b60f988139a5d72a9f06bb5c0b7fd05c4aaa6272970b006772aa956fb51
+"re2js@npm:2.8.7":
+  version: 2.8.7
+  resolution: "re2js@npm:2.8.7"
+  checksum: 10c0/ff396923b547b46cd5ade9071e4ee16305e8d64ff46828ae2721d8f6a3c5dbcf564a94b86f5cd55e0ad97dbf37dce7bbb25bb4769bf0f19b76baff74f862647c
   languageName: node
   linkType: hard
 
@@ -19141,18 +19233,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"sanitize-html@npm:2.17.5":
-  version: 2.17.5
-  resolution: "sanitize-html@npm:2.17.5"
+"sanitize-html@npm:2.18.1":
+  version: 2.18.1
+  resolution: "sanitize-html@npm:2.18.1"
   dependencies:
-    deepmerge: "npm:^4.2.2"
     escape-string-regexp: "npm:^4.0.0"
-    htmlparser2: "npm:^10.1.0"
-    is-plain-object: "npm:^5.0.0"
-    launder: "npm:^1.7.1"
+    htmlparser2: "npm:^12.0.0"
+    is-plain-object: "npm:^5.1.0"
+    launder: "npm:^1.7.2"
     parse-srcset: "npm:^1.0.2"
-    postcss: "npm:^8.3.11"
-  checksum: 10c0/b3e1c0f42a87dece0a02c1ee4aee663be69d33661b94f7dbc006f341a34577b3ddb9ace5ff415ddd62efbc4e944845265ef2fe2702ad0ede8d3575bf7a36b9df
+    postcss: "npm:^8.5.27"
+  checksum: 10c0/a79474fbd6f4db7a3c54b2c7ac9de8b3046f77fcb951e3f229f456c0b9ef8903bc606e2c73bf35757f5a3bb1470bd75af051fbe6a906005b2251fd6bfbe5d952
   languageName: node
   linkType: hard
 
@@ -19650,6 +19741,13 @@ __metadata:
   version: 1.2.1
   resolution: "source-map-js@npm:1.2.1"
   checksum: 10c0/7bda1fc4c197e3c6ff17de1b8b2c20e60af81b63a52cb32ec5a5d67a20a7d42651e2cb34ebe93833c5a2a084377e17455854fee3e21e7925c64a51b6a52b0faf
+  languageName: node
+  linkType: hard
+
+"source-map-js@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "source-map-js@npm:1.3.0"
+  checksum: 10c0/c74634dba914a96d6da21a7adb0a9830f5c42d23e9f63ab7d07d13c1668ea152544ae5ea84de0b111e8c7f1830beb6293587c5649c7e896cb06743b23aba4545
   languageName: node
   linkType: hard
 
@@ -20948,10 +21046,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"undici@npm:^8.11.2":
-  version: 8.12.3
-  resolution: "undici@npm:8.12.3"
-  checksum: 10c0/714919e62b4160eea195fb35c7f5c4907235741e47bfde8a014ac58f6d24df13434e23400d7f48e2c455fd2b259d27f07fce514f04a5b4e99936ba62cbc4bb71
+"undici@npm:^8.12.2":
+  version: 8.14.1
+  resolution: "undici@npm:8.14.1"
+  checksum: 10c0/ce604ad22d8387b49a97d4e264f7ced1ec8468129baed6da7a9787ee5c90738726d6f14cfc70b983e23c4911df9c6b2f5b4a321ee85520598c0f755e01692d76
   languageName: node
   linkType: hard
 

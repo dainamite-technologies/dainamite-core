@@ -259,6 +259,11 @@ jobs:
       # Throwaway: the DB is ephemeral per-run and never leaves the runner.
       OM_INIT_ADMIN_PASSWORD: secret
       OM_INIT_EMPLOYEE_PASSWORD: secret
+      # Open Mercato 0.10 makes production `mercato init` refuse a missing or
+      # placeholder superadmin password, and the password must meet the
+      # default policy (uppercase, digit, special). The integration helper
+      # reads the same env var, so superadmin logins keep working.
+      OM_INIT_SUPERADMIN_PASSWORD: Ci-Throwaway-Superadmin-${{ github.run_id }}!
 
     steps:
       - uses: actions/checkout@v4

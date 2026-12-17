@@ -16,8 +16,7 @@
  * framework maps an id to its table, and the build fails otherwise. Do not
  * rely on its table-name fallback — on Open Mercato 0.9 with MikroORM 7 it
  * never matches (it iterates `MetadataStorage.getAll()` as an array, but
- * that returns a Map). 0.10 fixed it; keep the rule while the peer range
- * still admits 0.9.
+ * that returns a Map).
  */
 export const billingEntityIds = {
   account: 'billing:billing_account',

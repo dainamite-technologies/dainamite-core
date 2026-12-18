@@ -11,6 +11,7 @@ import type { NotificationTypeDefinition } from '@open-mercato/shared/modules/no
  * free of server imports).
  */
 const RUNS_HREF = '/backend/billing/runs'
+const INVOICES_HREF = '/backend/billing/invoices'
 
 export const notificationTypes: NotificationTypeDefinition[] = [
   {
@@ -23,6 +24,21 @@ export const notificationTypes: NotificationTypeDefinition[] = [
     severity: 'warning',
     actions: [{ id: 'view', labelKey: 'common.view', variant: 'outline', href: RUNS_HREF, icon: 'external-link' }],
     linkHref: RUNS_HREF,
+  },
+  // An automatic invoice email (auto-send on post) failed: the operator sees
+  // nothing otherwise. Sent to users with `billing.invoice.send` of the
+  // organization; each notification links to its invoice
+  // (`subscribers/invoice-send-failed-notify.ts`).
+  {
+    type: 'billing.invoice.send_failed',
+    module: 'billing',
+    titleKey: 'billing.notifications.invoiceSendFailed.title',
+    bodyKey: 'billing.notifications.invoiceSendFailed.body',
+    labelKey: 'billing.notifications.invoiceSendFailed.label',
+    icon: 'mail',
+    severity: 'error',
+    actions: [{ id: 'view', labelKey: 'common.view', variant: 'outline', href: INVOICES_HREF, icon: 'external-link' }],
+    linkHref: INVOICES_HREF,
   },
 ]
 

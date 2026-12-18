@@ -76,3 +76,18 @@ it('keeps the parameter order with overdue, due dates and search on invoices', a
   const today = new Date().toISOString().slice(0, 10)
   expect(execute.mock.calls[0][1]).toEqual(['t-1', 'o-1', false, 't-1', 'o-1', 'cust-1', today, '2026-12-01', '%INV%'])
 })
+
+it('filters invoices on the email delivery state without shifting parameters', async () => {
+  const res = await listInvoices(new Request('http://localhost/api/billing/invoices?delivery=failed&search=INV'))
+  expect(res.status).toBe(200)
+  const [countSql, countParams] = execute.mock.calls[0]
+  expect(countSql).toContain(`i.delivery_status = 'failed'`)
+  expect(countParams).toEqual(['t-1', 'o-1', '%INV%'])
+  const [itemsSql, itemsParams] = execute.mock.calls[1]
+  expect(itemsSql).toContain('AS delivery_status')
+  expect((itemsSql.match(/\?/g) ?? []).length).toBe(itemsParams.length)
+})
+
+it('refuses an unknown delivery state (400)', async () => {
+  expect((await listInvoices(new Request('http://localhost/api/billing/invoices?delivery=bounced'))).status).toBe(400)
+})

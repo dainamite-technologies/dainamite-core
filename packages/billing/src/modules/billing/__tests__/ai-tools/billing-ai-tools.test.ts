@@ -238,6 +238,14 @@ describe('billing list tools', () => {
     expect(() => tool('billing.list_accounts').inputSchema.parse({ fundingState: ['unfunded'] })).toThrow()
   })
 
+  it('billing.list_invoices passes the email delivery filter and rejects an unknown state', async () => {
+    mockRun.mockResolvedValueOnce(ok(pagedEmpty))
+    const input = tool('billing.list_invoices').inputSchema.parse({ delivery: 'failed' })
+    await tool('billing.list_invoices').handler(input, makeToolContext())
+    expect(mockRun.mock.calls[0][0].query).toEqual({ page: 1, pageSize: 25, delivery: 'failed' })
+    expect(() => tool('billing.list_invoices').inputSchema.parse({ delivery: 'bounced' })).toThrow()
+  })
+
   it('billing.list_invoices sends testRun / overdue as literal booleans', async () => {
     mockRun.mockResolvedValueOnce(ok(pagedEmpty))
     const input = tool('billing.list_invoices').inputSchema.parse({

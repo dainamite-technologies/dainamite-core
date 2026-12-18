@@ -6,6 +6,7 @@ import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
 import { billingInvoiceListQuerySchema } from '../../data/validators'
 import { customerAccountsClause } from '../../lib/customerAccountsFilter'
 import { daysOverdueSql, isoDay, overdueSql } from '../../lib/overdue'
+import { deliveryFilterSql, deliveryStatusSql, type InvoiceDeliveryState } from '../../lib/invoiceDeliveryStatus'
 
 /**
  * `GET /api/billing/invoices` — paginated list of billing documents
@@ -17,6 +18,9 @@ import { daysOverdueSql, isoDay, overdueSql } from '../../lib/overdue'
  * Spec B: `overdue=true` (computed, B-D6 — see `lib/overdue.ts`), `dueFrom` /
  * `dueTo` (due-date window). Each row carries `bill_account_name` (joined)
  * and `days_overdue` (0 when not overdue).
+ * `delivery` (`not_sent` / `sent` / `failed`) filters on the email delivery
+ * log; each row carries `delivery_status` (null for drafts, test documents and
+ * top-up receipts, which are never emailed).
  *
  * Hand-written SQL instead of the CRUD factory: documents are written by the
  * bill-run engine without query-index side effects, so the factory's
@@ -49,6 +53,7 @@ type BillingInvoiceRow = {
   credited_total: string
   outstanding: string
   days_overdue: number
+  delivery_status: InvoiceDeliveryState | null
   corrects_invoice_id: string | null
   topup_id: string | null
   created_at: string
@@ -111,6 +116,9 @@ export async function GET(req: Request) {
       whereClauses.push('i.due_date <= ?::date')
       params.push(query.dueTo)
     }
+    if (query.delivery) {
+      whereClauses.push(deliveryFilterSql('i', query.delivery))
+    }
     if (query.search) {
       whereClauses.push('i.number ILIKE ?')
       params.push(`%${query.search.replace(/[%_\\]/g, (m) => `\\${m}`)}%`)
@@ -130,6 +138,7 @@ export async function GET(req: Request) {
               i.issue_date, i.due_date, i.currency_code, i.subtotal_net, i.tax_total, i.total_gross,
               i.paid_total, i.credited_total, i.outstanding, i.corrects_invoice_id, i.corrects_invoice_number, i.topup_id,
               ${daysOverdueSql('i')}::int AS days_overdue,
+              ${deliveryStatusSql('i')} AS delivery_status,
               i.created_at, i.updated_at
        FROM billing_invoices i
        LEFT JOIN billing_accounts a ON a.id = i.bill_account_id AND a.tenant_id = i.tenant_id
@@ -162,7 +171,9 @@ export const openApi = {
         'Paginated billing documents (invoices, credit / debit memos, top-up receipts) from ' +
         '`billing_invoices`. Filters: status, documentType, billRunId, billAccountId, customerId ' +
         '(all not deleted accounts of one CRM person or company; optional customerKind narrows it), testRun (`true`/`false`), id, number search, `overdue` (`true`/`false` — posted or partially paid, ' +
-        'past due, outstanding > 0), `dueFrom` / `dueTo` (YYYY-MM-DD). Each row adds `days_overdue`. ' +
+        'past due, outstanding > 0), `dueFrom` / `dueTo` (YYYY-MM-DD), `delivery` (`not_sent`/`sent`/`failed`: email ' +
+        'delivery log; drafts, test documents and receipts never match). Each row adds `days_overdue` and ' +
+        '`delivery_status` (null for drafts, test documents and receipts). ' +
         'Fields use billing names: `number`, `document_type`, ' +
         '`total_gross`, `outstanding`, `bill_date`, `period_start/end`, `bill_account_name`, … ' +
         '(0.21.0 renamed them from the core-sales names — see MIGRATION.md).',

@@ -15,6 +15,7 @@ import type { CustomerKind } from '../data/validators'
 import { invoiceDetailHref, invoicePdfHref } from '../lib/navigation'
 import { displaySign } from '../lib/documentTypes'
 import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
+import { INVOICE_DELIVERY_STATES, type InvoiceDeliveryState } from '../lib/invoiceDeliveryStatus'
 
 /**
  * Billing documents table (Spec B) — shared by the global Invoices list and
@@ -25,8 +26,10 @@ import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
  *   - `customerId` + `customerKind` pin it to all accounts of one customer
  *     (customer Billing tab); the Account column stays. Test-run documents
  *     are left out there, so the rows match the customer summary's count.
- *   - Filters: status, overdue (computed server-side, B-D6), document type,
- *     test runs. Columns include due date, outstanding and days overdue.
+ *   - Filters: status, overdue (computed server-side, B-D6), email delivery,
+ *     document type, test runs. Columns include due date, outstanding, days
+ *     overdue and the email delivery state (`delivery_status`, the rollup
+ *     column of the delivery log).
  *   - Row action: download the PDF (frozen when posted, preview for drafts).
  *
  * Server-paginated via `GET /api/billing/invoices` (pageSize ≤ 100).
@@ -52,6 +55,8 @@ export type BillingInvoiceRow = {
   paid_total: string
   outstanding: string
   days_overdue: number
+  /** Null for drafts, test documents and top-up receipts, which are never emailed. */
+  delivery_status: InvoiceDeliveryState | null
   created_at: string
   updated_at: string
 }
@@ -94,6 +99,12 @@ export function invoiceStatusVariant(status: BillingInvoiceRow['status']): 'defa
   }
 }
 
+export function deliveryStatusVariant(state: InvoiceDeliveryState): 'default' | 'success' | 'error' {
+  if (state === 'sent') return 'success'
+  if (state === 'failed') return 'error'
+  return 'default'
+}
+
 export function InvoicesTable({
   title,
   billAccountId,
@@ -120,6 +131,16 @@ export function InvoicesTable({
     [t],
   )
 
+  const deliveryLabel = React.useCallback(
+    (state: InvoiceDeliveryState) =>
+      ({
+        not_sent: t('billing.invoices.delivery.not_sent', 'Not sent'),
+        sent: t('billing.invoices.delivery.sent', 'Sent'),
+        failed: t('billing.invoices.delivery.failed', 'Failed'),
+      })[state],
+    [t],
+  )
+
   const filterDefs = React.useMemo<FilterDef[]>(
     () => [
       {
@@ -139,6 +160,12 @@ export function InvoicesTable({
           { value: 'true', label: t('billing.invoices.filters.overdue.only', 'Only overdue') },
           { value: 'false', label: t('billing.invoices.filters.overdue.exclude', 'Not overdue') },
         ],
+      },
+      {
+        id: 'delivery',
+        label: t('billing.invoices.filters.delivery', 'Email delivery'),
+        type: 'select',
+        options: INVOICE_DELIVERY_STATES.map((value) => ({ value, label: deliveryLabel(value) })),
       },
       {
         id: 'documentType',
@@ -165,7 +192,7 @@ export function InvoicesTable({
             },
           ]),
     ],
-    [customerId, statusLabel, t],
+    [customerId, deliveryLabel, statusLabel, t],
   )
 
   const requests = useLatestRequest()
@@ -177,7 +204,7 @@ export function InvoicesTable({
       const params = new URLSearchParams({ page: String(page), pageSize: String(Math.min(pageSize, 100)) })
       if (billAccountId) params.set('billAccountId', billAccountId)
       if (search.trim()) params.set('search', search.trim())
-      for (const key of ['status', 'documentType'] as const) {
+      for (const key of ['status', 'documentType', 'delivery'] as const) {
         const value = filters[key]
         if (typeof value === 'string' && value) params.set(key, value)
       }
@@ -296,6 +323,18 @@ export function InvoicesTable({
         cell: ({ row }) => formatBillingDay(row.original.due_date, locale),
       },
       {
+        accessorKey: 'delivery_status',
+        header: t('billing.invoices.columns.delivery', 'Email'),
+        cell: ({ row }) =>
+          row.original.delivery_status ? (
+            <Tag variant={deliveryStatusVariant(row.original.delivery_status)} className="whitespace-nowrap">
+              {deliveryLabel(row.original.delivery_status)}
+            </Tag>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
+      },
+      {
         accessorKey: 'days_overdue',
         header: t('billing.invoices.columns.days_overdue', 'Days overdue'),
         cell: ({ row }) =>
@@ -307,7 +346,7 @@ export function InvoicesTable({
       },
     )
     return cols
-  }, [billAccountId, statusLabel, t, locale])
+  }, [billAccountId, deliveryLabel, statusLabel, t, locale])
 
   return (
     <DataTable

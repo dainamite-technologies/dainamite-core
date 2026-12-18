@@ -19,7 +19,8 @@ import { getInvoicePdf, loadDocumentTranslator, type TranslatorLoader } from './
  *     emails are refused → 422 `billing.invoice.email_invalid`, nothing sent;
  *   - every attempt appends `{ at, to, status, error?, trigger }` to
  *     `metadata.deliveries` (atomic jsonb append — concurrent sends never
- *     lose an entry) and emits `billing.invoice.sent` / `send_failed`;
+ *     lose an entry), rolls it up into the `delivery_status` column in the
+ *     same UPDATE, and emits `billing.invoice.sent` / `send_failed`;
  *   - transport errors (e.g. `EMAIL_TRANSPORT_NOT_CONFIGURED`) are recorded
  *     as a `failed` delivery and returned, never thrown — posting is
  *     unaffected and the operator sees the reason.
@@ -109,16 +110,20 @@ async function defaultSendEmail(options: SendEmailOptions): Promise<void> {
 }
 
 async function appendDelivery(em: EntityManager, invoice: BillingInvoice, delivery: InvoiceDelivery): Promise<void> {
+  // `delivery_status` is the list's rollup of the log: 'sent' sticks once any
+  // attempt was accepted, otherwise the latest failure keeps it 'failed'.
   await em.execute(
     `UPDATE billing_invoices
         SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{deliveries}',
                                  COALESCE(metadata->'deliveries', '[]'::jsonb) || ?::jsonb),
+            delivery_status = CASE WHEN delivery_status = 'sent' OR ? = 'sent' THEN 'sent' ELSE 'failed' END,
             updated_at = now()
       WHERE id = ? AND tenant_id = ? AND organization_id = ?`,
-    [JSON.stringify([delivery]), invoice.id, invoice.tenantId, invoice.organizationId],
+    [JSON.stringify([delivery]), delivery.status, invoice.id, invoice.tenantId, invoice.organizationId],
   )
   const deliveries = Array.isArray(invoice.metadata?.deliveries) ? (invoice.metadata?.deliveries as InvoiceDelivery[]) : []
   invoice.metadata = { ...(invoice.metadata ?? {}), deliveries: [...deliveries, delivery] }
+  invoice.deliveryStatus = invoice.deliveryStatus === 'sent' || delivery.status === 'sent' ? 'sent' : 'failed'
 }
 
 export async function sendInvoice(

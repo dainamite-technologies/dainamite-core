@@ -246,6 +246,21 @@ przebieg rozliczeniowy) — zwykłe faktury sprzedaży się tu nie pokazują.
    kończy się błędem 422: popraw adres na koncie i wyślij ponownie.
 5. Konto z *Email invoices automatically* — faktura wysyła się sama po
    zaksięgowaniu (wpis *Automatic* w historii).
+6. **Billing → Invoices**: kolumna **Email** pokazuje stan wysyłki każdego
+   dokumentu: *Not sent*, *Sent* albo *Failed*. Szkice, dokumenty testowe i
+   paragony doładowań mają w tej kolumnie kreskę (nie dotyczy). *Sent* znaczy,
+   że dostawca e-mail przyjął wiadomość; odbić (bounce) ta kolumna nie pokazuje.
+7. **Filters → Email delivery** = *Failed* → **Apply**: lista pokazuje tylko
+   dokumenty z nieudaną wysyłką, nad tabelą jest etykieta filtra *Email
+   delivery: Failed*. Po udanym **Resend** dokument przechodzi na *Sent* i
+   znika z tego filtra.
+8. Nieudana wysyłka **automatyczna** (punkt 5, np. bez skonfigurowanego
+   dostawcy e-mail) daje powiadomienie w dzwonku użytkownikom z uprawnieniem
+   do wysyłki faktur, z przyciskiem **View**. Gdy e-mail w ogóle nie jest
+   skonfigurowany, kilka nieudanych dokumentów daje jedno powiadomienie na
+   organizację (z numerem ostatniego dokumentu). Udana wysyłka usuwa
+   powiadomienie. Ręczne **Send** nie tworzy powiadomienia, bo wynik widać od
+   razu.
 
 ## 4. Przebiegi rozliczeniowe (Bill Runs)
 

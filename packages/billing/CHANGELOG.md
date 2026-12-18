@@ -1,5 +1,15 @@
 # @dainamite/billing
 
+## 2.6.0
+
+### Minor Changes
+
+- 08a696a: Invoice email delivery is visible on the invoice list: a new "Email" column (Sent / Failed / Not sent) and an "Email delivery" filter, backed by `delivery_status` and the `delivery=not_sent|sent|failed` filter on `GET /api/billing/invoices` (also on the `billing.list_invoices` AI tool). A failed automatic document email now sends an in-app notification (`billing.invoice.send_failed`) to the organization's users with `billing.invoice.send`, linking to the document (one per organization when email is not set up at all); a later successful send removes it. Migration `Migration20261217100000_billing_invoice_delivery_status` adds the indexed `billing_invoices.delivery_status` column (backfilled from the delivery log): run `yarn mercato db migrate` before the new version serves traffic.
+
+### Patch Changes
+
+- 7bc7e81: Bill Run detail: the outcome warnings read as text (usage with no matching item, item currency differs from the account, draft total below zero, catch-up limit reached) instead of raw JSON, and items in warnings and in the skipped-items table show their description instead of their id. `GET /api/billing/run-outcomes` adds `item_names` (item description by id, for the items the warnings name). The billing account detail breadcrumb ends with the account's name.
+
 ## 2.5.0
 
 ### Minor Changes

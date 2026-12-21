@@ -83,9 +83,11 @@ From there the funding lifecycle is unchanged: a payment that clears the shortfa
 account (rule 14), the funding check lapses it after `graceUntil` (rule 15).
 
 `release-increase` of such an increase: after the release, `endGraceOfReleasedIncrease` restores
-the account (event `billing.account.funding_restored`, `restoredOn` = the grace's first day) when
+the account (event `billing.account.funding_restored`, `restoredOn` = the day the grace was decided, never a later `graceFrom`, so rule 17 does not
+refuse payments dated before a future change day) when
 the account is still in that grace (`lastTransitionKey` = the stored `graceKey`) and has no
-shortfall.
+shortfall. Both commands clear the cached account list after the commit (the shortfall and the
+funding state feed the `hasShortfall`, `fundingState` and `needsAttention` filters).
 
 ## API Contracts
 

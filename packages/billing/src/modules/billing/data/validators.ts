@@ -1392,7 +1392,14 @@ export type AllocationSourceType = (typeof ALLOCATION_SOURCE_TYPES)[number]
 export const ALLOCATED_BY = ['auto', 'credit', 'user', 'gateway'] as const
 export type AllocatedBy = (typeof ALLOCATED_BY)[number]
 
-const isoDateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+// A calendar day `YYYY-MM-DD` that exists: `2026-13-45` is a 400, not a 500 later on.
+const isoDateString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  }, 'Invalid calendar date')
 const positiveMoney = z.coerce.number().finite().positive()
 
 /** How the money arrived: a lowercase code such as `cash`, `bank_transfer` or `digital`. */

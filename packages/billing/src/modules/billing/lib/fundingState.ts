@@ -369,7 +369,7 @@ export async function graceOnShortIncrease(
 /**
  * Walix iteration 4: releasing an increase that started installation grace
  * (`graceOnShortIncrease`; the caller's own change failed) ends that grace
- * again, on its start day, when it is still the account's latest decision
+ * again, on the day that grace was decided, when it is still the account's latest decision
  * and the wallet now covers the period. Any later decision (a payment, a
  * lapse) stays. The caller holds the account lock and released the increase.
  */
@@ -387,7 +387,10 @@ export async function endGraceOfReleasedIncrease(
   if (!open || !entry?.graceKey || row.lastTransitionKey !== entry.graceKey) return { row, events: [], outcome: 'unchanged' }
   if (toUnits(reservationFigures(open, balance).shortfall) !== 0) return { row, events: [], outcome: 'unchanged' }
   const events: DomainEvent[] = []
-  restore(account, row, isoOrNull(row.unfundedFrom) ?? isoOrNull(row.lastDecisionDate) ?? todayIsoUtc(), 'activation', events)
+  // Restored on the grace's own decision day, never on a later `graceFrom`
+  // (`unfundedFrom`): a future decision day would refuse payments dated
+  // before it (rule 17) and make the funding check skip the account.
+  restore(account, row, isoOrNull(row.lastDecisionDate) ?? todayIsoUtc(), 'activation', events)
   await em.flush()
   return { row, events, outcome: 'restored' }
 }

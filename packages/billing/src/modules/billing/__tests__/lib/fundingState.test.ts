@@ -738,6 +738,17 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
     ])
   })
 
+  it('releasing a later-effective increase restores on the grace decision day, not on the future change day', async () => {
+    const { em, acc } = await shortIncrease({ graceFrom: '2026-12-28' })
+    await releaseReservationIncrease(em as never, acc as never, 'k-add')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-add')
+    expect(ended.outcome).toBe('restored')
+    expect(em.fundings[0]).toMatchObject({ state: 'funded', lastDecisionDate: '2026-12-20' })
+    expect(fundingEvents(ended.events)).toEqual([
+      expect.objectContaining({ id: FUNDING_EVENTS.restored, payload: expect.objectContaining({ restoredOn: '2026-12-20' }) }),
+    ])
+  })
+
   it('a later decision is kept: a release after a lapse does not restore', async () => {
     const { em, acc } = await shortIncrease()
     em.fundings[0].lastTransitionKey = 'lapsed:funding_check:2026-12-23'
@@ -758,5 +769,83 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
     const { em } = await shortIncrease()
     const result = await checkAccountFunding(em as never, scope, graceSettings(6, 2), ACCT, '2026-12-23')
     expect(result.outcome).toBe('lapsed')
+  })
+})
+
+describe('installation grace on a short increase: edge cases (Walix iteration 4)', () => {
+  const short = (em: MockEm, acc: Row, key: string, amount = 60) =>
+    increaseReservation(em as never, acc as never, { amount, reason: 'Added service', idempotencyKey: key, allowShortfall: true })
+  const decide = (em: MockEm, acc: Row, key: string) =>
+    graceOnShortIncrease(em as never, acc as never, graceSettings(6, 2), { idempotencyKey: key, graceFrom: '2026-12-20', asOf: '2026-12-20' })
+  const increasesOf = (em: MockEm) => openReservations(em)[0].increases as Row[]
+
+  it('a lapsed account stays lapsed: no grace, no event, no grace key on the increase', async () => {
+    const lapsed = fundingRow({ state: 'lapsed', graceUntil: '2026-12-08', unfundedFrom: '2026-12-05', lastDecisionDate: '2026-12-09' })
+    const { em, acc } = world({ fundings: [lapsed] })
+    await short(em, acc, 'k-add')
+    const decision = await decide(em, acc, 'k-add')
+    expect(decision).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0]).toMatchObject({ state: 'lapsed', graceUntil: '2026-12-08', lastDecisionDate: '2026-12-09' })
+    expect(increasesOf(em)[0].graceKey).toBeUndefined()
+  })
+
+  it('no open reservation: nothing to judge, the account stays funded', async () => {
+    const { em, acc } = world({ fundings: [fundingRow()], reservations: [] })
+    const decision = await decide(em, acc, 'k-add')
+    expect(decision).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0].state).toBe('funded')
+  })
+
+  it('an increase the wallet covers starts no grace even with allowShortfall', async () => {
+    const { em, acc } = world({ balance: '200.0000', fundings: [fundingRow()] })
+    const result = await short(em, acc, 'k-add')
+    expect(result).toMatchObject({ requirement: '160.0000', reserved: '160.0000', shortfall: '0.0000' })
+    const decision = await decide(em, acc, 'k-add')
+    expect(decision).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0].state).toBe('funded')
+    expect(increasesOf(em)[0].graceKey).toBeUndefined()
+  })
+
+  it('a second short increase during grace records no grace key; releasing it does not end the grace', async () => {
+    const { em, acc } = world({ installationGraceDays: 2, fundings: [fundingRow()] })
+    await short(em, acc, 'k-1')
+    expect((await decide(em, acc, 'k-1')).outcome).toBe('grace_started')
+    await short(em, acc, 'k-2', 30)
+    expect((await decide(em, acc, 'k-2')).outcome).toBe('unchanged')
+    expect(increasesOf(em).find((entry) => entry.key === 'k-2')!.graceKey).toBeUndefined()
+    await releaseReservationIncrease(em as never, acc as never, 'k-2')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-2')
+    expect(ended).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0].state).toBe('grace')
+  })
+
+  it('releasing the grace-starting increase keeps the grace while another short increase still leaves a shortfall', async () => {
+    const { em, acc } = world({ installationGraceDays: 2, fundings: [fundingRow()] })
+    await short(em, acc, 'k-1')
+    await decide(em, acc, 'k-1')
+    await short(em, acc, 'k-2', 30)
+    await decide(em, acc, 'k-2')
+    await releaseReservationIncrease(em as never, acc as never, 'k-1')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-1')
+    expect(ended).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-22' })
+  })
+
+  it('releasing an increase that started no grace leaves a renewal grace alone', async () => {
+    const renewal = fundingRow({ state: 'grace', graceUntil: '2026-12-08', unfundedFrom: '2026-12-05', lastTransitionKey: 'grace:close:2026-12-05' })
+    const { em, acc } = world({ balance: '200.0000', fundings: [renewal] })
+    await increaseReservation(em as never, acc as never, { amount: 30, reason: 'Upgrade', idempotencyKey: 'k-plain' })
+    await releaseReservationIncrease(em as never, acc as never, 'k-plain')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-plain')
+    expect(ended).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-08' })
+  })
+
+  it('no funding row: releasing ends nothing', async () => {
+    const { em, acc } = world({ balance: '200.0000' })
+    await increaseReservation(em as never, acc as never, { amount: 30, reason: 'Upgrade', idempotencyKey: 'k-plain' })
+    await releaseReservationIncrease(em as never, acc as never, 'k-plain')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-plain')
+    expect(ended).toMatchObject({ row: null, outcome: 'unchanged', events: [] })
   })
 })

@@ -12,6 +12,7 @@ import {
 } from '../data/validators'
 import { withAccountLock } from '../lib/accountLock'
 import { getBillingSettings } from '../lib/billingSettings'
+import { BILLING_CACHE_RESOURCES, invalidateBillingListCache } from '../lib/crudListCache'
 import {
   emitFundingEvents,
   endGraceOfReleasedIncrease,
@@ -115,6 +116,7 @@ const increaseReservationCommand: CommandHandler<BillingReservationIncreaseInput
     })
     // After the commit: a consumer never sees an uncommitted decision.
     await emitFundingEvents(outcome.events)
+    if (!outcome.result.replayed) await clearAccountList(ctx, account, 'reservation.increase')
     return outcome.result
   },
 }
@@ -134,8 +136,23 @@ const releaseReservationIncreaseCommand: CommandHandler<BillingReservationReleas
       return { result, events: decision?.events ?? [] }
     })
     await emitFundingEvents(outcome.events)
+    if (!outcome.result.replayed) await clearAccountList(ctx, account, 'reservation.release')
     return outcome.result
   },
+}
+
+/**
+ * An increase or release changes the shortfall and maybe the funding state,
+ * both inputs of the account list filters (`hasShortfall`, `fundingState`,
+ * `needsAttention`): clear the cached pages after the commit.
+ */
+async function clearAccountList(ctx: CommandRuntimeContext, account: BillingAccount, reason: string): Promise<void> {
+  await invalidateBillingListCache(
+    ctx.container,
+    BILLING_CACHE_RESOURCES.account,
+    [{ id: account.id, tenantId: account.tenantId, organizationId: account.organizationId }],
+    reason,
+  )
 }
 
 registerCommand(increaseReservationCommand)

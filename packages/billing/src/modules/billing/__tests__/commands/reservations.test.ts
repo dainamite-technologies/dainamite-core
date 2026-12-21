@@ -33,7 +33,15 @@ jest.mock('../../lib/accountLock', () => {
   }
 })
 
+jest.mock('../../events', () => ({ emitBillingEvent: jest.fn(async () => undefined) }))
+jest.mock('../../lib/crudListCache', () => ({
+  ...jest.requireActual('../../lib/crudListCache'),
+  invalidateBillingListCache: jest.fn(async () => undefined),
+}))
+
 import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
+import { emitBillingEvent } from '../../events'
+import { invalidateBillingListCache } from '../../lib/crudListCache'
 import { increaseReservationCommand, releaseReservationIncreaseCommand } from '../../commands/reservations'
 import { updateSettingsCommand } from '../../commands/settings'
 import { billingReservationIncreaseSchema, billingSettingsUpdateSchema } from '../../data/validators'
@@ -77,12 +85,13 @@ function openRow(overrides: Row = {}): Row {
   }
 }
 
-function env(opts: { mode?: 'off' | 'reserve'; account?: Row | null; balance?: string; reservations?: Row[] } = {}) {
+function env(opts: { mode?: 'off' | 'reserve'; account?: Row | null; balance?: string; reservations?: Row[]; fundings?: Row[] } = {}) {
   const em = createPrepaidMockEm({
     account: opts.account === undefined ? account() : opts.account,
     balance: { tenantId: TENANT, billAccountId: ACCT, balance: opts.balance ?? '150.0000' },
     reservations: opts.reservations ?? [openRow()],
-    configs: { 'prepaid.funding_mode': opts.mode ?? 'reserve' },
+    fundings: opts.fundings,
+    configs: { 'prepaid.funding_mode': opts.mode ?? 'reserve', 'prepaid.installation_grace_days': 2 },
   })
   const ctx = { container: { resolve: jest.fn(() => em) }, auth: { sub: 'user-1', tenantId: TENANT, orgId: ORG } }
   return { em, ctx }
@@ -261,5 +270,134 @@ describe('releaseOpenReservations through the mock', () => {
       ['res-1', 'released', '100.0000'],
       ['res-0', 'settled', undefined],
     ])
+  })
+})
+
+describe('billing.reservations.increase with onShortfall grace (Walix iteration 4)', () => {
+  const funded = () => ({
+    id: 'fund-1',
+    ...base,
+    billAccountId: ACCT,
+    state: 'funded',
+    graceUntil: null,
+    unfundedFrom: null,
+    lastDecisionDate: '2026-05-01',
+    lastTrigger: 'close',
+    lastTransitionKey: null,
+  })
+  const short = (key: string) => ({ ...increase(80, key), onShortfall: 'grace', graceFrom: '2026-05-20' })
+
+  it('without onShortfall a short increase is still refused (default unchanged)', async () => {
+    const { ctx } = env({ fundings: [funded()] })
+    await expect(codeOf(increaseReservationCommand.execute(increase(80, 'k-1') as never, ctx as never))).resolves.toBe(
+      'billing.reservation.insufficient_funds',
+    )
+  })
+
+  it('accepts it, starts installation grace, answers the funding state and emits after the commit', async () => {
+    const { em, ctx } = env({ fundings: [funded()] })
+    const result = await increaseReservationCommand.execute(short('k-1') as never, ctx as never)
+    expect(result).toMatchObject({
+      requirement: '180.0000',
+      reserved: '150.0000',
+      shortfall: '30.0000',
+      funding: { state: 'grace', graceUntil: '2026-05-22', graceStarted: true },
+    })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', unfundedFrom: '2026-05-20' })
+    expect(emitBillingEvent).toHaveBeenCalledWith(
+      'billing.account.funding_grace_started',
+      expect.objectContaining({ triggerDate: '2026-05-20', graceUntil: '2026-05-22' }),
+      { persistent: true },
+    )
+  })
+
+  it('a replay starts nothing again', async () => {
+    const { ctx } = env({ fundings: [funded()] })
+    await increaseReservationCommand.execute(short('k-1') as never, ctx as never)
+    jest.mocked(emitBillingEvent).mockClear()
+    const replay = await increaseReservationCommand.execute(short('k-1') as never, ctx as never)
+    expect(replay).toMatchObject({ replayed: true, funding: { state: 'grace', graceStarted: false } })
+    expect(emitBillingEvent).not.toHaveBeenCalled()
+  })
+
+  it('releasing it ends the grace it started and emits funding_restored', async () => {
+    const { em, ctx } = env({ fundings: [funded()] })
+    await increaseReservationCommand.execute(short('k-1') as never, ctx as never)
+    jest.mocked(emitBillingEvent).mockClear()
+    await releaseReservationIncreaseCommand.execute({ ...base, accountId: ACCT, idempotencyKey: 'k-1' } as never, ctx as never)
+    expect(em.fundings[0]).toMatchObject({ state: 'funded', graceUntil: null })
+    expect(emitBillingEvent).toHaveBeenCalledWith(
+      'billing.account.funding_restored',
+      expect.objectContaining({ restoredOn: '2026-05-20' }),
+      { persistent: true },
+    )
+  })
+
+  it('clears the cached account list after an increase and a release, not after a replay', async () => {
+    const { ctx } = env({ fundings: [funded()] })
+    const clear = jest.mocked(invalidateBillingListCache)
+    clear.mockClear()
+    await increaseReservationCommand.execute(short('k-1') as never, ctx as never)
+    expect(clear).toHaveBeenCalledWith(ctx.container, 'billing.account', [expect.objectContaining({ id: ACCT })], 'reservation.increase')
+    clear.mockClear()
+    await increaseReservationCommand.execute(short('k-1') as never, ctx as never)
+    expect(clear).not.toHaveBeenCalled()
+    await releaseReservationIncreaseCommand.execute({ ...base, accountId: ACCT, idempotencyKey: 'k-1' } as never, ctx as never)
+    expect(clear).toHaveBeenCalledWith(ctx.container, 'billing.account', [expect.objectContaining({ id: ACCT })], 'reservation.release')
+  })
+
+  it('validates onShortfall and graceFrom', () => {
+    expect(billingReservationIncreaseSchema.safeParse({ ...short('k'), accountId: ACCT }).success).toBe(true)
+    expect(billingReservationIncreaseSchema.safeParse({ ...short('k'), onShortfall: 'maybe' }).success).toBe(false)
+    expect(billingReservationIncreaseSchema.safeParse({ ...short('k'), graceFrom: '20.05.2026' }).success).toBe(false)
+    expect(billingReservationIncreaseSchema.safeParse({ ...short('k'), graceFrom: '2026-13-45' }).success).toBe(false)
+    expect(billingReservationIncreaseSchema.safeParse({ ...short('k'), graceFrom: '2026-02-30' }).success).toBe(false)
+    expect(billingReservationIncreaseSchema.safeParse({ ...short('k'), graceFrom: '2028-02-29' }).success).toBe(true)
+  })
+})
+
+describe('billing.reservations.increase with onShortfall grace: edge cases (Walix iteration 4)', () => {
+  const fundingOf = (overrides: Row = {}) => ({
+    id: 'fund-1',
+    ...base,
+    billAccountId: ACCT,
+    state: 'funded',
+    graceUntil: null,
+    unfundedFrom: null,
+    lastDecisionDate: '2026-05-01',
+    lastTrigger: 'close',
+    lastTransitionKey: null,
+    ...overrides,
+  })
+  const short = (amount: number, key: string) => ({ ...increase(amount, key), onShortfall: 'grace', graceFrom: '2026-05-20' })
+
+  it('a covered increase with onShortfall grace answers funded and emits nothing', async () => {
+    const { em, ctx } = env({ fundings: [fundingOf()] })
+    const result = await increaseReservationCommand.execute(short(30, 'k-1') as never, ctx as never)
+    expect(result).toMatchObject({ reserved: '130.0000', shortfall: '0.0000', funding: { state: 'funded', graceUntil: null, graceStarted: false } })
+    expect(em.fundings[0].state).toBe('funded')
+    expect(emitBillingEvent).not.toHaveBeenCalled()
+  })
+
+  it('a lapsed account accepts the increase short but stays lapsed and answers its graceUntil', async () => {
+    const { em, ctx } = env({
+      fundings: [fundingOf({ state: 'lapsed', graceUntil: '2026-05-10', unfundedFrom: '2026-05-08', lastDecisionDate: '2026-05-11' })],
+    })
+    const result = await increaseReservationCommand.execute(short(80, 'k-1') as never, ctx as never)
+    expect(result).toMatchObject({ shortfall: '30.0000', funding: { state: 'lapsed', graceUntil: '2026-05-10', graceStarted: false } })
+    expect(em.fundings[0].state).toBe('lapsed')
+    expect(emitBillingEvent).not.toHaveBeenCalled()
+  })
+
+  it('a replayed release does not end the grace again', async () => {
+    const { em, ctx } = env({ fundings: [fundingOf()] })
+    await increaseReservationCommand.execute(short(80, 'k-1') as never, ctx as never)
+    const release = { ...base, accountId: ACCT, idempotencyKey: 'k-1' }
+    await releaseReservationIncreaseCommand.execute(release as never, ctx as never)
+    expect(em.fundings[0].state).toBe('funded')
+    jest.mocked(emitBillingEvent).mockClear()
+    const replay = await releaseReservationIncreaseCommand.execute(release as never, ctx as never)
+    expect(replay).toMatchObject({ replayed: true, released: true })
+    expect(emitBillingEvent).not.toHaveBeenCalled()
   })
 })

@@ -1352,5 +1352,9 @@
   "billing.customerAccounts.retry": "Ponów",
   "billing.statements.detail.bill_run_link": "Otwórz przebieg rozliczeniowy",
   "billing.items.type.receipt": "Doładowanie",
-  "billing.items.type.manual": "Ręczna"
+  "billing.items.type.manual": "Ręczna",
+  "billing.customerAccounts.attention.label": "Konta wymagające uwagi",
+  "billing.customerAccounts.attention.shortfall": "Brakuje {amount}",
+  "billing.customerAccounts.attention.suspended": "Zawieszone pozycje: {count}",
+  "billing.customerAccounts.attention.more": "+{count} więcej"
 }

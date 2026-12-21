@@ -12,6 +12,29 @@ billing data.
 
 ---
 
+## Customer link, attention reasons, grace on a short increase (2026-12-21, Walix iteration 4)
+
+**No migration.** Additive and opt-in.
+
+- The customer link on a billing account (`CustomerLabel`, `customerDetailHref`)
+  opens `/backend/customers/people-v2/:id` or `/backend/customers/companies-v2/:id`
+  (it was the v1 page, which has no Billing tab). A test that expects the v1
+  URL must follow.
+- `GET /api/billing/customers/{id}/summary` adds `attention[]`: the accounts
+  counted in `needs_attention`, each with `funding_state` (`grace` / `lapsed` /
+  null), `grace_until`, `shortfall`, `suspended_items` and `overdue_amount`.
+- `POST /api/billing/accounts/{id}/reservation/increase` accepts `onShortfall`
+  (`refuse`, the default, or `grace`) and `graceFrom` (`YYYY-MM-DD`). With
+  `grace` a short increase is accepted: the requirement grows, the wallet holds
+  what it has, and a `funded` account enters installation grace from
+  `graceFrom` (event `billing.account.funding_grace_started`, trigger
+  `activation`). The answer adds `funding { state, graceUntil, graceStarted }`.
+  `release-increase` of such an increase ends the grace it started (event
+  `billing.account.funding_restored`). Callers that send nothing new see no
+  change.
+
+---
+
 ## Invoice email delivery visibility (2026-12-17)
 
 **Migration:** `Migration20261217100000_billing_invoice_delivery_status`. Run

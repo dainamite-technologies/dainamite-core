@@ -20,8 +20,8 @@ describe('customerEndpoint / customerDetailHref', () => {
   it('routes companies and people to their own collections', () => {
     expect(customerEndpoint('company')).toBe('/api/customers/companies')
     expect(customerEndpoint('person')).toBe('/api/customers/people')
-    expect(customerDetailHref('person', 'p-1')).toBe('/backend/customers/people/p-1')
-    expect(customerDetailHref('company', 'c 1')).toBe('/backend/customers/companies/c%201')
+    expect(customerDetailHref('person', 'p-1')).toBe('/backend/customers/people-v2/p-1')
+    expect(customerDetailHref('company', 'c 1')).toBe('/backend/customers/companies-v2/c%201')
   })
 })
 

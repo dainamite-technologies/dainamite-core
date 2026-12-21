@@ -1352,5 +1352,9 @@
   "billing.customerAccounts.retry": "Erneut versuchen",
   "billing.statements.detail.bill_run_link": "Abrechnungslauf öffnen",
   "billing.items.type.receipt": "Aufladung",
-  "billing.items.type.manual": "Manuell"
+  "billing.items.type.manual": "Manuell",
+  "billing.customerAccounts.attention.label": "Konten, die Aufmerksamkeit erfordern",
+  "billing.customerAccounts.attention.shortfall": "Fehlbetrag {amount}",
+  "billing.customerAccounts.attention.suspended": "Gesperrte Positionen: {count}",
+  "billing.customerAccounts.attention.more": "+{count} weitere"
 }

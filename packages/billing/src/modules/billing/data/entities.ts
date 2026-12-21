@@ -1087,6 +1087,12 @@ export type ReservationIncrease = {
   at: string
   released: boolean
   releasedAt?: string | null
+  /**
+   * Walix iteration 4: the transition key of the installation grace this
+   * increase started (`onShortfall: 'grace'`); releasing the increase ends
+   * that grace again when it is still the account's latest decision.
+   */
+  graceKey?: string | null
 }
 
 // ─── BillingAccountTransaction (SPEC-002, append-only) ───────────

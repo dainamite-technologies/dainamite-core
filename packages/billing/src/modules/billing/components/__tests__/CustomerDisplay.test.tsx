@@ -38,7 +38,7 @@ describe('CustomerLabel', () => {
       <CustomerLabel customerId={CUSTOMER_ID} customerKind="company" name="Acme Sp. z o.o." linkToCustomer />,
     )
     expect(html).toContain('Acme Sp. z o.o.')
-    expect(html).toContain(`href="/backend/customers/companies/${CUSTOMER_ID}"`)
+    expect(html).toContain(`href="/backend/customers/companies-v2/${CUSTOMER_ID}"`)
   })
 
   it('shows a placeholder while the lookup runs, never the id', () => {

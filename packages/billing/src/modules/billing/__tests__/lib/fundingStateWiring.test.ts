@@ -112,6 +112,7 @@ describe('grace days settings and account fields (BD3)', () => {
   it('the funding check takes an optional processing date and account ids', () => {
     expect(billingFundingCheckSchema.safeParse({ ...base }).success).toBe(true)
     expect(billingFundingCheckSchema.safeParse({ ...base, asOfDate: '2027-01-06' }).success).toBe(true)
+    expect(billingFundingCheckSchema.safeParse({ ...base, asOfDate: '2026-13-45' }).success).toBe(false)
     expect(billingFundingCheckSchema.safeParse({ ...base, asOfDate: '6 Jan' }).success).toBe(false)
   })
 })

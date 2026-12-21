@@ -197,7 +197,17 @@ export async function refreshReservationById(em: EntityManager, scope: Reservati
   return refreshReservation(em, account)
 }
 
-export type IncreaseInput = { amount: number; reason: string; idempotencyKey: string }
+export type IncreaseInput = {
+  amount: number
+  reason: string
+  idempotencyKey: string
+  /**
+   * Walix iteration 4 (`onShortfall: 'grace'`): accept the increase even when
+   * the available money does not cover it. The requirement grows by `amount`
+   * and the wallet holds what it can; the caller decides the funding state.
+   */
+  allowShortfall?: boolean
+}
 
 export type IncreaseResult = {
   reserved: string
@@ -207,6 +217,11 @@ export type IncreaseResult = {
   total: string
   replayed: boolean
   released: boolean
+  /**
+   * `onShortfall: 'grace'` only: the account's funding state after the call,
+   * and whether this increase started its installation grace.
+   */
+  funding?: { state: string | null; graceUntil: string | null; graceStarted: boolean }
 }
 
 function resultOf(figures: ReservationFigures, replayed: boolean, released: boolean): IncreaseResult {
@@ -227,6 +242,7 @@ function increasesOf(row: BillingAccountReservation): ReservationIncrease[] {
 
 /**
  * Rule 4: grow the open reservation by `amount` when `available >= amount`;
+ * with `allowShortfall` it grows anyway and holds what the wallet has;
  * otherwise nothing changes and 409 `billing.reservation.insufficient_funds`
  * carries `shortfall` = the money that must arrive before this increase
  * fits (`requirement + amount - balance`). Idempotent on `idempotencyKey`
@@ -254,7 +270,8 @@ export async function increaseReservation(
     return resultOf(reservationFigures(row, balance), true, existing.released === true)
   }
   const figures = reservationFigures(row, balance)
-  if (toUnits(figures.available) < amount) {
+  const covered = toUnits(figures.available) >= amount
+  if (!covered && !input.allowShortfall) {
     const shortfall = fromUnits(toUnits(figures.requirement) + amount - toUnits(balance))
     throw new CrudHttpError(409, {
       error: 'The wallet does not hold enough available money for this increase',
@@ -265,8 +282,10 @@ export async function increaseReservation(
       params: { shortfall },
     })
   }
-  row.requirement = fromUnits(toUnits(row.requirement) + amount)
-  row.reserved = fromUnits(toUnits(row.reserved) + amount)
+  const requirement = toUnits(row.requirement) + amount
+  row.requirement = fromUnits(requirement)
+  // Short (allowShortfall): the wallet holds what it can, the rest is the shortfall.
+  row.reserved = fromUnits(covered ? toUnits(row.reserved) + amount : Math.min(requirement, holdableUnits(balance)))
   row.increases = [
     ...increasesOf(row),
     {

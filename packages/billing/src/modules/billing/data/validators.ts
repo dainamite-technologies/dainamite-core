@@ -1392,7 +1392,14 @@ export type AllocationSourceType = (typeof ALLOCATION_SOURCE_TYPES)[number]
 export const ALLOCATED_BY = ['auto', 'credit', 'user', 'gateway'] as const
 export type AllocatedBy = (typeof ALLOCATED_BY)[number]
 
-const isoDateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+// A calendar day `YYYY-MM-DD` that exists: `2026-13-45` is a 400, not a 500 later on.
+const isoDateString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  }, 'Invalid calendar date')
 const positiveMoney = z.coerce.number().finite().positive()
 
 /** How the money arrived: a lowercase code such as `cash`, `bank_transfer` or `digital`. */
@@ -1565,6 +1572,15 @@ export const billingReservationIncreaseSchema = scopedSchema.extend({
   amount: reservationAmount,
   reason: z.string().trim().min(1).max(255),
   idempotencyKey: z.string().trim().min(1).max(255),
+  /**
+   * Walix iteration 4: what to do when the available money does not cover
+   * `amount`. `refuse` (default): 409 and nothing changes. `grace`: the
+   * requirement grows anyway, the wallet holds what it can, and a `funded`
+   * account enters installation grace from `graceFrom`.
+   */
+  onShortfall: z.enum(['refuse', 'grace']).optional(),
+  /** `onShortfall: 'grace'`: the day the change takes effect (default today, UTC). */
+  graceFrom: isoDateString.optional(),
 })
 export type BillingReservationIncreaseInput = z.infer<typeof billingReservationIncreaseSchema>
 
@@ -1621,7 +1637,7 @@ export type BillingReservationPreviewInput = z.infer<typeof billingReservationPr
 
 /** `POST /api/billing/funding-check` (rule 15, BD9). */
 export const billingFundingCheckSchema = scopedSchema.extend({
-  asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  asOfDate: isoDateString.optional(),
   accountIds: z.array(z.string().uuid()).max(1000).optional(),
 })
 export type BillingFundingCheckInput = z.infer<typeof billingFundingCheckSchema>

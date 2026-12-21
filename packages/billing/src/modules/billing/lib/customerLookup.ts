@@ -38,8 +38,8 @@ const CUSTOMER_ENDPOINTS: Record<CustomerKind, string> = {
 }
 
 const CUSTOMER_DETAIL_PATHS: Record<CustomerKind, string> = {
-  company: '/backend/customers/companies',
-  person: '/backend/customers/people',
+  company: '/backend/customers/companies-v2',
+  person: '/backend/customers/people-v2',
 }
 
 /** Max ids per batched lookup — the CRUD factory caps `pageSize` at 100. */

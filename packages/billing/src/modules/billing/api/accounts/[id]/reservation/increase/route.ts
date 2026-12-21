@@ -40,14 +40,21 @@ export const openApi = {
         'Funded prepaid (`prepaidFundingMode: reserve`). Asks for `amount` more on the open reservation of the ' +
         'account. When the available money (balance minus reserved) covers it, the reservation and its requirement ' +
         'grow by `amount`. Otherwise nothing changes and the call answers 409 `billing.reservation.insufficient_funds` ' +
-        'with `shortfall` (money that must arrive first). Idempotent on `idempotencyKey` within the open period: a ' +
+        'with `shortfall` (money that must arrive first). With `onShortfall: \'grace\'` the increase is accepted ' +
+        'anyway: the requirement grows by `amount`, the wallet holds what it can, and a `funded` account enters ' +
+        'installation grace from `graceFrom` (default today; never before its latest funding decision) until ' +
+        '`graceFrom` + its installation grace days (event `billing.account.funding_grace_started`); the answer adds ' +
+        '`funding { state, graceUntil, graceStarted }`. Releasing such an increase ends the grace it started when ' +
+        'that grace is still the latest decision and the wallet covers the period. Idempotent on `idempotencyKey` within the open period: a ' +
         'repeat returns the current figures with `replayed: true`; the same key with another amount answers 409 ' +
         '`billing.reservation.key_conflict`. Undo with `reservation/release-increase`.',
       requestBody: { schema: bodySchema.omit({ accountId: true }) },
       responses: [
         {
           status: 200,
-          description: '`{ reserved, available, shortfall, requirement, total, replayed, released }` (4-decimal strings)',
+          description:
+            '`{ reserved, available, shortfall, requirement, total, replayed, released }` (4-decimal strings); ' +
+            'with `onShortfall: \'grace\'` also `funding { state, graceUntil, graceStarted }`',
         },
       ],
       errors: [

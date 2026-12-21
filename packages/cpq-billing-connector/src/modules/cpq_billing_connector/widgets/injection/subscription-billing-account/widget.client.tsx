@@ -33,7 +33,10 @@ type AccountReads = { row: unknown; summary: unknown }
 export default function SubscriptionBillingAccountWidget({ context }: InjectionWidgetComponentProps<SubscriptionCardsContext, unknown>) {
   const t = useT()
   const subscriptionId = context?.recordId ?? context?.record?.id ?? null
-  const status = context?.record?.status ?? null
+  // The subscription as the page loaded it: a new object after every reload
+  // (activation, a status action, a plan change), each of which can change
+  // the account (billing items appear, a short change starts grace).
+  const record = context?.record ?? null
   const [accounts, setAccounts] = React.useState<SubscriptionBillingAccount[]>([])
   const [reads, setReads] = React.useState<Record<string, AccountReads>>({})
 
@@ -65,8 +68,9 @@ export default function SubscriptionBillingAccountWidget({ context }: InjectionW
         for (const account of found) void loadAccount(account)
       })
     return () => { cancelled = true }
-    // The status changes when the subscription is activated: billing items appear then.
-  }, [subscriptionId, status])
+    // Reload with the subscription, not only on a status change: a plan change
+    // keeps the subscription active but can move the account into grace.
+  }, [subscriptionId, record])
 
   if (accounts.length === 0) return null
   return (

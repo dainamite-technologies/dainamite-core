@@ -1,7 +1,7 @@
 # Billing — Billing Account Workspace, B2C Accounts, Invoice Language, Navigation (Spec E)
 
 **Status**: Implemented
-**Last synced with code**: 2026-12-09, main f2607504 (billing 2.0.0)
+**Last synced with code**: 2026-12-21, main
 
 **Date**: 2026-11-14
 **Owner**: Mac
@@ -188,3 +188,5 @@ Verified against main (bafe00d) on 2026-12-01. Checked against main `f2607504` (
 - Invoice languages grew from `en, pl` to `en, es, de, pl` ([`2026-11-15-billing-multi-language.md`](2026-11-15-billing-multi-language.md)).
 - Not implemented: per-organization narrowing of the language picklist. The spec adds `BillingSettings.enabled_invoice_languages` and `default_invoice_language`; neither column exists on `BillingSettings` (`packages/billing/src/modules/billing/data/entities.ts`). Every language in `SUPPORTED_INVOICE_LANGUAGES` is selectable and account create defaults to `en`. The deferral is recorded in `lib/invoiceLanguages.ts` ("arrives with the standalone-ledger spec") and in the multi-language spec, but Spec 0 did not build it.
 - **Runs tab status label (2026-12-09, PR #172, billing 2.0.0).** The account Runs tab (`components/account/AccountRunsTab.tsx`) shows each outcome's status translated (`billRunOutcomeStatusLabel`, `lib/runStatusLabel.ts`), no longer the raw code. Nothing else in this spec changed with 2.0.0.
+- **Breadcrumb names the account (2026-12-17, PR #173).** Phase 1 said "Breadcrumbs stay static". The account detail breadcrumb now ends with the account's name (`ApplyBreadcrumb` in `backend/billing/accounts/[id]/page.tsx`), see [Spec F](2026-11-15-billing-operator-feedback.md) As-built notes.
+- **Later account page changes from the Walix feedback (2026-12-15).** Header Copy ID action (`copy-id`) instead of an ID field on the Overview ([iteration 2](2026-12-15-walix-iteration-2-feedback.md), B2); funding and issue filters and columns on the accounts list (iteration 2, B1); installation and renewal grace on the Overview, days left in the Reservation panel and a funding tag in the header (`components/account/AccountFundingTag.tsx`, `lib/accountFundingLabel.ts`, [iteration 3](2026-12-15-walix-iteration-3-feedback.md), B1 to B3). The tab set is unchanged.

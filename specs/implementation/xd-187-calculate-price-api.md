@@ -314,7 +314,7 @@ else:
 
 The quantity is split across progressive tiers. Each tier is priced at its own rate. The total is the sum across all tiers.
 
-> **Known limitation**: `tableEntries` is the full set of active entries for the table. The tiered algorithm does **not** pre-filter entries by matching `dimensionValues` against the configuration before distributing the quantity. As a result, tiered tables must contain entries with uniform (or empty) `dimensionValues` — mixing entries for different dimension groups (e.g. multiple regions) in one tiered table will produce incorrect results. See [Pricing Tables — G-PT-6](pricing-tables.md#g-pt-6-tiered-algorithm-ignores-dimension-values) and Planned Enhancement 16.
+> **Known limitation**: `tableEntries` is the full set of active entries for the table. The tiered algorithm does **not** pre-filter entries by matching `dimensionValues` against the configuration before distributing the quantity. As a result, tiered tables must contain entries with uniform (or empty) `dimensionValues`; mixing entries for different dimension groups (e.g. multiple regions) in one tiered table will produce incorrect results. See [Pricing Tables: G-PT-6](xd-186-pricing-tables.md#g-pt-6-tiered-algorithm-ignores-dimension-values-resolved) and Planned Enhancement 16.
 
 ```
 quantity  = Number(configuration[charge.quantityAttributeCode])

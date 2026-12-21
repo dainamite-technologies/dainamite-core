@@ -18,11 +18,11 @@ Two packages, both L2 (`@dainamite/*`, see
 | `@dainamite/billing` | `billing` | `packages/billing/src/modules/billing/` (called `BL/` below) |
 | `@dainamite/cpq-billing-connector` | `cpq_billing_connector` | `packages/cpq-billing-connector/src/modules/cpq_billing_connector/` (called `CN/` below) |
 
-Released versions (2026-12-09, on npm): `@dainamite/billing` **2.0.0**
-(major: the queued payment import, see `MIGRATION.md` "Performance at 100k
-accounts"), `@dainamite/cpq-billing-connector` **6.0.0** (peer
-`@dainamite/billing ^2.0.0`; no connector code change, the billing major
-pushed it). Check `packages/*/package.json` before quoting a version.
+Versions on `main` (2026-12-15 Version Packages): `@dainamite/billing`
+**2.5.0** (last major 2.0.0: the queued payment import, see `MIGRATION.md`
+"Performance at 100k accounts"), `@dainamite/cpq-billing-connector` **6.4.1**
+(peers `@dainamite/billing ^2.0.0`, `@dainamite/cpq ^1.10.0`). Check
+`packages/*/package.json` and pending `.changeset/*.md` before quoting a version.
 
 Both are registered in `src/modules.ts` after `cpq`, connector last. Billing
 does not import CPQ. The connector is the only place where CPQ and billing
@@ -134,6 +134,7 @@ has none on `main` today; CPQ does). A shape test under `BL/__tests__/migrations
 | Prepaid balance, usage consume, top-ups, statements, credit limit | [`prepaid`](prepaid/SKILL.md) |
 | Accounts list filters (needs attention, funding state, shortfall, suspended lines), account detail header (Copy ID, `copy-id`) | invariant 17 above, [`prepaid`](prepaid/SKILL.md) (funding state), `BL/lib/accountIssues.ts`, `BL/lib/detailHeaderActions.ts` |
 | Backoffice screens: optional reads behind ACL features (Access denied toasts), list loaders (stale rows after a filter), money format | invariant 18 above, `.ai/lessons/billing.md` |
+| Customer "Billing" tab (cards, sub-tabs Billing accounts / Invoices / Payments), `GET /api/billing/customers/{id}/summary`, `billing.get_customer_summary`, `customerId` / `customerKind` on invoice and payment lists | invariant 19 above, `BL/lib/customerSummary.ts`, `BL/components/customer/`, `BL/widgets/injection/customer-billing-accounts/`, `BL/__integration__/TC-BILL-026.spec.ts` |
 | Item dates, price change, credit reason, own billing period, line status periods, price phases, line periods on invoices, item billing state | [`item-schedules`](item-schedules/SKILL.md) |
 | CPQ subscription events (incl. item status and terminate) to billing, order billing setup tab | [`connector`](connector/SKILL.md) |
 | Performance at 100k accounts (measure before and after) | [`scripts/perf/billing/README.md`](../../../scripts/perf/billing/README.md), [perf spec](../../specs/2026-12-08-billing-performance-100k.md), invariant 16 |

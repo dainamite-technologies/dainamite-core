@@ -555,7 +555,7 @@ Add `superseded` (only reachable when parent sub goes `superseded` via merge —
 
 ### Cross-module FK rule
 
-Per [.ai/enforcement-rules.md](../../.ai/enforcement-rules.md): all cross-module FKs above are `string` columns; ORM relations only inside the CPQ module. Intra-module relations (e.g., `CpqQuoteTargetSubscription` → `CpqQuoteConfiguration`) may use ORM.
+Per the no-ORM-relations-across-modules rule in `AGENTS.md`: all cross-module FKs above are `string` columns; ORM relations only inside the CPQ module. Intra-module relations (e.g., `CpqQuoteTargetSubscription` → `CpqQuoteConfiguration`) may use ORM.
 
 ---
 
@@ -1514,3 +1514,4 @@ Verified against main (bafe00d) on 2026-12-01.
 - **Item removal on amend / renew** (2ce37ab, 2026-11-11): removing an existing item is modelled as a cancel line (`services/arcLineRemoval.ts`), and quote / order pricing show a shared diff view (`components/ArcLineDiff.tsx`). Devices (assets) on ARC quotes were added for issue #126 (`TC-CPQ-ARC-013`).
 - **Known follow-ups status on main**: 6 resolved (`acl.ts` declares `cpq.inventory.view` / `cpq.inventory.manage`); 9 resolved by `TC-CPQ-ARC-011` (amend, approval, convert, activate); 1 (per-target line editor), 2 (single transaction) and 8 (injection slots on subscription detail) remain open; 5 is partly covered (`applyMergeRenewal` now has unit tests, `applyRenewal` still has none).
 - Integration suite on main: `TC-CPQ-ARC-001` to `TC-CPQ-ARC-014` in `packages/cpq/src/modules/cpq/__integration__/`.
+- **Dated amend (2026-12-10, PR #177).** An amend quote and its order can carry an effective date (`arc_effective_date` on the quote and order configurations, `Migration20261210110000_cpq_arc_effective_date`; set through `POST /api/cpq/quotes/from-subscription` and `api/quotes/[quoteId]/amend-meta`; bounds in `lib/arcEffectiveDate.ts`). With a date, the amend change log's `effectiveAt` and the `cpq.subscription.amended` `effectiveDate` are that day, not the activation moment as the event table above says; without one they stay the activation moment. Change logs also record `performedByUserId` and `performed_at`; reads add the performer's name and email (`services/changeLogPerformers.ts`). See [`2026-12-10-cpq-dated-fulfillment-operations.md`](../../.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md), Phase 4. Verified 2026-12-21 on main.

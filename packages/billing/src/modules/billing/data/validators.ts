@@ -1637,7 +1637,7 @@ export type BillingReservationPreviewInput = z.infer<typeof billingReservationPr
 
 /** `POST /api/billing/funding-check` (rule 15, BD9). */
 export const billingFundingCheckSchema = scopedSchema.extend({
-  asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  asOfDate: isoDateString.optional(),
   accountIds: z.array(z.string().uuid()).max(1000).optional(),
 })
 export type BillingFundingCheckInput = z.infer<typeof billingFundingCheckSchema>

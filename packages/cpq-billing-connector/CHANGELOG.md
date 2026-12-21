@@ -1,5 +1,11 @@
 # @dainamite/cpq-billing-connector
 
+## 6.4.2
+
+### Patch Changes
+
+- e1717c0: The Billing account card on the CPQ subscription page reloads whenever the page reloads the subscription, not only when its status changes. After a plan change that keeps the subscription active but moves the account into grace, the card now shows Grace, the shortfall and the grace end without a page reload.
+
 ## 6.4.1
 
 ### Patch Changes

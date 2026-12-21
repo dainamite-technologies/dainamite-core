@@ -332,13 +332,18 @@ export async function graceOnShortIncrease(
   input: { idempotencyKey: string; graceFrom: string; asOf?: string },
 ): Promise<FundingDecision> {
   const scope = { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id }
-  const row = await findFunding(em, scope)
-  if (!row || row.state !== 'funded') return { row, events: [], outcome: 'unchanged' }
+  const stored = await findFunding(em, scope)
+  // An account closed before the organization switched to `reserve` has no decision
+  // yet (its next close takes it, rule 12) but is in service: it counts as funded.
+  // One never closed and undecided is left to `decideActivation` (rule 13).
+  const funded = stored ? stored.state === 'funded' : !!account.lastBillDate
+  if (!funded) return { row: stored, events: [], outcome: 'unchanged' }
   const balance = await lockBalanceRow(em, scope)
   const open = await findOpenReservation(em, scope)
-  if (!open) return { row, events: [], outcome: 'unchanged' }
+  if (!open) return { row: stored, events: [], outcome: 'unchanged' }
   const figures = reservationFigures(open, balance)
-  if (toUnits(figures.shortfall) === 0) return { row, events: [], outcome: 'unchanged' }
+  if (toUnits(figures.shortfall) === 0) return { row: stored, events: [], outcome: 'unchanged' }
+  const row = stored ?? newFundingRow(em, account)
   const last = isoOrNull(row.lastDecisionDate)
   const triggerDate = last && last > input.graceFrom ? last : input.graceFrom
   const asOf = input.asOf ?? todayIsoUtc()

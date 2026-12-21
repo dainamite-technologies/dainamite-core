@@ -705,6 +705,22 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
     expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-28', graceUntil: '2026-12-30', lastDecisionDate: '2026-12-20' })
   })
 
+  it('an account closed before the switch to reserve, with no decision yet, enters grace too', async () => {
+    const { em, acc } = world({ installationGraceDays: 2 })
+    await increaseReservation(em as never, acc as never, { amount: 60, reason: 'Added service', idempotencyKey: 'k-add', allowShortfall: true })
+    const decision = await graceOnShortIncrease(em as never, acc as never, graceSettings(6, 2), { idempotencyKey: 'k-add', graceFrom: '2026-12-20', asOf: '2026-12-20' })
+    expect(decision.outcome).toBe('grace_started')
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-22' })
+  })
+
+  it('an account never closed and not decided yet is left to the activation decision (rule 13)', async () => {
+    const { em, acc } = world({ acc: account({ lastBillDate: null }) })
+    await increaseReservation(em as never, acc as never, { amount: 60, reason: 'Added service', idempotencyKey: 'k-add', allowShortfall: true })
+    const decision = await graceOnShortIncrease(em as never, acc as never, graceSettings(6, 2), { idempotencyKey: 'k-add', graceFrom: '2026-12-20', asOf: '2026-12-20' })
+    expect(decision).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings).toEqual([])
+  })
+
   it('an account already in grace keeps its running grace', async () => {
     const { decision, em } = await shortIncrease({ funding: { state: 'grace', graceUntil: '2026-12-08', unfundedFrom: '2026-12-05' } })
     expect(decision).toMatchObject({ outcome: 'unchanged', events: [] })

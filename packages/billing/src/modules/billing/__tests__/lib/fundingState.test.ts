@@ -15,6 +15,8 @@ import { invalidateBillingListCache } from '../../lib/crudListCache'
 import {
   checkAccountFunding,
   decideActivation,
+  endGraceOfReleasedIncrease,
+  graceOnShortIncrease,
   FUNDING_ERROR,
   FUNDING_EVENTS,
   fundingAfterPayment,
@@ -24,6 +26,7 @@ import {
   runFundingCheck,
 } from '../../lib/fundingState'
 import { processPrepaidAccount } from '../../lib/prepaidPeriodClose'
+import { increaseReservation, releaseReservationIncrease } from '../../lib/reservation'
 import type { DomainEvent } from '../../lib/balanceEvents'
 import { createPrepaidMockEm, type MockEm } from '../helpers/prepaidMockEm'
 
@@ -637,5 +640,107 @@ describe('GET funding read model', () => {
       lastDecisionDate: null,
       amountNeeded: null,
     })
+  })
+})
+
+describe('installation grace on a short increase (Walix iteration 4)', () => {
+  /** Funded through 4 Jan with 100 held of a balance of 100; a service added on 20 Dec needs 60 more. */
+  async function shortIncrease(opts: { installationGraceDays?: number; ownInstallationGraceDays?: number | null; funding?: Row; graceFrom?: string } = {}) {
+    const { em, acc } = world({
+      installationGraceDays: opts.installationGraceDays ?? 2,
+      acc: account({ installationGraceDays: opts.ownInstallationGraceDays ?? null }),
+      fundings: [fundingRow(opts.funding)],
+    })
+    const result = await increaseReservation(em as never, acc as never, {
+      amount: 60,
+      reason: 'Added service',
+      idempotencyKey: 'k-add',
+      allowShortfall: true,
+    })
+    const decision = await graceOnShortIncrease(em as never, acc as never, graceSettings(6, opts.installationGraceDays ?? 2), {
+      idempotencyKey: 'k-add',
+      graceFrom: opts.graceFrom ?? '2026-12-20',
+      asOf: '2026-12-20',
+    })
+    return { em, acc, result, decision }
+  }
+
+  it('accepts the increase short: the requirement grows, the wallet holds what it has', async () => {
+    const { result, em } = await shortIncrease()
+    expect(result).toMatchObject({ requirement: '160.0000', reserved: '100.0000', shortfall: '60.0000', available: '0.0000' })
+    expect(openReservations(em)[0].increases).toEqual([expect.objectContaining({ key: 'k-add', amount: '60.0000', released: false })])
+  })
+
+  it('starts installation grace from the change day with the installation grace days, and records it on the increase', async () => {
+    const { decision, em } = await shortIncrease()
+    expect(decision.outcome).toBe('grace_started')
+    expect(em.fundings[0]).toMatchObject({
+      state: 'grace',
+      graceUntil: '2026-12-22',
+      unfundedFrom: '2026-12-20',
+      lastDecisionDate: '2026-12-20',
+      lastTrigger: 'activation',
+    })
+    expect(fundingEvents(decision.events)).toEqual([
+      expect.objectContaining({
+        id: FUNDING_EVENTS.graceStarted,
+        payload: expect.objectContaining({ trigger: 'activation', triggerDate: '2026-12-20', graceUntil: '2026-12-22', shortfall: '60.0000' }),
+      }),
+    ])
+    expect((openReservations(em)[0].increases as Row[])[0].graceKey).toBe('grace:activation:2026-12-20')
+  })
+
+  it("uses the account's own installation grace days over the organization default", async () => {
+    const { em } = await shortIncrease({ installationGraceDays: 2, ownInstallationGraceDays: 5 })
+    expect(em.fundings[0].graceUntil).toBe('2026-12-25')
+  })
+
+  it('never dates the grace before the latest decision (rule 17)', async () => {
+    const { em } = await shortIncrease({ graceFrom: '2026-12-01' })
+    expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-05', graceUntil: '2026-12-07' })
+  })
+
+  it('a change effective later is decided today: a payment before it is not refused (rule 17)', async () => {
+    const { em } = await shortIncrease({ graceFrom: '2026-12-28' })
+    expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-28', graceUntil: '2026-12-30', lastDecisionDate: '2026-12-20' })
+  })
+
+  it('an account already in grace keeps its running grace', async () => {
+    const { decision, em } = await shortIncrease({ funding: { state: 'grace', graceUntil: '2026-12-08', unfundedFrom: '2026-12-05' } })
+    expect(decision).toMatchObject({ outcome: 'unchanged', events: [] })
+    expect(em.fundings[0].graceUntil).toBe('2026-12-08')
+  })
+
+  it('releasing the increase ends the grace it started, on its start day', async () => {
+    const { em, acc } = await shortIncrease()
+    await releaseReservationIncrease(em as never, acc as never, 'k-add')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-add')
+    expect(ended.outcome).toBe('restored')
+    expect(em.fundings[0]).toMatchObject({ state: 'funded', graceUntil: null, unfundedFrom: null, lastDecisionDate: '2026-12-20' })
+    expect(fundingEvents(ended.events)).toEqual([
+      expect.objectContaining({ id: FUNDING_EVENTS.restored, payload: expect.objectContaining({ restoredOn: '2026-12-20' }) }),
+    ])
+  })
+
+  it('a later decision is kept: a release after a lapse does not restore', async () => {
+    const { em, acc } = await shortIncrease()
+    em.fundings[0].lastTransitionKey = 'lapsed:funding_check:2026-12-23'
+    await releaseReservationIncrease(em as never, acc as never, 'k-add')
+    const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-add')
+    expect(ended.outcome).toBe('unchanged')
+    expect(em.fundings[0].state).toBe('grace')
+  })
+
+  it('a payment that covers the shortfall restores the account (rule 14)', async () => {
+    const { em, acc } = await shortIncrease()
+    credit(em, 60)
+    const after = await fundingAfterPayment(em as never, acc as never, em.fundings[0] as never, '2026-12-21')
+    expect(after.outcome).toBe('restored')
+  })
+
+  it('the funding check lapses it the day after graceUntil when still short', async () => {
+    const { em } = await shortIncrease()
+    const result = await checkAccountFunding(em as never, scope, graceSettings(6, 2), ACCT, '2026-12-23')
+    expect(result.outcome).toBe('lapsed')
   })
 })

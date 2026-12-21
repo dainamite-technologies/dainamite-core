@@ -30,6 +30,7 @@ import type { CustomerBillingSummary } from '../../lib/customerSummary'
 
 const summary = (overrides: Partial<CustomerBillingSummary> = {}): CustomerBillingSummary => ({
   accounts: { total: 3, active: 2, needs_attention: 1 },
+  attention: [],
   totals: [
     { currency_code: 'EUR', prepaid_balance: null, balance_due: '10.0000', overdue_amount: '0.0000' },
     { currency_code: 'USD', prepaid_balance: '25.5000', balance_due: '100.0000', overdue_amount: '40.0000' },
@@ -45,6 +46,28 @@ describe('CustomerSummaryCards', () => {
     for (const text of ['Active accounts', '$25.50', '€10.00', '$100.00', '$40.00 overdue', 'Needs attention']) expect(html).toContain(text)
     expect(html).not.toContain('€0.00 overdue')
     expect(html).toContain('text-status-error-text')
+  })
+
+  it('says what each account that needs attention is missing (Walix iteration 4)', () => {
+    const attention: CustomerBillingSummary['attention'] = [
+      { account_id: 'a-1', name: 'Esteban', currency_code: 'USD', funding_state: 'lapsed', grace_until: '2026-12-02', shortfall: null, suspended_items: 2, overdue_amount: null },
+      { account_id: 'a-2', name: 'Maria', currency_code: 'USD', funding_state: 'grace', grace_until: '2026-12-29', shortfall: '10.0000', suspended_items: 0, overdue_amount: null },
+      { account_id: 'a-3', name: 'Office', currency_code: 'USD', funding_state: null, grace_until: null, shortfall: '5.0000', suspended_items: 0, overdue_amount: '7.0000' },
+      { account_id: 'a-4', name: 'Hidden', currency_code: 'USD', funding_state: 'grace', grace_until: '2026-12-30', shortfall: null, suspended_items: 0, overdue_amount: null },
+    ]
+    const html = renderToStaticMarkup(
+      <CustomerSummaryCards summary={summary({ accounts: { total: 4, active: 4, needs_attention: 4 }, attention })} />,
+    )
+    expect(html).toContain('href="/backend/billing/accounts/a-1"')
+    expect(html).toContain('Lapsed since')
+    expect(html).toContain('Suspended lines: 2')
+    expect(html).toContain('Grace until')
+    // A grace account's shortfall is the grace itself: no second tag.
+    expect(html).not.toContain('Short $10.00')
+    expect(html).toContain('Short $5.00')
+    expect(html).toContain('$7.00 overdue')
+    expect(html).not.toContain('Hidden')
+    expect(html).toContain('+1 more')
   })
 
   it('hides the prepaid balance without a prepaid account', () => {

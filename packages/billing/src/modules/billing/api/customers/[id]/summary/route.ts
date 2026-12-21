@@ -56,6 +56,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
 const summaryResponseSchema = z.object({
   accounts: z.object({ total: z.number().int(), active: z.number().int(), needs_attention: z.number().int() }),
+  attention: z.array(
+    z.object({
+      account_id: z.string().uuid(),
+      name: z.string(),
+      currency_code: z.string(),
+      funding_state: z.enum(['grace', 'lapsed']).nullable(),
+      grace_until: z.string().nullable(),
+      shortfall: z.string().nullable(),
+      suspended_items: z.number().int(),
+      overdue_amount: z.string().nullable(),
+    }),
+  ),
   totals: z.array(
     z.object({
       currency_code: z.string(),
@@ -80,7 +92,10 @@ export const openApi = {
       description:
         'Totals over every billing account (not deleted) of one CRM person or company. `accounts` counts all, active ' +
         'and needing attention (shortfall, funding grace or lapsed, suspended item or overdue invoice: the same rule ' +
-        'as `needsAttention` on the accounts list). `totals` has one row per account currency, never added across ' +
+        'as `needsAttention` on the accounts list). `attention` lists those accounts with the reason: funding state ' +
+        '`grace` or `lapsed` with `grace_until` (a lapsed account lapsed the day after), the open reservation ' +
+        '`shortfall`, the count of `suspended_items` and the `overdue_amount` (null or 0 when not the reason); lapsed ' +
+        'first, then grace, then by name. `totals` has one row per account currency, never added across ' +
         'currencies: `prepaid_balance` (null without a prepaid account in that currency), `balance_due` (outstanding ' +
         'of posted and partially paid receivables) and its `overdue_amount`, 4-decimal strings. `invoice_count` ' +
         '(test runs excluded) and `payment_count` are null when the caller lacks `billing.invoice.view` or ' +

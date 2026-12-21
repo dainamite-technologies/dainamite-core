@@ -172,7 +172,8 @@ export const getCustomerSummaryTool = defineApiBackedAiTool<GetCustomerSummaryIn
   displayName: 'Get customer billing summary',
   description:
     'Billing totals of one customer over all its billing accounts: accounts { total, active, needs_attention ' +
-    '(shortfall, grace, lapsed, suspended or overdue) }; totals, one row per currency { currency_code, prepaid_balance ' +
+    '(shortfall, grace, lapsed, suspended or overdue) }; attention, those accounts with the reason { account_id, name, ' +
+    'currency_code, funding_state (grace or lapsed), grace_until, shortfall, suspended_items, overdue_amount }; totals, one row per currency { currency_code, prepaid_balance ' +
     '(null without prepaid accounts), balance_due, overdue_amount }, never to be added across currencies; invoice_count ' +
     'and payment_count (null when the user may not read invoices or payments). A customer without billing accounts, or ' +
     'an unknown id, returns zeros and empty totals. For the records use billing.list_accounts, billing.list_invoices ' +

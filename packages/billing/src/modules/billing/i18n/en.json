@@ -1352,5 +1352,9 @@
   "billing.customerAccounts.retry": "Retry",
   "billing.statements.detail.bill_run_link": "Open bill run",
   "billing.items.type.receipt": "Top-up",
-  "billing.items.type.manual": "Manual"
+  "billing.items.type.manual": "Manual",
+  "billing.customerAccounts.attention.label": "Accounts that need attention",
+  "billing.customerAccounts.attention.shortfall": "Short {amount}",
+  "billing.customerAccounts.attention.suspended": "Suspended lines: {count}",
+  "billing.customerAccounts.attention.more": "+{count} more"
 }

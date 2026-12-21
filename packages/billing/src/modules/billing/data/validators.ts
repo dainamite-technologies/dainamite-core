@@ -1565,6 +1565,15 @@ export const billingReservationIncreaseSchema = scopedSchema.extend({
   amount: reservationAmount,
   reason: z.string().trim().min(1).max(255),
   idempotencyKey: z.string().trim().min(1).max(255),
+  /**
+   * Walix iteration 4: what to do when the available money does not cover
+   * `amount`. `refuse` (default): 409 and nothing changes. `grace`: the
+   * requirement grows anyway, the wallet holds what it can, and a `funded`
+   * account enters installation grace from `graceFrom`.
+   */
+  onShortfall: z.enum(['refuse', 'grace']).optional(),
+  /** `onShortfall: 'grace'`: the day the change takes effect (default today, UTC). */
+  graceFrom: isoDateString.optional(),
 })
 export type BillingReservationIncreaseInput = z.infer<typeof billingReservationIncreaseSchema>
 

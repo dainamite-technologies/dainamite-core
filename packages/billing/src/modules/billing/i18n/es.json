@@ -1352,5 +1352,9 @@
   "billing.customerAccounts.retry": "Reintentar",
   "billing.statements.detail.bill_run_link": "Abrir ejecución de facturación",
   "billing.items.type.receipt": "Recarga",
-  "billing.items.type.manual": "Manual"
+  "billing.items.type.manual": "Manual",
+  "billing.customerAccounts.attention.label": "Cuentas que requieren atención",
+  "billing.customerAccounts.attention.shortfall": "Faltan {amount}",
+  "billing.customerAccounts.attention.suspended": "Líneas suspendidas: {count}",
+  "billing.customerAccounts.attention.more": "+{count} más"
 }

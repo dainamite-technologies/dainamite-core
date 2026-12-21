@@ -39,6 +39,10 @@ import { findOpenReservation, lockBalanceRow, readBalance, reservationFigures } 
  * (the caller emits the returned events):
  *   - `decideActivation` (rule 13, BD4): the first billable item of an account
  *     that was never closed; installation grace from the activation date.
+ *   - `graceOnShortIncrease` (Walix iteration 4): a reservation increase
+ *     accepted short on a funded account (a service added without the money)
+ *     starts installation grace from the change's day;
+ *     `endGraceOfReleasedIncrease` ends it when that increase is released.
  *   - `decideRenewalAtClose` (rule 12, A4): after a close settled its period,
  *     reserve the next one; a shortfall starts renewal grace
  *     (`graceUntil = billDate + renewalGraceDays`). A lapsed account (or one
@@ -197,14 +201,21 @@ export async function activationDateOf(em: EntityManager, account: AccountRef): 
 function startGrace(
   account: AccountRef,
   row: BillingAccountFunding,
-  input: { trigger: 'close' | 'activation'; triggerDate: string; graceUntil: string; figures: { requirement: string; reserved: string; shortfall: string } },
+  input: {
+    trigger: 'close' | 'activation'
+    triggerDate: string
+    graceUntil: string
+    figures: { requirement: string; reserved: string; shortfall: string }
+    /** The decision day when it is not the trigger day (a change effective later is decided today). */
+    decisionDate?: string
+  },
   events: DomainEvent[],
 ): void {
   applyTransition(row, {
     state: 'grace',
     graceUntil: input.graceUntil,
     unfundedFrom: input.triggerDate,
-    decisionDate: input.triggerDate,
+    decisionDate: input.decisionDate ?? input.triggerDate,
     trigger: input.trigger,
   })
   pushOnce(
@@ -299,6 +310,81 @@ export async function decideActivation(
   )
   await em.flush()
   return { row: funding, events, outcome: 'grace_started' }
+}
+
+/**
+ * Walix iteration 4: an increase accepted short (`reservation/increase` with
+ * `onShortfall: 'grace'`: a service added to, or upgraded on, a funded
+ * account without the money for it) starts installation grace from the day
+ * the change takes effect, as a first activation does (rule 13):
+ * `graceUntil = graceFrom + installation grace days`. Only a `funded`
+ * account changes; an account already in grace keeps its running grace.
+ * The trigger day is never before the latest decision (rule 17). A change
+ * effective later is decided `asOf` (today), so a payment made before it
+ * takes effect is not refused by rule 17. The grace key is recorded on the
+ * increase, so releasing it can end this grace. The caller holds the account
+ * lock and accepted the increase.
+ */
+export async function graceOnShortIncrease(
+  em: EntityManager,
+  account: BillingAccount,
+  settings: GraceSettings,
+  input: { idempotencyKey: string; graceFrom: string; asOf?: string },
+): Promise<FundingDecision> {
+  const scope = { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id }
+  const row = await findFunding(em, scope)
+  if (!row || row.state !== 'funded') return { row, events: [], outcome: 'unchanged' }
+  const balance = await lockBalanceRow(em, scope)
+  const open = await findOpenReservation(em, scope)
+  if (!open) return { row, events: [], outcome: 'unchanged' }
+  const figures = reservationFigures(open, balance)
+  if (toUnits(figures.shortfall) === 0) return { row, events: [], outcome: 'unchanged' }
+  const last = isoOrNull(row.lastDecisionDate)
+  const triggerDate = last && last > input.graceFrom ? last : input.graceFrom
+  const asOf = input.asOf ?? todayIsoUtc()
+  const decidedOn = last && last > asOf ? last : asOf
+  const decisionDate = decidedOn < triggerDate ? decidedOn : triggerDate
+  const graceDays = resolveGraceDays(account.installationGraceDays, settings.defaultInstallationGraceDays)
+  const events: DomainEvent[] = []
+  startGrace(
+    account,
+    row,
+    { trigger: 'activation', triggerDate, graceUntil: isoPlusDays(triggerDate, graceDays), figures, decisionDate },
+    events,
+  )
+  const graceKey = row.lastTransitionKey ?? null
+  open.increases = (Array.isArray(open.increases) ? open.increases : []).map((entry) =>
+    entry.key === input.idempotencyKey ? { ...entry, graceKey } : entry,
+  )
+  open.updatedAt = new Date()
+  await em.flush()
+  return { row, events, outcome: 'grace_started' }
+}
+
+/**
+ * Walix iteration 4: releasing an increase that started installation grace
+ * (`graceOnShortIncrease`; the caller's own change failed) ends that grace
+ * again, on its start day, when it is still the account's latest decision
+ * and the wallet now covers the period. Any later decision (a payment, a
+ * lapse) stays. The caller holds the account lock and released the increase.
+ */
+export async function endGraceOfReleasedIncrease(
+  em: EntityManager,
+  account: BillingAccount,
+  idempotencyKey: string,
+): Promise<FundingDecision> {
+  const scope = { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id }
+  const row = await findFunding(em, scope)
+  if (!row || row.state !== 'grace') return { row, events: [], outcome: 'unchanged' }
+  const balance = await lockBalanceRow(em, scope)
+  const open = await findOpenReservation(em, scope)
+  const entry = open && Array.isArray(open.increases) ? open.increases.find((candidate) => candidate.key === idempotencyKey) : undefined
+  if (!open || !entry?.graceKey || row.lastTransitionKey !== entry.graceKey) return { row, events: [], outcome: 'unchanged' }
+  if (toUnits(reservationFigures(open, balance).shortfall) !== 0) return { row, events: [], outcome: 'unchanged' }
+  const events: DomainEvent[] = []
+  restore(account, row, isoOrNull(row.unfundedFrom) ?? isoOrNull(row.lastDecisionDate) ?? todayIsoUtc(), 'activation', events)
+  await em.flush()
+  return { row, events, outcome: 'restored' }
 }
 
 /**

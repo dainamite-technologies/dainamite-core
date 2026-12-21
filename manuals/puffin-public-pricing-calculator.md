@@ -144,7 +144,4 @@ client-side) and `setup.ts` (server-side), and call CPQ's public
 - Unit tests live under
   `src/modules/demo_puffin/__tests__/public-calculator-*.test.ts`. Run with
   `yarn test --testPathPatterns=public-calculator`.
-- Integration spec:
-  [`.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts`](../.ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts).
-  Run with
-  `npx playwright test --config .ai/qa/tests/playwright.config.ts .ai/qa/tests/TC-PUFFIN-275-public-calculator.spec.ts --retries=0`.
+- There is no Playwright integration spec (it was removed; coverage is unit tests only).

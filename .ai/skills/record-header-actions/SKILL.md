@@ -19,6 +19,13 @@ merges the page's buttons with the widgets injected on the page's
 The two components are copies (the packages do not depend on each other).
 Change both, and both tests, together.
 
+Cards, not buttons: the CPQ subscription page also has a card spot
+`cpq.subscription.detail:cards` (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT`, exported
+from `public/headerActions.ts`, declared in `lib/detailCards.ts`) for full-width
+cards under the Subscription Details / Pricing cards, with the same context. The
+connector's "Billing account" card uses it. It is a contract like the header
+spots (rule 8).
+
 ## Rules
 
 1. **Every record page uses it.** A new record page renders its header buttons

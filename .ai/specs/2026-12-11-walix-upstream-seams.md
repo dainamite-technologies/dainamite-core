@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-11
 **Status**: Implemented
-**Last synced with code**: 2026-12-11, branch feat/walix-seams
+**Last synced with code**: 2026-12-21, main
 **Approval**: scope set by the product owner (Kamil) in the task brief of 2026-12-11; this spec records it and is reviewed with the PR.
 
 **Packages**:
@@ -151,12 +151,12 @@ No entity, column or migration. Item 6 stores one boolean in the existing
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| Item 1 quote_type | Done | feat/walix-seams | 2026-12-11 | |
-| Item 2 header handle | Done | feat/walix-seams | 2026-12-11 | CPQ and billing |
-| Item 3 public entry | Done | feat/walix-seams | 2026-12-11 | |
-| Item 4 wizard step handle | Done | feat/walix-seams | 2026-12-11 | |
-| Item 5 amend bound | Checked, no change | feat/walix-seams | 2026-12-11 | consistent by CD3 |
-| Item 6 charge names | Done | feat/walix-seams | 2026-12-11 | opt-in setting |
+| Item 1 quote_type | Done | PR #180 (merged `1e6b6758`) | 2026-12-11 | |
+| Item 2 header handle | Done | PR #180 (merged `1e6b6758`) | 2026-12-11 | CPQ and billing |
+| Item 3 public entry | Done | PR #180 (merged `1e6b6758`) | 2026-12-11 | |
+| Item 4 wizard step handle | Done | PR #180 (merged `1e6b6758`) | 2026-12-11 | |
+| Item 5 amend bound | Checked, no change | PR #180 (merged `1e6b6758`) | 2026-12-11 | consistent by CD3 |
+| Item 6 charge names | Done | PR #180 (merged `1e6b6758`) | 2026-12-11 | opt-in setting |
 
 ## As-built notes
 
@@ -182,6 +182,10 @@ No entity, column or migration. Item 6 stores one boolean in the existing
 - **Item 2 scope.** The handle works on every CPQ and billing record page;
   only the CPQ order page publishes `actionIds` as a contract today. Other
   pages' ids work but are not yet listed.
+  Since 2026-12-14 the CPQ subscription page publishes them too
+  (`CPQ_SUBSCRIPTION_HEADER_ACTIONS.actionIds` and `.statusActionIds` in
+  `packages/cpq/src/modules/cpq/lib/detailHeaderActions.ts`, PR #186, see
+  [Walix initial build feedback](2026-12-14-walix-initial-build-feedback.md) C5).
 - **Item 4.** Consecutive steps of the same type keep sharing one component
   instance, as before (the runner adds no `key`).
 
@@ -190,3 +194,4 @@ No entity, column or migration. Item 6 stores one boolean in the existing
 | Date | Change |
 |------|--------|
 | 2026-12-11 | Initial spec, implemented on feat/walix-seams |
+| 2026-12-21 | Weekly audit: table points to PR #180; Item 2 note records the subscription page's `actionIds` (PR #186) |

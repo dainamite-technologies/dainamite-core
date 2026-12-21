@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-14
 **Status**: Implemented
-**Last synced with code**: 2026-12-14, branch feat/walix-initial-build-feedback
+**Last synced with code**: 2026-12-21, main
 **Approval**: scope set by the product owner (Kamil) on 2026-12-14 from the Walix "Initial Build Feedback" review of 2026-12-12; this spec records it and is reviewed with the PR.
 
 **Packages**:
@@ -62,8 +62,20 @@ Backward compatibility: no removed or renamed route, field, event or handle; def
 - Unit: settings serialization and patch, activation bounds with the flag, C4 entry lookup (including another order's `created` entry), reference labels in views, customer refs, header action ids, wallet payment without a reference, PDF period end, connector account lookup, billing customer tab.
 - Integration: `TC-CPQ-019` (activation before the order date with the flag), `TC-CPQ-020` (device details on the `created` entry), `TC-CPQ-027` (customer names, `_referenceLabels` copied to the order line, subscription named by its code).
 
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| C1 to C7, B1 to B4, K1 (one change set) | Implemented | PR #186 (merged `bac63d4b`) | 2026-12-14 | Migrations `Migration20261214100000_cpq_settings_naming_activation` (cpq) and `Migration20261214100000_billing_service_period_end_display` (billing); handles in `packages/cpq/src/modules/cpq/lib/detailHeaderActions.ts` and `packages/billing/src/modules/billing/lib/componentHandles.ts`; integration `TC-CPQ-019`, `TC-CPQ-020`, `TC-CPQ-027` |
+
+## As-built notes
+
+- **K1 replaced by a card (2026-12-15).** The "Billing account" header action on the subscription page was replaced by a "Billing account" card in the `cpq.subscription.detail:cards` spot (widget `packages/cpq-billing-connector/src/modules/cpq_billing_connector/widgets/injection/subscription-billing-account/`). See [iteration 2](2026-12-15-walix-iteration-2-feedback.md), K1.
+- **B4 tab renamed "Billing" (2026-12-15).** The customer "Billing accounts" tab keeps its widget id and `groupId` but is now labelled "Billing", with summary cards and the sub-tabs Billing accounts, Invoices and Payments. See [iteration 3](2026-12-15-walix-iteration-3-feedback.md), B4.
+
 ## Changelog
 
 | Date | Change |
 |---|---|
 | 2026-12-14 | Created with the implementation (PR #186); C4 lookup moved from `lastChangeLogId` to (subscription, source order) after review |
+| 2026-12-21 | Weekly audit: Implementation Status table added; As-built notes record K1 and B4 as changed by iterations 2 and 3 |

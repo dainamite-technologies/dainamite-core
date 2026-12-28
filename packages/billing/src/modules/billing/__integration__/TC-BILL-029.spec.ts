@@ -127,6 +127,9 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
     const count = async (term: string) => (await list(request, `run-outcomes?billAccountId=${accounts.perez}`, term)).length
     for (const term of ['test', '2027-01-05', new Date().toISOString().slice(0, 10)]) expect(await count(term), term).toBe(1)
     for (const term of ['dry-run', '2020-01-05']) expect(await count(term), term).toBe(0)
+    // Without a run or an account the search would read the whole organization.
+    expect((await call(request, token, 'GET', '/api/billing/run-outcomes?search=test')).status).toBe(400)
+    expect((await call(request, token, 'GET', '/api/billing/run-outcomes?pageSize=1')).status).toBe(200)
   })
 
   test('the tables have a search box', async ({ page }) => {

@@ -21,6 +21,10 @@ jest.mock('@open-mercato/shared/lib/i18n/server', () => ({
 const ORG = '22222222-2222-4222-8222-222222222222'
 const ACCOUNT = '33333333-3333-4333-8333-333333333333'
 
+// Outcomes are searched inside one run or one account.
+const RUN = '11111111-1111-4111-8111-111111111111'
+const within = (route: string) => (route === 'run-outcomes' ? { billRunId: RUN } : {})
+
 // A search branch repeats its first value (see `toBranch` in lib/listSearch.ts).
 function filtersOf(route: string, query: Record<string, unknown>, accounts: string[] = [], texts: string[] = []) {
   mockConfigs.length = 0
@@ -45,11 +49,11 @@ it.each([
   ['usage', 'rated', { rated_in_bill_run_id: { $exists: true } }],
   ['run-outcomes', 'skipped', { status: { $in: ['skipped_existing_draft', 'skipped_existing_statement', 'skipped_existing_draft'] } }],
 ])('%s: search "%s" reaches a visible column', async (route, search, condition) => {
-  expect((await filtersOf(route, { search })).$or).toContainEqual(condition)
+  expect((await filtersOf(route, { ...within(route), search })).$or).toContainEqual(condition)
 })
 
 it.each(['items', 'topups', 'transactions', 'statements', 'usage', 'run-outcomes'])('%s: search finds the account name', async (route) => {
-  expect((await filtersOf(route, { search: 'Carlos' }, [ACCOUNT])).$or).toContainEqual({ bill_account_id: { $in: [ACCOUNT, ACCOUNT] } })
+  expect((await filtersOf(route, { ...within(route), search: 'Carlos' }, [ACCOUNT])).$or).toContainEqual({ bill_account_id: { $in: [ACCOUNT, ACCOUNT] } })
 })
 
 it.each(['items', 'topups', 'transactions', 'statements', 'runs', 'usage', 'run-outcomes'])('%s: no search adds no condition', async (route) => {

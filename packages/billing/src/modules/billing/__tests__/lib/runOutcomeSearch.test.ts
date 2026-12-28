@@ -69,7 +69,11 @@ it('reads the error text of this run only', async () => {
   expect(params).toEqual(['t-1', `{${ORG}}`, RUN, '%timeout%'])
 })
 
+it('refuses to search the outcomes of a whole organization', async () => {
+  await expect(search('INV-7', {})).rejects.toMatchObject({ status: 400 })
+})
+
 it('reads no outcome without an organization scope, and is null without a term', async () => {
-  expect((await search('INV-7', {}, [])).queries).toHaveLength(0)
+  expect((await search('INV-7', { billRunId: RUN }, [])).queries).toHaveLength(0)
   expect((await search(' ', {})).conditions).toBeNull()
 })

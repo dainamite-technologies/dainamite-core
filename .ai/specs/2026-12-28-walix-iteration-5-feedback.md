@@ -47,7 +47,7 @@ No schema change and no migration.
 | `GET /api/billing/{accounts,items,topups,transactions,statements,runs,invoices,payments}` | `search` covers the visible columns (new on transactions and statements) |
 | `GET /api/cpq/{orders,quotes,inventory/subscriptions,inventory/assets}` | the same |
 | `GET /api/cpq/{product-specifications,product-offerings,price-rules,pricing-tables,wizards}` | `search` covers the visible columns (was code, name, description) |
-| `GET /api/billing/{usage,run-outcomes}` | new `search` |
+| `GET /api/billing/{usage,run-outcomes}` | new `search`; on `run-outcomes` only with `billRunId` or `billAccountId`, otherwise 400 |
 | `POST /api/billing/accounts/{id}/funding/modify-grace` | new: `graceUntil?`, `expectedGraceUntil?`, `renewalGraceDays?` (0 to 27, null = organization default), `confirmLapse?`; answers `{ state, graceUntil, renewalGraceDays, outcome }` |
 | `GET /api/billing/accounts/{id}/funding` | adds `renewalGraceDays`, `defaultRenewalGraceDays` |
 | `GET /api/billing/display-settings` | new, any signed-in user: `{ servicePeriodEndDisplay, allowFutureProcessingDates }` |

@@ -1,3 +1,4 @@
+import { CrudHttpError } from '@open-mercato/shared/lib/crud/errors'
 import { BILL_RUN_OUTCOME_STATUSES } from '../data/validators'
 import {
   buildListSearch,
@@ -87,7 +88,7 @@ const WARNING_LOOKUPS: Array<[string, SearchColumns]> = [
 /** Outcomes one term can match. Far above one run or one account, below the bind limit of one statement. */
 const OUTCOME_ID_LIMIT = 10_000
 
-/** The table the outcomes are shown in: of one run, of one account, or all. */
+/** The table the outcomes are shown in: of one run or of one account. */
 export type RunOutcomeList = { billRunId?: string; billAccountId?: string }
 
 async function outcomeIds(from: string, conditions: SearchCondition[] | null, scope: SearchScope, list: RunOutcomeList): Promise<string[]> {
@@ -120,13 +121,20 @@ const DOCUMENT_JOIN = `${CYCLES}
       CROSS JOIN LATERAL (VALUES (o.draft_invoice_id), (NULLIF(c.cycle ->> 'invoice_id', '')::uuid)) AS d(invoice_id)
       ${rowById('billing_invoices', 'number', 'd.invoice_id', 'i')}`
 
-/** Conditions of a search over the columns the list shows. Null = nothing was searched. */
+/**
+ * Conditions of a search over the columns the list shows. Null = nothing was searched.
+ * Needs a run or an account: the lookups read every bill date and document of
+ * the outcomes listed, for a whole organization that is millions of rows.
+ */
 export async function buildRunOutcomeSearch(
   search: unknown,
   scope: SearchScope,
   list: RunOutcomeList,
   today: Date = new Date(),
 ): Promise<SearchCondition[] | null> {
+  if (cleanSearchTerm(search) && !list.billRunId && !list.billAccountId) {
+    throw new CrudHttpError(400, { error: 'search needs billRunId or billAccountId' })
+  }
   const conditions = await buildListSearch(search, OUTCOME_COLUMNS, scope, today)
   if (conditions === null) return null
   const statement = await matchingValues(cleanSearchTerm(search), [[true, 'billing.runs.cycles.statement', 'Statement']])

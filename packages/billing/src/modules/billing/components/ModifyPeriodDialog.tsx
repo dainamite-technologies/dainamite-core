@@ -93,7 +93,18 @@ export function ModifyPeriodDialog({
   const day = (iso: string) => formatBillingDay(iso, locale)
 
   // The question lies on top of this dialog: clicks in it are "outside" clicks here and must not close the form.
-  const asking = React.useRef(false)
+  const [asking, setAsking] = React.useState(false)
+  React.useEffect(() => {
+    if (!asking) return
+    // Ctrl/Cmd+Enter also confirms the question. Held down, the key press that opened it would answer it.
+    const dropRepeatedEnter = (event: KeyboardEvent) => {
+      if (!event.repeat || event.key !== 'Enter') return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    window.addEventListener('keydown', dropRepeatedEnter, true)
+    return () => window.removeEventListener('keydown', dropRepeatedEnter, true)
+  }, [asking])
 
   const askSuspension = () =>
     confirm({
@@ -108,22 +119,12 @@ export function ModifyPeriodDialog({
     })
 
   const confirmSuspension = async (): Promise<boolean> => {
-    // Ctrl/Cmd+Enter also confirms the question. Held down, the key press that opened it would answer it.
-    const dropRepeatedEnter = (event: KeyboardEvent) => {
-      if (!event.repeat || event.key !== 'Enter') return
-      event.preventDefault()
-      event.stopPropagation()
-    }
-    asking.current = true
-    window.addEventListener('keydown', dropRepeatedEnter, true)
+    setAsking(true)
     try {
       return await askSuspension()
     } finally {
-      window.removeEventListener('keydown', dropRepeatedEnter, true)
       // After the click that answered has finished.
-      setTimeout(() => {
-        asking.current = false
-      }, 0)
+      setTimeout(() => setAsking(false), 0)
     }
   }
 
@@ -187,7 +188,7 @@ export function ModifyPeriodDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => (!saving && !asking.current ? onOpenChange(next) : undefined)}>
+      <Dialog open={open} onOpenChange={(next) => (!saving && !asking ? onOpenChange(next) : undefined)}>
         <DialogContent
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {

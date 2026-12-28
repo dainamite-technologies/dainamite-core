@@ -54,7 +54,8 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 | An operator suspends a customer by a wrong date | High | Inline warning, confirmation dialog, server refuses without `confirmLapse` |
 | The grace changed while the dialog was open | Medium | `expectedGraceUntil`, account lock |
 | Invoice search is an OR the number index cannot serve alone; not measured at 100k accounts | Medium | Scoped by organization; measure with `scripts/perf/billing` before a tenant of that size |
-| Text of the query-engine lists is matched in SQL and passed on as stored values, at most 10,000 different texts per column; money and funding state of accounts give at most 10,000 accounts | Medium | A list narrowed to one account reads only its texts. An organization with more matches (usage lines carry their quantity) sees an incomplete list for a broad term; needs a correlated condition before a tenant of that size |
+| Text of the query-engine lists is matched in SQL and passed on as stored values, at most 10,000 different texts per column; money and funding state of accounts give at most 10,000 accounts | Medium | A list narrowed to one account reads only its texts. An organization with more matches (usage lines carry their quantity) sees an incomplete list for a broad term; needs a correlated condition before a tenant of that size. Accepted by the owner for this PR on 2026-12-28, the full fix is a separate task |
+| Dates are searched by UTC day, screens show timestamps and "due" by the viewer's day; the whole Billing text of an account ("Billed through Nov 14, 2026") finds nothing, its words or its day do | Low | Search the day before or after near midnight |
 | Account names are matched without accents, which the trigram index does not serve: about 0.5 s at 100k names (synthetic data) | Low | A trigram index on the same expression, in a later migration |
 | With "All organizations" selected, names of accounts and customers and computed columns match nothing | Low | Fails closed; pick an organization |
 | Modify Period does not check for a due close that has not run (the payment path has the same gap) | Low | Run the bill run first |
@@ -66,7 +67,7 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 | Item | Status | Evidence |
 |---|---|---|
 | B1 / C1 | Done | `__tests__/lib/{searchTerm,listSearch,accountIssues}.test.ts`, `__tests__/api/customerFilterRoutes.test.ts`, cpq `lib/__tests__/listSearch.test.ts`, `services/__tests__/cpqOrderService.test.ts` |
-| B2 | Done | `__tests__/commands/modifyGrace.test.ts`, `components/__tests__/{ModifyPeriodDialog,ReservationPanel}.test.*`, `__tests__/ai-tools/billing-ai-tools.test.ts` |
+| B2 | Done | `__tests__/commands/modifyGrace.test.ts`, `components/__tests__/{ModifyPeriodDialog,ReservationPanel}.test.*`, `__tests__/ai-tools/billing-ai-tools.test.ts`, `__integration__/TC-BILL-028.spec.ts` |
 | B3 | Done | `__tests__/api/displaySettingsRoute.test.ts`, `components/__tests__/ReservationPanel.test.tsx` |
 
 ## Changelog

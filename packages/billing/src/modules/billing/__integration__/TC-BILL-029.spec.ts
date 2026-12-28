@@ -20,7 +20,7 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
   let token = ''
   let runId = ''
   const tag = uniq()
-  const accounts: Record<'perez' | 'other', string> = { perez: '', other: '' }
+  const accounts: Record<'perez' | 'other' | 'prepaid', string> = { perez: '', other: '', prepaid: '' }
 
   test.beforeAll(async ({ request }) => {
     token = await getAuthToken(request, 'admin')
@@ -28,7 +28,7 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
       createAccount(request, token, { name, nextBillDate: '2027-01-05', billCycleDay: '5', billingMode: 'postpaid' })
     accounts.perez = await account(`Carlos Pérez ${tag}`)
     accounts.other = await account(`Other ${tag}`)
-    for (const id of Object.values(accounts)) await createItem(request, token, serviceItem(id, 100))
+    for (const id of [accounts.perez, accounts.other]) await createItem(request, token, serviceItem(id, 100))
     for (const [uomCode, quantity, lineDescription] of [['gb', 12.5, 'Transfer Łódź'], ['min', 40, 'Voice']] as const) {
       const res = await call(request, token, 'POST', '/api/billing/usage', {
         billAccountId: accounts.perez,
@@ -41,7 +41,7 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
       })
       expect(res.status, JSON.stringify(res.body)).toBe(200)
     }
-    const run = await postRun(request, token, { mode: 'test', asOfDate: '2027-01-05', scopedAccountIds: Object.values(accounts) })
+    const run = await postRun(request, token, { mode: 'test', asOfDate: '2027-01-05', scopedAccountIds: [accounts.perez, accounts.other] })
     expect(run.status, JSON.stringify(run.body)).toBe(201)
     runId = run.body.billRunId as string
   })
@@ -66,6 +66,24 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
     expect(await units('Dec 16, 2026')).toEqual(['gb', 'min'])
     expect(await units('Feb 16, 2026')).toEqual([])
     expect(await units('zzz')).toEqual([])
+  })
+
+  test('items of an account, by the rate and the billing state too', async ({ request }) => {
+    const item = await createItem(request, token, {
+      billAccountId: accounts.perez, type: 'one_time', billStartDate: '2020-01-05', description: 'Setup', rateJson: { amount: 321 }, taxRate: 0,
+    })
+    const later = await createItem(request, token, {
+      billAccountId: accounts.perez, type: 'recurring', billStartDate: '2090-01-05', description: 'Later', rateJson: { unit_price: 654.5 }, taxRate: 0,
+    })
+    const found = async (term: string) => (await list(request, `items?billAccountId=${accounts.perez}&pageSize=100`, term)).map((row) => row.id)
+    expect(await found('321')).toEqual([item])
+    expect(await found('654.50')).toEqual([later])
+    expect(await found('starts')).toEqual([later])
+    expect(await found('not billed yet')).toContain(item)
+    expect(await found('not billed yet')).not.toContain(later)
+    expect(await found('one-time charge')).toEqual([item])
+    // The tab does not show the name of the account.
+    expect(await found('Carlos')).toEqual([])
   })
 
   test('outcomes of a run', async ({ request }) => {
@@ -103,5 +121,23 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
     await main.getByPlaceholder('Search').fill('lodz')
     await expect(main.getByRole('cell', { name: 'Voice', exact: true })).toHaveCount(0)
     await expect(main.getByRole('cell', { name: 'Transfer Łódź' })).toBeVisible()
+  })
+
+  test('every table of a prepaid account sends its search', async ({ page, request }) => {
+    test.setTimeout(90_000)
+    accounts.prepaid = await createAccount(request, token, { name: `Prepaid ${tag}`, nextBillDate: '2027-01-05', billCycleDay: '5' })
+    await login(page, 'admin')
+    await openPage(page, `/backend/billing/accounts/${accounts.prepaid}`, (p) => p.getByRole('tab', { name: 'Items' }))
+    for (const [tab, route] of [
+      ['Items', 'items'],
+      ['Statements', 'statements'],
+      ['Bill runs', 'run-outcomes'],
+      ['Balance & top-ups', 'transactions'],
+    ]) {
+      await page.getByRole('tab', { name: tab, exact: true }).click()
+      const sent = page.waitForRequest((req) => req.url().includes(`/api/billing/${route}?`) && req.url().includes('search=zz29'))
+      await page.getByRole('main').getByPlaceholder('Search').fill('zz29')
+      await sent
+    }
   })
 })

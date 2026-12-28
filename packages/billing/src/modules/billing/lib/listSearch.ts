@@ -61,7 +61,7 @@ export type SearchColumns = {
   text?: readonly string[]
   /** Uuid columns, matched when the term is a whole id. */
   ids?: readonly string[]
-  /** The billing account id column: matches accounts by name. */
+  /** The billing account id column: matches accounts by name, unless the list is narrowed to one account. */
   account?: string
   /** Numeric columns, matched by value and without the sign. */
   amounts?: readonly string[]
@@ -203,7 +203,8 @@ export async function buildListSearch(
   if (isUuid(term)) {
     for (const field of columns.ids ?? []) out.push({ field, op: 'in', value: [term] })
   }
-  if (columns.account) {
+  // Rows of one account all carry its name: matching it would undo the search.
+  if (columns.account && !scope.billAccountId) {
     const accountIds = await accountIdsByName(term, scope)
     if (accountIds.length > 0) out.push({ field: columns.account, op: 'in', value: accountIds })
   }

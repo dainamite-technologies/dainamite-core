@@ -18,6 +18,8 @@ const SPECIFICATION_SEARCH_COLUMNS: SearchColumns = {
   ids: ['id'],
   versions: ['version'],
   labels: [
+    // A checkbox without a word. Only its empty state is searched: "active" would match nearly every row.
+    { field: 'isActive', options: [[false, 'cpq.common.inactive', 'Inactive']] },
     { field: 'lifecycleStatus', options: enumLabels('cpq.specifications.lifecycle', ['draft', 'active', 'deprecated']) },
     { field: 'specType', options: [['bundle', 'cpq.specifications.list.tag.bundle', 'bundle']] },
     { field: 'isAssetizable', options: [[true, 'cpq.specifications.list.tag.asset', 'asset']] },

@@ -64,7 +64,12 @@ export function searchWords(term: string): string[] {
 /** A regular expression that finds a word of `searchWords` in a text with accents: "perez" finds "Pérez". */
 export function wordPattern(word: string): string {
   return Array.from(word, (letter) => {
-    if (!/^[a-z]$/.test(letter)) return letter.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+    if (!/^[a-z]$/.test(letter)) {
+      // Matched case-sensitively, so a letter outside a-z ("\u00f8", Cyrillic) needs both cases as well.
+      const upper = letter.toUpperCase()
+      if (upper !== letter && Array.from(upper).length === 1) return `[${letter}${upper}]`
+      return letter.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+    }
     const accented = ACCENTS.filter(([, plain]) => plain === letter).map(([variant]) => variant).join('')
     return `[${letter}${letter.toUpperCase()}${accented}]`
   }).join('')

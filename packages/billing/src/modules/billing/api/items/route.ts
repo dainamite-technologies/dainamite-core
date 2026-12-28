@@ -7,6 +7,7 @@ import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { BillingAccount, BillingItem } from '../../data/entities'
 import { loadPhasesByItem, loadStatusPeriodsByItem, serializePhases, serializeStatusPeriod } from '../../lib/itemSchedules'
 import { billingEntityIds } from '../../data/entityIds'
+import { accountItemConditions } from '../../lib/accountItemSearch'
 import { buildListSearch, crudSearchScope, searchFilter, type SearchColumns } from '../../lib/listSearch'
 import {
   billingItemCreateSchema,
@@ -220,7 +221,10 @@ const crud = makeCrudRoute({
           { bill_end_date: { $gte: query.activeAt } },
         ]
       }
-      const search = searchFilter(await buildListSearch(query.search, ITEM_SEARCH_COLUMNS, crudSearchScope(ctx, query.billAccountId)))
+      const scope = crudSearchScope(ctx, query.billAccountId)
+      const conditions = await buildListSearch(query.search, ITEM_SEARCH_COLUMNS, scope)
+      conditions?.push(...(await accountItemConditions(query.search, scope)))
+      const search = searchFilter(conditions)
       if (!filters.$or || Object.keys(search).length === 0) return { ...filters, ...search }
       // Both the validity window and the search are an OR: keep both.
       const { $or: window, ...rest } = filters

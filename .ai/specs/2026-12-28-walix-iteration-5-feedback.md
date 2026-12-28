@@ -34,6 +34,7 @@ No schema change and no migration.
 | D8 (item 2) | Not searched: plain counters (drafts, days overdue, suspended lines, number of steps or price columns, sort order) | Numbers without a meaning of their own |
 | D10 (item 2) | Every list of both packages searches every column it shows, and so does each list added later (rule in `AGENTS.md`). This replaces the earlier "catalog out of scope" | User, 2026-12-28 |
 | D11 (item 2) | Text matches when it holds every word of the term, in any order, without regard to case or accents, in both packages | Same as the platform's token search |
+| D13 (item 2) | A list narrowed to one account does not match that account's name (every row carries it). The Items tab also searches its own columns: rate, billed through, billing state, status tag | Review of `feat/search-all-lists` |
 | D12 (item 2) | No search box on small read-only tables inside a detail page: lines of a document, payments of an invoice, the accounts of a customer, cycles of a run | They show all rows at once or follow a searched table |
 | D9 (item 4) | Display only, on every billing screen that shows a service period. API values stay the last service day. Raw usage records keep their own dates, and the two item-form messages that say "only after that day" keep the last day, because the rule is about that day | Doc item 4 |
 
@@ -66,7 +67,7 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 | With "All organizations" selected, names of accounts and customers and computed columns match nothing | Low | Fails closed; pick an organization |
 | Modify Period does not check for a due close that has not run (the payment path has the same gap) | Low | Run the bill run first |
 | A term too short for the token index ("03") does not find a customer by name | Low | Customer names are encrypted; account names, texts, dates and amounts are still searched |
-| Not found as a whole: texts put together from several values (the months tag and the condition of a price rule, the warnings of a run outcome). Their name, value or code is found | Low | Search one part |
+| Not found as a whole: texts put together from several values (the months tag and the condition of a price rule, the price phase tag of an item, the warnings of a run outcome). A name, value or code with a column of its own is found. The "Is active" checkboxes of the CPQ catalog have no word: "inactive" finds the unticked rows, "active" only the lifecycle status | Low | Search one part |
 | CPQ text is matched with a regular expression; a catalog has thousands of rows, not millions | Low | The trigram indexes also serve `~` |
 | Broader search returns more rows than before | Low | Labels need 3 characters and match from the start of a word |
 

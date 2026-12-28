@@ -12,7 +12,7 @@ async function search(term: string, list: RunOutcomeList, organizationIds: strin
   const execute = jest.fn(async (sql: string, _params: unknown[]) =>
     sql.includes('billing_run_outcomes o') ? [{ id: 'outcome-1' }] : sql.includes('billing_accounts') ? [{ id: ACCOUNT }] : [],
   )
-  const scope = { em: { execute } as unknown as EntityManager, tenantId: 't-1', organizationIds }
+  const scope = { em: { execute } as unknown as EntityManager, tenantId: 't-1', organizationIds, billAccountId: list.billAccountId }
   const conditions = await buildRunOutcomeSearch(term, scope, list)
   const queries = execute.mock.calls.filter(([sql]) => sql.includes('billing_run_outcomes o'))
   return { conditions, queries }
@@ -44,6 +44,11 @@ it('searches only the columns the table shows', async () => {
   const byAccount = { field: 'bill_account_id', op: 'in', value: [ACCOUNT] }
   expect((await search('Carlos', { billRunId: RUN })).conditions).toContainEqual(byAccount)
   expect((await search('Carlos', { billAccountId: ACCOUNT })).conditions).not.toContainEqual(byAccount)
+})
+
+it('finds the bill dates shown as "Statement <date>"', async () => {
+  const { queries } = await search('statement', { billAccountId: ACCOUNT })
+  expect(queries.some(([sql]) => sql.includes("c.cycle ->> 'statement_id' IS NOT NULL"))).toBe(true)
 })
 
 it('reads the error text of this run only', async () => {

@@ -46,6 +46,13 @@ describe('buildListSearch', () => {
     expect(execute.mock.calls[0][1]).toEqual([TENANT, `{${ORG}}`, '%carlos%'])
   })
 
+  it('does not match the name of the account the list is narrowed to: every row carries it', async () => {
+    const { value } = scope([{ id: ACCOUNT }])
+    expect(await buildListSearch('Carlos', COLUMNS, { ...value, billAccountId: ACCOUNT })).toEqual([
+      { field: 'description', op: 'words', value: 'Carlos' },
+    ])
+  })
+
   it('reads no account without an organization scope', async () => {
     const { value, execute } = scope([{ id: ACCOUNT }], [])
     await buildListSearch('Carlos', COLUMNS, value)

@@ -1,11 +1,13 @@
 import { BILL_RUN_OUTCOME_STATUSES } from '../data/validators'
 import {
   buildListSearch,
+  matchingValues,
   searchSql,
   type SearchColumns,
   type SearchCondition,
   type SearchScope,
 } from './listSearch'
+import { cleanSearchTerm } from './searchTerm'
 
 /**
  * Search of the per-account outcomes of bill runs. Two tables show them: the
@@ -16,6 +18,7 @@ import {
  */
 
 const OUTCOME_COLUMNS: SearchColumns = {
+  account: 'bill_account_id',
   ids: ['id', 'bill_run_id', 'draft_invoice_id'],
   labels: [
     {
@@ -92,10 +95,9 @@ export async function buildRunOutcomeSearch(
   list: RunOutcomeList,
   today: Date = new Date(),
 ): Promise<SearchCondition[] | null> {
-  // The table of one account does not show its name.
-  const columns = list.billAccountId ? OUTCOME_COLUMNS : { ...OUTCOME_COLUMNS, account: 'bill_account_id' }
-  const conditions = await buildListSearch(search, columns, scope, today)
+  const conditions = await buildListSearch(search, OUTCOME_COLUMNS, scope, today)
   if (conditions === null) return null
+  const statement = await matchingValues(cleanSearchTerm(search), [[true, 'billing.runs.cycles.statement', 'Statement']])
   const lookups: Array<[string, SearchColumns]> = [
     ['', ERROR_COLUMNS],
     [DOCUMENT_JOIN, DOCUMENT_COLUMNS],
@@ -105,6 +107,13 @@ export async function buildRunOutcomeSearch(
   const ids = await Promise.all(
     lookups.map(async ([from, shown]) => outcomeIds(from, await buildListSearch(search, shown, scope, today), scope, list)),
   )
+  // A bill date closed with a statement and no invoice is shown as "Statement <date>".
+  if (!list.billRunId && statement.length > 0) {
+    ids.push(await outcomeIds(CYCLES, [{ all: [
+      { field: "c.cycle ->> 'statement_id'", op: 'exists', value: true },
+      { field: "c.cycle ->> 'invoice_id'", op: 'exists', value: false },
+    ] }], scope, list))
+  }
   const found = [...new Set(ids.flat())]
   if (found.length > 0) conditions.push({ field: 'id', op: 'in', value: found })
   return conditions

@@ -21,6 +21,8 @@ const OFFERING_SEARCH_COLUMNS: SearchColumns = {
   text: ['code', 'name', 'description'],
   ids: ['id'],
   labels: [
+    // A checkbox without a word. Only its empty state is searched: "active" would match nearly every row.
+    { field: 'isActive', options: [[false, 'cpq.common.inactive', 'Inactive']] },
     { field: 'lifecycleStatus', options: enumLabels('cpq.offerings.lifecycle', ['draft', 'active', 'deprecated']) },
     { field: 'offeringType', options: [['bundle', 'cpq.offerings.list.tag.bundle', 'bundle']] },
     { field: 'isSellable', options: [[false, 'cpq.offerings.componentOnly', 'Component only']] },

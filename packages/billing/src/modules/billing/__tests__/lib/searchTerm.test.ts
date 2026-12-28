@@ -64,6 +64,10 @@ describe('words', () => {
     expect(finds('Pérez', 'carlos perez')).toBe(true)
     expect(finds('lodz', 'ŁÓDŹ Home')).toBe(true)
     expect(finds('perez maria', 'Carlos Pérez')).toBe(false)
+    for (const name of ['Ørsted Fiber', 'Москва', 'Đorđe', 'Straße']) {
+      expect(finds(name, name)).toBe(true)
+      expect(finds(name.toLowerCase(), name)).toBe(true)
+    }
   })
 
   it('reads the signs of a term literally', () => {

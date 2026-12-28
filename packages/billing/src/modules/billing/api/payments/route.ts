@@ -101,6 +101,7 @@ export async function GET(req: Request) {
       em,
       tenantId: auth.tenantId,
       organizationIds: [organizationId],
+      billAccountId: query.billAccountId,
     })
     if (search) {
       const match = searchSql(search)

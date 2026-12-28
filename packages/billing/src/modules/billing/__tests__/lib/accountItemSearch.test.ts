@@ -14,12 +14,19 @@ async function search(term: string, scope: Record<string, unknown> = {}) {
   return { conditions, call: execute.mock.calls[0] }
 }
 
-it.each(['79900', 'due since', '2027-01-16', 'suspended', 'tiered', 'gross'])('"%s": binds every placeholder, inside the account', async (term) => {
+it.each(['79900', 'due since', '2027-01-16', 'suspended', 'tiered', 'gross', 'every year', 'every 3 months', 'open-ended', 'Jan 15'])('"%s": binds every placeholder, inside the account', async (term) => {
   const { conditions, call } = await search(term)
   expect(conditions).toEqual([{ field: 'id', op: 'in', value: ['item-1'] }])
   const [sql, params] = call
   expect((sql.match(/\?/g) ?? []).length).toBe(params.length)
   expect(params.slice(0, 3)).toEqual(['t-1', `{${ORG}}`, ACCOUNT])
+})
+
+it('reads the own period of an item with its length', async () => {
+  const { call: [sql, params] } = await search('every 3 months')
+  expect(sql).toContain('i.billing_period_unit')
+  expect(params.slice(-3)).toEqual(['recurring', 'monthly', 3])
+  expect((await search('every year')).call[1].slice(-3)).toEqual(['recurring', 'annually', 1])
 })
 
 it('reads nothing for a list of many accounts, without a scope or without a term', async () => {

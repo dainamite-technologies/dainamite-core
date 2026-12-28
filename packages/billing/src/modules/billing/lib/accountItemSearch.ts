@@ -7,6 +7,7 @@ import {
   type SearchCondition,
   type SearchScope,
 } from './listSearch'
+import { CYCLE_TO_UNIT } from './itemStatusLabel'
 import { cleanSearchTerm, parseSearchDays } from './searchTerm'
 
 /**
@@ -73,19 +74,51 @@ const COLUMNS: SearchColumns = {
   ],
 }
 
-/** The status tag: a period that runs or has not started yet. */
+/** The status tags: the period that runs and the next one that has not started. */
 const STATUS_LABELS = [
   ['paused', 'billing.items.status.paused', 'Paused'],
   ['suspended', 'billing.items.status.suspended', 'Suspended'],
   ['grace', 'billing.items.status.grace', 'Grace period'],
 ] as const
 
+const COUNT = /(?<!\d)\d{1,4}(?!\d)/
+
+/** Items on their own period, shown as "every year" or "every 3 months". */
+async function ownPeriodConditions(term: string): Promise<SearchCondition[]> {
+  const cycles = Object.entries(CYCLE_TO_UNIT)
+  const count = COUNT.exec(term)?.[0]
+  const single = await matchingValues(
+    term,
+    cycles.map(([cycle, unit]) => [cycle, `billing.items.period.every.${unit}.one`, `every ${unit}`] as const),
+  )
+  const plural = await matchingValues(
+    term.replace(COUNT, '{count}'),
+    cycles.flatMap(([cycle, unit]) =>
+      ['other', 'few', 'many'].map((form) => [cycle, `billing.items.period.every.${unit}.${form}`, `every {count} ${unit}s`] as const),
+    ),
+  )
+  const interval = 'COALESCE(i.billing_period_interval, 1)'
+  const own = (values: string[], condition: SearchCondition): SearchCondition[] =>
+    values.length > 0
+      ? [{ all: [{ field: 'i.type', op: 'in', value: ['recurring'] }, { field: 'i.billing_period_unit', op: 'in', value: [...new Set(values)] }, condition] }]
+      : []
+  return [
+    ...own(single, { field: interval, op: 'in', value: [1] }),
+    ...own(plural, count ? { field: interval, op: 'in', value: [Number(count)] } : { field: interval, op: 'gt', value: 1 }),
+  ]
+}
+
 /** Conditions on the item id, to add to the search of the items list. */
 export async function accountItemConditions(search: unknown, scope: SearchScope): Promise<SearchCondition[]> {
   const term = cleanSearchTerm(search)
   if (!term || !scope.billAccountId || !scope.tenantId || scope.organizationIds.length === 0) return []
   const conditions = (await buildListSearch(term, COLUMNS, scope)) ?? []
-  for (const { from, to } of parseSearchDays(term)) {
+  conditions.push(...(await ownPeriodConditions(term)))
+  if ((await matchingValues(term, [[true, 'billing.accounts.items.open_ended', 'open-ended']])).length > 0) {
+    conditions.push({ field: 'i.bill_end_date', op: 'exists', value: false })
+  }
+  const days = parseSearchDays(term)
+  for (const { from, to } of days) {
     // Shown as the last day or the day after it (`servicePeriodEndDisplay`): both find the item.
     conditions.push({
       all: [
@@ -102,12 +135,25 @@ export async function accountItemConditions(search: unknown, scope: SearchScope)
   const match = searchSql(conditions)
   const params = [...match.params]
   let sql = match.sql
-  if (statuses.length > 0) {
+  // "Paused until Jan 15" of the running period, "Paused from Jan 10" of the next one.
+  const tags = searchSql([
+    ...(statuses.length > 0 ? [{ field: 's.status', op: 'in', value: statuses } as const] : []),
+    ...days.map(({ from, to }): SearchCondition => {
+      const shown = `CASE WHEN s.from_date > ${TODAY} THEN s.from_date ELSE s.to_date END`
+      return { all: [{ field: shown, op: 'gte', value: from }, { field: shown, op: 'lt', value: to }] }
+    }),
+  ])
+  if (tags.params.length > 0) {
     sql = `(${sql} OR (i.type = 'recurring' AND EXISTS (
         SELECT 1 FROM billing_item_status_periods s
          WHERE s.billing_item_id = i.id AND s.tenant_id = i.tenant_id AND s.deleted_at IS NULL
-           AND (s.to_date IS NULL OR s.to_date >= ${TODAY}) AND s.status IN (${statuses.map(() => '?').join(', ')}))))`
-    params.push(...statuses)
+           AND (s.to_date IS NULL OR s.to_date >= ${TODAY})
+           AND NOT EXISTS (
+             SELECT 1 FROM billing_item_status_periods e
+              WHERE e.billing_item_id = s.billing_item_id AND e.tenant_id = s.tenant_id AND e.deleted_at IS NULL
+                AND e.from_date > ${TODAY} AND e.from_date < s.from_date)
+           AND ${tags.sql})))`
+    params.push(...tags.params)
   }
   const rows = (await scope.em.execute(
     `SELECT i.id FROM billing_items i

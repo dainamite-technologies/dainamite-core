@@ -302,12 +302,12 @@ describe('billing list tools', () => {
 
   it.each([
     ['billing.list_items', '/billing/items', { type: 'recurring', activeAt: '2026-11-01' }, { type: 'recurring', activeAt: '2026-11-01' }],
-    ['billing.list_usage', '/billing/usage', { uomCode: 'GB', ratedOnly: true }, { uomCode: 'GB', rated: 'true' }],
+    ['billing.list_usage', '/billing/usage', { uomCode: 'GB', ratedOnly: true, search: 'roaming' }, { uomCode: 'GB', rated: 'true', search: 'roaming' }],
     ['billing.list_payments', '/billing/payments', { status: 'unmatched', receivedFrom: '2026-10-01' }, { status: 'unmatched', receivedFrom: '2026-10-01' }],
     ['billing.list_transactions', '/billing/transactions', { type: 'topup' }, { type: 'topup' }],
     ['billing.list_statements', '/billing/statements', { status: 'sent' }, { status: 'sent' }],
     ['billing.list_bill_runs', '/billing/runs', { mode: 'dry', status: 'failed' }, { mode: 'dry', status: 'failed' }],
-    ['billing.list_run_outcomes', '/billing/run-outcomes', { billRunId: RUN_ID, status: 'failed' }, { billRunId: RUN_ID, status: 'failed' }],
+    ['billing.list_run_outcomes', '/billing/run-outcomes', { billRunId: RUN_ID, status: 'failed', search: 'carlos' }, { billRunId: RUN_ID, status: 'failed', search: 'carlos' }],
   ])('%s calls GET %s with the mapped filters', async (name, path, rawInput, expectedFilters) => {
     mockRun.mockResolvedValueOnce(ok(pagedEmpty))
     const input = tool(name).inputSchema.parse(rawInput)

@@ -86,6 +86,22 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
     expect(await found('not billed yet')).toContain(item)
     expect(await found('not billed yet')).not.toContain(later)
     expect(await found('one-time charge')).toEqual([item])
+    const yearly = await createItem(request, token, {
+      billAccountId: accounts.perez, type: 'recurring', billStartDate: '2090-01-05', billEndDate: '2095-01-04', description: 'Yearly',
+      rateJson: { unit_price: 12 }, taxRate: 0, billingPeriodUnit: 'annually', billingPeriodInterval: 2,
+    })
+    expect(await found('every 2 years')).toEqual([yearly])
+    expect(await found('every year')).toEqual([])
+    expect(await found('open-ended')).toContain(later)
+    expect(await found('open-ended')).not.toContain(yearly)
+    // Only the next status is on the tag: "Paused from Mar 1, 2090".
+    for (const [status, fromDate, toDate] of [['paused', '2090-03-01', '2090-03-31'], ['suspended', '2090-06-01', '2090-06-30']]) {
+      const res = await call(request, token, 'POST', '/api/billing/items/status-periods', { billingItemId: later, status, fromDate, toDate })
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+    }
+    expect(await found('paused')).toEqual([later])
+    expect(await found('Mar 1, 2090')).toEqual([later])
+    expect(await found('suspended')).toEqual([])
     // The tab does not show the name of the account.
     expect(await found('Carlos')).toEqual([])
   })
@@ -139,8 +155,11 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
       ['Balance & top-ups', 'transactions'],
     ]) {
       await page.getByRole('tab', { name: tab, exact: true }).click()
+      // A visited tab stays in the page, hidden: only the shown panel has the tabpanel role.
+      const box = page.getByRole('tabpanel').getByPlaceholder('Search')
+      await expect(box).toHaveValue('')
       const sent = page.waitForRequest((req) => req.url().includes(`/api/billing/${route}?`) && req.url().includes('search=zz29'))
-      await page.getByRole('main').getByPlaceholder('Search').fill('zz29')
+      await box.fill('zz29')
       await sent
     }
   })

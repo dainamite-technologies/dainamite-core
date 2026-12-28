@@ -209,10 +209,10 @@ function readAmounts(term: string): Array<{ value: number; decimals: number }> {
   // "Dec 16" is a day, not 16 in a currency "DEC".
   if (fold(term).split(/[\s,.]+/).some((word) => months().has(word))) return []
   const bare = fold(term)
-    .replace(/[$€£]/g, '')
     .replace(/\s+/g, '')
-    .replace(/^([+-]?)(?:[a-z]{3}|zl)(?=\d)/, '$1')
-    .replace(/(?<=\d)(?:[a-z]{3}|zl)$/, '')
+    // A code, a symbol or both, as the locales print them: "COP", "$", "MX$", "zl".
+    .replace(/^([+-]?)(?:[a-z]{0,3}\p{Sc}(?=[+-]?\d)|(?:[a-z]{3}|zl)(?=\d))/u, '$1')
+    .replace(/(?<=\d)(?:[a-z]{0,3}\p{Sc}|[a-z]{3}|zl)$/u, '')
   if (!/^[+-]?\d[\d.,]*$/.test(bare)) return []
   const separators = bare.match(/[.,]/g) ?? []
   const plain = (text: string) => ({ value: Number(text.replace(/[.,]/g, '')), decimals: 0 })

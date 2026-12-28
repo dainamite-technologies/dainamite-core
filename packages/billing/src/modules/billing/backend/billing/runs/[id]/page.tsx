@@ -221,6 +221,12 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
     }, RUNNING_POLL_MS)
     return () => clearInterval(timer)
   }, [isRunning, loadRun, loadOutcomes])
+  // The last poll can miss the final outcomes (skipped during a search, or read before the run ended).
+  const wasRunning = React.useRef(false)
+  React.useEffect(() => {
+    if (wasRunning.current && !isRunning) void loadOutcomes()
+    wasRunning.current = isRunning
+  }, [isRunning, loadOutcomes])
   useAppEvent(
     'billing.run.completed',
     (event) => {

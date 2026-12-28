@@ -83,10 +83,11 @@ const RUN_JOIN = 'JOIN billing_runs r ON r.id = o.bill_run_id AND r.tenant_id = 
 const CYCLES = `LEFT JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(o.cycles) = 'array' THEN o.cycles ELSE '[]'::jsonb END
       ) AS c(cycle) ON true`
-// Compared as uuids: the primary key of the invoices serves the join.
+// The invoice ids first, as uuids: each one is looked up by the primary key.
+// An OR or IN inside the join compares every cycle with every invoice of the organization.
 const DOCUMENT_JOIN = `${CYCLES}
-      JOIN billing_invoices i ON i.tenant_id = o.tenant_id AND i.organization_id = o.organization_id
-        AND i.id IN (o.draft_invoice_id, NULLIF(c.cycle ->> 'invoice_id', '')::uuid)`
+      CROSS JOIN LATERAL (VALUES (o.draft_invoice_id), (NULLIF(c.cycle ->> 'invoice_id', '')::uuid)) AS d(invoice_id)
+      JOIN billing_invoices i ON i.id = d.invoice_id AND i.tenant_id = o.tenant_id AND i.organization_id = o.organization_id`
 
 /** Conditions of a search over the columns the list shows. Null = nothing was searched. */
 export async function buildRunOutcomeSearch(

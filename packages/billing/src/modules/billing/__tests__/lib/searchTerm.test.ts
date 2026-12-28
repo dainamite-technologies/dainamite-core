@@ -35,6 +35,8 @@ describe('parseSearchAmounts', () => {
     ['COP 79,900', [79900, 79.9]],
     ['$1,234,567', [1234567]],
     ['-100', [-100]],
+    ['-$100', [-100]],
+    ['$-100', [-100]],
     ['12,5', [12.5]],
   ])('reads %p', (term, expected) => expect(parseSearchAmounts(term)).toEqual(expected))
 
@@ -48,7 +50,7 @@ describe('parseSearchMoney', () => {
     parseSearchMoney(term).some(({ min, max }) => Math.abs(stored) >= min && Math.abs(stored) < max)
 
   it('finds a stored amount by the rounded amount the list shows', () => {
-    for (const [currency, locale] of [['COP', 'en'], ['COP', 'es'], ['EUR', 'de'], ['PLN', 'pl'], ['USD', 'en']] as const) {
+    for (const [currency, locale] of [['COP', 'en'], ['COP', 'es'], ['EUR', 'de'], ['PLN', 'pl'], ['USD', 'en'], ['USD', 'es'], ['MXN', 'en'], ['CAD', 'en'], ['JPY', 'en']] as const) {
       for (const stored of [33796.32, 192565.68, 77484.5, 0.4, 1000, 12.345]) {
         const shown = new Intl.NumberFormat(locale, { style: 'currency', currency }).format(stored)
         expect([shown, finds(shown, stored)]).toEqual([shown, true])

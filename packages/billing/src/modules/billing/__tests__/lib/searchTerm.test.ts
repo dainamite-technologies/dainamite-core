@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from '../../lib/searchTerm'
+import { cleanSearchTerm, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays, searchWords, wordPattern } from '../../lib/searchTerm'
 
 const TODAY = new Date('2026-12-28T10:00:00Z')
 const DAY = [{ from: '2026-12-16', to: '2026-12-17' }]
@@ -54,6 +54,29 @@ describe('matchesLabel', () => {
 
 it('escapes LIKE wildcards', () => {
   expect(likePattern('50%_a\\')).toBe('%50\\%\\_a\\\\%')
+})
+
+describe('words', () => {
+  const finds = (term: string, text: string) => searchWords(term).every((word) => new RegExp(wordPattern(word)).test(text))
+
+  it('finds a text by its words in any order, without case and accents', () => {
+    expect(finds('perez CARLOS', 'Carlos Pérez')).toBe(true)
+    expect(finds('Pérez', 'carlos perez')).toBe(true)
+    expect(finds('lodz', 'ŁÓDŹ Home')).toBe(true)
+    expect(finds('perez maria', 'Carlos Pérez')).toBe(false)
+  })
+
+  it('reads the signs of a term literally', () => {
+    expect(finds('50%', 'Promo 50% off')).toBe(true)
+    expect(finds('a.c', 'abc')).toBe(false)
+    for (const term of ['(x', '[a', 'a|b', '^', '$5', '{2}', '\\d', '*', '+1?', 'a-b']) expect(finds(term, `say ${term} here`)).toBe(true)
+  })
+
+  it('cleans a term of control characters', () => {
+    expect(cleanSearchTerm(' Car\u0000los\n')).toBe('Car los')
+    expect(cleanSearchTerm('\u0000')).toBe('')
+    expect(cleanSearchTerm(undefined)).toBe('')
+  })
 })
 
 it('is the same file in the cpq package', () => {

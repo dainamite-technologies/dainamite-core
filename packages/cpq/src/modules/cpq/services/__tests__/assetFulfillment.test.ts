@@ -5,6 +5,7 @@
  */
 jest.mock('../../events', () => ({ emitCpqEvent: jest.fn().mockResolvedValue(undefined) }))
 
+import { textCondition } from '../../lib/listSearch'
 import {
   CpqAssetAttributeValue,
   CpqInventoryAsset,
@@ -352,8 +353,8 @@ describe('listAssets by a searchable device detail (rule 9, Phase 3 step 3)', ()
     await new DefaultCpqInventoryService(em as never).listAssets({ search: 'ZTEG1234' }, SCOPE)
     const where = em.findAndCount.mock.calls[0][1] as unknown as { $or: unknown[] }
     expect(where.$or).toEqual([
-      { code: { $ilike: '%ZTEG1234%' } },
-      { name: { $ilike: '%ZTEG1234%' } },
+      textCondition('code', 'ZTEG1234'),
+      textCondition('name', 'ZTEG1234'),
       { id: { $in: ['asset-2'] } },
     ])
   })

@@ -9,6 +9,7 @@ import { SalesQuote } from '@open-mercato/core/modules/sales/data/entities'
 import { buildIlikeTerm } from '@open-mercato/shared/lib/db/buildIlikeTerm'
 import { resolveCustomerRefs } from '../../lib/customerDisplayName'
 import { enumLabels, findCustomerIdsByName, searchAlternatives, type SearchColumns } from '../../lib/listSearch'
+import { cleanSearchTerm } from '../../lib/searchTerm'
 import { CPQ_STATUSES } from '../../services/types'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery } from '../_helpers/quoteRouteOpenApi'
@@ -16,6 +17,7 @@ import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery } from '../_helpers/qu
 const QUOTE_SEARCH_COLUMNS: SearchColumns = {
   currency: 'currencyCode',
   ids: ['id', 'quoteId', 'customerId'],
+  versions: ['version'],
   summaryAmounts: ['nrcTotal', 'mrcTotal'],
   instants: ['createdAt'],
   labels: [{ field: 'cpqStatus', options: enumLabels('cpq.quotes.status', CPQ_STATUSES) }],
@@ -79,7 +81,7 @@ export async function GET(req: Request) {
     // or an exact id (quote configuration id, sales quote id or customer id). The id columns are uuid, so a substring
     // `$ilike` on them is a Postgres error (500); quote numbers live on the
     // sales quote, so they are matched there first.
-    const search = url.searchParams.get('search')?.trim()
+    const search = cleanSearchTerm(url.searchParams.get('search'))
     if (search) {
       const searchFilters = await searchAlternatives(search, QUOTE_SEARCH_COLUMNS)
       const customerIds = await findCustomerIdsByName(ctx.container, search, {

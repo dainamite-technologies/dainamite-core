@@ -40,15 +40,19 @@ it.each([
   ['transactions', '500', { balance_after: { $in: [500, -500, 500] } }],
   ['statements', '500', { closing_balance: { $in: [500, -500, 500] } }],
   ['runs', 'dry', { dry_run: { $in: [true, true] } }],
+  ['usage', '12.5', { quantity: { $in: [12.5, -12.5, 12.5] } }],
+  ['usage', 'unrated', { rated_in_bill_run_id: { $exists: false } }],
+  ['usage', 'rated', { rated_in_bill_run_id: { $exists: true } }],
+  ['run-outcomes', 'skipped', { status: { $in: ['skipped_existing_draft', 'skipped_existing_statement', 'skipped_existing_draft'] } }],
 ])('%s: search "%s" reaches a visible column', async (route, search, condition) => {
   expect((await filtersOf(route, { search })).$or).toContainEqual(condition)
 })
 
-it.each(['items', 'topups', 'transactions', 'statements'])('%s: search finds the account name', async (route) => {
+it.each(['items', 'topups', 'transactions', 'statements', 'usage', 'run-outcomes'])('%s: search finds the account name', async (route) => {
   expect((await filtersOf(route, { search: 'Carlos' }, [ACCOUNT])).$or).toContainEqual({ bill_account_id: { $in: [ACCOUNT, ACCOUNT] } })
 })
 
-it.each(['items', 'topups', 'transactions', 'statements', 'runs'])('%s: no search adds no condition', async (route) => {
+it.each(['items', 'topups', 'transactions', 'statements', 'runs', 'usage', 'run-outcomes'])('%s: no search adds no condition', async (route) => {
   expect(await filtersOf(route, { search: ' ' })).toEqual({})
 })
 

@@ -6,6 +6,7 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDateTime, formatBillingDay } from '../../lib/displayDate'
 import { billRunOutcomeStatusLabel } from '../../lib/runStatusLabel'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
+import { useLatestRequest } from '../useLatestRequest'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { RowActions } from '@open-mercato/ui/backend/RowActions'
@@ -57,10 +58,13 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
   const [total, setTotal] = React.useState(0)
   const [totalPages, setTotalPages] = React.useState(1)
   const [loading, setLoading] = React.useState(true)
+  const [search, setSearch] = React.useState('')
+  const requests = useLatestRequest()
   const [error, setError] = React.useState<string | null>(null)
   const cleanup = useTestRunCleanup()
 
   const load = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     setError(null)
     try {
@@ -71,16 +75,21 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
         sortField: 'createdAt',
         sortDir: 'desc',
       })
-      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/run-outcomes?${params.toString()}`)
+      if (search.trim()) params.set('search', search.trim())
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/run-outcomes?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
     } catch {
-      setError(t('billing.accounts.runs.error', 'Failed to load bill runs'))
+      // A superseded (aborted) request is not an error.
+      if (request.isCurrent()) setError(t('billing.accounts.runs.error', 'Failed to load bill runs'))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [accountId, page, t])
+  }, [requests, accountId, page, search, t])
 
   React.useEffect(() => {
     void load()
@@ -165,9 +174,14 @@ export function AccountRunsTab({ accountId, refreshKey = 0 }: { accountId: strin
       columns={columns}
       data={rows}
       isLoading={loading}
+      searchValue={search}
+      onSearchChange={(value) => {
+        setPage(1)
+        setSearch(value)
+      }}
       error={error}
       pagination={{ page, pageSize: PAGE_SIZE, total, totalPages, onPageChange: setPage }}
-      emptyState={t('billing.accounts.runs.empty', 'No bill runs for this account yet.')}
+      emptyState={search.trim() ? undefined : t('billing.accounts.runs.empty', 'No bill runs for this account yet.')}
       rowActions={(row) => (
         <RowActions
           items={[

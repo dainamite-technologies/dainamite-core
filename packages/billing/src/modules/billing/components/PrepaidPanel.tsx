@@ -158,6 +158,7 @@ export function PrepaidPanel({
   const [total, setTotal] = React.useState(0)
   const [totalPages, setTotalPages] = React.useState(1)
   const [loading, setLoading] = React.useState(true)
+  const [search, setSearch] = React.useState('')
   const [topupOpen, setTopupOpen] = React.useState(false)
   const [amount, setAmount] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
@@ -214,7 +215,9 @@ export function PrepaidPanel({
     setCredit(status.credit)
   }, [accountId, canReadCredit, statusRequests])
 
+  const transactionRequests = useLatestRequest()
   const loadTransactions = React.useCallback(async () => {
+    const request = transactionRequests.begin()
     setLoading(true)
     try {
       const result = await readApiResultOrThrow<{
@@ -223,15 +226,21 @@ export function PrepaidPanel({
         totalPages: number
       }>(
         `/api/billing/transactions?billAccountId=${accountId}&page=${page}` +
-          `&pageSize=${pageSize}&sortField=createdAt&sortDir=desc`,
+          `&pageSize=${pageSize}&sortField=createdAt&sortDir=desc` +
+          (search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''),
+        { signal: request.signal },
       )
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (request.isCurrent()) throw err
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [accountId, page])
+  }, [transactionRequests, accountId, page, search])
 
   React.useEffect(() => {
     void loadStatus().catch(() => undefined)
@@ -455,13 +464,18 @@ export function PrepaidPanel({
         columns={columns}
         data={rows}
         isLoading={loading}
+        searchValue={search}
+        onSearchChange={(value) => {
+          setPage(1)
+          setSearch(value)
+        }}
         onRowClick={(row) => router.push(`/backend/billing/transactions/${row.id}`)}
         pagination={{ page, pageSize, total, totalPages, onPageChange: setPage }}
-        emptyState={
+        emptyState={search.trim() ? undefined : (
           <div className="rounded-lg border bg-card p-6 text-center text-sm text-muted-foreground">
             {t('billing.prepaid.panel.no_transactions', 'No balance movements yet.')}
           </div>
-        }
+        )}
       />
     </div>
   )

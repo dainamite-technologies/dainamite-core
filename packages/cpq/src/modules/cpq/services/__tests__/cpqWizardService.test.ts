@@ -1,4 +1,5 @@
 import { DefaultCpqWizardService } from '../cpqWizardService'
+import { textCondition } from '../../lib/listSearch'
 import { CpqWizardDefinition } from '../../data/entities'
 import type { TenantScope } from '../types'
 
@@ -89,6 +90,19 @@ describe('DefaultCpqWizardService.listDefinitions', () => {
     await service.listDefinitions({}, SCOPE, 3, 20)
     const [, , options] = em.findAndCount.mock.calls[0]
     expect(options).toMatchObject({ limit: 20, offset: 40 })
+  })
+
+  it('searches every column of the list', async () => {
+    const orOf = async (search: string) => {
+      em.findAndCount.mockReset().mockResolvedValueOnce([[], 0])
+      await service.listDefinitions({ search }, SCOPE)
+      return em.findAndCount.mock.calls[0][1].$or as unknown[]
+    }
+    const text = await orOf('portal')
+    for (const field of ['code', 'name', 'surface']) expect(text).toContainEqual(textCondition(field, 'portal'))
+    expect(await orOf('v3')).toContainEqual({ version: 3 })
+    expect(await orOf('yes')).toContainEqual({ isActive: { $in: [true] } })
+    expect(await orOf('  ')).toBeUndefined()
   })
 
   it('filters by surface when provided (and ignores "any")', async () => {

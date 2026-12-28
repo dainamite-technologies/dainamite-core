@@ -2,7 +2,7 @@ jest.mock('@open-mercato/shared/lib/i18n/server', () => ({
   loadDictionary: jest.fn(async (locale: string) => (locale === 'pl' ? { 'x.active': 'Aktywny' } : {})),
 }))
 
-import { anyOf, enumLabels, findCustomerIdsByName, searchAlternatives, type SearchColumns } from '../listSearch'
+import { anyOf, enumLabels, findCustomerIdsByName, searchAlternatives, textCondition, type SearchColumns } from '../listSearch'
 
 const SCOPE = { organizationId: 'o-1', tenantId: 't-1' }
 const COLUMNS: SearchColumns = {
@@ -17,10 +17,24 @@ const COLUMNS: SearchColumns = {
 
 describe('searchAlternatives', () => {
   it('searches text, and never puts text on a uuid column', async () => {
-    expect(await searchAlternatives('SUB-1', COLUMNS)).toEqual([{ code: { $ilike: '%SUB-1%' } }])
+    expect(await searchAlternatives('SUB-1', COLUMNS)).toEqual([textCondition('code', 'SUB-1')])
     expect(await searchAlternatives('cop', COLUMNS)).toContainEqual({ currencyCode: 'COP' })
     const id = '33333333-3333-4333-8333-333333333333'
     expect(await searchAlternatives(id, COLUMNS)).toContainEqual({ id })
+  })
+
+  it('needs every word of the term, in any order', async () => {
+    const [match] = await searchAlternatives('x 1', { text: ['name'] })
+    expect(match).toEqual({ $and: [{ name: { $re: expect.stringMatching(/^\[xX/) } }, { name: { $re: '1' } }] })
+    expect(await searchAlternatives('red', { jsonText: [{ field: 'condition', key: 'value' }] })).toEqual([
+      { condition: { value: { $re: expect.any(String) } } },
+    ])
+  })
+
+  it('reads a version as the list shows it, and a currency in a list of codes', async () => {
+    expect(await searchAlternatives('v2', { versions: ['version'] })).toEqual([{ version: 2 }])
+    expect(await searchAlternatives('2', { versions: ['version'] })).toEqual([])
+    expect(await searchAlternatives('cop', { currencyList: 'codes' })).toEqual([{ codes: { $hasKey: 'COP' } }])
   })
 
   it('reads amounts, days and status words of any UI language', async () => {

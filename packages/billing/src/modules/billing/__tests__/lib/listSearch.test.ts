@@ -40,7 +40,7 @@ describe('buildListSearch', () => {
   it('finds rows by the account name, inside the caller scope', async () => {
     const { value, execute } = scope([{ id: ACCOUNT }])
     expect(await buildListSearch('Carlos', COLUMNS, value)).toEqual([
-      { field: 'description', op: 'ilike', value: '%Carlos%' },
+      { field: 'description', op: 'words', value: 'Carlos' },
       { field: 'bill_account_id', op: 'in', value: [ACCOUNT] },
     ])
     expect(execute.mock.calls[0][1]).toEqual([TENANT, `{${ORG}}`, '%carlos%'])
@@ -119,13 +119,21 @@ describe('buildListSearch', () => {
 describe('rendering', () => {
   it('joins with OR and keeps the other filters', () => {
     expect(searchFilter(null)).toEqual({})
-    expect(searchFilter([{ field: 'a', op: 'ilike', value: '%x%' }, { all: [{ field: 'b', op: 'gte', value: '1' }] }])).toEqual({
-      $or: [{ a: { $ilike: '%x%' } }, { $and: [{ b: { $gte: '1' } }] }],
+    expect(searchFilter([{ field: 'a', op: 'exists', value: true }, { all: [{ field: 'b', op: 'gte', value: '1' }] }])).toEqual({
+      $or: [{ a: { $exists: true } }, { $and: [{ b: { $gte: '1' } }] }],
     })
-    expect(searchSql([{ field: 'i.a', op: 'ilike', value: '%x%' }, { all: [{ field: 'i.b', op: 'gte', value: '1' }, { field: 'i.b', op: 'lt', value: '2' }] }, { field: 'i.c', op: 'in', value: [1, 2] }])).toEqual({
-      sql: '(i.a ILIKE ? OR (i.b >= ? AND i.b < ?) OR i.c IN (?, ?))',
-      params: ['%x%', '1', '2', 1, 2],
+    expect(searchSql([{ field: 'i.a', op: 'exists', value: false }, { all: [{ field: 'i.b', op: 'gte', value: '1' }, { field: 'i.b', op: 'lt', value: '2' }] }, { field: 'i.c', op: 'in', value: [1, 2] }])).toEqual({
+      sql: '(i.a IS NULL OR (i.b >= ? AND i.b < ?) OR i.c IN (?, ?))',
+      params: ['1', '2', 1, 2],
     })
+  })
+
+  it('matches every word of a text in SQL, without accents, and refuses it on a query-engine list', () => {
+    const { sql, params } = searchSql([{ field: 'p.payer_name', op: 'words', value: 'Pérez 50%' }])
+    expect(sql.match(/lower\(translate\(p\.payer_name, /g)).toHaveLength(2)
+    expect(sql).toContain(' AND ')
+    expect(params).toEqual(['%perez%', '%50\\%%'])
+    expect(() => searchFilter([{ field: 'name', op: 'words', value: 'x' }])).toThrow('table')
   })
 
   it('keeps the match when a list filter holds the same values', () => {

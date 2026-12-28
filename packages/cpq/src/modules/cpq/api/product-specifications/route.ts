@@ -9,6 +9,20 @@ import { catalogRuleErrorDoc, catalogRuleErrorResponse } from '../_helpers/catal
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
+import { anyOf, enumLabels, searchAlternatives, type SearchColumns } from '../../lib/listSearch'
+import { cleanSearchTerm } from '../../lib/searchTerm'
+
+/** The columns of the specifications list, for `?search=`. */
+const SPECIFICATION_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name', 'description'],
+  ids: ['id'],
+  versions: ['version'],
+  labels: [
+    { field: 'lifecycleStatus', options: enumLabels('cpq.specifications.lifecycle', ['draft', 'active', 'deprecated']) },
+    { field: 'specType', options: [['bundle', 'cpq.specifications.list.tag.bundle', 'bundle']] },
+    { field: 'isAssetizable', options: [[true, 'cpq.specifications.list.tag.asset', 'asset']] },
+  ],
+}
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.specifications.view'] },
@@ -147,15 +161,9 @@ export async function GET(req: Request) {
     if (isAssetizableParam === 'true') filters.isAssetizable = true
     else if (isAssetizableParam === 'false') filters.isAssetizable = false
 
-    // Free-text search across code, name, description (case-insensitive)
-    const search = url.searchParams.get('search')?.trim()
-    if (search) {
-      filters.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
-        { description: { $ilike: `%${search}%` } },
-      ]
-    }
+    // Any column of the list.
+    const search = cleanSearchTerm(url.searchParams.get('search'))
+    if (search) Object.assign(filters, anyOf(await searchAlternatives(search, SPECIFICATION_SEARCH_COLUMNS)))
 
     // Configurable sort
     const ALLOWED_SORT_FIELDS = ['createdAt', 'updatedAt', 'code', 'name', 'lifecycleStatus', 'specType', 'version'] as const

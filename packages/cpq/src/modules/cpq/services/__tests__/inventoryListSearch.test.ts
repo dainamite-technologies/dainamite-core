@@ -2,6 +2,7 @@
 jest.mock('../../events', () => ({ emitCpqEvent: jest.fn().mockResolvedValue(undefined) }))
 jest.mock('@open-mercato/shared/lib/i18n/server', () => ({ loadDictionary: jest.fn(async () => ({})) }))
 
+import { textCondition } from '../../lib/listSearch'
 import { DefaultCpqInventoryService } from '../cpqInventoryService'
 import { createMockEm, TEST_SCOPE as SCOPE } from './_helpers/mockEm'
 
@@ -22,8 +23,8 @@ describe('listSubscriptions search', () => {
     const where = await whereOf('listSubscriptions', { search: ' Carlos ', searchCustomerIds: ['c-1'], status: 'active' })
     expect(where).toMatchObject({ ...SCOPE, deletedAt: null, status: 'active' })
     expect(where.$or).toEqual([
-      { code: { $ilike: '%Carlos%' } },
-      { name: { $ilike: '%Carlos%' } },
+      textCondition('code', 'Carlos'),
+      textCondition('name', 'Carlos'),
       { customerId: { $in: ['c-1'] } },
     ])
   })
@@ -42,8 +43,8 @@ describe('listSubscriptions search', () => {
     expect((await whereOf('listSubscriptions', { search: 'monthly' })).$or).toContainEqual({ billingCycle: { $in: ['monthly'] } })
   })
 
-  it('escapes LIKE wildcards and ignores a blank search', async () => {
-    expect((await whereOf('listSubscriptions', { search: '50%' })).$or).toContainEqual({ name: { $ilike: '%50\\%%' } })
+  it('reads the signs of a term literally and ignores a blank search', async () => {
+    expect((await whereOf('listSubscriptions', { search: '50%' })).$or).toContainEqual({ name: { $re: '50%' } })
     expect(await whereOf('listSubscriptions', { search: '  ' })).not.toHaveProperty('$or')
   })
 })

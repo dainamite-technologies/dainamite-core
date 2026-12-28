@@ -6,6 +6,16 @@ import { cpqPricingTableCreateSchema, cpqPricingTableUpdateSchema } from '../../
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
+import { ACTIVE_LABELS, anyOf, searchAlternatives, type SearchColumns } from '../../lib/listSearch'
+import { cleanSearchTerm } from '../../lib/searchTerm'
+
+/** The columns of the pricing tables list, for `?search=`. */
+const PRICING_TABLE_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name'],
+  ids: ['id'],
+  currencyList: 'currencyCodeList',
+  labels: [{ field: 'isActive', options: ACTIVE_LABELS }],
+}
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.pricing.view'] },
@@ -68,14 +78,9 @@ export async function GET(req: Request) {
     if (isActiveParam === 'true') filters.isActive = true
     else if (isActiveParam === 'false') filters.isActive = false
 
-    // Free-text search across code, name (case-insensitive)
-    const search = url.searchParams.get('search')?.trim()
-    if (search) {
-      filters.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
-      ]
-    }
+    // Any column of the list.
+    const search = cleanSearchTerm(url.searchParams.get('search'))
+    if (search) Object.assign(filters, anyOf(await searchAlternatives(search, PRICING_TABLE_SEARCH_COLUMNS)))
 
     // Configurable sort
     const ALLOWED_SORT_FIELDS = ['createdAt', 'updatedAt', 'code', 'name'] as const

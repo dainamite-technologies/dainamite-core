@@ -1,0 +1,49 @@
+/** Search of the bill run outcomes: columns that live on the run, the invoices and the cycles. */
+jest.mock('@open-mercato/shared/lib/i18n/server', () => ({ loadDictionary: jest.fn(async () => ({})) }))
+
+import type { EntityManager } from '@mikro-orm/postgresql'
+import { buildRunOutcomeSearch, type RunOutcomeList } from '../../lib/runOutcomeSearch'
+
+const RUN = '11111111-1111-4111-8111-111111111111'
+const ORG = '22222222-2222-4222-8222-222222222222'
+const ACCOUNT = '33333333-3333-4333-8333-333333333333'
+
+async function search(term: string, list: RunOutcomeList, organizationIds: string[] = [ORG]) {
+  const execute = jest.fn(async (sql: string, _params: unknown[]) =>
+    sql.includes('billing_run_outcomes o') ? [{ id: 'outcome-1' }] : sql.includes('billing_accounts') ? [{ id: ACCOUNT }] : [],
+  )
+  const scope = { em: { execute } as unknown as EntityManager, tenantId: 't-1', organizationIds }
+  const conditions = await buildRunOutcomeSearch(term, scope, list)
+  const queries = execute.mock.calls.filter(([sql]) => sql.includes('billing_run_outcomes o'))
+  return { conditions, queries }
+}
+
+it('finds outcomes by the invoice number, narrowed to the run', async () => {
+  const { conditions, queries } = await search('INV-7', { billRunId: RUN })
+  expect(conditions).toContainEqual({ field: 'id', op: 'in', value: ['outcome-1'] })
+  expect(queries).toHaveLength(1)
+  expect(queries[0][1]).toEqual(['t-1', `{${ORG}}`, RUN, '%inv-7%'])
+})
+
+it('binds every placeholder in the order of the SQL', async () => {
+  const { queries } = await search('2026-12-16', { billAccountId: ACCOUNT })
+  expect(queries).toHaveLength(2)
+  for (const [sql, params] of queries) {
+    expect((sql.match(/\?/g) ?? []).length).toBe(params.length)
+    expect(params.slice(0, 3)).toEqual(['t-1', `{${ORG}}`, ACCOUNT])
+  }
+})
+
+it('searches only the columns the table shows', async () => {
+  // One run: the mode is the same for every row and not a column. One account: neither is its name.
+  expect((await search('real', { billRunId: RUN })).queries.some(([sql]) => sql.includes('billing_runs'))).toBe(false)
+  expect((await search('real', { billAccountId: ACCOUNT })).queries.some(([sql]) => sql.includes('billing_runs'))).toBe(true)
+  const byAccount = { field: 'bill_account_id', op: 'in', value: [ACCOUNT] }
+  expect((await search('Carlos', { billRunId: RUN })).conditions).toContainEqual(byAccount)
+  expect((await search('Carlos', { billAccountId: ACCOUNT })).conditions).not.toContainEqual(byAccount)
+})
+
+it('reads no outcome without an organization scope, and is null without a term', async () => {
+  expect((await search('INV-7', {}, [])).queries).toHaveLength(0)
+  expect((await search(' ', {})).conditions).toBeNull()
+})

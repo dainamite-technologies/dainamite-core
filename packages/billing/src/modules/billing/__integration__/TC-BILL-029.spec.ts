@@ -1,0 +1,98 @@
+import { test, expect, type APIRequestContext } from '@playwright/test'
+import { getAuthToken } from '@open-mercato/core/helpers/integration/api'
+import { login } from '@open-mercato/core/helpers/integration/auth'
+import { call, createAccount, createItem, deleteAccount, postRun, serviceItem, uniq, type Json } from './prepaidFixtures'
+import { openPage } from './uiHelpers'
+
+/**
+ * TC-BILL-029: Usage and bill run outcomes search every column they show
+ * Category: BILL - API and UI
+ * Priority: High
+ * Spec: .ai/specs/2026-12-28-walix-iteration-5-feedback.md (B4)
+ *
+ * Two postpaid accounts, one test run over both. A test run posts nothing and
+ * needs no organization settings, so the spec runs next to the others.
+ */
+
+type Row = Json & { id: string; bill_account_id: string }
+
+test.describe.serial('TC-BILL-029: usage and outcome search', () => {
+  let token = ''
+  let runId = ''
+  const tag = uniq()
+  const accounts: Record<'perez' | 'other', string> = { perez: '', other: '' }
+
+  test.beforeAll(async ({ request }) => {
+    token = await getAuthToken(request, 'admin')
+    const account = (name: string) =>
+      createAccount(request, token, { name, nextBillDate: '2027-01-05', billCycleDay: '5', billingMode: 'postpaid' })
+    accounts.perez = await account(`Carlos Pérez ${tag}`)
+    accounts.other = await account(`Other ${tag}`)
+    for (const id of Object.values(accounts)) await createItem(request, token, serviceItem(id, 100))
+    for (const [uomCode, quantity, lineDescription] of [['gb', 12.5, 'Transfer Łódź'], ['min', 40, 'Voice']] as const) {
+      const res = await call(request, token, 'POST', '/api/billing/usage', {
+        billAccountId: accounts.perez,
+        uomCode,
+        quantity,
+        periodStart: '2026-12-05',
+        periodEnd: '2026-12-31',
+        lineDescription,
+        sourceRef: `tc29-${uomCode}-${tag}`,
+      })
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+    }
+    const run = await postRun(request, token, { mode: 'test', asOfDate: '2027-01-05', scopedAccountIds: Object.values(accounts) })
+    expect(run.status, JSON.stringify(run.body)).toBe(201)
+    runId = run.body.billRunId as string
+  })
+
+  test.afterAll(async ({ request }) => {
+    for (const id of Object.values(accounts)) if (id) await deleteAccount(request, token, id).catch(() => undefined)
+  })
+
+  async function list(request: APIRequestContext, path: string, search: string): Promise<Row[]> {
+    const res = await call(request, token, 'GET', `/api/billing/${path}&search=${encodeURIComponent(search)}`)
+    expect(res.status, `${path} "${search}": ${JSON.stringify(res.body)}`).toBe(200)
+    return (res.body.items ?? []) as Row[]
+  }
+
+  test('usage of an account', async ({ request }) => {
+    const units = async (term: string) =>
+      (await list(request, `usage?billAccountId=${accounts.perez}`, term)).map((row) => row.uom_code).sort()
+    expect(await units('lodz transfer')).toEqual(['gb'])
+    expect(await units('min')).toEqual(['min'])
+    expect(await units('12.5')).toEqual(['gb'])
+    expect(await units('unrated')).toEqual(['gb', 'min'])
+    expect(await units('Dec 16, 2026')).toEqual(['gb', 'min'])
+    expect(await units('Feb 16, 2026')).toEqual([])
+    expect(await units('zzz')).toEqual([])
+  })
+
+  test('outcomes of a run', async ({ request }) => {
+    const rows = await list(request, `run-outcomes?billRunId=${runId}`, '')
+    expect(rows).toHaveLength(2)
+    const found = async (term: string) => (await list(request, `run-outcomes?billRunId=${runId}`, term)).map((row) => row.bill_account_id)
+    expect(await found(`perez ${tag}`)).toEqual([accounts.perez])
+    expect(await found('zzz')).toEqual([])
+    const number = rows.find((row) => row.bill_account_id === accounts.other)!.invoice_number as string
+    expect(number).toBeTruthy()
+    expect(await found(number)).toEqual([accounts.other])
+    expect(await found('success')).toHaveLength(2)
+  })
+
+  test('outcomes of an account', async ({ request }) => {
+    const count = async (term: string) => (await list(request, `run-outcomes?billAccountId=${accounts.perez}`, term)).length
+    for (const term of ['test', '2027-01-05', new Date().toISOString().slice(0, 10)]) expect(await count(term), term).toBe(1)
+    for (const term of ['dry-run', '2020-01-05']) expect(await count(term), term).toBe(0)
+  })
+
+  test('the tables have a search box', async ({ page }) => {
+    test.setTimeout(60_000)
+    await login(page, 'admin')
+    await openPage(page, `/backend/billing/runs/${runId}`, (p) => p.getByRole('link', { name: `Other ${tag}` }).first())
+    const outcomes = page.getByRole('table').first()
+    await page.getByPlaceholder('Search').first().fill(`perez ${tag}`)
+    await expect(outcomes.getByRole('link', { name: `Other ${tag}` })).toHaveCount(0)
+    await expect(outcomes.getByRole('link', { name: `Carlos Pérez ${tag}` })).toBeVisible()
+  })
+})

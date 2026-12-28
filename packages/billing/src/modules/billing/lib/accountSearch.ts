@@ -10,7 +10,7 @@ import {
   type SearchScope,
 } from './listSearch'
 import { isoDay, overdueSql } from './overdue'
-import { parseSearchDays } from './searchTerm'
+import { cleanSearchTerm, parseSearchDays } from './searchTerm'
 
 /**
  * Search of the billing accounts list. Besides its own columns the list
@@ -139,7 +139,7 @@ export async function buildAccountSearch(
 ): Promise<SearchCondition[] | null> {
   const conditions = await buildListSearch(search, ACCOUNT_COLUMNS, scope, today)
   if (conditions === null) return null
-  const term = String(search).trim()
+  const term = cleanSearchTerm(search)
   const [customerIds, accountIds] = await Promise.all([
     findCustomerIdsByName(queryEngine, term, scope),
     accountIdsByComputedColumns(term, scope, today),

@@ -13,6 +13,28 @@ import type { DefaultCpqProductService } from '../../services/cpqProductService'
 import type { DefaultCpqCatalogRulesService } from '../../services/cpqCatalogRulesService'
 import type { DefaultCpqBundleService } from '../../services/cpqBundleService'
 import { readTargetId } from '../_helpers/requestId'
+import { anyOf, enumLabels, searchAlternatives, type SearchColumns } from '../../lib/listSearch'
+import { cleanSearchTerm } from '../../lib/searchTerm'
+
+/** The columns of the offerings list, for `?search=`. */
+const OFFERING_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name', 'description'],
+  ids: ['id'],
+  labels: [
+    { field: 'lifecycleStatus', options: enumLabels('cpq.offerings.lifecycle', ['draft', 'active', 'deprecated']) },
+    { field: 'offeringType', options: [['bundle', 'cpq.offerings.list.tag.bundle', 'bundle']] },
+    { field: 'isSellable', options: [[false, 'cpq.offerings.componentOnly', 'Component only']] },
+  ],
+}
+
+/** Charges one term can match. Far above a real catalog, below the bind limit of one statement. */
+const CHARGE_SEARCH_LIMIT = 10_000
+
+/** The Charges column: the type on the tag, the name and code in its popover. */
+const CHARGE_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name'],
+  labels: [{ field: 'chargeType', options: enumLabels('cpq.charges.chargeType', ['nrc', 'mrc', 'usage']) }],
+}
 
 /** V-OFF-7: the offering type must match the specification type. */
 function offeringTypeMismatch(offeringType: string, specType: string): CpqCatalogRuleError {
@@ -153,14 +175,18 @@ export async function GET(req: Request) {
     if (isSellableParam === 'true') filters.isSellable = true
     else if (isSellableParam === 'false') filters.isSellable = false
 
-    // Free-text search across code, name, description (case-insensitive)
-    const search = url.searchParams.get('search')?.trim()
+    // Any column of the list; the charges live in their own table.
+    const search = cleanSearchTerm(url.searchParams.get('search'))
     if (search) {
-      filters.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
-        { description: { $ilike: `%${search}%` } },
-      ]
+      const alternatives = await searchAlternatives(search, OFFERING_SEARCH_COLUMNS)
+      const charges = await ctx.em.find(
+        CpqProductCharge,
+        { ...scope, offeringId: { $ne: null }, ...anyOf(await searchAlternatives(search, CHARGE_SEARCH_COLUMNS)) },
+        { fields: ['offeringId'], orderBy: { createdAt: 'desc' }, limit: CHARGE_SEARCH_LIMIT },
+      )
+      const offeringIds = [...new Set(charges.map((charge) => charge.offeringId))]
+      if (offeringIds.length > 0) alternatives.push({ id: { $in: offeringIds } })
+      Object.assign(filters, anyOf(alternatives))
     }
 
     // Configurable sort

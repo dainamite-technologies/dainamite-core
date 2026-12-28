@@ -24,6 +24,11 @@ export function isUuid(term: string): boolean {
   return UUID.test(term)
 }
 
+/** The term of a request: without control characters (Postgres refuses NUL in a text) and outer spaces. Empty = nothing to search. */
+export function cleanSearchTerm(search: unknown): string {
+  return typeof search === 'string' ? search.replace(/\p{Cc}/gu, ' ').trim() : ''
+}
+
 /** `%term%` with the LIKE wildcards of the term escaped. */
 export function likePattern(term: string): string {
   return `%${term.replace(/[%_\\]/g, (char) => `\\${char}`)}%`
@@ -32,6 +37,37 @@ export function likePattern(term: string): string {
 /** Lower case, without accents. */
 export function fold(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/Ł/g, 'L').toLowerCase().trim()
+}
+
+/** Accented Latin letters and the plain letter `fold` turns each into. */
+const ACCENTS = Array.from({ length: 0x180 - 0xc0 }, (_, index) => String.fromCharCode(0xc0 + index))
+  .map((letter) => [letter, fold(letter)] as const)
+  .filter(([, plain]) => /^[a-z]$/.test(plain))
+const PLAIN_BY_LETTER = new Map(ACCENTS)
+/** The two arguments of a SQL `translate` that drops the accents. */
+export const ACCENTED = ACCENTS.map(([letter]) => letter).join('')
+export const PLAIN = ACCENTS.map(([, plain]) => plain).join('')
+
+/** More words than a name holds only add scan conditions. */
+const MAX_WORDS = 10
+
+/**
+ * The words of a term, lower case and without accents. A text matches when it
+ * holds every word, in any order. Letters outside the accent table stay as
+ * they are, here and in the column.
+ */
+export function searchWords(term: string): string[] {
+  const text = Array.from(term.normalize('NFC'), (letter) => PLAIN_BY_LETTER.get(letter) ?? letter).join('')
+  return text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_WORDS)
+}
+
+/** A regular expression that finds a word of `searchWords` in a text with accents: "perez" finds "Pérez". */
+export function wordPattern(word: string): string {
+  return Array.from(word, (letter) => {
+    if (!/^[a-z]$/.test(letter)) return letter.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+    const accented = ACCENTS.filter(([, plain]) => plain === letter).map(([variant]) => variant).join('')
+    return `[${letter}${letter.toUpperCase()}${accented}]`
+  }).join('')
 }
 
 /** The term starts the label, or starts one of its words ("paid" finds "Partially paid", "active" does not find "Inactive"). */

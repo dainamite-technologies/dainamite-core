@@ -37,7 +37,7 @@ import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
 import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
 import { SEARCH_ID_LIMIT, anyOf, enumLabels, searchAlternatives, type SearchColumns } from '../lib/listSearch'
-import { likePattern } from '../lib/searchTerm'
+import { cleanSearchTerm, likePattern } from '../lib/searchTerm'
 import { resolveOrderCustomerReference } from '../lib/salesCustomerSnapshot'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
@@ -1132,7 +1132,7 @@ export class DefaultCpqOrderService {
         : filters.cpqStatus
     }
 
-    const search = filters.search?.trim()
+    const search = cleanSearchTerm(filters.search)
     if (search) {
       const alternatives = await searchAlternatives(search, ORDER_SEARCH_COLUMNS)
       // The order number lives on the sales order.

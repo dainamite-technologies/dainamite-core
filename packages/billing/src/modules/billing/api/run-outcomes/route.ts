@@ -8,6 +8,8 @@ import { billingEntityIds } from '../../data/entityIds'
 import {
   BILL_RUN_OUTCOME_STATUSES,
 } from '../../data/validators'
+import { crudSearchScope, searchFilter } from '../../lib/listSearch'
+import { buildRunOutcomeSearch } from '../../lib/runOutcomeSearch'
 import { createBillingCrudOpenApi, createPagedListResponseSchema } from '../openapi'
 
 /**
@@ -34,6 +36,7 @@ const listQuerySchema = z
     billRunId: z.string().uuid().optional(),
     billAccountId: z.string().uuid().optional(),
     status: z.enum(BILL_RUN_OUTCOME_STATUSES).optional(),
+    search: z.string().optional(),
   })
   .passthrough()
 
@@ -106,14 +109,18 @@ const crud = makeCrudRoute({
     sortFieldMap: {
       createdAt: 'created_at',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       if (typeof query.billRunId === 'string') filters.bill_run_id = { $eq: query.billRunId }
       if (typeof query.billAccountId === 'string') {
         filters.bill_account_id = { $eq: query.billAccountId }
       }
       if (typeof query.status === 'string') filters.status = { $eq: query.status }
-      return filters
+      const search = await buildRunOutcomeSearch(query.search, crudSearchScope(ctx, query.billAccountId), {
+        billRunId: query.billRunId,
+        billAccountId: query.billAccountId,
+      })
+      return { ...filters, ...searchFilter(search) }
     },
   },
   hooks: {

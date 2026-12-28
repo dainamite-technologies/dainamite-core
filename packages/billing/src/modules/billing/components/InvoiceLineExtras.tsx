@@ -5,6 +5,7 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../lib/displayDate'
 import { lineServicePeriod } from '../lib/linePeriod'
 import { creditReasonText, parseCreditReason } from '../lib/creditReason'
+import { useServicePeriodEnd } from './useBillingDisplaySettings'
 
 /**
  * Muted second lines under an invoice line's description: the service period
@@ -24,13 +25,14 @@ export function InvoiceLineExtras({
 }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const period = lineServicePeriod({ description, servicePeriodStart, servicePeriodEnd })
   const reason = parseCreditReason(metadata?.credit_reason)
   return (
     <>
       {period ? (
         <span className="text-xs text-muted-foreground tabular-nums">
-          {formatBillingDay(period.start, locale)} – {formatBillingDay(period.end, locale)}
+          {formatBillingDay(period.start, locale)} – {periodEnd(period.end)}
         </span>
       ) : null}
       {reason ? (

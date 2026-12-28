@@ -16,6 +16,7 @@ import { invoiceDetailHref, invoicePdfHref } from '../lib/navigation'
 import { displaySign } from '../lib/documentTypes'
 import { invoiceStatusLabel } from '../lib/invoiceStatusLabel'
 import { INVOICE_DELIVERY_STATES, type InvoiceDeliveryState } from '../lib/invoiceDeliveryStatus'
+import { useServicePeriodEnd } from './useBillingDisplaySettings'
 
 /**
  * Billing documents table (Spec B) — shared by the global Invoices list and
@@ -116,6 +117,7 @@ export function InvoicesTable({
 }: InvoicesTableProps) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const router = useRouter()
   const [rows, setRows] = React.useState<BillingInvoiceRow[]>([])
   const [page, setPage] = React.useState(1)
@@ -291,7 +293,7 @@ export function InvoicesTable({
           if (!start || !end) return '—'
           return (
             <span className="whitespace-nowrap tabular-nums">
-              {formatBillingDay(start, locale)} → {formatBillingDay(end, locale)}
+              {formatBillingDay(start, locale)} → {periodEnd(end)}
             </span>
           )
         },
@@ -346,7 +348,7 @@ export function InvoicesTable({
       },
     )
     return cols
-  }, [billAccountId, deliveryLabel, statusLabel, t, locale])
+  }, [billAccountId, deliveryLabel, periodEnd, statusLabel, t, locale])
 
   return (
     <DataTable

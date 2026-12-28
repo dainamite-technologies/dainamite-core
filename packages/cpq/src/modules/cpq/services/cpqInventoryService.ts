@@ -1,6 +1,7 @@
 import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
+import { anyOf, enumLabels, searchAlternatives, type SearchColumns } from '../lib/listSearch'
 import { findInternalQuoteIds } from './sourceQuoteInternal'
 import { renameAfterItemSwap } from '../lib/subscriptionName'
 import { CARRY_OVER_DEVICE_STATUSES, planDeviceCarryOver } from './arcDeviceCarryOver'
@@ -33,6 +34,8 @@ import {
 } from '../data/entities'
 import { emitCpqEvent } from '../events'
 import {
+  INVENTORY_ASSET_STATUSES,
+  INVENTORY_SUBSCRIPTION_STATUSES,
   INVENTORY_SUBSCRIPTION_TRANSITIONS,
   INVENTORY_TERMINAL_STATUSES,
   SUBSCRIPTION_STATUS_ACTION_FROM,
@@ -66,13 +69,40 @@ export function inventoryCodeLockKey(scope: TenantScope): string {
 
 // ─── Filter / Input / Result types ───────────────────────────────
 
+const SUBSCRIPTION_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name'],
+  currency: 'currencyCode',
+  ids: ['id', 'customerId'],
+  amounts: ['mrcAmount'],
+  days: ['startDate', 'currentTermEnd'],
+  labels: [
+    { field: 'status', options: enumLabels('cpq.inventory.status', INVENTORY_SUBSCRIPTION_STATUSES) },
+    { field: 'billingCycle', options: enumLabels('cpq.inventory.billingCycle', ['monthly', 'quarterly', 'annually']) },
+  ],
+}
+
+const ASSET_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name'],
+  currency: 'currencyCode',
+  ids: ['id', 'subscriptionId'],
+  amounts: ['purchasePrice'],
+  instants: ['createdAt'],
+  labels: [
+    { field: 'status', options: enumLabels('cpq.inventory.status', INVENTORY_ASSET_STATUSES) },
+    { field: 'assetType', options: enumLabels('cpq.inventory.assetType', ['one_time', 'license', 'physical', 'logical']) },
+  ],
+}
+
 interface SubscriptionListFilters {
   customerId?: string
   sourceOrderId?: string
   status?: string | string[]
   productId?: string
   billingCycle?: string
+  /** Any column of the list. */
   search?: string
+  /** Customers whose name matches `search` (`findCustomerIdsByName`). */
+  searchCustomerIds?: string[]
   /** Only subscriptions whose currentTermEnd falls within the next N days. */
   expiringWithinDays?: number
   sortField?: 'createdAt' | 'updatedAt' | 'code' | 'name' | 'status' | 'startDate' | 'currentTermEnd'
@@ -94,7 +124,7 @@ interface AssetListFilters {
   productId?: string
   subscriptionId?: string
   subscriptionItemId?: string
-  /** Code, name, or a current searchable fulfillment value (exact, case-insensitive; UC-C2). */
+  /** Any column of the list, or a current searchable fulfillment value (exact, case-insensitive; UC-C2). */
   search?: string
   /** UC-C2: with `attributeValue`, only that attribute code; alone, assets that have a current value for it. */
   attributeKey?: string
@@ -482,10 +512,13 @@ export class DefaultCpqInventoryService {
 
     const search = filters.search?.trim()
     if (search) {
-      where.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
-      ]
+      const alternatives = await searchAlternatives(search, SUBSCRIPTION_SEARCH_COLUMNS)
+      // Without a start date the list shows the activation day.
+      for (const activated of await searchAlternatives(search, { instants: ['activatedAt'] })) {
+        alternatives.push({ startDate: null, ...activated })
+      }
+      if (filters.searchCustomerIds?.length) alternatives.push({ customerId: { $in: filters.searchCustomerIds } })
+      Object.assign(where, anyOf(alternatives))
     }
 
     if (filters.productId) {
@@ -1356,11 +1389,10 @@ export class DefaultCpqInventoryService {
     if (search) {
       // UC-C2: a searchable device detail (serial, MAC) matches exactly.
       const byValue = await findAssetIdsByAttributeValue(this.em, scope, { value: search })
-      where.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
+      Object.assign(where, anyOf([
+        ...(await searchAlternatives(search, ASSET_SEARCH_COLUMNS)),
         ...(byValue.length > 0 ? [{ id: { $in: byValue } }] : []),
-      ]
+      ]))
     }
 
     const attributeValue = filters.attributeValue?.trim()

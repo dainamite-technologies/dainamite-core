@@ -55,7 +55,7 @@ export const listInvoicesInput = z.object({
       'Email delivery: not_sent (posted, never emailed), sent (accepted by the email provider at least once), ' +
         'failed (every attempt failed). Drafts, test documents and top-up receipts never match.',
     ),
-  search: z.string().trim().max(100).optional().describe('Match on the document number.'),
+  search: z.string().trim().max(100).optional().describe('Matches any column of the list: document number, account name, type and status words, dates, amounts.'),
 })
 
 export type ListInvoicesInput = z.infer<typeof listInvoicesInput>

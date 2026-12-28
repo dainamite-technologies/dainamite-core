@@ -64,18 +64,20 @@ const PERIOD_SUFFIX = / · (\d{4}-\d{2}-\d{2}) – (\d{4}-\d{2}-\d{2})$/
 export function localizeDescriptionPeriod(
   description: string | null | undefined,
   formatDay: (isoDay: string) => string,
-  periodEndDisplay: ServicePeriodEndDisplay = 'last_day',
+  /** How the end is shown, or a formatter that already knows (`useServicePeriodEnd`). */
+  periodEnd: ServicePeriodEndDisplay | ((isoDay: string) => string) = 'last_day',
 ): string {
+  const formatEnd = typeof periodEnd === 'function' ? periodEnd : (end: string) => formatDay(String(displayPeriodEnd(end, periodEnd)))
   if (!description) return description ?? ''
   return description.replace(
     PERIOD_SUFFIX,
     (_match, start: string, end: string) =>
-      ` · ${formatDay(start)}${PERIOD_DATE_SEPARATOR}${formatDay(String(displayPeriodEnd(end, periodEndDisplay)))}`,
+      ` · ${formatDay(start)}${PERIOD_DATE_SEPARATOR}${formatEnd(end)}`,
   )
 }
 
 /**
- * How a customer document prints the end of a service period (billing
+ * How documents and screens show the end of a service period (billing
  * setting `servicePeriodEndDisplay`, display only). Periods are stored with
  * their last billed day as the end; `next_day` prints the day after it, so a
  * monthly period reads "14 Dec - 14 Jan" instead of "14 Dec - 13 Jan".

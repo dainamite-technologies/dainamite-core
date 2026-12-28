@@ -8,12 +8,13 @@ import { Stat, StatCard } from './DetailFields'
 import { formatBillingMoney } from '../lib/displayMoney'
 import { formatBillingDay } from '../lib/displayDate'
 import { countText } from '../lib/plurals'
-import { QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
+import { mayCall, QUIET_FORBIDDEN_HEADERS } from '../lib/featureAccess'
 import { useFeatureAccess } from './useFeatureAccess'
+import { useServicePeriodEnd } from './useBillingDisplaySettings'
+import { ModifyPeriodDialog } from './ModifyPeriodDialog'
 
 /**
- * Wallet reservation of a prepaid account (spec 2026-12-10, UC-B2), read
- * only: Total, Reserved, Available and Shortfall from
+ * Wallet reservation of a prepaid account (spec 2026-12-10, UC-B2): Total, Reserved, Available and Shortfall from
  * `GET /api/billing/accounts/{id}/funding`, plus the funding state (UC-B3):
  * grace with its last day of service and the days left, the expected end of
  * grace while the first funding decision is pending, lapsed with the first unfunded day,
@@ -23,6 +24,8 @@ import { useFeatureAccess } from './useFeatureAccess'
  * Shown only when the
  * organization runs `prepaidFundingMode = 'reserve'` and the operator may
  * read funding (`billing.funding.view`); otherwise it renders nothing.
+ * "Modify Period" (Walix iteration 5) changes the grace of the current and the
+ * following periods, for roles that manage funding and accounts.
  */
 
 type ReservationView = {
@@ -56,6 +59,10 @@ type FundingView = {
   /** Before the first funding decision: the last day of the grace it would get. */
   expectedGraceUntil?: string | null
   amountNeeded?: string | null
+  /** Rule 17: the day of the latest funding decision. */
+  lastDecisionDate?: string | null
+  renewalGraceDays?: number | null
+  defaultRenewalGraceDays?: number
   reservation: ReservationView | null
   reactivation?: ReactivationView | null
   unfundedWindows?: UnfundedWindowView[]
@@ -82,11 +89,14 @@ export function ReservationPanel({
   accountId,
   currencyCode,
   refreshKey = 0,
+  onChanged,
 }: {
   accountId: string
   currencyCode: string
   /** Bump after the balance changed: the panel reads the funding again. */
   refreshKey?: number
+  /** After "Modify Period" saved: the page's other funding readings are stale. */
+  onChanged?: () => void
 }) {
   const [state, setState] = React.useState<PanelState>({ kind: 'loading' })
   const [reloadToken, setReloadToken] = React.useState(0)
@@ -117,8 +127,34 @@ export function ReservationPanel({
     setReloadToken((token) => token + 1)
   }, [])
 
+  const fundingAccess = useFeatureAccess('billing.funding.manage')
+  const accountAccess = useFeatureAccess('billing.account.manage')
+  const mayModify = mayCall(fundingAccess) && mayCall(accountAccess)
+  const [modifyOpen, setModifyOpen] = React.useState(false)
+  const handleSaved = React.useCallback(() => {
+    setReloadToken((token) => token + 1)
+    onChanged?.()
+  }, [onChanged])
+
   return (
-    <ReservationPanelView state={access === 'denied' ? HIDDEN : state} currencyCode={currencyCode} onRetry={retry} />
+    <>
+      <ReservationPanelView
+        state={access === 'denied' ? HIDDEN : state}
+        currencyCode={currencyCode}
+        onRetry={retry}
+        onModify={mayModify ? () => setModifyOpen(true) : undefined}
+      />
+      {state.kind === 'ready' && mayModify && modifyOpen ? (
+        <ModifyPeriodDialog
+          key={`${state.funding.graceUntil ?? ''}:${state.funding.renewalGraceDays ?? ''}`}
+          open
+          onOpenChange={setModifyOpen}
+          accountId={accountId}
+          funding={state.funding}
+          onSaved={handleSaved}
+        />
+      ) : null}
+    </>
   )
 }
 
@@ -129,13 +165,17 @@ export function ReservationPanelView({
   state,
   currencyCode,
   onRetry,
+  onModify,
 }: {
   state: PanelState
   currencyCode: string
   onRetry: () => void
+  /** Opens "Modify Period"; absent = the role may not change it. */
+  onModify?: () => void
 }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const title = t('billing.funding.panel.title', 'Reservation')
   if (state.kind === 'hidden') return null
   if (state.kind === 'loading') {
@@ -254,7 +294,7 @@ export function ReservationPanelView({
               {t('billing.funding.panel.reactivate_hint', 'pay {amount}: new period {start} - {end}, next bill date {next}', {
                 amount: money(funding.reactivation.amountNeeded),
                 start: formatBillingDay(funding.reactivation.periodStart, locale),
-                end: formatBillingDay(funding.reactivation.periodEnd, locale),
+                end: periodEnd(funding.reactivation.periodEnd),
                 next: formatBillingDay(funding.reactivation.nextBillDate, locale),
               })}
             </span>
@@ -269,7 +309,7 @@ export function ReservationPanelView({
               {funding.unfundedWindows.map((window) => (
                 <li key={`${window.from}-${window.reason}`} className="flex items-center gap-2">
                   <span>
-                    {formatBillingDay(window.from, locale)} - {formatBillingDay(window.to, locale)}
+                    {formatBillingDay(window.from, locale)} - {periodEnd(window.to)}
                   </span>
                   {window.reason === 'unfunded_waived' ? (
                     <Tag variant="neutral">{t('billing.funding.window.waived', 'Not charged: unfunded, waived')}</Tag>
@@ -286,13 +326,20 @@ export function ReservationPanelView({
         label={t('billing.funding.panel.period', 'Period')}
         value={
           <span className="text-sm font-normal">
-            {formatBillingDay(reservation.periodStart, locale)} - {formatBillingDay(reservation.periodEnd, locale)}
+            {formatBillingDay(reservation.periodStart, locale)} - {periodEnd(reservation.periodEnd)}
             <span className="ml-1 text-xs text-muted-foreground">
               ({t('billing.funding.panel.requirement', 'needs {amount}', { amount: money(reservation.requirement) })})
             </span>
           </span>
         }
       />
+      {onModify ? (
+        <div className="ml-auto self-center">
+          <Button type="button" variant="outline" size="sm" onClick={onModify}>
+            {t('billing.funding.modify.action', 'Modify Period')}
+          </Button>
+        </div>
+      ) : null}
     </StatCard>
   )
 }

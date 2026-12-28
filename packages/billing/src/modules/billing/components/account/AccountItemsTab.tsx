@@ -18,6 +18,7 @@ import { localTodayIso } from '../../lib/dateOnly'
 import { formatDate } from './accountRow'
 import { formatBillingMoney } from '../../lib/displayMoney'
 import { bulkSkipReasonLabel } from '../../lib/itemLabels'
+import { useServicePeriodEnd } from '../useBillingDisplaySettings'
 
 // Snake_case projection of `GET /api/billing/items` (see its `fields`).
 type AccountItemRow = {
@@ -63,6 +64,7 @@ function stateVariant(state: ItemBillingState): 'success' | 'warning' | 'neutral
 export function AccountItemsTab({ accountId, currencyCode }: { accountId: string; currencyCode?: string }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const router = useRouter()
   const [rows, setRows] = React.useState<AccountItemRow[]>([])
   const [page, setPage] = React.useState(1)
@@ -137,14 +139,14 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
         case 'billed':
           return t('billing.accounts.items.state.billed', 'Billed')
         case 'current':
-          return `${t('billing.accounts.items.state.current', 'Billed through')} ${date}`
+          return `${t('billing.accounts.items.state.current', 'Billed through')} ${periodEnd(state.date)}`
         case 'due':
           return `${t('billing.accounts.items.state.due', 'Due since')} ${date}`
         case 'fully_billed':
           return t('billing.accounts.items.state.fully_billed', 'Fully billed')
       }
     },
-    [t, locale],
+    [t, locale, periodEnd],
   )
 
   const columns = React.useMemo<ColumnDef<AccountItemRow>[]>(
@@ -176,7 +178,7 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
         accessorKey: 'billed_to_date',
         header: t('billing.accounts.items.billed_through', 'Billed through'),
         cell: ({ row }) =>
-          row.original.type === 'recurring' && row.original.billed_to_date ? formatDate(row.original.billed_to_date, locale) : '—',
+          row.original.type === 'recurring' && row.original.billed_to_date ? periodEnd(row.original.billed_to_date) : '—',
       },
       {
         id: 'billing_state',
@@ -198,7 +200,7 @@ export function AccountItemsTab({ accountId, currencyCode }: { accountId: string
         },
       },
     ],
-    [rateLabel, stateLabel, t, today, typeLabel, locale],
+    [rateLabel, stateLabel, t, today, typeLabel, locale, periodEnd],
   )
 
   const skippedSummary = React.useMemo(() => {

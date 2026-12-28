@@ -52,6 +52,7 @@ export const BILLING_AGENT_MUTATION_TOOLS: readonly string[] = [
   'billing.post_bill_run_drafts',
   'billing.increase_reservation',
   'billing.release_reservation_increase',
+  'billing.modify_grace',
   'billing.run_funding_check',
 ]
 
@@ -115,7 +116,8 @@ const SYSTEM_PROMPT = [
   '  Funding state per account: funded, grace (unfunded, service on through graceUntil), lapsed (from the day after',
   '  graceUntil; the consumer suspends the lines, billing never does). Each close reserves the next period; a',
   '  shortfall starts grace (graceUntil = bill date + renewal grace days). A wallet payment in grace that covers the',
-  '  shortfall restores the account. billing.run_funding_check lapses accounts past their grace (daily as the last',
+  '  shortfall restores the account. billing.modify_grace moves the last day of a running grace or sets the renewal',
+  '  grace of the following periods; a last day that has passed suspends the account. billing.run_funding_check lapses accounts past their grace (daily as the last',
   '  step of the scheduled Bill Run). A payment (wallet payment, top-up, converted bank payment) on a lapsed account',
   '  reactivates it when the available funds cover one full period, plus the unfunded days with the charge policy',
   '  (setting unfundedDaysPolicy; waive does not charge them). The cycle day moves to the payment day.',

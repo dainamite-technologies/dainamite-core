@@ -27,6 +27,7 @@ import type {
   DefaultCpqInventoryService,
 } from './cpqInventoryService'
 import {
+  CPQ_ORDER_STATUSES,
   CPQ_ORDER_TRANSITIONS,
   type CpqOrderStatus,
   type TenantScope,
@@ -35,6 +36,8 @@ import { emitCpqEvent } from '../events'
 import { buildOneTimePayloadCharge, buildRecurringPayloadCharges } from '../lib/chargeBillingPeriod'
 import { buildActivatedEventCustomerFields, type ActivatedEventCustomerFields } from '../lib/activatedEventCustomer'
 import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
+import { SEARCH_ID_LIMIT, anyOf, enumLabels, searchAlternatives, type SearchColumns } from '../lib/listSearch'
+import { likePattern } from '../lib/searchTerm'
 import { resolveOrderCustomerReference } from '../lib/salesCustomerSnapshot'
 import { findOneWithDecryption } from '@open-mercato/shared/lib/encryption/find'
 import { arcMirroredAssetId, stripQuoteOnlyArcMarkers } from './arcPriceFreeze'
@@ -49,13 +52,24 @@ import { FULFILLMENT_VALUE_INVALID } from '../lib/fulfillmentAttributes'
 
 // ─── Types ──────────────────────────────────────────────────────
 
+const ORDER_SEARCH_COLUMNS: SearchColumns = {
+  currency: 'currencyCode',
+  ids: ['id', 'orderId', 'customerId', 'sourceQuoteId'],
+  summaryAmounts: ['nrcTotal', 'mrcTotal'],
+  instants: ['createdAt', 'activatedAt'],
+  labels: [{ field: 'cpqStatus', options: enumLabels('cpq.orders.status', CPQ_ORDER_STATUSES) }],
+}
+
 interface OrderListFilters {
   customerId?: string
   sourceQuoteId?: string
   salesOrderId?: string
   cpqStatus?: string | string[]
   currencyCode?: string
+  /** Any column of the list. */
   search?: string
+  /** Customers whose name matches `search` (`findCustomerIdsByName`). */
+  searchCustomerIds?: string[]
   sortField?: 'createdAt' | 'updatedAt' | 'cpqStatus' | 'activatedAt' | 'currencyCode'
   sortDir?: 'asc' | 'desc'
   page?: number
@@ -1120,10 +1134,21 @@ export class DefaultCpqOrderService {
 
     const search = filters.search?.trim()
     if (search) {
-      where.$or = [
-        { orderId: { $ilike: `%${search}%` } },
-        { customerId: { $ilike: `%${search}%` } },
-      ]
+      const alternatives = await searchAlternatives(search, ORDER_SEARCH_COLUMNS)
+      // The order number lives on the sales order.
+      const numbered = await this.em.find(
+        SalesOrder,
+        {
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
+          deletedAt: null,
+          orderNumber: { $ilike: likePattern(search) },
+        },
+        { fields: ['id'], orderBy: { createdAt: 'desc' }, limit: SEARCH_ID_LIMIT },
+      )
+      if (numbered.length > 0) alternatives.push({ orderId: { $in: numbered.map((order) => order.id) } })
+      if (filters.searchCustomerIds?.length) alternatives.push({ customerId: { $in: filters.searchCustomerIds } })
+      Object.assign(where, anyOf(alternatives))
     }
 
     const sortField = filters.sortField ?? 'createdAt'

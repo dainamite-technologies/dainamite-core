@@ -7,6 +7,7 @@ import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { formatBillingDay } from '../lib/displayDate'
 import { BillingDataTable as DataTable } from './BillingDataTable'
 import { Tag } from '@open-mercato/ui/primitives/tag'
+import { useServicePeriodEnd } from './useBillingDisplaySettings'
 
 /**
  * Spec A — per-bill-date breakdown of a Bill Run.
@@ -86,6 +87,7 @@ function usePagedRows<T>(rows: T[]): { page: number; setPage: (page: number) => 
 export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
 
   const cycleRows = React.useMemo<CycleRow[]>(
     () =>
@@ -175,7 +177,7 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
         header: t('billing.runs.cycles.columns.service_period', 'Service period'),
         cell: ({ row }) =>
           row.original.period_start && row.original.period_end
-            ? `${formatBillingDay(row.original.period_start, locale)} → ${formatBillingDay(row.original.period_end, locale)}`
+            ? `${formatBillingDay(row.original.period_start, locale)} → ${periodEnd(row.original.period_end)}`
             : '—',
       },
       {
@@ -224,7 +226,7 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
           ),
       },
     ],
-    [hasPrepaid, locale, statusLabel, t],
+    [hasPrepaid, locale, periodEnd, statusLabel, t],
   )
 
   const skippedColumns = React.useMemo<ColumnDef<SkippedRow>[]>(
@@ -252,11 +254,11 @@ export function RunCyclesSection({ outcomes }: { outcomes: RunCycleOutcome[] }) 
         header: t('billing.runs.cycles.columns.service_period', 'Service period'),
         cell: ({ row }) =>
           row.original.periodStart
-            ? `${formatBillingDay(row.original.periodStart, locale)} → ${row.original.periodEnd ? formatBillingDay(row.original.periodEnd, locale) : '…'}`
+            ? `${formatBillingDay(row.original.periodStart, locale)} → ${row.original.periodEnd ? periodEnd(row.original.periodEnd) : '…'}`
             : '—',
       },
     ],
-    [locale, reasonLabel, t],
+    [locale, periodEnd, reasonLabel, t],
   )
 
   const cyclesPaging = usePagedRows(cycleRows)

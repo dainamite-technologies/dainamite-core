@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { makeCrudRoute } from '@open-mercato/shared/lib/crud/factory'
 import { BillingStatement } from '../../data/entities'
 import { billingEntityIds } from '../../data/entityIds'
-import { billingStatementListQuerySchema } from '../../data/validators'
+import { buildListSearch, crudSearchScope, searchFilter, type SearchColumns } from '../../lib/listSearch'
+import { STATEMENT_STATUSES, billingStatementListQuerySchema } from '../../data/validators'
 import {
   createBillingCrudOpenApi,
   createPagedListResponseSchema,
@@ -56,6 +57,21 @@ const billingStatementListItemSchema = z.object({
   updated_at: z.string(),
 })
 
+/** The columns of the statements list, for `?search=`. */
+const STATEMENT_SEARCH_COLUMNS: SearchColumns = {
+  text: ['currency_code'],
+  ids: ['id', 'bill_account_id'],
+  account: 'bill_account_id',
+  amounts: ['opening_balance', 'total_topups', 'total_usage', 'total_adjustments', 'total_recurring', 'closing_balance'],
+  periods: [{ start: 'period_start', end: 'period_end' }],
+  labels: [
+    {
+      field: 'status',
+      options: STATEMENT_STATUSES.map((status) => [status, `billing.statements.status.${status}`, status] as const),
+    },
+  ],
+}
+
 const crud = makeCrudRoute({
   metadata: routeMetadata,
   orm: {
@@ -93,7 +109,7 @@ const crud = makeCrudRoute({
       periodStart: 'period_start',
       createdAt: 'created_at',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       if (typeof query.id === 'string' && query.id) {
         filters.id = { $eq: query.id }
@@ -116,7 +132,7 @@ const crud = makeCrudRoute({
           { $lte: query.periodEndTo },
         )
       }
-      return filters
+      return { ...filters, ...searchFilter(await buildListSearch(query.search, STATEMENT_SEARCH_COLUMNS, crudSearchScope(ctx))) }
     },
   },
   actions: {},

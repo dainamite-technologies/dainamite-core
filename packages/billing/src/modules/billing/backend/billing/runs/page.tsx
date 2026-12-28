@@ -388,10 +388,19 @@ export default function BillRunsListPage() {
           }}
           filters={filterDefs}
           filterValues={filters}
-          onFiltersApply={setFilters}
-          onFiltersClear={() => setFilters({})}
+          onFiltersApply={(values) => {
+            setPage(1)
+            setFilters(values)
+          }}
+          onFiltersClear={() => {
+            setPage(1)
+            setFilters({})
+          }}
           searchValue={search}
-          onSearchChange={setSearch}
+          onSearchChange={(value) => {
+            setPage(1)
+            setSearch(value)
+          }}
         />
 
         <Dialog open={triggerOpen} onOpenChange={(next) => !triggering && setTriggerOpen(next)}>

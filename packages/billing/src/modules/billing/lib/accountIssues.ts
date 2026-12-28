@@ -2,6 +2,9 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import type { QueryJoinEdge } from '@open-mercato/shared/lib/query/types'
 import type { BillingAccountListQuery } from '../data/validators'
 import { fetchOverdueAccountIds } from './accountFinancials'
+import { buildAccountSearch } from './accountSearch'
+import type { CustomerQueryEngine } from './customerSearch'
+import { NO_MATCH_ID, searchFilter } from './listSearch'
 import { isoDay, overdueSql } from './overdue'
 
 /**
@@ -24,8 +27,7 @@ import { isoDay, overdueSql } from './overdue'
  * tables, never stored on the account row (A6).
  */
 
-/** A uuid no row has: narrows an `$in` filter to nothing. */
-export const NO_MATCH_ID = '00000000-0000-4000-8000-000000000000'
+export { NO_MATCH_ID }
 
 /** Join alias of `billing_account_funding` for the `fundingState` filter. */
 export const FUNDING_JOIN_ALIAS = 'funding'
@@ -180,6 +182,8 @@ export type AccountListFilterContext = {
   tenantId: string | null
   /** Organizations visible to the caller; empty = none (fail closed). */
   organizationIds: readonly string[]
+  /** Finds customers by name for `search`; null = the customer column is not searched. */
+  queryEngine?: CustomerQueryEngine | null
   today?: Date
 }
 
@@ -195,10 +199,6 @@ const DEFAULT_FETCHERS: IdFetchers = {
   shortfall: fetchShortfallAccountIds,
   suspended: fetchSuspendedAccountIds,
   needsAttention: fetchNeedsAttentionAccountIds,
-}
-
-function escapeLike(value: string): string {
-  return value.replace(/[%_]/g, (m) => `\\${m}`)
 }
 
 /**
@@ -263,10 +263,13 @@ export async function buildAccountListFilters(
   if (typeof query.isActive === 'boolean') {
     filters.is_active = { $eq: query.isActive }
   }
-  if (typeof query.search === 'string' && query.search.trim()) {
-    filters.name = { $ilike: `%${escapeLike(query.search.trim())}%` }
-  }
-  return filters
+  const search = await buildAccountSearch(
+    query.search,
+    { em, tenantId: ctx.tenantId, organizationIds: ctx.organizationIds },
+    ctx.queryEngine ?? null,
+    today,
+  )
+  return { ...filters, ...searchFilter(search) }
 }
 
 // ─── Row fields (afterList) ─────────────────────────────────────

@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { makeCrudRoute } from '@open-mercato/shared/lib/crud/factory'
 import { BillingAccountTransaction } from '../../data/entities'
 import { billingEntityIds } from '../../data/entityIds'
-import { billingTransactionListQuerySchema } from '../../data/validators'
+import { buildListSearch, crudSearchScope, searchFilter, type SearchColumns } from '../../lib/listSearch'
+import { TRANSACTION_TYPES, billingTransactionListQuerySchema } from '../../data/validators'
 import {
   createBillingCrudOpenApi,
   createPagedListResponseSchema,
@@ -43,6 +44,21 @@ const billingTransactionListItemSchema = z.object({
   created_at: z.string(),
 })
 
+/** The columns of the transactions list, for `?search=`. */
+const TRANSACTION_SEARCH_COLUMNS: SearchColumns = {
+  text: ['description', 'currency_code'],
+  ids: ['id', 'bill_account_id', 'billing_item_id', 'invoice_id'],
+  account: 'bill_account_id',
+  amounts: ['amount', 'balance_after'],
+  instants: ['created_at'],
+  labels: [
+    {
+      field: 'type',
+      options: TRANSACTION_TYPES.map((type) => [type, `billing.transactions.type.${type}`, type.replace(/_/g, ' ')] as const),
+    },
+  ],
+}
+
 const crud = makeCrudRoute({
   metadata: routeMetadata,
   orm: {
@@ -78,7 +94,7 @@ const crud = makeCrudRoute({
     sortFieldMap: {
       createdAt: 'created_at',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       if (typeof query.id === 'string' && query.id) {
         filters.id = { $eq: query.id }
@@ -101,7 +117,7 @@ const crud = makeCrudRoute({
           { $lte: query.createdTo },
         )
       }
-      return filters
+      return { ...filters, ...searchFilter(await buildListSearch(query.search, TRANSACTION_SEARCH_COLUMNS, crudSearchScope(ctx))) }
     },
   },
   // Append-only — no create/update/delete on this surface. Manual

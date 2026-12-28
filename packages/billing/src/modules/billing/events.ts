@@ -201,6 +201,16 @@ const events = [
     category: 'lifecycle',
     clientBroadcast: true,
   },
+  // An operator moved the last day of the running grace. Payload:
+  // `previousGraceUntil`, `graceUntil`, `unfundedFrom`, `userId`. When the new
+  // day has already passed, `funding_lapsed` (or `funding_restored`) follows.
+  {
+    id: 'billing.account.funding_grace_changed',
+    label: 'Account Funding Grace Changed',
+    entity: 'account',
+    category: 'lifecycle',
+    clientBroadcast: true,
+  },
   {
     id: 'billing.account.funding_restored',
     label: 'Account Funding Restored',

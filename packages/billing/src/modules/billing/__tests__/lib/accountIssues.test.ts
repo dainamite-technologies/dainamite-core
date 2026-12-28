@@ -168,7 +168,7 @@ describe('buildAccountListFilters', () => {
       bill_cycle: { $eq: 'monthly' },
       billing_mode: { $eq: 'prepaid' },
       is_active: { $eq: false },
-      name: { $ilike: '%50\\%\\_off%' },
+      $or: expect.arrayContaining([{ name: { $ilike: '%50\\%\\_off%' } }]),
     })
   })
 })

@@ -15,9 +15,10 @@ import { getPostpaidOutstanding } from './accountStatus'
 import { accountWindowRef, loadAccountWindowRows, toWindowState, windowView, type AccountWindowView } from './accountWindows'
 import type { DomainEvent } from './balanceEvents'
 import { cycleDayOf } from './billCycle'
-import { addDays, isCycleDue, shiftCycles } from './billPeriod'
+import { isCycleDue, shiftCycles } from './billPeriod'
 import { getBillingSettings } from './billingSettings'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
+import { MAX_GRACE_DAYS, isoPlusDays } from './graceDates'
 import { fromUnits, toUnits } from './money'
 import { forecastPrepaidRequirement } from './prepaidPeriodClose'
 import { assertProcessingDateAllowed, todayIsoUtc } from './processingDate'
@@ -67,10 +68,12 @@ import { findOpenReservation, lockBalanceRow, readBalance, reservationFigures } 
  */
 
 export type FundingStateName = BillingAccountFunding['state']
-export type FundingTrigger = 'close' | 'activation' | 'payment' | 'funding_check'
+/** `operator`: a person ended the running grace (`lib/modifyGrace.ts`). */
+export type FundingTrigger = 'close' | 'activation' | 'payment' | 'funding_check' | 'operator'
 
 export const FUNDING_EVENTS = {
   graceStarted: 'billing.account.funding_grace_started',
+  graceChanged: 'billing.account.funding_grace_changed',
   restored: 'billing.account.funding_restored',
   lapsed: 'billing.account.funding_lapsed',
   reactivated: 'billing.account.funding_reactivated',
@@ -81,8 +84,7 @@ export const FUNDING_ERROR = {
   beforeLastDecision: 'billing.funding.date_before_decision',
 } as const
 
-/** BD3: grace days are bounded by the shortest month, so a grace never reaches the next bill date. */
-export const MAX_GRACE_DAYS = 27
+export { MAX_GRACE_DAYS }
 
 type GraceSettings = Pick<BillingSettings, 'defaultRenewalGraceDays' | 'defaultInstallationGraceDays'>
 
@@ -93,6 +95,7 @@ export type FundingOutcome =
   | 'not_started'
   | 'funded'
   | 'grace_started'
+  | 'grace_changed'
   | 'restored'
   | 'lapsed'
   | 'reactivated'
@@ -112,10 +115,6 @@ export function resolveGraceDays(accountValue: number | null | undefined, orgDef
   const value = accountValue ?? orgDefault ?? 0
   if (!Number.isFinite(value)) return 0
   return Math.min(MAX_GRACE_DAYS, Math.max(0, Math.trunc(value)))
-}
-
-function isoPlusDays(iso: string, days: number): string {
-  return toIsoDate(addDays(toUtcMidnight(iso), days))
 }
 
 function isoOrNull(value: Date | string | null | undefined): string | null {
@@ -237,7 +236,7 @@ function startGrace(
   )
 }
 
-function restore(account: AccountRef, row: BillingAccountFunding, restoredOn: string, trigger: FundingTrigger, events: DomainEvent[]): void {
+export function restore(account: AccountRef, row: BillingAccountFunding, restoredOn: string, trigger: FundingTrigger, events: DomainEvent[]): void {
   applyTransition(row, { state: 'funded', graceUntil: null, unfundedFrom: null, decisionDate: restoredOn, trigger })
   pushOnce(
     row,
@@ -251,7 +250,7 @@ function restore(account: AccountRef, row: BillingAccountFunding, restoredOn: st
  * Rule 15 / 16: the account is lapsed from the day after `graceUntil`. Keeps
  * `graceUntil` and `unfundedFrom` (Phase 6 needs the unfunded window).
  */
-function lapse(account: AccountRef, row: BillingAccountFunding, shortfall: string, trigger: FundingTrigger, events: DomainEvent[]): void {
+export function lapse(account: AccountRef, row: BillingAccountFunding, shortfall: string, trigger: FundingTrigger, events: DomainEvent[]): void {
   const graceUntil = isoOrNull(row.graceUntil) ?? isoOrNull(row.unfundedFrom) ?? toIsoDate(new Date())
   const lapsedOn = isoPlusDays(graceUntil, 1)
   const unfundedFrom = isoOrNull(row.unfundedFrom) ?? graceUntil
@@ -966,6 +965,9 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
   reactivation?: ReactivationQuote | null
   /** BD6 (UC-B4): the account's unfunded windows, waived or charged, oldest first. */
   unfundedWindows?: AccountWindowView[]
+  /** The account's own renewal grace days; null = the organization default below. */
+  renewalGraceDays?: number | null
+  defaultRenewalGraceDays?: number
 }
 
 /** Whole days from `fromIso` to `toIso` (both `YYYY-MM-DD`); negative when `toIso` is earlier. */
@@ -1006,6 +1008,10 @@ export async function readFundingState(
   if (base.mode === 'off') return { ...base, lastDecisionDate: null, graceDaysLeft: null, expectedGraceUntil: null }
   const row = await findFunding(em, { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id })
   const unfundedWindows = (await loadAccountWindowRows(em, account)).map(windowView)
+  const renewalGrace = {
+    renewalGraceDays: account.renewalGraceDays ?? null,
+    defaultRenewalGraceDays: resolveGraceDays(null, settings.defaultRenewalGraceDays),
+  }
   if (!row || row.state === 'not_started') {
     return {
       ...base,
@@ -1014,6 +1020,7 @@ export async function readFundingState(
       expectedGraceUntil: await expectedGraceUntilOf(em, account, settings, base.state),
       reactivation: null,
       unfundedWindows,
+      ...renewalGrace,
     }
   }
   const lastDecisionDate = isoOrNull(row.lastDecisionDate)
@@ -1035,5 +1042,6 @@ export async function readFundingState(
     amountNeeded: reactivation ? reactivation.amountNeeded : base.reservation ? base.reservation.shortfall : fromUnits(0),
     reactivation,
     unfundedWindows,
+    ...renewalGrace,
   }
 }

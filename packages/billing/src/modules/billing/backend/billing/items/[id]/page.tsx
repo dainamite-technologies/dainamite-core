@@ -41,6 +41,7 @@ import { itemWriteErrorMessage } from '../../../../lib/itemErrorMessages'
 import { normalizeTaxCategories, taxCategoryLabel, type TaxCategory } from '../../../../lib/taxCategories'
 import { cpqSubscriptionHref } from '../../../../lib/navigation'
 import type { BillCycle } from '../../../../lib/billCycle'
+import { useServicePeriodEnd } from '../../../../components/useBillingDisplaySettings'
 
 /**
  * `/backend/billing/items/[id]` — Billing Item detail.
@@ -167,6 +168,7 @@ function TaxCategoryValue({ code, locale }: { code: string; locale: string }) {
 function ItemView({ row }: { row: BillingItemRow }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const rate = formatRate(row, locale, t('billing.accounts.items.tiered', 'Tiered'))
   return (
     <DetailCard>
@@ -241,7 +243,7 @@ function ItemView({ row }: { row: BillingItemRow }) {
         </>
       ) : null}
       <DetailField label={t('billing.items.detail.field.billed_to', 'Billed through')}>
-        {formatBillingDay(row.billed_to_date, locale)}
+        {periodEnd(row.billed_to_date)}
       </DetailField>
       {row.currency_mismatch ? (
         <DetailField

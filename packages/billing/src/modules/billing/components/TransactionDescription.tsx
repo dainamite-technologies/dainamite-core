@@ -4,6 +4,7 @@ import * as React from 'react'
 import { useLocale } from '@open-mercato/shared/lib/i18n/context'
 import { localizeDescriptionPeriod, transactionServicePeriod } from '../lib/linePeriod'
 import { formatBillingDay } from '../lib/displayDate'
+import { useServicePeriodEnd } from './useBillingDisplaySettings'
 
 /**
  * Description cell for balance-transaction lists: the stored description (its
@@ -19,14 +20,15 @@ export function TransactionDescription({
   metadata: Record<string, unknown> | null | undefined
 }) {
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const formatDay = (day: Date | string) => formatBillingDay(day, locale)
   const period = transactionServicePeriod({ description, metadata })
   return (
     <span className="flex flex-col">
-      <span className="text-sm">{localizeDescriptionPeriod(description, formatDay)}</span>
+      <span className="text-sm">{localizeDescriptionPeriod(description, formatDay, periodEnd)}</span>
       {period ? (
         <span className="text-xs text-muted-foreground tabular-nums">
-          {formatDay(period.start)} – {formatDay(period.end)}
+          {formatDay(period.start)} – {periodEnd(period.end)}
         </span>
       ) : null}
     </span>

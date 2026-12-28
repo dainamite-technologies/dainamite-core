@@ -11,6 +11,7 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { useLatestRequest } from '../../../components/useLatestRequest'
 import { fetchAccountNames } from '../../../components/accountNames'
+import { useServicePeriodEnd } from '../../../components/useBillingDisplaySettings'
 
 /**
  * Consumption statements admin list (SPEC-002 P3). Non-fiscal period summaries
@@ -43,6 +44,7 @@ export function statementStatusVariant(status: string): 'success' | 'info' {
 export default function BillingStatementsListPage() {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const router = useRouter()
   const [rows, setRows] = React.useState<StatementRow[]>([])
   const [page, setPage] = React.useState(1)
@@ -51,6 +53,7 @@ export default function BillingStatementsListPage() {
   const [totalPages, setTotalPages] = React.useState(1)
   const [loading, setLoading] = React.useState(true)
   const [filters, setFilters] = React.useState<FilterValues>({})
+  const [search, setSearch] = React.useState('')
   const [accountNames, setAccountNames] = React.useState<Record<string, string>>({})
 
   const filterDefs = React.useMemo<FilterDef[]>(
@@ -79,6 +82,7 @@ export default function BillingStatementsListPage() {
         sortField: 'periodEnd',
         sortDir: 'desc',
       })
+      if (search.trim()) params.set('search', search.trim())
       if (typeof filters.status === 'string' && filters.status) params.set('status', filters.status)
       const result = await readApiResultOrThrow<ListResponse>(`/api/billing/statements?${params.toString()}`, {
         signal: request.signal,
@@ -101,7 +105,7 @@ export default function BillingStatementsListPage() {
     } finally {
       if (request.isCurrent()) setLoading(false)
     }
-  }, [requests, filters.status, page, pageSize])
+  }, [requests, filters.status, page, pageSize, search])
 
   React.useEffect(() => {
     void loadRows()
@@ -113,7 +117,7 @@ export default function BillingStatementsListPage() {
         accessorKey: 'period_end',
         header: t('billing.statements.columns.period', 'Period'),
         cell: ({ row }) =>
-          `${formatBillingDay(row.original.period_start, locale)} – ${formatBillingDay(row.original.period_end, locale)}`,
+          `${formatBillingDay(row.original.period_start, locale)} – ${periodEnd(row.original.period_end)}`,
       },
       {
         accessorKey: 'bill_account_id',
@@ -172,7 +176,7 @@ export default function BillingStatementsListPage() {
         ),
       },
     ],
-    [t, accountNames, locale],
+    [t, accountNames, locale, periodEnd],
   )
 
   return (
@@ -194,8 +198,19 @@ export default function BillingStatementsListPage() {
           pagination={{ page, pageSize, total, totalPages, onPageChange: setPage }}
           filters={filterDefs}
           filterValues={filters}
-          onFiltersApply={setFilters}
-          onFiltersClear={() => setFilters({})}
+          onFiltersApply={(values) => {
+            setPage(1)
+            setFilters(values)
+          }}
+          onFiltersClear={() => {
+            setPage(1)
+            setFilters({})
+          }}
+          searchValue={search}
+          onSearchChange={(value) => {
+            setPage(1)
+            setSearch(value)
+          }}
         />
       </PageBody>
     </Page>

@@ -2,6 +2,12 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A column filled in after the query (`afterList`, a joined name, a translated label) is never searchable by itself: the list's `search` must resolve it to ids or stored values first.** (2026-12-28, Walix iteration 5, `lib/listSearch.ts`, `lib/accountSearch.ts`)
+  Billing Items showed the account name but `search` filtered only `description`, so "Carlos" found nothing; top-ups and runs matched only a full UUID. `buildListSearch` takes one entry per visible column: names become account / customer ids (customers through the query engine, their names are encrypted), labels become stored values (`matchingValues`, all UI languages, because the list cache does not know the caller's locale), dates and amounts are parsed. A new visible column needs an entry there. `searchTerm.ts` exists in billing and in CPQ and a test keeps the copies equal.
+
+- **Editing `renewalGraceDays` never changes a grace that already runs.** (2026-12-28, Walix iteration 5, `lib/modifyGrace.ts`)
+  The days are read once, at the close that leaves the account unfunded. The running grace moves only through `billing.accounts.modify_grace`, which is not a funding decision: `lastDecisionDate` stays, else payments dated before today would be refused (rule 17). "Passed" is judged against the later of today (UTC) and `lastDecisionDate`, because a bill can be run early on a future date.
+
 - **A widget in a host's detail spot must reload with the host's record, not with one field of it: the record changes in ways that field does not show.** (2026-12-21, fix/subscription-billing-card-refresh, `widgets/injection/subscription-billing-account/widget.client.tsx`)
   The connector's Billing account card on the CPQ subscription page loaded on `[subscriptionId, status]`. A Walix plan change keeps the subscription `active` but can start installation grace (billing `onShortfall: 'grace'`), so the page reloaded the subscription and its items while the card kept showing "Funded" until a full reload. The card now depends on `context.record`: the host sets a new object on every load or reload, and `InjectionSpot` copies the context shallowly, so the reference is stable between renders and changes only on a real reload.
 

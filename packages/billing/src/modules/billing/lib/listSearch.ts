@@ -1,0 +1,189 @@
+import type { EntityManager } from '@mikro-orm/postgresql'
+import { loadDictionary } from '@open-mercato/shared/lib/i18n/server'
+import { isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from './searchTerm'
+
+/**
+ * The search box of a billing list looks at every column the list shows
+ * (Walix iteration 5, item 2): text, the account name, dates, amounts and the
+ * translated words of statuses and types.
+ *
+ * A list describes its columns once (`SearchColumns`); the search becomes a
+ * set of conditions joined with OR, rendered either as query-engine filters
+ * (`searchFilter`, CRUD lists) or as SQL (`searchSql`, hand-written lists).
+ *
+ * Labels are matched in every UI language, not only the caller's: the CRUD
+ * list cache does not know the language, so a language-dependent result
+ * would be served to other users.
+ *
+ * Plain counters ("3 drafts") are not searched: a digit would match most rows.
+ */
+
+/** A uuid no row has: narrows a filter to nothing. */
+export const NO_MATCH_ID = '00000000-0000-4000-8000-000000000000'
+
+/** A name can match many accounts; the newest ones win. */
+export const SEARCH_ID_LIMIT = 1000
+
+const LABEL_LOCALES = ['en', 'pl', 'de', 'es'] as const
+
+type Scalar = string | number | boolean
+
+export type SearchCondition =
+  | { field: string; op: 'ilike'; value: string }
+  | { field: string; op: 'in'; value: readonly Scalar[] }
+  | { field: string; op: 'gte' | 'lt'; value: string }
+  | { all: readonly SearchCondition[] }
+
+/** `[stored value, i18n key, English label]` */
+export type SearchLabel<V extends Scalar = Scalar> = readonly [V, string, string]
+
+export type SearchColumns = {
+  /** Text columns, matched as a substring. */
+  text?: readonly string[]
+  /** Uuid columns, matched when the term is a whole id. */
+  ids?: readonly string[]
+  /** The billing account id column: matches accounts by name. */
+  account?: string
+  /** Numeric columns, matched by value and without the sign. */
+  amounts?: readonly string[]
+  /** `date` columns. */
+  days?: readonly string[]
+  /** `timestamptz` columns, matched by UTC day. */
+  instants?: readonly string[]
+  /** A period shown in one cell: found by any day in it. */
+  periods?: ReadonlyArray<{ start: string; end: string }>
+  /** Columns shown as a translated word. `when` = the cell is empty otherwise. */
+  labels?: ReadonlyArray<{ field: string; options: readonly SearchLabel[]; when?: SearchCondition }>
+}
+
+export type SearchScope = { em: EntityManager; tenantId: string | null; organizationIds: readonly string[] }
+
+/** Scope of a CRUD list: the organizations the caller sees; none = no account matches (fail closed). */
+export function crudSearchScope(ctx: {
+  container: { resolve: <T>(name: string) => T }
+  auth?: { tenantId?: string | null } | null
+  organizationIds?: string[] | null
+  selectedOrganizationId?: string | null
+}): SearchScope {
+  return {
+    em: ctx.container.resolve<EntityManager>('em'),
+    tenantId: ctx.auth?.tenantId ?? null,
+    organizationIds: ctx.organizationIds ?? (ctx.selectedOrganizationId ? [ctx.selectedOrganizationId] : []),
+  }
+}
+
+export const ACCOUNT_IDS_BY_NAME_SQL = `SELECT a.id
+  FROM billing_accounts a
+  WHERE a.tenant_id = ? AND a.organization_id = ANY(?::uuid[]) AND a.name ILIKE ?
+  ORDER BY a.created_at DESC
+  LIMIT ${SEARCH_ID_LIMIT}`
+
+/** Accounts whose name contains the term, deleted ones included: their rows still show the name. */
+async function accountIdsByName(term: string, scope: SearchScope): Promise<string[]> {
+  if (!scope.tenantId || scope.organizationIds.length === 0) return []
+  const rows = (await scope.em.execute(ACCOUNT_IDS_BY_NAME_SQL, [
+    scope.tenantId,
+    `{${scope.organizationIds.join(',')}}`,
+    likePattern(term),
+  ])) as unknown as Array<{ id: string }>
+  return (rows ?? []).map((row) => String(row.id))
+}
+
+/** Stored values whose label, in any UI language, starts with the term (or has a word that does). */
+export async function matchingValues<V extends Scalar>(term: string, options: ReadonlyArray<SearchLabel<V>>): Promise<V[]> {
+  const dictionaries = await Promise.all(
+    LABEL_LOCALES.map((locale) => loadDictionary(locale).catch(() => ({}) as Record<string, string>)),
+  )
+  return options
+    .filter(([, key, english]) =>
+      [english, ...dictionaries.map((dictionary) => dictionary[key])].some((label) => label && matchesLabel(term, label)),
+    )
+    .map(([value]) => value)
+}
+
+function instant(day: string): string {
+  return `${day}T00:00:00.000Z`
+}
+
+function dayBefore(day: string): string {
+  const date = new Date(instant(day))
+  date.setUTCDate(date.getUTCDate() - 1)
+  return date.toISOString().slice(0, 10)
+}
+
+/** The conditions of a search, any of which selects a row. Null = nothing was searched. */
+export async function buildListSearch(
+  search: unknown,
+  columns: SearchColumns,
+  scope: SearchScope,
+  today: Date = new Date(),
+): Promise<SearchCondition[] | null> {
+  const term = typeof search === 'string' ? search.trim() : ''
+  if (!term) return null
+  const out: SearchCondition[] = (columns.text ?? []).map((field) => ({ field, op: 'ilike', value: likePattern(term) }))
+
+  if (isUuid(term)) {
+    for (const field of columns.ids ?? []) out.push({ field, op: 'in', value: [term] })
+  }
+  if (columns.account) {
+    const accountIds = await accountIdsByName(term, scope)
+    if (accountIds.length > 0) out.push({ field: columns.account, op: 'in', value: accountIds })
+  }
+
+  const amounts = parseSearchAmounts(term)
+  if (amounts.length > 0) {
+    const signed = Array.from(new Set(amounts.flatMap((amount) => (amount === 0 ? [0] : [amount, -amount]))))
+    for (const field of columns.amounts ?? []) out.push({ field, op: 'in', value: signed })
+  }
+
+  for (const { from, to } of parseSearchDays(term, today)) {
+    for (const field of columns.days ?? []) {
+      out.push({ all: [{ field, op: 'gte', value: from }, { field, op: 'lt', value: to }] })
+    }
+    for (const field of columns.instants ?? []) {
+      out.push({ all: [{ field, op: 'gte', value: instant(from) }, { field, op: 'lt', value: instant(to) }] })
+    }
+    for (const { start, end } of columns.periods ?? []) {
+      // The end is shown as the last day or the day after it (`servicePeriodEndDisplay`): both find the period.
+      out.push({ all: [{ field: start, op: 'lt', value: to }, { field: end, op: 'gte', value: dayBefore(from) }] })
+    }
+  }
+
+  for (const { field, options, when } of columns.labels ?? []) {
+    const values = await matchingValues(term, options)
+    if (values.length === 0) continue
+    const match: SearchCondition = { field, op: 'in', value: values }
+    out.push(when ? { all: [when, match] } : match)
+  }
+  return out
+}
+
+function toFilter(condition: SearchCondition): Record<string, unknown> {
+  if ('all' in condition) return { $and: condition.all.map(toFilter) }
+  return { [condition.field]: { [`$${condition.op}`]: condition.value } }
+}
+
+/** Query-engine filters of a search, to spread into the list's filters. No condition = no row. */
+export function searchFilter(conditions: readonly SearchCondition[] | null): Record<string, unknown> {
+  if (conditions === null) return {}
+  if (conditions.length === 0) return { $and: [{ id: { $eq: NO_MATCH_ID } }] }
+  return { $or: conditions.map(toFilter) }
+}
+
+const SQL_OPS = { ilike: 'ILIKE', gte: '>=', lt: '<' } as const
+
+/** The same conditions as SQL. Fields come from the list's own `SearchColumns`, never from the request. */
+export function searchSql(conditions: readonly SearchCondition[]): { sql: string; params: unknown[] } {
+  const params: unknown[] = []
+  const render = (condition: SearchCondition): string => {
+    if ('all' in condition) return `(${condition.all.map(render).join(' AND ')})`
+    if (condition.op === 'in') {
+      params.push(...condition.value)
+      return `${condition.field} IN (${condition.value.map(() => '?').join(', ')})`
+    }
+    params.push(condition.value)
+    return `${condition.field} ${SQL_OPS[condition.op]} ?`
+  }
+  if (conditions.length === 0) return { sql: 'false', params }
+  return { sql: `(${conditions.map(render).join(' OR ')})`, params }
+}

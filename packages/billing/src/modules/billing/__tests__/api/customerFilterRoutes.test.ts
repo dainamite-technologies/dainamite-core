@@ -25,9 +25,12 @@ jest.mock('@open-mercato/shared/lib/auth/organizationScope', () => ({
 import { GET as listInvoices } from '../../api/invoices/route'
 import { GET as listPayments } from '../../api/payments/route'
 
+/** The list queries: `search` first looks accounts up by name. */
+const listCalls = () => execute.mock.calls.filter(([sql]) => !String(sql).startsWith('SELECT a.id'))
+
 beforeEach(() => {
   execute.mockReset()
-  execute.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+  execute.mockImplementation(async (sql: string) => (sql.startsWith('SELECT COUNT') ? [{ total: 0 }] : []))
 })
 
 const ROUTES = [
@@ -51,8 +54,7 @@ describe.each(ROUTES)('GET /api/billing/%s customer filter', (name, GET, alias) 
   it('takes the customer without a kind, and no clause without a customer', async () => {
     await call('customerId=cust-1')
     expect(execute.mock.calls[0][0]).not.toContain('ca.customer_kind')
-    execute.mockReset()
-    execute.mockResolvedValueOnce([{ total: 0 }]).mockResolvedValueOnce([])
+    execute.mockClear()
     await call('page=1')
     expect(execute.mock.calls[0][0]).not.toContain('billing_accounts ca')
   })
@@ -74,16 +76,16 @@ it('keeps the parameter order with overdue, due dates and search on invoices', a
     new Request('http://localhost/api/billing/invoices?customerId=cust-1&testRun=false&overdue=true&dueFrom=2026-12-01&search=INV'),
   )
   const today = new Date().toISOString().slice(0, 10)
-  expect(execute.mock.calls[0][1]).toEqual(['t-1', 'o-1', false, 't-1', 'o-1', 'cust-1', today, '2026-12-01', '%INV%'])
+  expect(listCalls()[0][1]).toEqual(['t-1', 'o-1', false, 't-1', 'o-1', 'cust-1', today, '2026-12-01', '%INV%', '%INV%', 'invoice'])
 })
 
 it('filters invoices on the email delivery state without shifting parameters', async () => {
   const res = await listInvoices(new Request('http://localhost/api/billing/invoices?delivery=failed&search=INV'))
   expect(res.status).toBe(200)
-  const [countSql, countParams] = execute.mock.calls[0]
+  const [countSql, countParams] = listCalls()[0]
   expect(countSql).toContain(`i.delivery_status = 'failed'`)
-  expect(countParams).toEqual(['t-1', 'o-1', '%INV%'])
-  const [itemsSql, itemsParams] = execute.mock.calls[1]
+  expect(countParams).toEqual(['t-1', 'o-1', '%INV%', '%INV%', 'invoice'])
+  const [itemsSql, itemsParams] = listCalls()[1]
   expect(itemsSql).toContain('AS delivery_status')
   expect((itemsSql.match(/\?/g) ?? []).length).toBe(itemsParams.length)
 })

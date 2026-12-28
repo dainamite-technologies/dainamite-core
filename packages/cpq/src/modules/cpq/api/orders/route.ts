@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { cpqContextError, resolveCpqRouteContext } from '../context'
 import { cpqConvertQuoteToOrderSchema } from '../../data/validators'
+import { findCustomerIdsByName } from '../../lib/listSearch'
 import { isOrderError } from '../../services/cpqOrderService'
 import type { DefaultCpqOrderService } from '../../services/cpqOrderService'
 import { CPQ_QUOTE_RESOURCE_KIND, runCpqMutationGuards } from '../_helpers/quoteMutationGuard'
@@ -56,13 +57,15 @@ export async function GET(req: Request) {
       : undefined
     const sortDir = url.searchParams.get('sortDir') === 'asc' ? 'asc' : 'desc'
 
+    const search = url.searchParams.get('search') ?? undefined
     const filters = {
       customerId: url.searchParams.get('customerId') ?? undefined,
       sourceQuoteId: url.searchParams.get('sourceQuoteId') ?? undefined,
       salesOrderId: url.searchParams.get('salesOrderId') ?? undefined,
       cpqStatus: url.searchParams.get('cpqStatus') ?? undefined,
       currencyCode: url.searchParams.get('currencyCode') ?? undefined,
-      search: url.searchParams.get('search') ?? undefined,
+      search,
+      searchCustomerIds: await findCustomerIdsByName(ctx.container, search, scope),
       sortField,
       sortDir,
       page: url.searchParams.has('page') ? Number(url.searchParams.get('page')) : undefined,

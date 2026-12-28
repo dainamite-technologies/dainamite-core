@@ -12,6 +12,7 @@ import type { AccountGraceDays, GraceDaysSource } from '../../lib/accountSummary
 import { formatDate, type AccountRow } from './accountRow'
 import { useBillCycleSummary } from './useBillCycleSummary'
 import { accountCycleSpec, rowCycle } from '../../lib/accountCycle'
+import { useServicePeriodEnd } from '../useBillingDisplaySettings'
 
 /**
  * Read-only account fields (workspace Overview tab). `grace` comes from the
@@ -20,6 +21,7 @@ import { accountCycleSpec, rowCycle } from '../../lib/accountCycle'
 export function AccountView({ row, grace = null }: { row: AccountRow; grace?: AccountGraceDays | null }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const summarizeCycle = useBillCycleSummary()
   const customerKind = row.customer_kind ?? 'company'
   // undefined = lookup still running; null = the customer cannot be read.
@@ -104,7 +106,7 @@ export function AccountView({ row, grace = null }: { row: AccountRow; grace?: Ac
         {formatDate(row.next_bill_date, locale)}
       </DetailField>
       <DetailField label={t('billing.accounts.columns.last_bill', 'Last bill')}>
-        {formatDate(row.last_bill_date, locale)}
+        {periodEnd(row.last_bill_date)}
       </DetailField>
       <DetailField label={t('billing.accounts.form.invoice_email', 'Invoice email')}>
         {row.invoice_email}

@@ -12,6 +12,31 @@ billing data.
 
 ---
 
+## List search, Modify Period, service period end on screens (2026-12-28, Walix iteration 5)
+
+**No migration.** Additive.
+
+- `search` on the billing lists matches every visible column, not only the
+  description or a full UUID: names (account, customer), statuses and types by
+  their label in any UI language, dates and amounts. `GET
+  /api/billing/transactions` and `/statements` accept `search`.
+- New `POST /api/billing/accounts/{id}/funding/modify-grace` (features
+  `billing.funding.manage` and `billing.account.manage`): moves the last day of
+  a running grace and / or sets `renewalGraceDays`. A last day that has passed
+  answers 409 `billing.funding.grace_end_passed` until `confirmLapse: true` is
+  sent; then the account lapses (`billing.account.funding_lapsed`).
+- New event `billing.account.funding_grace_changed`
+  (`previousGraceUntil`, `graceUntil`, `unfundedFrom`, `userId`). `lastTrigger`
+  of a funding row can be `operator`.
+- `GET /api/billing/accounts/{id}/funding` adds `renewalGraceDays` and
+  `defaultRenewalGraceDays`.
+- `servicePeriodEndDisplay = next_day` now applies to the back-office screens as
+  well as to the documents. API values and calculations do not change.
+- New `GET /api/billing/display-settings` (any signed-in user):
+  `{ servicePeriodEndDisplay, allowFutureProcessingDates }`.
+
+---
+
 ## Customer link, attention reasons, grace on a short increase (2026-12-21, Walix iteration 4)
 
 **No migration.** Additive and opt-in.

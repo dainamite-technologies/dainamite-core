@@ -9,6 +9,7 @@ import {
   accountBillingTone,
   type AccountBillingInput,
 } from '../../lib/accountBillingState'
+import { useServicePeriodEnd } from '../useBillingDisplaySettings'
 
 /**
  * Billing-state pill for an account ("Billed through 14/11/2026",
@@ -18,6 +19,7 @@ import {
 export function AccountBillingPill({ account, today }: { account: AccountBillingInput; today: string }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const state = accountBillingState(account, today)
   const date = formatBillingDay(state.date, locale)
   const label = (() => {
@@ -29,7 +31,7 @@ export function AccountBillingPill({ account, today }: { account: AccountBilling
       case 'not_billed':
         return t('billing.accounts.state.not_billed', 'Not billed yet')
       case 'current':
-        return `${t('billing.accounts.state.current', 'Billed through')} ${date}`
+        return `${t('billing.accounts.state.current', 'Billed through')} ${periodEnd(state.date)}`
     }
   })()
   return <Tag variant={accountBillingTone(state)}>{label}</Tag>

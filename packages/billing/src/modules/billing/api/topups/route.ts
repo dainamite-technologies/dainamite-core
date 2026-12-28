@@ -4,9 +4,11 @@ import { withScopedPayload } from '@open-mercato/shared/lib/api/scoped'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { BillingTopup } from '../../data/entities'
 import { billingEntityIds } from '../../data/entityIds'
+import { buildListSearch, crudSearchScope, searchFilter, type SearchColumns } from '../../lib/listSearch'
 import {
   billingTopupCreateSchema,
   billingTopupListQuerySchema,
+  TOPUP_STATUSES,
 } from '../../data/validators'
 import {
   createBillingCrudOpenApi,
@@ -56,6 +58,21 @@ const topupCreateResponseSchema = z.object({
   clientSecret: z.string().nullable(),
 })
 
+/** The columns of the top-ups list, for `?search=`. */
+const TOPUP_SEARCH_COLUMNS: SearchColumns = {
+  text: ['provider_key', 'currency_code'],
+  ids: ['id', 'bill_account_id', 'payment_id', 'transaction_id'],
+  account: 'bill_account_id',
+  amounts: ['amount'],
+  instants: ['created_at'],
+  labels: [
+    {
+      field: 'status',
+      options: TOPUP_STATUSES.map((status) => [status, `billing.topups.status.${status}`, status] as const),
+    },
+  ],
+}
+
 const rawBodySchema = z.object({}).passthrough()
 
 const crud = makeCrudRoute({
@@ -93,7 +110,7 @@ const crud = makeCrudRoute({
       updatedAt: 'updated_at',
       amount: 'amount',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       if (typeof query.id === 'string' && query.id) {
         filters.id = { $eq: query.id }
@@ -104,10 +121,7 @@ const crud = makeCrudRoute({
       if (typeof query.status === 'string' && query.status) {
         filters.status = { $eq: query.status }
       }
-      if (typeof query.search === 'string' && /^[0-9a-fA-F-]{36}$/.test(query.search.trim())) {
-        filters.id = { $eq: query.search.trim() }
-      }
-      return filters
+      return { ...filters, ...searchFilter(await buildListSearch(query.search, TOPUP_SEARCH_COLUMNS, crudSearchScope(ctx))) }
     },
   },
   actions: {

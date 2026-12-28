@@ -501,10 +501,8 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
           ) : null}
 
           <div>
-            <h2 className="text-base font-semibold mb-2">
-              {t('billing.runs.outcomes.title', 'Per-account outcomes')}
-            </h2>
             <DataTable
+              title={t('billing.runs.outcomes.title', 'Per-account outcomes')}
               columns={outcomeColumns}
               data={outcomes}
               isLoading={outcomesLoading}

@@ -50,6 +50,7 @@ export default function BillingTransactionsListPage() {
   const [page, setPage] = React.useState(1)
   const [pageSize] = React.useState(25)
   const [filters, setFilters] = React.useState<FilterValues>({})
+  const [search, setSearch] = React.useState('')
   const [total, setTotal] = React.useState(0)
   const [totalPages, setTotalPages] = React.useState(1)
   const [loading, setLoading] = React.useState(true)
@@ -86,6 +87,7 @@ export default function BillingTransactionsListPage() {
         sortField: 'createdAt',
         sortDir: 'desc',
       })
+      if (search.trim()) params.set('search', search.trim())
       if (typeof filters.type === 'string' && filters.type) params.set('type', filters.type)
       const result = await readApiResultOrThrow<ListResponse>(`/api/billing/transactions?${params.toString()}`, {
         signal: request.signal,
@@ -108,7 +110,7 @@ export default function BillingTransactionsListPage() {
     } finally {
       if (request.isCurrent()) setLoading(false)
     }
-  }, [requests, filters.type, page, pageSize])
+  }, [requests, filters.type, page, pageSize, search])
 
   React.useEffect(() => {
     void loadRows()
@@ -190,8 +192,19 @@ export default function BillingTransactionsListPage() {
           pagination={{ page, pageSize, total, totalPages, onPageChange: setPage }}
           filters={filterDefs}
           filterValues={filters}
-          onFiltersApply={setFilters}
-          onFiltersClear={() => setFilters({})}
+          onFiltersApply={(values) => {
+            setPage(1)
+            setFilters(values)
+          }}
+          onFiltersClear={() => {
+            setPage(1)
+            setFilters({})
+          }}
+          searchValue={search}
+          onSearchChange={(value) => {
+            setPage(1)
+            setSearch(value)
+          }}
         />
       </PageBody>
     </Page>

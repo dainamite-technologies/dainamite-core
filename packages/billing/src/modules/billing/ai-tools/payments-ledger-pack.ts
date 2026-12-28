@@ -54,7 +54,7 @@ export const listPaymentsInput = z.object({
   importId: z.string().uuid().optional().describe('Restrict to the lines of one bank CSV import.'),
   receivedFrom: isoDateInput.optional().describe('YYYY-MM-DD: received on or after.'),
   receivedTo: isoDateInput.optional().describe('YYYY-MM-DD: received on or before.'),
-  search: z.string().trim().max(100).optional().describe('Match on the payment reference or payer name.'),
+  search: z.string().trim().max(100).optional().describe('Matches any column of the list: reference, payer, account name, status words, date, amounts.'),
 })
 
 export type ListPaymentsInput = z.infer<typeof listPaymentsInput>
@@ -185,6 +185,7 @@ export const listTransactionsInput = z.object({
     .describe('Ledger entry type: topup, usage, recurring, one_time, adjustment or reversal.'),
   createdFrom: isoDateInput.optional().describe('YYYY-MM-DD: entries created on or after.'),
   createdTo: isoDateInput.optional().describe('YYYY-MM-DD: entries created on or before.'),
+  search: z.string().trim().max(100).optional().describe('Matches any column of the list: description, account name, type words, day, amounts.'),
 })
 
 export type ListTransactionsInput = z.infer<typeof listTransactionsInput>
@@ -208,6 +209,7 @@ export const listTransactionsTool = defineApiBackedAiTool<ListTransactionsInput,
         type: input.type,
         createdFrom: input.createdFrom,
         createdTo: input.createdTo,
+        search: input.search,
       }),
     }
   },
@@ -224,6 +226,7 @@ export const listStatementsInput = z.object({
   status: z.enum(STATEMENT_STATUSES).optional().describe('generated or sent.'),
   periodEndFrom: isoDateInput.optional().describe('YYYY-MM-DD: statement period ends on or after.'),
   periodEndTo: isoDateInput.optional().describe('YYYY-MM-DD: statement period ends on or before.'),
+  search: z.string().trim().max(100).optional().describe('Matches any column of the list: account name, status words, a day of the period, amounts.'),
 })
 
 export type ListStatementsInput = z.infer<typeof listStatementsInput>
@@ -250,6 +253,7 @@ export const listStatementsTool = defineApiBackedAiTool<ListStatementsInput, unk
         status: input.status,
         periodEndFrom: input.periodEndFrom,
         periodEndTo: input.periodEndTo,
+        search: input.search,
       }),
     }
   },

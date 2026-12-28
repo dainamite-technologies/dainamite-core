@@ -140,10 +140,11 @@ renders as before.
   (`section:billing.account.prepaid-balance`, from `lib/componentHandles`).
   Override it with `replacement: () => null` to hide it, or with your own card
   (props `balance`, `credit`, `currencyCode`).
-- **Service period end on documents**: billing setting
+- **Service period end on documents and screens**: billing setting
   `servicePeriodEndDisplay`, `'last_day'` (default) or `'next_day'`. With
   `'next_day'` invoice and statement PDFs print a November period as 01/11 to
-  01/12. Display only: stored periods and the admin screens keep the last day.
+  01/12. The back-office screens follow the setting too. Display only: stored periods,
+  API values and charges keep the last day.
 - **Wallet payment reference**: `externalReference` of
   `POST /api/billing/wallet-payments` is optional. Without it the payment is not
   deduplicated by reference; with it a repeat stays idempotent.

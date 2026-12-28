@@ -485,6 +485,19 @@ describe('DefaultCpqOrderService.listOrders', () => {
     expect(where).toMatchObject({ cpqStatus: { $in: ['active', 'fulfilled'] } })
   })
 
+  it('searches by order number and customer name, never with text on the uuid columns', async () => {
+    const { em, service } = createService()
+    em.find.mockResolvedValueOnce([{ id: 'o1' }])
+    em.findAndCount.mockResolvedValueOnce([[], 0])
+
+    await service.listOrders({ search: 'Carlos', searchCustomerIds: ['cust-1'] }, SCOPE)
+    const [, where] = em.findAndCount.mock.calls[0]
+    expect(where.$or).toEqual([
+      { orderId: { $in: ['o1'] } },
+      { customerId: { $in: ['cust-1'] } },
+    ])
+  })
+
   it('looks up sales orders for the page and merges orderNumber into items', async () => {
     const { em, service } = createService()
     em.findAndCount.mockResolvedValueOnce([

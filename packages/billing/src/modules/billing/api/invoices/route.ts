@@ -3,17 +3,18 @@ import { z } from 'zod'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { createRequestContainer } from '@open-mercato/shared/lib/di/container'
 import { getAuthFromRequest } from '@open-mercato/shared/lib/auth/server'
-import { billingInvoiceListQuerySchema } from '../../data/validators'
+import { DOCUMENT_TYPES, INVOICE_STATUSES, billingInvoiceListQuerySchema } from '../../data/validators'
 import { customerAccountsClause } from '../../lib/customerAccountsFilter'
 import { daysOverdueSql, isoDay, overdueSql } from '../../lib/overdue'
-import { deliveryFilterSql, deliveryStatusSql, type InvoiceDeliveryState } from '../../lib/invoiceDeliveryStatus'
+import { INVOICE_DELIVERY_STATES, deliveryFilterSql, deliveryStatusSql, type InvoiceDeliveryState } from '../../lib/invoiceDeliveryStatus'
+import { buildListSearch, matchingValues, searchSql, type SearchColumns } from '../../lib/listSearch'
 
 /**
  * `GET /api/billing/invoices` — paginated list of billing documents
  * (Spec 0: billing-owned `billing_invoices`, never core `sales`).
  *
  * Filters (all on indexed columns): `status`, `documentType`, `billRunId`,
- * `billAccountId`, `testRun` (`true` / `false`), `id`, `search` (number).
+ * `billAccountId`, `testRun` (`true` / `false`), `id`, `search` (every column of the list).
  * `customerId` (+ `customerKind`): every billing account of one CRM customer.
  * Spec B: `overdue=true` (computed, B-D6 — see `lib/overdue.ts`), `dueFrom` /
  * `dueTo` (due-date window). Each row carries `bill_account_name` (joined)
@@ -29,6 +30,30 @@ import { deliveryFilterSql, deliveryStatusSql, type InvoiceDeliveryState } from 
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['billing.invoice.view'] },
+}
+
+/** The columns of the documents list, for `?search=`. */
+const INVOICE_SEARCH_COLUMNS: SearchColumns = {
+  text: ['i.number', 'i.currency_code'],
+  ids: ['i.id', 'i.bill_account_id', 'i.bill_run_id'],
+  account: 'i.bill_account_id',
+  amounts: ['i.total_gross', 'i.outstanding'],
+  days: ['i.issue_date', 'i.due_date'],
+  periods: [{ start: 'i.period_start', end: 'i.period_end' }],
+  labels: [
+    {
+      field: 'i.document_type',
+      options: DOCUMENT_TYPES.map((type) => [type, `billing.invoices.document_type.${type}`, type.replace(/_/g, ' ')] as const),
+    },
+    {
+      field: 'i.status',
+      options: INVOICE_STATUSES.map((status) => [status, `billing.invoices.status.${status}`, status.replace(/_/g, ' ')] as const),
+    },
+    {
+      field: deliveryStatusSql('i'),
+      options: INVOICE_DELIVERY_STATES.map((state) => [state, `billing.invoices.delivery.${state}`, state.replace(/_/g, ' ')] as const),
+    },
+  ],
 }
 
 type BillingInvoiceRow = {
@@ -119,9 +144,16 @@ export async function GET(req: Request) {
     if (query.delivery) {
       whereClauses.push(deliveryFilterSql('i', query.delivery))
     }
-    if (query.search) {
-      whereClauses.push('i.number ILIKE ?')
-      params.push(`%${query.search.replace(/[%_\\]/g, (m) => `\\${m}`)}%`)
+    const search = await buildListSearch(query.search, INVOICE_SEARCH_COLUMNS, {
+      em,
+      tenantId: auth.tenantId,
+      organizationIds: [organizationId],
+    })
+    if (search) {
+      const match = searchSql(search)
+      const overdueTag = await matchingValues(query.search ?? '', [[true, 'billing.invoices.overdue', 'Overdue']])
+      whereClauses.push(overdueTag.length > 0 ? `(${match.sql} OR ${overdueSql('i')})` : match.sql)
+      params.push(...match.params, ...(overdueTag.length > 0 ? [today] : []))
     }
 
     const whereSql = whereClauses.join(' AND ')
@@ -170,7 +202,7 @@ export const openApi = {
       description:
         'Paginated billing documents (invoices, credit / debit memos, top-up receipts) from ' +
         '`billing_invoices`. Filters: status, documentType, billRunId, billAccountId, customerId ' +
-        '(all not deleted accounts of one CRM person or company; optional customerKind narrows it), testRun (`true`/`false`), id, number search, `overdue` (`true`/`false` — posted or partially paid, ' +
+        '(all not deleted accounts of one CRM person or company; optional customerKind narrows it), testRun (`true`/`false`), id, `search` (every column: number, account name, type, status, dates, amounts, email state), `overdue` (`true`/`false` — posted or partially paid, ' +
         'past due, outstanding > 0), `dueFrom` / `dueTo` (YYYY-MM-DD), `delivery` (`not_sent`/`sent`/`failed`: email ' +
         'delivery log; drafts, test documents and receipts never match). Each row adds `days_overdue` and ' +
         '`delivery_status` (null for drafts, test documents and receipts). ' +

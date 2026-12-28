@@ -365,7 +365,7 @@ export function PrepaidPanel({
       {/* eslint-disable-next-line react-hooks/static-components -- stable per handle, like DetailHeaderActions */}
       <BalanceCard balance={balance} credit={credit} currencyCode={currencyCode} />
 
-      <ReservationPanel accountId={accountId} currencyCode={currencyCode} refreshKey={fundingKey} />
+      <ReservationPanel accountId={accountId} currencyCode={currencyCode} refreshKey={fundingKey} onChanged={onChanged} />
 
       <div className="flex flex-wrap items-center gap-2">
         {!topupOpen && !adjustOpen ? (

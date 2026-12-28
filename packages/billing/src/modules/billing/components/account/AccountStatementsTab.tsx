@@ -7,6 +7,7 @@ import { BillingDataTable as DataTable } from '../BillingDataTable'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { formatMoney } from '../InvoicesTable'
 import { formatBillingDay } from '../../lib/displayDate'
+import { useServicePeriodEnd } from '../useBillingDisplaySettings'
 
 /**
  * Statements tab of a prepaid account workspace (Spec E §4 / Spec F, F8):
@@ -35,6 +36,7 @@ const PAGE_SIZE = 20
 export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId: string; refreshKey?: number }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const router = useRouter()
   const [rows, setRows] = React.useState<StatementRow[]>([])
   const [page, setPage] = React.useState(1)
@@ -75,7 +77,7 @@ export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId:
         accessorKey: 'period_start',
         header: t('billing.statements.columns.period', 'Period'),
         cell: ({ row }) =>
-          `${formatBillingDay(row.original.period_start, locale)} - ${formatBillingDay(row.original.period_end, locale)}`,
+          `${formatBillingDay(row.original.period_start, locale)} - ${periodEnd(row.original.period_end)}`,
       },
       {
         accessorKey: 'opening_balance',
@@ -109,7 +111,7 @@ export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId:
         cell: ({ row }) => formatMoney(row.original.closing_balance, row.original.currency_code, locale),
       },
     ],
-    [t, locale],
+    [t, locale, periodEnd],
   )
 
   return (

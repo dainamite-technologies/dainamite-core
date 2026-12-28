@@ -29,7 +29,7 @@ export const listItemsInput = z.object({
     .optional()
     .describe('one_time = billed once; recurring = billed every cycle; usage = rated from usage records.'),
   subscriptionId: z.string().trim().optional().describe('Restrict to items created from this CPQ subscription.'),
-  search: z.string().trim().max(200).optional().describe('Free-text match on the item description.'),
+  search: z.string().trim().max(200).optional().describe('Matches any column of the list: description, account name, unit, type and status words, dates.'),
   activeOnly: z.boolean().optional().describe('When true, only active items. Omit to include inactive ones.'),
   activeAt: isoDateInput
     .optional()

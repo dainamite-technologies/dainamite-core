@@ -1015,7 +1015,7 @@ export class BillingAccountFunding {
   @Property({ name: 'last_decision_date', type: 'date', columnType: 'date', nullable: true })
   lastDecisionDate?: string | null
 
-  // close | activation | payment | funding_check
+  // close | activation | payment | funding_check | operator
   @Property({ name: 'last_trigger', type: 'text', nullable: true })
   lastTrigger?: string | null
 

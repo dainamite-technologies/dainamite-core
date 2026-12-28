@@ -2,6 +2,12 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A column filled in after the query (`afterList`, a joined name, a translated label) is never searchable by itself: the list's `search` must resolve it to ids or stored values first.** (2026-12-28, Walix iteration 5, `lib/listSearch.ts`, `lib/accountSearch.ts`)
+  Billing Items showed the account name but `search` filtered only `description`, so "Carlos" found nothing; top-ups and runs matched only a full UUID. `buildListSearch` takes one entry per visible column: names become account / customer ids (customers through the query engine, their names are encrypted), labels become stored values (`matchingValues`, all UI languages, because the list cache does not know the caller's locale), dates and amounts are parsed. The query engine matches `$ilike` through its token index: rows written without indexing (bill runs, wallet payments) are missed, and a term too short to tokenize ("03") drops the condition, which makes the whole `$or` true. So a query-engine list names its `table` and text becomes the stored values found in SQL; never put `$ilike` in a search `$or`. A new visible column needs an entry there. `searchTerm.ts` exists in billing and in CPQ and a test keeps the copies equal.
+
+- **Editing `renewalGraceDays` never changes a grace that already runs.** (2026-12-28, Walix iteration 5, `lib/modifyGrace.ts`)
+  The days are read once, at the close that leaves the account unfunded. The running grace moves only through `billing.accounts.modify_grace`, which is not a funding decision: `lastDecisionDate` stays, else payments dated before today would be refused (rule 17). "Passed" is judged against the later of today (UTC) and `lastDecisionDate`, because a bill can be run early on a future date.
+
 - **A widget in a host's detail spot must reload with the host's record, not with one field of it: the record changes in ways that field does not show.** (2026-12-21, fix/subscription-billing-card-refresh, `widgets/injection/subscription-billing-account/widget.client.tsx`)
   The connector's Billing account card on the CPQ subscription page loaded on `[subscriptionId, status]`. A Walix plan change keeps the subscription `active` but can start installation grace (billing `onShortfall: 'grace'`), so the page reloaded the subscription and its items while the card kept showing "Funded" until a full reload. The card now depends on `context.record`: the host sets a new object on every load or reload, and `InjectionSpot` copies the context shallowly, so the reference is stable between renders and changes only on a real reload.
 
@@ -46,3 +52,5 @@ Format and rules: [README.md](README.md). Newest first.
 
 - **Prepaid statements bucket the ledger by `created_at`, but period-close charges are stamped at run time.** (2026-11-18, #138)
   A catch-up or future-dated run creates charges long after (or before) their bill date. Attribute charges by `metadata.bill_date`, never by `created_at`, when computing a balance at a bill date (`sumLedgerBefore` in `prepaidPeriodClose.ts`).
+- **A dialog that opens `useConfirmDialog` from its own Ctrl/Cmd+Enter handler must stop the event there: the question listens on `window` for the same keys, so one key press opened and confirmed it.** (2026-12-28, Walix iteration 5, `components/ModifyPeriodDialog.tsx`)
+  One Ctrl+Enter on a passed date suspended the account without a question. The handler calls `stopPropagation()`, repeated Enter presses (a held key) are dropped while the question is open, and the form ignores "outside" clicks made in the question. Test destructive questions with the keyboard, not only with the mouse.

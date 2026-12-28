@@ -55,7 +55,7 @@ function getEm(ctx: CommandRuntimeContext): EntityManager {
   return (ctx.container.resolve('em') as EntityManager).fork()
 }
 
-async function loadReserveAccount(
+export async function loadReserveAccount(
   em: EntityManager,
   scope: { tenantId: string; organizationId: string },
   accountId: string,
@@ -146,7 +146,7 @@ const releaseReservationIncreaseCommand: CommandHandler<BillingReservationReleas
  * both inputs of the account list filters (`hasShortfall`, `fundingState`,
  * `needsAttention`): clear the cached pages after the commit.
  */
-async function clearAccountList(ctx: CommandRuntimeContext, account: BillingAccount, reason: string): Promise<void> {
+export async function clearAccountList(ctx: CommandRuntimeContext, account: BillingAccount, reason: string): Promise<void> {
   await invalidateBillingListCache(
     ctx.container,
     BILLING_CACHE_RESOURCES.account,

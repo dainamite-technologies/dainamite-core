@@ -159,7 +159,7 @@ describe('buildAccountListFilters', () => {
   it('keeps the existing column filters', async () => {
     const filters = await buildAccountListFilters(
       { customerKind: 'person', currencyCode: 'eur', billCycle: 'monthly', billingMode: 'prepaid', isActive: false, search: ' 50%_off ' },
-      ctx(),
+      ctx({ em: { execute: async (sql: string) => (sql.includes('DISTINCT t.name') ? [{ value: '50%_off deal' }] : []) } }),
       fetchers({}),
     )
     expect(filters).toEqual({
@@ -168,7 +168,7 @@ describe('buildAccountListFilters', () => {
       bill_cycle: { $eq: 'monthly' },
       billing_mode: { $eq: 'prepaid' },
       is_active: { $eq: false },
-      name: { $ilike: '%50\\%\\_off%' },
+      $or: expect.arrayContaining([{ name: { $in: ['50%_off deal', '50%_off deal'] } }]),
     })
   })
 })

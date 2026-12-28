@@ -42,6 +42,7 @@ import { invoicePdfHref, resolveInvoiceReturnTarget } from '../../../../lib/navi
 import { CreateMemoDialog } from '../../../../components/CreateMemoDialog'
 import { groupVatSummary, type VatSummaryGroup } from '../../../../lib/vatSummary'
 import { normalizeTaxCategories, type TaxCategory } from '../../../../lib/taxCategories'
+import { useServicePeriodEnd } from '../../../../components/useBillingDisplaySettings'
 
 // Spec 0: billing_invoices / billing_invoice_lines field names.
 type BillingInvoice = {
@@ -175,6 +176,7 @@ function formatMoney(value: string, currency: string, locale: string | null | un
 export default function BillingInvoiceDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   // OM serves backend pages through a catch-all route — the dynamic
   // `[id]` segment arrives as a page prop; `useParams()` is the fallback.
   const urlParams = useParams<{ id: string }>()
@@ -633,7 +635,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           const operatorAdded = row.original.metadata?.operator_added === true
           return (
             <div className="flex flex-col gap-1">
-              <span>{row.original.description ? localizeDescriptionPeriod(row.original.description, (day) => formatBillingDay(day, locale)) : '—'}</span>
+              <span>{row.original.description ? localizeDescriptionPeriod(row.original.description, (day) => formatBillingDay(day, locale), periodEnd) : '—'}</span>
               <InvoiceLineExtras
                 description={row.original.description}
                 servicePeriodStart={row.original.service_period_start}
@@ -720,7 +722,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
         },
       },
     ],
-    [canEditLines, handleRemoveLine, t, locale],
+    [canEditLines, handleRemoveLine, t, locale, periodEnd],
   )
 
   const dialogInitial = React.useMemo<Partial<LineFormValues> | undefined>(() => {
@@ -880,7 +882,7 @@ export default function BillingInvoiceDetailPage(props: { params?: { id?: string
           <DetailCard>
             <DetailField label={t('billing.invoices.detail.field.period', 'Bill period')}>
               {formatBillingDay(invoice.period_start, locale)} →{' '}
-              {formatBillingDay(invoice.period_end, locale)}
+              {periodEnd(invoice.period_end)}
             </DetailField>
             <DetailField label={t('billing.invoices.detail.field.bill_run', 'Bill Run')}>
               {invoice.bill_run_id ? (

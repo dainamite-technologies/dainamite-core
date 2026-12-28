@@ -110,8 +110,8 @@ cache'owane).
 ### 2a. Przeglądanie listy
 1. Kliknij **Billing → Billing Items** — zobaczysz **10 pozycji**.
 2. Kolumna *Type* pokazuje tag: `recurring`, `one_time` lub `usage`.
-3. W pole **Search** wpisz fragment opisu, np. `Hosting` — lista
-   filtruje po opisie.
+3. W pole **Search** wpisz fragment opisu, np. `Hosting`, nazwę konta, typ,
+   status albo datę: lista szuka po wszystkich widocznych kolumnach.
 4. Kliknij **Filters** → *Type* = `recurring` → **Apply**.
 
 ### 2b. Tworzenie pozycji

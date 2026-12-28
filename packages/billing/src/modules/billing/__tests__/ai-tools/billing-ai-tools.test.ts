@@ -104,6 +104,7 @@ const TOOL_ROUTES: Array<[string, Array<[string, string]>]> = [
   ['billing.preview_reservation', [['POST', 'api/accounts/[id]/reservation/preview/route.ts']]],
   ['billing.increase_reservation', [['POST', 'api/accounts/[id]/reservation/increase/route.ts']]],
   ['billing.release_reservation_increase', [['POST', 'api/accounts/[id]/reservation/release-increase/route.ts']]],
+  ['billing.modify_grace', [['POST', 'api/accounts/[id]/funding/modify-grace/route.ts']]],
   ['billing.run_funding_check', [['POST', 'api/funding-check/route.ts']]],
 ]
 
@@ -142,6 +143,7 @@ describe('billing AI tool registry', () => {
       'billing.end_item_status',
       'billing.import_payments',
       'billing.increase_reservation',
+      'billing.modify_grace',
       'billing.post_bill_run_drafts',
       'billing.record_payment',
       'billing.record_wallet_payment',
@@ -619,6 +621,29 @@ describe('funded prepaid tools (spec 2026-12-10, UC-B2)', () => {
 
     mockRun.mockResolvedValueOnce(fail(409, 'The wallet does not hold enough available money for this increase'))
     await expect(increaseTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-11' }))).rejects.toThrow(/available money/)
+  })
+
+  it('billing.modify_grace fails closed without approval, posts only the given fields, and suspends only when asked', async () => {
+    const graceTool = tool('billing.modify_grace')
+    expect(graceTool.inputSchema.safeParse({ accountId: ACCOUNT_ID }).success).toBe(false)
+    expect(graceTool.inputSchema.safeParse({ accountId: ACCOUNT_ID, renewalGraceDays: 28 }).success).toBe(false)
+    const input = graceTool.inputSchema.parse({ accountId: ACCOUNT_ID, graceUntil: '2027-01-18' })
+    await expect(graceTool.handler(input, makeToolContext())).rejects.toThrow(/approval card/)
+    expect(mockRun).not.toHaveBeenCalled()
+
+    const path = `/billing/accounts/${ACCOUNT_ID}/funding/modify-grace`
+    mockRun.mockResolvedValueOnce(ok({ state: 'grace', graceUntil: '2027-01-18', outcome: 'grace_changed' }))
+    await graceTool.handler(input, makeToolContext({ approvedPendingActionId: 'pa-21' }))
+    expect(mockRun).toHaveBeenLastCalledWith({ method: 'POST', path, body: { graceUntil: '2027-01-18' } })
+
+    mockRun.mockResolvedValueOnce(ok({ state: 'lapsed', outcome: 'lapsed' }))
+    const both = graceTool.inputSchema.parse({ accountId: ACCOUNT_ID, graceUntil: '2027-01-17', renewalGraceDays: null, suspendIfPassed: true })
+    await graceTool.handler(both, makeToolContext({ approvedPendingActionId: 'pa-22' }))
+    expect(mockRun).toHaveBeenLastCalledWith({
+      method: 'POST',
+      path,
+      body: { graceUntil: '2027-01-17', renewalGraceDays: null, confirmLapse: true },
+    })
   })
 
   it('billing.run_funding_check fails closed without approval and posts the processing date once approved', async () => {

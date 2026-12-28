@@ -31,7 +31,7 @@ export const listOrdersInput = z.object({
     .optional()
     .describe('CPQ order status filter.'),
   currencyCode: z.string().trim().min(3).max(3).optional().describe('ISO 4217 currency filter.'),
-  search: z.string().trim().optional().describe('Free-text match on order number or customer.'),
+  search: z.string().trim().optional().describe('Matches any column of the list: order number, customer name, status words, currency, dates, totals.'),
   sortField: z.enum(['createdAt', 'updatedAt', 'cpqStatus', 'activatedAt', 'currencyCode']).optional().describe('Sort column (default createdAt).'),
   sortDir: sortDirField,
   page: pageField,

@@ -9,6 +9,7 @@ import {
 } from '@open-mercato/shared/lib/auth/organizationScope'
 import { buildQueryParams } from '@open-mercato/shared/lib/crud/query-params'
 import {
+  PAYMENT_STATUSES,
   billingPaymentListQuerySchema,
   paymentExternalReferenceSchema,
   paymentMethodSchema,
@@ -16,11 +17,12 @@ import {
 } from '../../data/validators'
 import { customerAccountsClause } from '../../lib/customerAccountsFilter'
 import { runCommandRoute } from '../../lib/commandRoute'
+import { buildListSearch, searchSql, type SearchColumns } from '../../lib/listSearch'
 
 /**
  * `GET /api/billing/payments` — the payment register (Spec C), newest first.
  * Filters: status, billAccountId, customerId (+ customerKind), importId, receivedFrom / receivedTo,
- * search (reference / payer name / payer account). Rows carry the account
+ * search (every column of the list, plus the payer account). Rows carry the account
  * name (joined). Hand-written SQL like the invoice list.
  *
  * `POST /api/billing/payments` — manual payment entry (`billing.payments.create`).
@@ -29,6 +31,21 @@ import { runCommandRoute } from '../../lib/commandRoute'
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['billing.payment.view'] },
   POST: { requireAuth: true, requireFeatures: ['billing.payment.manage'] },
+}
+
+/** The columns of the payments list, for `?search=`. */
+const PAYMENT_SEARCH_COLUMNS: SearchColumns = {
+  text: ['p.reference', 'p.payer_name', 'p.payer_account', 'p.currency_code'],
+  ids: ['p.id', 'p.bill_account_id'],
+  account: 'p.bill_account_id',
+  amounts: ['p.amount', 'p.unallocated_amount'],
+  days: ['p.received_at'],
+  labels: [
+    {
+      field: 'p.status',
+      options: PAYMENT_STATUSES.map((status) => [status, `billing.payments.status.${status}`, status.replace(/_/g, ' ')] as const),
+    },
+  ],
 }
 
 export type BillingPaymentRow = {
@@ -80,10 +97,15 @@ export async function GET(req: Request) {
       where.push(customer.sql)
       params.push(...customer.params)
     }
-    if (query.search) {
-      const like = `%${query.search.replace(/[%_\\]/g, (m) => `\\${m}`)}%`
-      where.push('(p.reference ILIKE ? OR p.payer_name ILIKE ? OR p.payer_account ILIKE ?)')
-      params.push(like, like, like)
+    const search = await buildListSearch(query.search, PAYMENT_SEARCH_COLUMNS, {
+      em,
+      tenantId: auth.tenantId,
+      organizationIds: [organizationId],
+    })
+    if (search) {
+      const match = searchSql(search)
+      where.push(match.sql)
+      params.push(...match.params)
     }
     const whereSql = where.join(' AND ')
     const totalRows = (await em.execute(`SELECT COUNT(*)::int AS total FROM billing_payments p WHERE ${whereSql}`, params)) as unknown as Array<{ total: number }>
@@ -144,7 +166,7 @@ export const openApi = {
         'Payment register (bank CSV lines, manual entries, gateway captures). Filters: status ' +
         '(`unmatched | matched | partially_allocated | allocated | ignored | converted_to_topup`), billAccountId, ' +
         'customerId (all not deleted accounts of one CRM person or company; optional customerKind narrows it; payments ' +
-        'without an account have no customer), importId, receivedFrom / receivedTo (YYYY-MM-DD), search (reference, payer). pageSize ≤ 100.',
+        'without an account have no customer), importId, receivedFrom / receivedTo (YYYY-MM-DD), search (every column: reference, payer, account name, status, date, amounts). pageSize ≤ 100.',
       query: billingPaymentListQuerySchema,
       errors: [{ status: 400, description: 'Invalid query (for example customerKind without customerId)' }],
     },

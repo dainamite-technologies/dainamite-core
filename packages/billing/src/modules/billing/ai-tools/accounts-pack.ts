@@ -34,7 +34,7 @@ export const ACCOUNT_VIEW_FEATURE = 'billing.account.view'
 
 export const listAccountsInput = z.object({
   ...listPaginationInput,
-  search: z.string().trim().max(200).optional().describe('Free-text match on the account name.'),
+  search: z.string().trim().max(200).optional().describe('Matches any column of the list: account or customer name, currency, status words, dates, amounts.'),
   customerId: z.string().trim().optional().describe('Restrict to accounts of this customer (CRM person or company id).'),
   customerKind: z.enum(CUSTOMER_KINDS).optional().describe('Customer type: company or person.'),
   currencyCode: z.string().trim().length(3).optional().describe('ISO 4217 currency code, e.g. EUR.'),

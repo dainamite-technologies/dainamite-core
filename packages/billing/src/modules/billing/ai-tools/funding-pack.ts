@@ -9,6 +9,8 @@
  * - `billing.increase_reservation` / `billing.release_reservation_increase`
  *   (mutations, approval card first, see `mutation-pack.ts` for the contract):
  *   `POST .../reservation/increase` and `.../reservation/release-increase`.
+ * - `billing.modify_grace` (mutation, Walix iteration 5): the last day of the
+ *   running grace and / or the renewal grace days, `POST .../funding/modify-grace`.
  * - `billing.run_funding_check` (mutation, UC-B3 rule 15): lapses accounts
  *   past their grace, restores funded ones, `POST /api/billing/funding-check`.
  */
@@ -24,11 +26,13 @@ import {
   runBillingOperation,
 } from './_shared'
 import { billingEntityIds } from '../data/entityIds'
+import { MAX_GRACE_DAYS } from '../lib/graceDates'
 import { BILLING_ITEM_TYPES, CHARGE_TIMINGS } from '../data/validators'
 import { asBillingTool, type BillingAiToolDefinition } from './types'
 
 export const FUNDING_VIEW_FEATURE = 'billing.funding.view'
 export const FUNDING_MANAGE_FEATURE = 'billing.funding.manage'
+const ACCOUNT_MANAGE_FEATURE = 'billing.account.manage'
 
 type Figures = Record<string, unknown>
 
@@ -246,6 +250,94 @@ export const releaseReservationIncreaseTool = defineAiTool<ReleaseReservationInc
 })
 
 /* ------------------------------------------------------------------------ */
+/*  billing.modify_grace                                                     */
+/* ------------------------------------------------------------------------ */
+
+export const modifyGraceInput = z
+  .object({
+    accountId: z.string().uuid().describe('Prepaid billing account id (UUID).'),
+    graceUntil: isoDateInput
+      .optional()
+      .describe('YYYY-MM-DD: new last day of the grace the account is in now (up to 27 days after unfundedFrom).'),
+    renewalGraceDays: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_GRACE_DAYS)
+      .nullable()
+      .optional()
+      .describe('Grace days of the following periods, 0 to 27; null = the organization default. Never changes the running grace.'),
+    suspendIfPassed: z
+      .boolean()
+      .optional()
+      .describe('Set true only when the operator accepts that a graceUntil that has already passed suspends the account.'),
+  })
+  .strict()
+  .refine((input) => input.graceUntil !== undefined || input.renewalGraceDays !== undefined, {
+    message: 'graceUntil or renewalGraceDays is required',
+  })
+export type ModifyGraceInput = z.infer<typeof modifyGraceInput>
+
+const MODIFY_GRACE = {
+  name: 'billing.modify_grace',
+  requiredFeatures: [FUNDING_MANAGE_FEATURE, ACCOUNT_MANAGE_FEATURE],
+}
+
+export const modifyGraceTool = defineAiTool<ModifyGraceInput, Figures>({
+  name: MODIFY_GRACE.name,
+  displayName: 'Modify grace period',
+  description:
+    'Change the grace of a funded prepaid account: graceUntil moves the last day of the grace it is in now, ' +
+    'renewalGraceDays sets the grace of the following periods. A graceUntil that has already passed is refused unless ' +
+    'suspendIfPassed is true; then the account lapses at once and its services are suspended. Requires the operator ' +
+    'to approve the preview card. Returns { state, graceUntil, renewalGraceDays, outcome }.',
+  inputSchema: modifyGraceInput,
+  requiredFeatures: [...MODIFY_GRACE.requiredFeatures],
+  tags: ['write', 'billing'],
+  isMutation: true,
+  isDestructive: true,
+  loadBeforeRecord: async (rawInput): Promise<AiToolLoadBeforeSingleRecord | null> => {
+    const input = modifyGraceInput.parse(rawInput)
+    return {
+      recordId: input.accountId,
+      entityType: billingEntityIds.account,
+      recordVersion: null,
+      before: {},
+      after: {
+        ...(input.graceUntil ? { graceUntil: input.graceUntil } : {}),
+        ...(input.renewalGraceDays !== undefined
+          ? { renewalGraceDays: input.renewalGraceDays ?? 'organization default' }
+          : {}),
+        ...(input.suspendIfPassed ? { suspendIfPassed: true } : {}),
+      },
+      display: {
+        fieldLabels: {
+          graceUntil: 'Grace until (current period)',
+          renewalGraceDays: 'Renewal grace days (following periods)',
+          suspendIfPassed: 'Suspend the account when the day has passed',
+        },
+      },
+    }
+  },
+  handler: async (rawInput, ctx) => {
+    assertTenantScope(ctx)
+    assertApprovedMutation(ctx, MODIFY_GRACE.name)
+    const input = modifyGraceInput.parse(rawInput)
+    const response = await runBillingOperation<Figures>(ctx, MODIFY_GRACE, {
+      method: 'POST',
+      path: `/billing/accounts/${input.accountId}/funding/modify-grace`,
+      body: {
+        ...(input.graceUntil ? { graceUntil: input.graceUntil } : {}),
+        ...(input.renewalGraceDays !== undefined ? { renewalGraceDays: input.renewalGraceDays } : {}),
+        ...(input.suspendIfPassed ? { confirmLapse: true } : {}),
+      },
+    })
+    if (!response.success) throw new Error(failureMessage(response, 'Failed to change the grace period'))
+    return response.data ?? {}
+  },
+})
+
+/* ------------------------------------------------------------------------ */
 /*  billing.run_funding_check                                                */
 /* ------------------------------------------------------------------------ */
 
@@ -302,6 +394,7 @@ export const fundingAiTools: BillingAiToolDefinition[] = [
   asBillingTool(previewReservationTool),
   asBillingTool(increaseReservationTool),
   asBillingTool(releaseReservationIncreaseTool),
+  asBillingTool(modifyGraceTool),
   asBillingTool(runFundingCheckTool),
 ]
 

@@ -20,6 +20,7 @@ import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { DetailCard, DetailField } from '../../../../components/DetailFields'
 import { statementStatusVariant } from '../page'
+import { useServicePeriodEnd } from '../../../../components/useBillingDisplaySettings'
 
 type BreakdownEntry = {
   billing_item_id: string
@@ -62,6 +63,7 @@ type StatementRow = {
 export default function BillingStatementDetailPage(props: { params?: { id?: string } }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const urlParams = useParams<{ id: string }>()
   const statementId = (props.params?.id ?? urlParams?.id ?? '') as string
 
@@ -126,7 +128,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
         header: t('billing.statements.breakdown.service_period', 'Service period'),
         cell: ({ row }) =>
           row.original.service_period_start
-            ? `${formatBillingDay(row.original.service_period_start, locale)} → ${row.original.service_period_end ? formatBillingDay(row.original.service_period_end, locale) : '…'}`
+            ? `${formatBillingDay(row.original.service_period_start, locale)} → ${row.original.service_period_end ? periodEnd(row.original.service_period_end) : '…'}`
             : '—',
       },
       {
@@ -163,7 +165,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
         cell: ({ row }) => <span className="font-mono tabular-nums">{money(row.original.amount)}</span>,
       },
     ],
-    [showVat, t, money, locale],
+    [showVat, t, money, locale, periodEnd],
   )
   const vatColumns = React.useMemo<ColumnDef<VatSummaryEntry>[]>(
     () => [
@@ -219,7 +221,7 @@ export default function BillingStatementDetailPage(props: { params?: { id?: stri
         mode="detail"
         backHref="/backend/billing/statements"
         entityTypeLabel={t('billing.statements.detail.title', 'Statement')}
-        title={`${formatBillingDay(row.period_start, locale)} – ${formatBillingDay(row.period_end, locale)}`}
+        title={`${formatBillingDay(row.period_start, locale)} – ${periodEnd(row.period_end)}`}
         statusBadge={
           <Tag variant={statementStatusVariant(row.status)}>
             {t(`billing.statements.status.${row.status}`, row.status)}

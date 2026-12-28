@@ -16,6 +16,7 @@ import { apiCall, apiCallOrThrow, readApiResultOrThrow } from '@open-mercato/ui/
 import { normalizeCrudServerError } from '@open-mercato/ui/backend/utils/serverErrors'
 import { Plus, Trash2 } from 'lucide-react'
 import { IconButton } from '@open-mercato/ui/primitives/icon-button'
+import { forgetBillingDisplaySettings } from '../../../components/useBillingDisplaySettings'
 import { DOCUMENT_SERIES, type DocumentSeries } from '../../../lib/numbering'
 import { SUPPORTED_INVOICE_LANGUAGES } from '../../../lib/invoiceLanguages'
 import { MAX_TAX_CATEGORIES, TAX_CATEGORY_CODE_PATTERN, type TaxCategory } from '../../../lib/taxCategories'
@@ -390,7 +391,7 @@ export default function BillingSettingsPage() {
         defaultRenewalGraceDays: t('billing.settings.prepaid.renewal_grace_days', 'Renewal grace (days)'),
         defaultInstallationGraceDays: t('billing.settings.prepaid.installation_grace_days', 'Installation grace (days)'),
         unfundedDaysPolicy: t('billing.settings.prepaid.unfunded_days_policy', 'Unfunded days on reactivation'),
-        servicePeriodEndDisplay: t('billing.settings.document.period_end', 'Service period end on documents'),
+        servicePeriodEndDisplay: t('billing.settings.document.period_end', 'Service period end on documents and screens'),
       }
       const root = field.split('.')[0]
       const rest = field.slice(root.length + 1)
@@ -408,6 +409,7 @@ export default function BillingSettingsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...values, sellerAddress: addressPayload(values.sellerAddress) }),
       })
+      forgetBillingDisplaySettings()
       flash(t('billing.settings.saved', 'Billing settings saved'), 'success')
       await load()
     } catch (err) {
@@ -588,7 +590,7 @@ export default function BillingSettingsPage() {
               </label>
               <div className="flex flex-col gap-2 text-sm sm:col-span-2">
                 <span className="text-muted-foreground" id="billing-settings-period-end">
-                  {t('billing.settings.document.period_end', 'Service period end on documents')}
+                  {t('billing.settings.document.period_end', 'Service period end on documents and screens')}
                 </span>
                 <RadioGroup
                   aria-labelledby="billing-settings-period-end"
@@ -601,7 +603,7 @@ export default function BillingSettingsPage() {
                     label={t('billing.settings.document.period_end.last_day', 'Last day of the period')}
                     description={t(
                       'billing.settings.document.period_end.last_day_help',
-                      'A November period prints as 01/11 to 30/11.',
+                      'A November period reads 01/11 to 30/11.',
                     )}
                   />
                   <RadioField
@@ -609,7 +611,7 @@ export default function BillingSettingsPage() {
                     label={t('billing.settings.document.period_end.next_day', 'Day after the period')}
                     description={t(
                       'billing.settings.document.period_end.next_day_help',
-                      'A November period prints as 01/11 to 01/12. Display only: stored periods and the admin screens keep the last day.',
+                      'A November period reads 01/11 to 01/12. Display only: what is charged does not change.',
                     )}
                   />
                 </RadioGroup>

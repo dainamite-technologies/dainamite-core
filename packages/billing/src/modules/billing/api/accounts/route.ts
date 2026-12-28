@@ -8,6 +8,8 @@ import { BillingAccount } from '../../data/entities'
 import { fetchAccountFinancials, financialsOrZero } from '../../lib/accountFinancials'
 import { ACCOUNT_LIST_JOINS, buildAccountListFilters, enrichAccountListRows } from '../../lib/accountIssues'
 import { billingEntityIds } from '../../data/entityIds'
+import type { CustomerQueryEngine } from '../../lib/customerSearch'
+import { crudSearchScope } from '../../lib/listSearch'
 import { DEFAULT_INVOICE_LANGUAGE, INVOICE_LANGUAGE_CODES } from '../../lib/invoiceLanguages'
 import {
   BILL_CYCLES,
@@ -133,11 +135,9 @@ const crud = makeCrudRoute({
     // on `billing_account_funding` (`lib/accountIssues.ts`).
     joins: ACCOUNT_LIST_JOINS,
     buildFilters: async (query, ctx) => {
-      const organizationIds = ctx.organizationIds ?? (ctx.selectedOrganizationId ? [ctx.selectedOrganizationId] : [])
       return buildAccountListFilters(query, {
-        em: ctx.container.resolve<EntityManager>('em'),
-        tenantId: ctx.auth?.tenantId ?? null,
-        organizationIds,
+        ...crudSearchScope(ctx),
+        queryEngine: ctx.container.resolve<CustomerQueryEngine>('queryEngine'),
       })
     },
   },

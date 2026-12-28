@@ -7,6 +7,7 @@ import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { BillingAccount, BillingItem } from '../../data/entities'
 import { loadPhasesByItem, loadStatusPeriodsByItem, serializePhases, serializeStatusPeriod } from '../../lib/itemSchedules'
 import { billingEntityIds } from '../../data/entityIds'
+import { buildListSearch, crudSearchScope, searchFilter, type SearchColumns } from '../../lib/listSearch'
 import {
   billingItemCreateSchema,
   billingItemListQuerySchema,
@@ -112,6 +113,35 @@ const itemCreateResponseSchema = z.object({
   deduplicated: z.boolean(),
 })
 
+/** The columns of the items list, for `?search=`. */
+const ITEM_SEARCH_COLUMNS: SearchColumns = {
+  table: 'billing_items',
+  text: ['description', 'uom_code'],
+  ids: ['id', 'bill_account_id', 'subscription_id'],
+  account: 'bill_account_id',
+  days: ['bill_start_date', 'bill_end_date'],
+  labels: [
+    {
+      field: 'type',
+      options: [
+        ['one_time', 'billing.items.type.one_time', 'One-time'],
+        ['recurring', 'billing.items.type.recurring', 'Recurring'],
+        ['usage', 'billing.items.type.usage', 'Usage'],
+      ],
+    },
+    {
+      field: 'charge_timing',
+      options: [
+        ['in_advance', 'billing.items.charge_timing.in_advance', 'In advance'],
+        ['in_arrears', 'billing.items.charge_timing.in_arrears', 'In arrears'],
+      ],
+      // The list shows the timing of recurring items only.
+      when: { field: 'type', op: 'in', value: ['recurring'] },
+    },
+    { field: 'is_active', options: [[true, 'billing.common.active', 'Active'], [false, 'billing.common.inactive', 'Inactive']] },
+  ],
+}
+
 const rawBodySchema = z.object({}).passthrough()
 
 const crud = makeCrudRoute({
@@ -161,16 +191,12 @@ const crud = makeCrudRoute({
       billStartDate: 'bill_start_date',
       billEndDate: 'bill_end_date',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       // `?id=<uuid>` narrows the list to one row — the detail page
       // reads a single item through this filter.
       if (typeof query.id === 'string' && query.id) {
         filters.id = { $eq: query.id }
-      }
-      if (typeof query.search === 'string' && query.search.trim()) {
-        const pattern = `%${query.search.trim().replace(/[%_]/g, (m) => `\\${m}`)}%`
-        filters.description = { $ilike: pattern }
       }
       if (typeof query.billAccountId === 'string' && query.billAccountId) {
         filters.bill_account_id = { $eq: query.billAccountId }
@@ -194,7 +220,11 @@ const crud = makeCrudRoute({
           { bill_end_date: { $gte: query.activeAt } },
         ]
       }
-      return filters
+      const search = searchFilter(await buildListSearch(query.search, ITEM_SEARCH_COLUMNS, crudSearchScope(ctx, query.billAccountId)))
+      if (!filters.$or || Object.keys(search).length === 0) return { ...filters, ...search }
+      // Both the validity window and the search are an OR: keep both.
+      const { $or: window, ...rest } = filters
+      return { ...rest, $and: [{ $or: window }, search] }
     },
   },
   actions: {

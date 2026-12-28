@@ -4,9 +4,11 @@ import { withScopedPayload } from '@open-mercato/shared/lib/api/scoped'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { BillingRun } from '../../data/entities'
 import { billingEntityIds } from '../../data/entityIds'
+import { buildListSearch, crudSearchScope, searchFilter, type SearchColumns } from '../../lib/listSearch'
 import {
   billingRunListQuerySchema,
   billingRunTriggerSchema,
+  BILL_RUN_STATUSES,
 } from '../../data/validators'
 import { createBillingCrudOpenApi, createPagedListResponseSchema } from '../openapi'
 
@@ -58,6 +60,25 @@ const triggerResponseSchema = z.object({
   outcomesCount: z.number().int().nonnegative(),
 })
 
+/** The columns of the bill runs list, for `?search=`. */
+const RUN_SEARCH_COLUMNS: SearchColumns = {
+  ids: ['id', 'parent_run_id'],
+  days: ['as_of_date'],
+  instants: ['started_at', 'finished_at'],
+  labels: [
+    {
+      field: 'status',
+      options: BILL_RUN_STATUSES.map((status) => [status, `billing.runs.status.${status}`, status.replace(/_/g, ' ')] as const),
+    },
+    {
+      field: 'triggered_by',
+      options: [['manual', 'billing.runs.trigger.manual', 'Manual'], ['schedule', 'billing.runs.trigger.schedule', 'Schedule']],
+    },
+    { field: 'dry_run', options: [[true, 'billing.runs.mode.dry_run', 'Dry-run']] },
+    { field: 'test_mode', options: [[true, 'billing.runs.mode.test', 'Test']] },
+  ],
+}
+
 const rawBodySchema = z.object({}).passthrough()
 
 const crud = makeCrudRoute({
@@ -95,16 +116,12 @@ const crud = makeCrudRoute({
       asOfDate: 'as_of_date',
       createdAt: 'created_at',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       // `?id=<uuid>` narrows the list to one row — the detail page
       // reads a single Bill Run through this filter.
       if (typeof query.id === 'string' && query.id) {
         filters.id = { $eq: query.id }
-      }
-      // Run ids are UUIDs — search matches a pasted id exactly.
-      if (typeof query.search === 'string' && /^[0-9a-fA-F-]{36}$/.test(query.search.trim())) {
-        filters.id = { $eq: query.search.trim() }
       }
       if (typeof query.status === 'string') filters.status = { $eq: query.status }
       if (typeof query.triggeredBy === 'string') filters.triggered_by = { $eq: query.triggeredBy }
@@ -129,7 +146,9 @@ const crud = makeCrudRoute({
           { $lte: query.asOfDateTo },
         )
       }
-      return filters
+      // The list names a run `BILL_RUN_<as-of date>`: the date is what tells runs apart.
+      const search = typeof query.search === 'string' ? query.search.trim().replace(/^bill_run_?/i, '') : ''
+      return { ...filters, ...searchFilter(await buildListSearch(search, RUN_SEARCH_COLUMNS, crudSearchScope(ctx))) }
     },
   },
   actions: {

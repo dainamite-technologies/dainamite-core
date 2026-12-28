@@ -1148,6 +1148,7 @@ export const billingTransactionListQuerySchema = z
     type: z.enum(TRANSACTION_TYPES).optional(),
     createdFrom: z.coerce.date().optional(),
     createdTo: z.coerce.date().optional(),
+    search: z.string().trim().max(100).optional(),
   })
   .passthrough()
 
@@ -1171,6 +1172,7 @@ export const billingStatementListQuerySchema = z
     status: z.enum(STATEMENT_STATUSES).optional(),
     periodEndFrom: z.coerce.date().optional(),
     periodEndTo: z.coerce.date().optional(),
+    search: z.string().trim().max(100).optional(),
   })
   .passthrough()
 
@@ -1590,6 +1592,21 @@ export const billingReservationReleaseSchema = scopedSchema.extend({
   idempotencyKey: z.string().trim().min(1).max(255),
 })
 export type BillingReservationReleaseInput = z.infer<typeof billingReservationReleaseSchema>
+
+/** `POST /api/billing/accounts/{id}/funding/modify-grace` (Walix iteration 5, item 3). */
+export const billingModifyGraceSchema = scopedSchema
+  .extend({
+    accountId: z.string().uuid(),
+    /** The running grace: its new last day of service. */
+    graceUntil: isoDateString.optional(),
+    /** The last day the caller saw; refused when it changed meanwhile. */
+    expectedGraceUntil: isoDateString.optional(),
+    /** The following periods: the account's renewal grace days; null = the organization default. */
+    renewalGraceDays: graceDaysSchema.nullable().optional(),
+    /** Accepts that a last day in the past suspends the account now. */
+    confirmLapse: z.boolean().optional(),
+  })
+export type BillingModifyGraceInput = z.infer<typeof billingModifyGraceSchema>
 
 /**
  * A proposed item for the reservation preview (rule 5): the item-create

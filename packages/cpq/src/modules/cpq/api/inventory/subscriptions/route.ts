@@ -6,6 +6,7 @@ import {
   cpqInventorySubscriptionCreateSchema,
   cpqInventorySubscriptionUpdateSchema,
 } from '../../../data/validators'
+import { findCustomerIdsByName } from '../../../lib/listSearch'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS } from '../../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../../_helpers/requestId'
@@ -49,7 +50,10 @@ export async function GET(req: Request) {
     const billingCycle = url.searchParams.get('billingCycle')
     if (billingCycle) filters.billingCycle = billingCycle
     const search = url.searchParams.get('search')
-    if (search) filters.search = search
+    if (search) {
+      filters.search = search
+      filters.searchCustomerIds = await findCustomerIdsByName(ctx.container, search, scope)
+    }
     const expiringWithinDays = url.searchParams.get('expiringWithinDays')
     if (expiringWithinDays) {
       const n = Number(expiringWithinDays)

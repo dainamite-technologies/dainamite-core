@@ -8,10 +8,18 @@ import { CpqQuoteConfiguration } from '../../data/entities'
 import { SalesQuote } from '@open-mercato/core/modules/sales/data/entities'
 import { buildIlikeTerm } from '@open-mercato/shared/lib/db/buildIlikeTerm'
 import { resolveCustomerRefs } from '../../lib/customerDisplayName'
+import { enumLabels, findCustomerIdsByName, searchAlternatives, type SearchColumns } from '../../lib/listSearch'
+import { CPQ_STATUSES } from '../../services/types'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery } from '../_helpers/quoteRouteOpenApi'
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const QUOTE_SEARCH_COLUMNS: SearchColumns = {
+  currency: 'currencyCode',
+  ids: ['id', 'quoteId', 'customerId'],
+  summaryAmounts: ['nrcTotal', 'mrcTotal'],
+  instants: ['createdAt'],
+  labels: [{ field: 'cpqStatus', options: enumLabels('cpq.quotes.status', CPQ_STATUSES) }],
+}
 
 /**
  * Upper bound on sales quotes a quote-number search expands to. A search
@@ -66,17 +74,19 @@ export async function GET(req: Request) {
     // stay out of the list unless the caller asks for them.
     if (url.searchParams.get('includeInternal') !== 'true') filters.isInternal = false
 
-    // Search by quote number (case-insensitive substring, e.g. "00003" or
-    // "QUOTE-20261123-00003") or by an exact id (quote configuration id,
-    // sales quote id or customer id). The id columns are uuid, so a substring
+    // Search any column of the list, the quote number included
+    // (case-insensitive substring, e.g. "00003" or "QUOTE-20261123-00003"),
+    // or an exact id (quote configuration id, sales quote id or customer id). The id columns are uuid, so a substring
     // `$ilike` on them is a Postgres error (500); quote numbers live on the
     // sales quote, so they are matched there first.
     const search = url.searchParams.get('search')?.trim()
     if (search) {
-      const searchFilters: Record<string, unknown>[] = []
-      if (UUID_PATTERN.test(search)) {
-        searchFilters.push({ id: search }, { quoteId: search }, { customerId: search })
-      }
+      const searchFilters = await searchAlternatives(search, QUOTE_SEARCH_COLUMNS)
+      const customerIds = await findCustomerIdsByName(ctx.container, search, {
+        organizationId: ctx.organizationId,
+        tenantId: ctx.tenantId,
+      })
+      if (customerIds.length > 0) searchFilters.push({ customerId: { $in: customerIds } })
       const numberMatches = await ctx.em.find(
         SalesQuote,
         {

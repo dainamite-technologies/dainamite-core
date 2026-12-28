@@ -353,7 +353,7 @@ export default function CpqQuotesListPage() {
       columns={columns}
       filters={filters}
       pageSize={PAGE_SIZE}
-      searchPlaceholder={t('cpq.quotes.search.placeholder', 'Search by quote / customer id...')}
+      searchPlaceholder={t('cpq.quotes.search.placeholder', 'Search quotes...')}
       actions={
         <Button type="button" onClick={() => setShowCustomerPicker(true)} className="gap-1.5">
           <Plus className="h-4 w-4" />

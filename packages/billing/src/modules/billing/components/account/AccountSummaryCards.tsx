@@ -6,10 +6,10 @@ import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Stat, StatCard } from '../DetailFields'
 import { formatMoney } from '../InvoicesTable'
 import { formatBillingDay } from '../../lib/displayDate'
-import { dayRangeLabel } from '../../lib/itemLabels'
 import type { AccountWorkspaceSummary } from '../../lib/accountSummary'
 import type { CycleSpec } from '../../lib/billCycle'
 import { useBillCycleSummary } from './useBillCycleSummary'
+import { useServicePeriodEnd } from '../useBillingDisplaySettings'
 
 /**
  * Billing Account workspace header (Spec E §4 / Spec F, F8): what the
@@ -35,6 +35,7 @@ export function AccountSummaryCards({
 }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   const summarizeCycle = useBillCycleSummary()
 
   if (!summary) return null
@@ -110,7 +111,10 @@ export function AccountSummaryCards({
                 href={`/backend/billing/statements/${summary.prepaid.last_statement.id}`}
                 className="text-primary hover:underline"
               >
-                {dayRangeLabel(t, summary.prepaid.last_statement.period_start, summary.prepaid.last_statement.period_end, locale)}
+                {t('billing.items.range.closed', '{from} to {to}', {
+                  from: formatBillingDay(summary.prepaid.last_statement.period_start, locale),
+                  to: periodEnd(summary.prepaid.last_statement.period_end),
+                })}
               </Link>
             ) : (
               '-'

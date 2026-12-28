@@ -22,6 +22,9 @@ jest.mock('@open-mercato/ui/primitives/button', () => ({
 }))
 jest.mock('@open-mercato/ui/backend/utils/apiCall', () => ({ apiCall: () => new Promise(() => {}) }))
 
+let mockPeriodEnd = (iso: string) => iso
+jest.mock('../useBillingDisplaySettings', () => ({ useServicePeriodEnd: () => (iso: string) => mockPeriodEnd(iso) }))
+
 import { panelStateOf, ReservationPanel, ReservationPanelView } from '../ReservationPanel'
 
 const reservation = {
@@ -196,5 +199,23 @@ describe('ReservationPanelView', () => {
       funding: { mode: 'reserve', state: 'not_started', reservation: { ...reservation, requirement: '0.0000', reserved: '0.0000' } },
     })
     expect(html).toContain('Nothing to reserve yet')
+  })
+
+  it('offers Modify Period only to a role that may change it (iteration 5, item 3)', () => {
+    const state = { kind: 'ready' as const, funding: { mode: 'reserve' as const, state: 'grace' as const, graceUntil: '2027-01-22', reservation } }
+    expect(render(state)).not.toContain('Modify Period')
+    const html = renderToStaticMarkup(
+      <ReservationPanelView state={state} currencyCode="EUR" onRetry={() => undefined} onModify={() => undefined} />,
+    )
+    expect(html).toContain('Modify Period')
+  })
+
+  it('shows the period end the way the organization displays it (iteration 5, item 4)', () => {
+    mockPeriodEnd = (iso) => `next-day-of-${iso}`
+    try {
+      expect(render({ kind: 'ready', funding: { mode: 'reserve', state: 'funded', reservation } })).toContain('next-day-of-2026-05-31')
+    } finally {
+      mockPeriodEnd = (iso) => iso
+    }
   })
 })

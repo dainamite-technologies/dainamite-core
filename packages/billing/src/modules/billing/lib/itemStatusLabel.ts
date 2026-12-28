@@ -128,7 +128,7 @@ export function currentPhasePill(
   }
 }
 
-const CYCLE_TO_UNIT = { daily: 'day', weekly: 'week', monthly: 'month', annually: 'year' } as const
+export const CYCLE_TO_UNIT = { daily: 'day', weekly: 'week', monthly: 'month', annually: 'year' } as const
 export type OwnPeriodUnit = (typeof CYCLE_TO_UNIT)[keyof typeof CYCLE_TO_UNIT]
 
 /** "every N <unit>" for an item with its own billing period, or null (follows the account). */

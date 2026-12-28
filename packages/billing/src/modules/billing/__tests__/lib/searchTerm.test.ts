@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from '../../lib/searchTerm'
+import { cleanSearchTerm, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays, parseSearchMoney, searchWords, wordPattern } from '../../lib/searchTerm'
 
 const TODAY = new Date('2026-12-28T10:00:00Z')
 const DAY = [{ from: '2026-12-16', to: '2026-12-17' }]
@@ -35,11 +35,39 @@ describe('parseSearchAmounts', () => {
     ['COP 79,900', [79900, 79.9]],
     ['$1,234,567', [1234567]],
     ['-100', [-100]],
+    ['-$100', [-100]],
+    ['$-100', [-100]],
     ['12,5', [12.5]],
   ])('reads %p', (term, expected) => expect(parseSearchAmounts(term)).toEqual(expected))
 
   it.each(['Carlos', '2026-12-16', 'INV-1', '', '-', 'Plan 500 MB'])('does not read %p as an amount', (term) => {
     expect(parseSearchAmounts(term)).toEqual([])
+  })
+})
+
+describe('parseSearchMoney', () => {
+  const finds = (term: string, stored: number) =>
+    parseSearchMoney(term).some(({ min, max }) => Math.abs(stored) >= min && Math.abs(stored) < max)
+
+  it('finds a stored amount by the rounded amount the list shows', () => {
+    for (const [currency, locale] of [['COP', 'en'], ['COP', 'es'], ['EUR', 'de'], ['PLN', 'pl'], ['USD', 'en'], ['USD', 'es'], ['MXN', 'en'], ['CAD', 'en'], ['JPY', 'en']] as const) {
+      for (const stored of [33796.32, 192565.68, 77484.5, 0.4, 1000, 12.345]) {
+        const shown = new Intl.NumberFormat(locale, { style: 'currency', currency }).format(stored)
+        expect([shown, finds(shown, stored)]).toEqual([shown, true])
+      }
+    }
+  })
+
+  it('does not find a neighbour', () => {
+    expect(finds('33,796', 33796.5)).toBe(false)
+    expect(finds('33,796', 33795.49)).toBe(false)
+    expect(finds('33796.32', 33796.33)).toBe(false)
+    expect(finds('79,900.00', 79900.4)).toBe(false)
+    expect(finds('Carlos', 0)).toBe(false)
+  })
+
+  it('keeps the sign as typed', () => {
+    expect(parseSearchMoney('-100')).toEqual([{ min: 99.5, max: 100.5, negative: true }])
   })
 })
 
@@ -54,6 +82,33 @@ describe('matchesLabel', () => {
 
 it('escapes LIKE wildcards', () => {
   expect(likePattern('50%_a\\')).toBe('%50\\%\\_a\\\\%')
+})
+
+describe('words', () => {
+  const finds = (term: string, text: string) => searchWords(term).every((word) => new RegExp(wordPattern(word)).test(text))
+
+  it('finds a text by its words in any order, without case and accents', () => {
+    expect(finds('perez CARLOS', 'Carlos Pérez')).toBe(true)
+    expect(finds('Pérez', 'carlos perez')).toBe(true)
+    expect(finds('lodz', 'ŁÓDŹ Home')).toBe(true)
+    expect(finds('perez maria', 'Carlos Pérez')).toBe(false)
+    for (const name of ['Ørsted Fiber', 'Москва', 'Đorđe', 'Straße']) {
+      expect(finds(name, name)).toBe(true)
+      expect(finds(name.toLowerCase(), name)).toBe(true)
+    }
+  })
+
+  it('reads the signs of a term literally', () => {
+    expect(finds('50%', 'Promo 50% off')).toBe(true)
+    expect(finds('a.c', 'abc')).toBe(false)
+    for (const term of ['(x', '[a', 'a|b', '^', '$5', '{2}', '\\d', '*', '+1?', 'a-b']) expect(finds(term, `say ${term} here`)).toBe(true)
+  })
+
+  it('cleans a term of control characters', () => {
+    expect(cleanSearchTerm(' Car\u0000los\n')).toBe('Car los')
+    expect(cleanSearchTerm('\u0000')).toBe('')
+    expect(cleanSearchTerm(undefined)).toBe('')
+  })
 })
 
 it('is the same file in the cpq package', () => {

@@ -11,6 +11,7 @@ import { FormHeader } from '@open-mercato/ui/backend/forms'
 import { DetailHeaderActions } from '../../../../components/DetailHeaderActions'
 import { BILLING_BILL_RUN_HEADER_ACTIONS } from '../../../../lib/detailHeaderActions'
 import { BillingDataTable as DataTable } from '../../../../components/BillingDataTable'
+import { useLatestRequest } from '../../../../components/useLatestRequest'
 import { Tag } from '@open-mercato/ui/primitives/tag'
 import { Button } from '@open-mercato/ui/primitives/button'
 import { LoadingMessage, ErrorMessage } from '@open-mercato/ui/backend/detail'
@@ -145,6 +146,9 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   const [outcomesTotal, setOutcomesTotal] = React.useState(0)
   const [outcomesTotalPages, setOutcomesTotalPages] = React.useState(1)
   const [outcomesLoading, setOutcomesLoading] = React.useState(true)
+  const [outcomesSearch, setOutcomesSearch] = React.useState('')
+  const outcomeRequests = useLatestRequest()
+  const outcomesInFlight = React.useRef(false)
   const [retrying, setRetrying] = React.useState(false)
 
   const loadRun = React.useCallback(async () => {
@@ -170,6 +174,10 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   // `quiet`: a background refresh (polling) keeps the table on screen instead of flashing the loading state.
   const loadOutcomes = React.useCallback(async (options?: { quiet?: boolean }) => {
     if (!runId) return
+    // The next poll refreshes: a newer request would abort a slow search again and again.
+    if (options?.quiet && outcomesInFlight.current) return
+    const request = outcomeRequests.begin()
+    outcomesInFlight.current = true
     if (!options?.quiet) setOutcomesLoading(true)
     try {
       const params = new URLSearchParams({
@@ -177,16 +185,25 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
         page: String(outcomesPage),
         pageSize: '50',
       })
+      if (outcomesSearch.trim()) params.set('search', outcomesSearch.trim())
       const result = await readApiResultOrThrow<ListResponse<BillRunOutcome>>(
         `/api/billing/run-outcomes?${params.toString()}`,
+        { signal: request.signal },
       )
+      if (!request.isCurrent()) return
       setOutcomes(result.items ?? [])
       setOutcomesTotal(result.total ?? 0)
       setOutcomesTotalPages(result.totalPages ?? 1)
+    } catch (err) {
+      // A superseded (aborted) request is not an error.
+      if (request.isCurrent()) throw err
     } finally {
-      setOutcomesLoading(false)
+      if (request.isCurrent()) {
+        outcomesInFlight.current = false
+        setOutcomesLoading(false)
+      }
     }
-  }, [outcomesPage, runId])
+  }, [outcomeRequests, outcomesPage, outcomesSearch, runId])
 
   React.useEffect(() => {
     void loadRun()
@@ -204,6 +221,12 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
     }, RUNNING_POLL_MS)
     return () => clearInterval(timer)
   }, [isRunning, loadRun, loadOutcomes])
+  // The last poll can miss the final outcomes (skipped during a search, or read before the run ended).
+  const wasRunning = React.useRef(false)
+  React.useEffect(() => {
+    if (wasRunning.current && !isRunning) void loadOutcomes()
+    wasRunning.current = isRunning
+  }, [isRunning, loadOutcomes])
   useAppEvent(
     'billing.run.completed',
     (event) => {
@@ -491,13 +514,16 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
           ) : null}
 
           <div>
-            <h2 className="text-base font-semibold mb-2">
-              {t('billing.runs.outcomes.title', 'Per-account outcomes')}
-            </h2>
             <DataTable
+              title={t('billing.runs.outcomes.title', 'Per-account outcomes')}
               columns={outcomeColumns}
               data={outcomes}
               isLoading={outcomesLoading}
+              searchValue={outcomesSearch}
+              onSearchChange={(value) => {
+                setOutcomesPage(1)
+                setOutcomesSearch(value)
+              }}
               pagination={{
                 page: outcomesPage,
                 pageSize: 50,

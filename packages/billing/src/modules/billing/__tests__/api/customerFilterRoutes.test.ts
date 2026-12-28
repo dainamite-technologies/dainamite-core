@@ -76,7 +76,7 @@ it('keeps the parameter order with overdue, due dates and search on invoices', a
     new Request('http://localhost/api/billing/invoices?customerId=cust-1&testRun=false&overdue=true&dueFrom=2026-12-01&search=INV'),
   )
   const today = new Date().toISOString().slice(0, 10)
-  expect(listCalls()[0][1]).toEqual(['t-1', 'o-1', false, 't-1', 'o-1', 'cust-1', today, '2026-12-01', '%INV%', '%INV%', 'invoice'])
+  expect(listCalls()[0][1]).toEqual(['t-1', 'o-1', false, 't-1', 'o-1', 'cust-1', today, '2026-12-01', '%inv%', '%inv%', 'invoice'])
 })
 
 it('filters invoices on the email delivery state without shifting parameters', async () => {
@@ -84,7 +84,7 @@ it('filters invoices on the email delivery state without shifting parameters', a
   expect(res.status).toBe(200)
   const [countSql, countParams] = listCalls()[0]
   expect(countSql).toContain(`i.delivery_status = 'failed'`)
-  expect(countParams).toEqual(['t-1', 'o-1', '%INV%', '%INV%', 'invoice'])
+  expect(countParams).toEqual(['t-1', 'o-1', '%inv%', '%inv%', 'invoice'])
   const [itemsSql, itemsParams] = listCalls()[1]
   expect(itemsSql).toContain('AS delivery_status')
   expect((itemsSql.match(/\?/g) ?? []).length).toBe(itemsParams.length)

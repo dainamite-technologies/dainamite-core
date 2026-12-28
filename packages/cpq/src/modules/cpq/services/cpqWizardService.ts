@@ -2,6 +2,8 @@ import type { EntityManager } from '@mikro-orm/postgresql'
 import { z } from 'zod'
 import { invalidWizardStepTypeMessage, newInvalidStepTypeIndexes } from '../lib/wizardStepType'
 import { CpqWizardDefinition } from '../data/entities'
+import { anyOf, searchAlternatives, type SearchColumns } from '../lib/listSearch'
+import { cleanSearchTerm } from '../lib/searchTerm'
 import type { TenantScope } from './types'
 import type {
   WizardDefinitionResult,
@@ -12,6 +14,14 @@ import type {
 } from '../workflows/types'
 
 // ─── Helpers ────────────────────────────────────────────────────
+
+/** The columns of the wizards list, for `?search=`. */
+const WIZARD_SEARCH_COLUMNS: SearchColumns = {
+  text: ['code', 'name', 'description', 'surface'],
+  ids: ['id'],
+  versions: ['version'],
+  labels: [{ field: 'isActive', options: [[true, 'cpq.common.yes', 'Yes'], [false, 'cpq.common.no', 'No']] }],
+}
 
 function toDefinitionResult(entity: CpqWizardDefinition): WizardDefinitionResult {
   return {
@@ -56,14 +66,8 @@ export class DefaultCpqWizardService {
     if (filter.surface && filter.surface !== 'any') where.surface = filter.surface
     if (filter.isActive !== undefined) where.isActive = filter.isActive
 
-    const search = filter.search?.trim()
-    if (search) {
-      where.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
-        { description: { $ilike: `%${search}%` } },
-      ]
-    }
+    const search = cleanSearchTerm(filter.search)
+    if (search) Object.assign(where, anyOf(await searchAlternatives(search, WIZARD_SEARCH_COLUMNS)))
 
     const sortField = filter.sortField ?? 'createdAt'
     const sortDir = filter.sortDir === 'asc' ? 'asc' : 'desc'

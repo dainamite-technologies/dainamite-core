@@ -937,6 +937,7 @@ export const billingUsageListQuerySchema = z
     ...listPaginationBase,
     billAccountId: z.string().uuid().optional(),
     uomCode: z.string().optional(),
+    search: z.string().optional(),
     rated: queryBoolean, // true → already rated; false → unrated
     periodEndFrom: z.coerce.date().optional(),
     periodEndTo: z.coerce.date().optional(),

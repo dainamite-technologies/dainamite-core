@@ -75,6 +75,7 @@ export const listUsageInput = z.object({
   ...listPaginationInput,
   billAccountId: z.string().uuid().optional().describe('Restrict to the usage of one billing account.'),
   uomCode: z.string().trim().optional().describe('Unit of measure code, e.g. GB or API_CALL.'),
+  search: z.string().trim().max(200).optional().describe('Matches any column of the list: unit, description, source reference, account name, "rated" / "unrated", quantity, a day of the period.'),
   ratedOnly: z
     .boolean()
     .optional()
@@ -102,6 +103,7 @@ export const listUsageTool = defineApiBackedAiTool<ListUsageInput, unknown, Page
       query: buildListQuery(input, {
         billAccountId: input.billAccountId,
         uomCode: input.uomCode,
+        search: input.search,
         // z.coerce.boolean on the route reads "false" as true: send only the positive filter.
         rated: input.ratedOnly === true ? 'true' : undefined,
         periodEndFrom: input.periodEndFrom,

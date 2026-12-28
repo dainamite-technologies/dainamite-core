@@ -7,6 +7,8 @@ import { toDateColumn } from '../../lib/dateColumns'
 import type { OpenApiRouteDoc } from '@open-mercato/shared/lib/openapi'
 import { cpqErrorDoc, cpqPaginationQuery, cpqSortDirQuery, cpqDeleteByIdBody, cpqSuccessResponseSchema, CPQ_CRUD_WRITE_ERRORS, CPQ_CRUD_BY_ID_ERRORS } from '../_helpers/quoteRouteOpenApi'
 import { readTargetId } from '../_helpers/requestId'
+import { priceRuleSearch } from '../../lib/priceRuleSearch'
+import { cleanSearchTerm } from '../../lib/searchTerm'
 
 export const metadata = {
   GET: { requireAuth: true, requireFeatures: ['cpq.pricing.view'] },
@@ -79,15 +81,9 @@ export async function GET(req: Request) {
     if (isActiveParam === 'true') filters.isActive = true
     else if (isActiveParam === 'false') filters.isActive = false
 
-    // Free-text search across code, name, description (case-insensitive)
-    const search = url.searchParams.get('search')?.trim()
-    if (search) {
-      filters.$or = [
-        { code: { $ilike: `%${search}%` } },
-        { name: { $ilike: `%${search}%` } },
-        { description: { $ilike: `%${search}%` } },
-      ]
-    }
+    // Any column of the list.
+    const search = cleanSearchTerm(url.searchParams.get('search'))
+    if (search) Object.assign(filters, await priceRuleSearch(ctx.em, search, scope))
 
     // Configurable sort
     const ALLOWED_SORT_FIELDS = ['sortOrder', 'createdAt', 'updatedAt', 'code', 'name', 'ruleType'] as const

@@ -152,6 +152,7 @@ export const listRunOutcomesInput = z.object({
   billRunId: z.string().uuid().optional().describe('Outcomes of one Bill Run.'),
   billAccountId: z.string().uuid().optional().describe('Outcomes of one billing account across runs.'),
   status: z.enum(BILL_RUN_OUTCOME_STATUSES).optional().describe('Outcome status, e.g. failed.'),
+  search: z.string().trim().max(200).optional().describe('Needs billRunId or billAccountId. Matches any column of the list: status words, document number, error text; with billRunId the account name; with billAccountId the run mode, run day, as-of date and bill dates.'),
 })
 
 export type ListRunOutcomesInput = z.infer<typeof listRunOutcomesInput>
@@ -173,6 +174,7 @@ export const listRunOutcomesTool = defineApiBackedAiTool<ListRunOutcomesInput, u
         billRunId: input.billRunId,
         billAccountId: input.billAccountId,
         status: input.status,
+        search: input.search,
       }),
     }
   },

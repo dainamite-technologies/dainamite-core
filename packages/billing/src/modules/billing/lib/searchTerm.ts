@@ -24,6 +24,11 @@ export function isUuid(term: string): boolean {
   return UUID.test(term)
 }
 
+/** The term of a request: without control characters (Postgres refuses NUL in a text) and outer spaces. Empty = nothing to search. */
+export function cleanSearchTerm(search: unknown): string {
+  return typeof search === 'string' ? search.replace(/\p{Cc}/gu, ' ').trim() : ''
+}
+
 /** `%term%` with the LIKE wildcards of the term escaped. */
 export function likePattern(term: string): string {
   return `%${term.replace(/[%_\\]/g, (char) => `\\${char}`)}%`
@@ -32,6 +37,42 @@ export function likePattern(term: string): string {
 /** Lower case, without accents. */
 export function fold(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/Ł/g, 'L').toLowerCase().trim()
+}
+
+/** Accented Latin letters and the plain letter `fold` turns each into. */
+const ACCENTS = Array.from({ length: 0x180 - 0xc0 }, (_, index) => String.fromCharCode(0xc0 + index))
+  .map((letter) => [letter, fold(letter)] as const)
+  .filter(([, plain]) => /^[a-z]$/.test(plain))
+const PLAIN_BY_LETTER = new Map(ACCENTS)
+/** The two arguments of a SQL `translate` that drops the accents. */
+export const ACCENTED = ACCENTS.map(([letter]) => letter).join('')
+export const PLAIN = ACCENTS.map(([, plain]) => plain).join('')
+
+/** More words than a name holds only add scan conditions. */
+const MAX_WORDS = 10
+
+/**
+ * The words of a term, lower case and without accents. A text matches when it
+ * holds every word, in any order. Letters outside the accent table stay as
+ * they are, here and in the column.
+ */
+export function searchWords(term: string): string[] {
+  const text = Array.from(term.normalize('NFC'), (letter) => PLAIN_BY_LETTER.get(letter) ?? letter).join('')
+  return text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_WORDS)
+}
+
+/** A regular expression that finds a word of `searchWords` in a text with accents: "perez" finds "Pérez". */
+export function wordPattern(word: string): string {
+  return Array.from(word, (letter) => {
+    if (!/^[a-z]$/.test(letter)) {
+      // Matched case-sensitively, so a letter outside a-z ("\u00f8", Cyrillic) needs both cases as well.
+      const upper = letter.toUpperCase()
+      if (upper !== letter && Array.from(upper).length === 1) return `[${letter}${upper}]`
+      return letter.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+    }
+    const accented = ACCENTS.filter(([, plain]) => plain === letter).map(([variant]) => variant).join('')
+    return `[${letter}${letter.toUpperCase()}${accented}]`
+  }).join('')
 }
 
 /** The term starts the label, or starts one of its words ("paid" finds "Partially paid", "active" does not find "Inactive"). */
@@ -145,22 +186,45 @@ export function parseSearchDays(term: string, today: Date = new Date()): DayRang
  * read both ways (`79.900` = 79900 or 79.9). Empty when it is not an amount.
  */
 export function parseSearchAmounts(term: string): number[] {
+  return readAmounts(term).map(({ value }) => value)
+}
+
+/** Stored amounts shown as the term: `min` inclusive, `max` exclusive, both for the amount without its sign. */
+export type AmountRange = { min: number; max: number; negative: boolean }
+
+/**
+ * The amounts a list shows as the term. A list rounds to the decimals of the
+ * currency (33796.32 pesos are "COP 33,796"), so the term finds every amount
+ * that rounds to it at the decimals it was typed with.
+ */
+export function parseSearchMoney(term: string): AmountRange[] {
+  return readAmounts(term).map(({ value, decimals }) => {
+    const half = 0.5 / 10 ** decimals
+    const edge = (amount: number) => Number(amount.toFixed(Math.min(decimals + 1, 20)))
+    return { min: edge(Math.abs(value) - half), max: edge(Math.abs(value) + half), negative: value < 0 }
+  })
+}
+
+function readAmounts(term: string): Array<{ value: number; decimals: number }> {
   // "Dec 16" is a day, not 16 in a currency "DEC".
   if (fold(term).split(/[\s,.]+/).some((word) => months().has(word))) return []
   const bare = fold(term)
-    .replace(/[$€£]/g, '')
     .replace(/\s+/g, '')
-    .replace(/^([+-]?)(?:[a-z]{3}|zl)(?=\d)/, '$1')
-    .replace(/(?<=\d)(?:[a-z]{3}|zl)$/, '')
+    // A code, a symbol or both, as the locales print them: "COP", "$", "MX$", "zl".
+    .replace(/^([+-]?)(?:[a-z]{0,3}\p{Sc}(?=[+-]?\d)|(?:[a-z]{3}|zl)(?=\d))/u, '$1')
+    .replace(/(?<=\d)(?:[a-z]{0,3}\p{Sc}|[a-z]{3}|zl)$/u, '')
   if (!/^[+-]?\d[\d.,]*$/.test(bare)) return []
   const separators = bare.match(/[.,]/g) ?? []
-  const plain = (text: string) => Number(text.replace(/[.,]/g, ''))
-  const decimalAt = (index: number) => Number(`${bare.slice(0, index).replace(/[.,]/g, '')}.${bare.slice(index + 1) || '0'}`)
+  const plain = (text: string) => ({ value: Number(text.replace(/[.,]/g, '')), decimals: 0 })
+  const decimalAt = (index: number) => ({
+    value: Number(`${bare.slice(0, index).replace(/[.,]/g, '')}.${bare.slice(index + 1) || '0'}`),
+    decimals: bare.length - index - 1,
+  })
   const last = Math.max(bare.lastIndexOf('.'), bare.lastIndexOf(','))
-  let values: number[]
-  if (separators.length === 0) values = [Number(bare)]
+  let values: Array<{ value: number; decimals: number }>
+  if (separators.length === 0) values = [plain(bare)]
   else if (new Set(separators).size === 2) values = [decimalAt(last)]
   else if (separators.length > 1) values = [plain(bare)]
   else values = bare.length - last - 1 === 3 ? [plain(bare), decimalAt(last)] : [decimalAt(last)]
-  return values.filter((value) => Number.isFinite(value))
+  return values.filter(({ value }) => Number.isFinite(value))
 }

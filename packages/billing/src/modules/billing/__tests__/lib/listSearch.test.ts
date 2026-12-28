@@ -40,10 +40,17 @@ describe('buildListSearch', () => {
   it('finds rows by the account name, inside the caller scope', async () => {
     const { value, execute } = scope([{ id: ACCOUNT }])
     expect(await buildListSearch('Carlos', COLUMNS, value)).toEqual([
-      { field: 'description', op: 'ilike', value: '%Carlos%' },
+      { field: 'description', op: 'words', value: 'Carlos' },
       { field: 'bill_account_id', op: 'in', value: [ACCOUNT] },
     ])
     expect(execute.mock.calls[0][1]).toEqual([TENANT, `{${ORG}}`, '%carlos%'])
+  })
+
+  it('does not match the name of the account the list is narrowed to: every row carries it', async () => {
+    const { value } = scope([{ id: ACCOUNT }])
+    expect(await buildListSearch('Carlos', COLUMNS, { ...value, billAccountId: ACCOUNT })).toEqual([
+      { field: 'description', op: 'words', value: 'Carlos' },
+    ])
   })
 
   it('reads no account without an organization scope', async () => {
@@ -108,7 +115,9 @@ describe('buildListSearch', () => {
   })
 
   it('matches amounts with either sign, and a day in dates and periods', async () => {
-    expect(await buildListSearch('79,900.00', COLUMNS, scope().value)).toContainEqual({ field: 'amount', op: 'in', value: [79900, -79900] })
+    const byAmount = await buildListSearch('79,900.00', COLUMNS, scope().value)
+    expect(byAmount).toContainEqual({ all: [{ field: 'amount', op: 'gte', value: 79899.995 }, { field: 'amount', op: 'lt', value: 79900.005 }] })
+    expect(byAmount).toContainEqual({ all: [{ field: 'amount', op: 'gt', value: -79900.005 }, { field: 'amount', op: 'lte', value: -79899.995 }] })
     const byDay = await buildListSearch('2027-01-16', COLUMNS, scope().value)
     expect(byDay).toContainEqual({ all: [{ field: 'start', op: 'gte', value: '2027-01-16' }, { field: 'start', op: 'lt', value: '2027-01-17' }] })
     // Shown as "Dec 16 - Jan 16", stored with the end on Jan 15.
@@ -119,13 +128,21 @@ describe('buildListSearch', () => {
 describe('rendering', () => {
   it('joins with OR and keeps the other filters', () => {
     expect(searchFilter(null)).toEqual({})
-    expect(searchFilter([{ field: 'a', op: 'ilike', value: '%x%' }, { all: [{ field: 'b', op: 'gte', value: '1' }] }])).toEqual({
-      $or: [{ a: { $ilike: '%x%' } }, { $and: [{ b: { $gte: '1' } }] }],
+    expect(searchFilter([{ field: 'a', op: 'exists', value: true }, { all: [{ field: 'b', op: 'gte', value: '1' }] }])).toEqual({
+      $or: [{ a: { $exists: true } }, { $and: [{ b: { $gte: '1' } }] }],
     })
-    expect(searchSql([{ field: 'i.a', op: 'ilike', value: '%x%' }, { all: [{ field: 'i.b', op: 'gte', value: '1' }, { field: 'i.b', op: 'lt', value: '2' }] }, { field: 'i.c', op: 'in', value: [1, 2] }])).toEqual({
-      sql: '(i.a ILIKE ? OR (i.b >= ? AND i.b < ?) OR i.c IN (?, ?))',
-      params: ['%x%', '1', '2', 1, 2],
+    expect(searchSql([{ field: 'i.a', op: 'exists', value: false }, { all: [{ field: 'i.b', op: 'gte', value: '1' }, { field: 'i.b', op: 'lt', value: '2' }] }, { field: 'i.c', op: 'in', value: [1, 2] }])).toEqual({
+      sql: '(i.a IS NULL OR (i.b >= ? AND i.b < ?) OR i.c IN (?, ?))',
+      params: ['1', '2', 1, 2],
     })
+  })
+
+  it('matches every word of a text in SQL, without accents, and refuses it on a query-engine list', () => {
+    const { sql, params } = searchSql([{ field: 'p.payer_name', op: 'words', value: 'Pérez 50%' }])
+    expect(sql.match(/lower\(translate\(p\.payer_name, /g)).toHaveLength(2)
+    expect(sql).toContain(' AND ')
+    expect(params).toEqual(['%perez%', '%50\\%%'])
+    expect(() => searchFilter([{ field: 'name', op: 'words', value: 'x' }])).toThrow('table')
   })
 
   it('keeps the match when a list filter holds the same values', () => {
@@ -161,6 +178,7 @@ describe('buildAccountSearch', () => {
     await buildAccountSearch('500', value, null, new Date('2026-12-28T00:00:00Z'))
     const [sql, params] = execute.mock.calls.find(([text]) => String(text).includes('UNION')) as unknown as [string, unknown[]]
     expect((sql.match(/\?/g) ?? []).length).toBe(params.length)
-    expect(params).toEqual([TENANT, `{${ORG}}`, 500, -500, TENANT, `{${ORG}}`, 500, -500, '2026-12-28', 500, -500])
+    const range = [499.5, 500.5, -500.5, -499.5]
+    expect(params).toEqual([TENANT, `{${ORG}}`, ...range, '2026-12-28', TENANT, `{${ORG}}`, ...range, ...range])
   })
 })

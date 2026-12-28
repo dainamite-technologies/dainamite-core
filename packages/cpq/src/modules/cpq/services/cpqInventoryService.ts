@@ -2,6 +2,7 @@ import { toDateColumn } from '../lib/dateColumns'
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { resolveCustomerDisplayName, resolveCustomerRef, resolveCustomerRefs, type CustomerRef } from '../lib/customerDisplayName'
 import { anyOf, enumLabels, searchAlternatives, type SearchColumns } from '../lib/listSearch'
+import { cleanSearchTerm } from '../lib/searchTerm'
 import { findInternalQuoteIds } from './sourceQuoteInternal'
 import { renameAfterItemSwap } from '../lib/subscriptionName'
 import { CARRY_OVER_DEVICE_STATUSES, planDeviceCarryOver } from './arcDeviceCarryOver'
@@ -510,7 +511,7 @@ export class DefaultCpqInventoryService {
         : filters.status
     }
 
-    const search = filters.search?.trim()
+    const search = cleanSearchTerm(filters.search)
     if (search) {
       const alternatives = await searchAlternatives(search, SUBSCRIPTION_SEARCH_COLUMNS)
       // Without a start date the list shows the activation day.
@@ -1385,7 +1386,7 @@ export class DefaultCpqInventoryService {
     if (filters.subscriptionId) where.subscriptionId = filters.subscriptionId
     if (filters.subscriptionItemId) where.subscriptionItemId = filters.subscriptionItemId
 
-    const search = filters.search?.trim()
+    const search = cleanSearchTerm(filters.search)
     if (search) {
       // UC-C2: a searchable device detail (serial, MAC) matches exactly.
       const byValue = await findAssetIdsByAttributeValue(this.em, scope, { value: search })

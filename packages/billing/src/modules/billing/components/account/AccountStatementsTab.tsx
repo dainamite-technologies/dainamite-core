@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
 import { BillingDataTable as DataTable } from '../BillingDataTable'
+import { useLatestRequest } from '../useLatestRequest'
 import { readApiResultOrThrow } from '@open-mercato/ui/backend/utils/apiCall'
 import { formatMoney } from '../InvoicesTable'
 import { formatBillingDay } from '../../lib/displayDate'
@@ -43,9 +44,12 @@ export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId:
   const [total, setTotal] = React.useState(0)
   const [totalPages, setTotalPages] = React.useState(1)
   const [loading, setLoading] = React.useState(true)
+  const [search, setSearch] = React.useState('')
+  const requests = useLatestRequest()
   const [error, setError] = React.useState<string | null>(null)
 
   const load = React.useCallback(async () => {
+    const request = requests.begin()
     setLoading(true)
     setError(null)
     try {
@@ -56,16 +60,21 @@ export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId:
         sortField: 'periodEnd',
         sortDir: 'desc',
       })
-      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/statements?${params.toString()}`)
+      if (search.trim()) params.set('search', search.trim())
+      const result = await readApiResultOrThrow<ListResponse>(`/api/billing/statements?${params.toString()}`, {
+        signal: request.signal,
+      })
+      if (!request.isCurrent()) return
       setRows(result.items ?? [])
       setTotal(result.total ?? 0)
       setTotalPages(result.totalPages ?? 1)
     } catch {
-      setError(t('billing.accounts.statements.error', 'Failed to load statements'))
+      // A superseded (aborted) request is not an error.
+      if (request.isCurrent()) setError(t('billing.accounts.statements.error', 'Failed to load statements'))
     } finally {
-      setLoading(false)
+      if (request.isCurrent()) setLoading(false)
     }
-  }, [accountId, page, t])
+  }, [requests, accountId, page, search, t])
 
   React.useEffect(() => {
     void load()
@@ -120,10 +129,15 @@ export function AccountStatementsTab({ accountId, refreshKey = 0 }: { accountId:
       columns={columns}
       data={rows}
       isLoading={loading}
+      searchValue={search}
+      onSearchChange={(value) => {
+        setPage(1)
+        setSearch(value)
+      }}
       error={error}
       onRowClick={(row) => router.push(`/backend/billing/statements/${row.id}`)}
       pagination={{ page, pageSize: PAGE_SIZE, total, totalPages, onPageChange: setPage }}
-      emptyState={t('billing.accounts.statements.empty', 'No statements yet — they are written when a period closes.')}
+      emptyState={search.trim() ? undefined : t('billing.accounts.statements.empty', 'No statements yet — they are written when a period closes.')}
     />
   )
 }

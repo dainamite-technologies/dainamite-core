@@ -162,7 +162,7 @@ const validateConfigurationTool = defineCpqApiTool<
 /* -------------------------------------------------------------------------- */
 
 export const listPriceRulesInput = z.object({
-  search: z.string().trim().optional().describe('Free-text match on rule code, name or description.'),
+  search: z.string().trim().optional().describe('Matches any column of the list: code, name, description, rule type and status words, value ("10%"), offering name or "global", charge filter, condition.'),
   offeringId: z.string().uuid().optional().describe('Only rules scoped to this offering.'),
   globalOnly: z.boolean().optional().describe('When true (and offeringId is omitted), only rules that apply to every offering.'),
   ruleType: z

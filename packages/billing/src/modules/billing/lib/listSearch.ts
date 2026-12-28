@@ -1,6 +1,17 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { loadDictionary } from '@open-mercato/shared/lib/i18n/server'
-import { fold, isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from './searchTerm'
+import {
+  ACCENTED,
+  PLAIN,
+  cleanSearchTerm,
+  isUuid,
+  likePattern,
+  matchesLabel,
+  parseSearchAmounts,
+  parseSearchDays,
+  parseSearchMoney,
+  searchWords,
+} from './searchTerm'
 
 /**
  * The search box of a billing list looks at every column the list shows
@@ -29,9 +40,10 @@ const LABEL_LOCALES = ['en', 'pl', 'de', 'es'] as const
 type Scalar = string | number | boolean
 
 export type SearchCondition =
-  | { field: string; op: 'ilike'; value: string }
+  /** Every word of the value is in the text. Only for hand-written SQL lists: a query-engine list resolves text to `in` first. */
+  | { field: string; op: 'words'; value: string }
   | { field: string; op: 'in'; value: readonly Scalar[] }
-  | { field: string; op: 'gte' | 'lt'; value: string }
+  | { field: string; op: 'gt' | 'gte' | 'lt' | 'lte'; value: string | number }
   | { field: string; op: 'exists'; value: boolean }
   | { all: readonly SearchCondition[] }
 
@@ -46,14 +58,16 @@ export type SearchColumns = {
    * filters by the stored values found. Hand-written SQL lists leave it out.
    */
   table?: string
-  /** Text columns, matched as a substring. */
+  /** Text columns: a row matches when the text holds every word of the term. */
   text?: readonly string[]
   /** Uuid columns, matched when the term is a whole id. */
   ids?: readonly string[]
-  /** The billing account id column: matches accounts by name. */
+  /** The billing account id column: matches accounts by name, unless the list is narrowed to one account. */
   account?: string
-  /** Numeric columns, matched by value and without the sign. */
+  /** Money columns: found by the amount as the list shows it, rounded and without the sign. */
   amounts?: readonly string[]
+  /** Numeric columns shown with all their decimals, matched by value. */
+  numbers?: readonly string[]
   /** `date` columns. */
   days?: readonly string[]
   /** `timestamptz` columns, matched by UTC day. */
@@ -82,23 +96,6 @@ export function crudSearchScope(ctx: {
     organizationIds: ctx.organizationIds ?? (ctx.selectedOrganizationId ? [ctx.selectedOrganizationId] : []),
     billAccountId: typeof billAccountId === 'string' && billAccountId ? billAccountId : undefined,
   }
-}
-
-/** Accented Latin letters and the plain letter `fold` turns each into. */
-const ACCENTS = Array.from({ length: 0x180 - 0xc0 }, (_, index) => String.fromCharCode(0xc0 + index))
-  .map((letter) => [letter, fold(letter)])
-  .filter(([, plain]) => /^[a-z]$/.test(plain))
-const ACCENTED = ACCENTS.map(([letter]) => letter).join('')
-const PLAIN = ACCENTS.map(([, plain]) => plain).join('')
-const PLAIN_BY_LETTER = new Map(ACCENTS.map(([letter, plain]) => [letter, plain] as const))
-
-/** More words than a name holds only add scan conditions. */
-const MAX_WORDS = 10
-
-/** The same change in the term as `translate` makes in the column: a letter outside the table stays, on both sides. */
-function searchWords(term: string): string[] {
-  const text = Array.from(term.normalize('NFC'), (letter) => PLAIN_BY_LETTER.get(letter) ?? letter).join('')
-  return text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_WORDS)
 }
 
 /**
@@ -166,21 +163,22 @@ async function storedTexts(
 
 async function textConditions(term: string, columns: SearchColumns, scope: SearchScope): Promise<SearchCondition[]> {
   const { text = [] } = columns
-  if (!columns.table) return text.map((field) => ({ field, op: 'ilike', value: likePattern(term) }))
+  if (!columns.table) return text.map((field) => ({ field, op: 'words', value: term }))
   const values = await Promise.all(text.map((field) => storedTexts(columns, field, term, scope)))
   return text.flatMap((field, index): SearchCondition[] =>
     values[index].length > 0 ? [{ field, op: 'in', value: values[index] }] : [],
   )
 }
 
-/** Stored values whose label, in any UI language, starts with the term (or has a word that does). */
+/** Stored values whose label, in any UI language, starts with the term (or has a word that does). A placeholder like `{units}` is no word of a label, unless the term holds one. */
 export async function matchingValues<V extends Scalar>(term: string, options: ReadonlyArray<SearchLabel<V>>): Promise<V[]> {
   const dictionaries = await Promise.all(
     LABEL_LOCALES.map((locale) => loadDictionary(locale).catch(() => ({}) as Record<string, string>)),
   )
+  const shown = (label: string) => (term.includes('{') ? label : label.replace(/\{\w+\}/g, ' '))
   return options
     .filter(([, key, english]) =>
-      [english, ...dictionaries.map((dictionary) => dictionary[key])].some((label) => label && matchesLabel(term, label)),
+      [english, ...dictionaries.map((dictionary) => dictionary[key])].some((label) => label && matchesLabel(term, shown(label))),
     )
     .map(([value]) => value)
 }
@@ -202,22 +200,28 @@ export async function buildListSearch(
   scope: SearchScope,
   today: Date = new Date(),
 ): Promise<SearchCondition[] | null> {
-  const term = typeof search === 'string' ? search.trim() : ''
+  const term = cleanSearchTerm(search)
   if (!term) return null
   const out = await textConditions(term, columns, scope)
 
   if (isUuid(term)) {
     for (const field of columns.ids ?? []) out.push({ field, op: 'in', value: [term] })
   }
-  if (columns.account) {
+  // Rows of one account all carry its name: matching it would undo the search.
+  if (columns.account && !scope.billAccountId) {
     const accountIds = await accountIdsByName(term, scope)
     if (accountIds.length > 0) out.push({ field: columns.account, op: 'in', value: accountIds })
   }
 
-  const amounts = parseSearchAmounts(term)
-  if (amounts.length > 0) {
-    const signed = Array.from(new Set(amounts.flatMap((amount) => (amount === 0 ? [0] : [amount, -amount]))))
-    for (const field of columns.amounts ?? []) out.push({ field, op: 'in', value: signed })
+  const numbers = parseSearchAmounts(term)
+  if (numbers.length > 0) {
+    for (const field of columns.numbers ?? []) out.push({ field, op: 'in', value: numbers })
+  }
+  for (const { min, max } of parseSearchMoney(term)) {
+    for (const field of columns.amounts ?? []) {
+      out.push({ all: [{ field, op: 'gte', value: min }, { field, op: 'lt', value: max }] })
+      out.push({ all: [{ field, op: 'gt', value: -max }, { field, op: 'lte', value: -min }] })
+    }
   }
 
   for (const { from, to } of parseSearchDays(term, today)) {
@@ -244,6 +248,7 @@ export async function buildListSearch(
 
 function toFilter(condition: SearchCondition): Record<string, unknown> {
   if ('all' in condition) return { $and: condition.all.map(toFilter) }
+  if (condition.op === 'words') throw new Error(`[billing] ${condition.field}: a query-engine list needs \`table\` to search text`)
   return { [condition.field]: { [`$${condition.op}`]: condition.value } }
 }
 
@@ -265,7 +270,7 @@ export function searchFilter(conditions: readonly SearchCondition[] | null): Rec
   return { $or: conditions.map(toBranch) }
 }
 
-const SQL_OPS = { ilike: 'ILIKE', gte: '>=', lt: '<' } as const
+const SQL_OPS = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const
 
 /** The same conditions as SQL. Fields come from the list's own `SearchColumns`, never from the request. */
 export function searchSql(conditions: readonly SearchCondition[]): { sql: string; params: unknown[] } {
@@ -277,6 +282,11 @@ export function searchSql(conditions: readonly SearchCondition[]): { sql: string
       return `${condition.field} IN (${condition.value.map(() => '?').join(', ')})`
     }
     if (condition.op === 'exists') return `${condition.field} IS ${condition.value ? 'NOT NULL' : 'NULL'}`
+    if (condition.op === 'words') {
+      const match = wordsSql(condition.field, condition.value)
+      params.push(...match.params)
+      return `(${match.sql})`
+    }
     params.push(condition.value)
     return `${condition.field} ${SQL_OPS[condition.op]} ?`
   }

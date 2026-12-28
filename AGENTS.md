@@ -151,6 +151,11 @@ Register in `src/modules.ts`: `{ id: '<id>', from: '@app' }`
 - Settings pages MUST use `pageContext: 'settings' as const` and MUST NOT set `navHidden` when they should be listed in the Settings sidebar. The nav builder (`@open-mercato/ui/backend/utils/nav.ts`) drops `navHidden` routes from **every** sidebar, settings included, and the main sidebar already filters out `pageContext !== 'main'`. Use `navHidden: true` only for settings sub-pages reached from another settings page.
 - All related pages within a module MUST share the same `pageGroupKey`
 - DataTable MUST wire pagination props (`page`, `pageSize`, `totalCount`, `onPageChange`)
+- **Every list searches every column it shows.** A new list, and a new column on an
+  existing one, adds its entry to the `SearchColumns` of its route in the same change
+  (`lib/listSearch.ts` in billing and in CPQ): text, names of related records, statuses
+  and types by their label, dates, amounts. Plain counters are left out. Add a case to
+  the route's search test. See the first lesson in `.ai/lessons/billing.md`.
 - **Show names, not ids.** Never show a raw id/UUID to a user when the record has a
   human label. Use, in this order: the record's name or title, then its autonumber
   (quote / order / invoice / bill run number), then the id only as a last resort.

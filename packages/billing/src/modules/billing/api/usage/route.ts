@@ -4,6 +4,8 @@ import { withScopedPayload } from '@open-mercato/shared/lib/api/scoped'
 import { resolveTranslations } from '@open-mercato/shared/lib/i18n/server'
 import { BillingAccountUsage } from '../../data/entities'
 import { billingEntityIds } from '../../data/entityIds'
+import { buildListSearch, crudSearchScope, matchingValues, searchFilter, type SearchColumns } from '../../lib/listSearch'
+import { cleanSearchTerm } from '../../lib/searchTerm'
 import {
   billingUsageCreateSchema,
   billingUsageListQuerySchema,
@@ -57,6 +59,16 @@ const usageCreateResponseSchema = z.object({
   warning: z.string().nullable().optional(),
 })
 
+/** The columns of the usage table, for `?search=`. */
+const USAGE_SEARCH_COLUMNS: SearchColumns = {
+  table: 'billing_account_usage',
+  text: ['uom_code', 'line_description', 'source_ref'],
+  ids: ['id', 'bill_account_id', 'rated_in_bill_run_id'],
+  account: 'bill_account_id',
+  numbers: ['quantity'],
+  periods: [{ start: 'period_start', end: 'period_end' }],
+}
+
 const rawBodySchema = z.object({}).passthrough()
 
 const crud = makeCrudRoute({
@@ -92,7 +104,7 @@ const crud = makeCrudRoute({
       periodStart: 'period_start',
       periodEnd: 'period_end',
     },
-    buildFilters: async (query) => {
+    buildFilters: async (query, ctx) => {
       const filters: Record<string, unknown> = {}
       if (typeof query.billAccountId === 'string' && query.billAccountId) {
         filters.bill_account_id = { $eq: query.billAccountId }
@@ -115,7 +127,15 @@ const crud = makeCrudRoute({
           { $lte: query.periodEndTo },
         )
       }
-      return filters
+      const search = await buildListSearch(query.search, USAGE_SEARCH_COLUMNS, crudSearchScope(ctx, query.billAccountId))
+      if (search) {
+        const rated = await matchingValues(cleanSearchTerm(query.search), [
+          [true, 'billing.usage.rated.yes', 'Rated'],
+          [false, 'billing.usage.rated.no', 'Unrated'],
+        ])
+        for (const value of rated) search.push({ field: 'rated_in_bill_run_id', op: 'exists', value })
+      }
+      return { ...filters, ...searchFilter(search) }
     },
   },
   actions: {

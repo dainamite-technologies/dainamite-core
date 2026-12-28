@@ -23,7 +23,7 @@ import {
 /* -------------------------------------------------------------------------- */
 
 export const listOfferingsInput = z.object({
-  search: z.string().trim().optional().describe('Free-text match on offering code, name or description. Omit to list all.'),
+  search: z.string().trim().optional().describe('Matches any column of the list: code, name, description, lifecycle status words, "bundle", "component only", charge type (NRC, MRC, usage), charge name or code. Omit to list all.'),
   specId: z.string().uuid().optional().describe('Only offerings of this product specification.'),
   offeringType: z.enum(['simple', 'bundle']).optional().describe('Restrict to simple or bundle offerings.'),
   lifecycleStatus: z.enum(['draft', 'active', 'deprecated']).optional().describe('Lifecycle status filter.'),
@@ -121,7 +121,7 @@ const getBundleTreeTool = defineCpqApiTool<GetBundleTreeInput, { tree?: unknown;
 /* -------------------------------------------------------------------------- */
 
 export const listSpecificationsInput = z.object({
-  search: z.string().trim().optional().describe('Free-text match on specification code, name or description.'),
+  search: z.string().trim().optional().describe('Matches any column of the list: code, name, description, lifecycle status words, "bundle", "asset", version ("v2").'),
   specType: z.enum(['simple', 'bundle']).optional().describe('Restrict to simple or bundle specifications.'),
   lifecycleStatus: z.enum(['draft', 'active', 'deprecated']).optional().describe('Lifecycle status filter.'),
   isActive: z.boolean().optional().describe('Filter on the active flag.'),

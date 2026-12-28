@@ -34,6 +34,7 @@ No schema change and no migration.
 | D8 (item 2) | Not searched: plain counters (drafts, days overdue, suspended lines, number of steps or price columns, sort order) | Numbers without a meaning of their own |
 | D10 (item 2) | Every list of both packages searches every column it shows, and so does each list added later (rule in `AGENTS.md`). This replaces the earlier "catalog out of scope" | User, 2026-12-28 |
 | D11 (item 2) | Text matches when it holds every word of the term, in any order, without regard to case or accents, in both packages | Same as the platform's token search |
+| D15 (item 2) | The bill run page finds outcomes by their warnings: the words of a warning, the unit, the item description or the date it names | UI check of `feat/search-all-lists` |
 | D14 (item 2) | Money is found by the amount as the list shows it: the term matches every amount that rounds to it at the decimals it was typed with ("33,796" finds 33,796.32 pesos, "33,796.32" only that). Quantities and rule values are shown in full and match exactly | UI check of Walix, 2026-12-28 |
 | D13 (item 2) | A list narrowed to one account does not match that account's name (every row carries it). The Items tab also searches its own columns: rate, own period ("every 3 months"), "open-ended", billed through, billing state and the status tags with their day | Review of `feat/search-all-lists` |
 | D12 (item 2) | No search box on small read-only tables inside a detail page: lines of a document, payments of an invoice, the accounts of a customer, cycles of a run | They show all rows at once or follow a searched table |
@@ -68,7 +69,7 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 | With "All organizations" selected, names of accounts and customers and computed columns match nothing | Low | Fails closed; pick an organization |
 | Modify Period does not check for a due close that has not run (the payment path has the same gap) | Low | Run the bill run first |
 | A term too short for the token index ("03") does not find a customer by name | Low | Customer names are encrypted; account names, texts, dates and amounts are still searched |
-| Not found as a whole: texts put together from several values (the months tag and the condition of a price rule, the price phase tag of an item, the warnings of a run outcome). A name, value or code with a column of its own is found. The "Is active" checkboxes of the CPQ catalog have no word: "inactive" finds the unticked rows, "active" only the lifecycle status | Low | Search one part |
+| Not found as a whole: texts put together from several values (the months tag and the condition of a price rule, the price phase tag of an item, a whole warning line of a run outcome, "Statement <date>" of a bill date, "not charged" on a status tag). A name, value or code with a column of its own is found. The "Is active" checkboxes of the CPQ catalog have no word: "inactive" finds the unticked rows, "active" only the lifecycle status | Low | Search one part |
 | The main Billing Items list narrowed to one account also matches the columns of the account's Items tab, which it does not show: "net" finds every item with a net price | Low | The route cannot tell the two lists apart |
 | CPQ text is matched with a regular expression; a catalog has thousands of rows, not millions | Low | The trigram indexes also serve `~` |
 | Broader search returns more rows than before | Low | Labels need 3 characters and match from the start of a word |
@@ -87,4 +88,4 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 | Date | Change |
 |---|---|
 | 2026-12-28 | Created and implemented on `fix/wx-iteration-5` |
-| 2026-12-28 | B4, C2, D10 to D12: search on every list, on `feat/search-all-lists` |
+| 2026-12-28 | B4, C2, D10 to D15: search on every list, on `feat/search-all-lists` |

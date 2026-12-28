@@ -51,6 +51,16 @@ it('finds the bill dates shown as "Statement <date>"', async () => {
   expect(queries.some(([sql]) => sql.includes("c.cycle ->> 'statement_id' IS NOT NULL"))).toBe(true)
 })
 
+it('searches the warnings of a run by their words and values, and not on the account tab', async () => {
+  const warnings = (queries: Array<[string, unknown[]]>) => queries.filter(([sql]) => sql.includes('o.warnings'))
+  const byValue = warnings((await search('sms', { billRunId: RUN })).queries)
+  expect(byValue).toHaveLength(2)
+  for (const [, params] of byValue) expect(params).toEqual(['t-1', `{${ORG}}`, RUN, '%sms%'])
+  const [[sql]] = warnings((await search('no matching item', { billRunId: RUN })).queries).slice(-1)
+  expect(sql).toContain("o.warnings ->> 'unmatched_usage_uoms'")
+  expect(warnings((await search('sms', { billAccountId: ACCOUNT })).queries)).toHaveLength(0)
+})
+
 it('reads the error text of this run only', async () => {
   const { queries } = await search('timeout', { billRunId: RUN })
   const [, params] = queries.find(([sql]) => sql.includes('o.error_message'))!

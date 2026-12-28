@@ -15,6 +15,7 @@ import { cleanSearchTerm } from './searchTerm'
  * account (run time, mode, as-of date, status, bill dates, documents). Mode
  * and as-of date live on the run, bill dates in the `cycles` of the outcome
  * and invoice numbers on the invoices, so those resolve to outcome ids.
+ * Warnings (bill run only) are searched as `describeRunWarnings` words them.
  */
 
 const OUTCOME_COLUMNS: SearchColumns = {
@@ -50,6 +51,27 @@ const RUN_COLUMNS: SearchColumns = {
 const ERROR_COLUMNS: SearchColumns = { text: ['o.error_message'] }
 const DOCUMENT_COLUMNS: SearchColumns = { text: ['i.number'] }
 const BILL_DATE_COLUMNS: SearchColumns = { days: ["c.cycle ->> 'bill_date'"] }
+
+const WARNING_TEXTS = [
+  ['unmatched_usage_uoms', 'billing.runs.warnings.unmatched_usage_uoms', 'Usage with no matching item'],
+  ['currency_mismatch_items', 'billing.runs.warnings.currency_mismatch_items', 'Item currency differs from the account'],
+  ['negative_total_bill_dates', 'billing.runs.warnings.negative_total_bill_dates', 'Draft total below zero for'],
+  ['catch_up_cap_reached', 'billing.runs.warnings.catch_up_cap_reached', 'Catch-up limit reached: the remaining cycles wait for the next run'],
+] as const
+
+/** The values a warning lists, one row each. */
+const warningValues = (key: (typeof WARNING_TEXTS)[number][0]) => `JOIN LATERAL jsonb_array_elements_text(
+        CASE WHEN jsonb_typeof(o.warnings -> '${key}') = 'array' THEN o.warnings -> '${key}' ELSE '[]'::jsonb END
+      ) AS w(value) ON true`
+const WARNING_LOOKUPS: Array<[string, SearchColumns]> = [
+  [warningValues('unmatched_usage_uoms'), { text: ['w.value'] }],
+  [warningValues('negative_total_bill_dates'), { days: ['w.value'] }],
+  [
+    `${warningValues('currency_mismatch_items')}
+      JOIN billing_items n ON n.id = w.value::uuid AND n.tenant_id = o.tenant_id AND n.organization_id = o.organization_id`,
+    { text: ['n.description'] },
+  ],
+]
 
 /** Outcomes one term can match. Far above one run or one account, below the bind limit of one statement. */
 const OUTCOME_ID_LIMIT = 10_000
@@ -99,11 +121,11 @@ export async function buildRunOutcomeSearch(
   const conditions = await buildListSearch(search, OUTCOME_COLUMNS, scope, today)
   if (conditions === null) return null
   const statement = await matchingValues(cleanSearchTerm(search), [[true, 'billing.runs.cycles.statement', 'Statement']])
+  // Only the table of one run shows the warnings, and neither the run nor the bill dates.
   const lookups: Array<[string, SearchColumns]> = [
     ['', ERROR_COLUMNS],
     [DOCUMENT_JOIN, DOCUMENT_COLUMNS],
-    // The table of one run shows neither the run nor the bill dates.
-    ...(list.billRunId ? [] : ([[RUN_JOIN, RUN_COLUMNS], [CYCLES, BILL_DATE_COLUMNS]] as Array<[string, SearchColumns]>)),
+    ...(list.billRunId ? WARNING_LOOKUPS : ([[RUN_JOIN, RUN_COLUMNS], [CYCLES, BILL_DATE_COLUMNS]] as Array<[string, SearchColumns]>)),
   ]
   const ids = await Promise.all(
     lookups.map(async ([from, shown]) => outcomeIds(from, await buildListSearch(search, shown, scope, today), scope, list)),
@@ -114,6 +136,12 @@ export async function buildRunOutcomeSearch(
       { field: "c.cycle ->> 'statement_id'", op: 'exists', value: true },
       { field: "c.cycle ->> 'invoice_id'", op: 'exists', value: false },
     ] }], scope, list))
+  }
+  if (list.billRunId) {
+    const warnings = await matchingValues(cleanSearchTerm(search), WARNING_TEXTS)
+    // Missing, `false` or an empty list is no warning.
+    const none = (key: string) => `(COALESCE(o.warnings ->> '${key}', 'false') IN ('false', '[]'))`
+    ids.push(await outcomeIds('', warnings.map((key) => ({ field: none(key), op: 'in', value: [false] })), scope, list))
   }
   const found = [...new Set(ids.flat())]
   if (found.length > 0) conditions.push({ field: 'id', op: 'in', value: found })

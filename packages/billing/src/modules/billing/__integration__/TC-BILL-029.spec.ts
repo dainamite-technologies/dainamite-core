@@ -116,6 +116,10 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
     expect(number).toBeTruthy()
     expect(await found(number)).toEqual([accounts.other])
     expect(await found('success')).toHaveLength(2)
+    // The usage has a unit no item bills: "Usage with no matching item: gb, min".
+    const warned = rows.filter((row) => (row.warnings as Json | null)?.unmatched_usage_uoms).map((row) => row.bill_account_id)
+    expect(warned).toEqual([accounts.perez])
+    for (const term of ['gb', 'no matching item']) expect(await found(term), term).toEqual(warned)
   })
 
   test('outcomes of an account', async ({ request }) => {

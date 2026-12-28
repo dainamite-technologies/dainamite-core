@@ -59,6 +59,8 @@ it('searches the warnings of a run by their words and values, and not on the acc
   const [[sql]] = warnings((await search('no matching item', { billRunId: RUN })).queries).slice(-1)
   expect(sql).toContain("o.warnings ->> 'unmatched_usage_uoms'")
   expect(warnings((await search('sms', { billAccountId: ACCOUNT })).queries)).toHaveLength(0)
+  // "{units}" is a placeholder of the text, not a word the page shows.
+  expect(warnings((await search('units', { billRunId: RUN })).queries).some(([text]) => text.includes('COALESCE'))).toBe(false)
 })
 
 it('reads the error text of this run only', async () => {

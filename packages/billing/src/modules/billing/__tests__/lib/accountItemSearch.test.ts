@@ -27,7 +27,7 @@ it('reads the own period of an item with its length', async () => {
   expect(sql).toContain('i.billing_period_unit')
   expect(params.slice(-3)).toEqual(['recurring', 'monthly', 3])
   expect((await search('every year')).call[1].slice(-3)).toEqual(['recurring', 'annually', 1])
-  for (const term of ['count', 'every 1 month']) expect((await search(term)).call[0]).not.toContain('i.billing_period_unit')
+  for (const term of ['count', 'every 1 month', '3']) expect((await search(term)).call[0]).not.toContain('i.billing_period_unit')
 })
 
 it('reads nothing for a list of many accounts, without a scope or without a term', async () => {

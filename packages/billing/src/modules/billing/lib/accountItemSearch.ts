@@ -91,8 +91,8 @@ async function ownPeriodConditions(term: string): Promise<SearchCondition[]> {
     term,
     cycles.map(([cycle, unit]) => [cycle, `billing.items.period.every.${unit}.one`, `every ${unit}`] as const),
   )
-  // "every 1 month" is never shown, and "count" is the placeholder of the label, not a word of it.
-  const plural = Number(count) === 1 || '{count}'.includes(term.toLowerCase()) ? [] : await matchingValues(
+  // "every 1 month" is never shown; a bare number is a rate, not a period.
+  const plural = Number(count) === 1 || term === count ? [] : await matchingValues(
     term.replace(COUNT, '{count}'),
     cycles.flatMap(([cycle, unit]) =>
       ['other', 'few', 'many'].map((form) => [cycle, `billing.items.period.every.${unit}.${form}`, `every {count} ${unit}s`] as const),

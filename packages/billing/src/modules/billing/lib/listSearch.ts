@@ -170,14 +170,15 @@ async function textConditions(term: string, columns: SearchColumns, scope: Searc
   )
 }
 
-/** Stored values whose label, in any UI language, starts with the term (or has a word that does). */
+/** Stored values whose label, in any UI language, starts with the term (or has a word that does). A placeholder like `{units}` is no word of a label, unless the term holds one. */
 export async function matchingValues<V extends Scalar>(term: string, options: ReadonlyArray<SearchLabel<V>>): Promise<V[]> {
   const dictionaries = await Promise.all(
     LABEL_LOCALES.map((locale) => loadDictionary(locale).catch(() => ({}) as Record<string, string>)),
   )
+  const shown = (label: string) => (term.includes('{') ? label : label.replace(/\{\w+\}/g, ' '))
   return options
     .filter(([, key, english]) =>
-      [english, ...dictionaries.map((dictionary) => dictionary[key])].some((label) => label && matchesLabel(term, label)),
+      [english, ...dictionaries.map((dictionary) => dictionary[key])].some((label) => label && matchesLabel(term, shown(label))),
     )
     .map(([value]) => value)
 }

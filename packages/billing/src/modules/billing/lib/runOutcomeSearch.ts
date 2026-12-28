@@ -52,6 +52,17 @@ const ERROR_COLUMNS: SearchColumns = { text: ['o.error_message'] }
 const DOCUMENT_COLUMNS: SearchColumns = { text: ['i.number'] }
 const BILL_DATE_COLUMNS: SearchColumns = { days: ["c.cycle ->> 'bill_date'"] }
 
+/**
+ * The row an id in the JSON of an outcome points at, in the outcome's own
+ * organization. `OFFSET 0` keeps the lookup by primary key: as a plain join
+ * Postgres misjudges how many rows the text matches and compares each of them
+ * with every id (54 s for 1,000 accounts instead of 30 ms).
+ */
+const rowById = (table: string, column: string, id: string, alias: string) => `CROSS JOIN LATERAL (
+        SELECT x.${column} FROM ${table} x
+         WHERE x.id = ${id} AND x.tenant_id = o.tenant_id AND x.organization_id = o.organization_id OFFSET 0
+      ) AS ${alias}`
+
 const WARNING_TEXTS = [
   ['unmatched_usage_uoms', 'billing.runs.warnings.unmatched_usage_uoms', 'Usage with no matching item'],
   ['currency_mismatch_items', 'billing.runs.warnings.currency_mismatch_items', 'Item currency differs from the account'],
@@ -68,7 +79,7 @@ const WARNING_LOOKUPS: Array<[string, SearchColumns]> = [
   [warningValues('negative_total_bill_dates'), { days: ['w.value'] }],
   [
     `${warningValues('currency_mismatch_items')}
-      JOIN billing_items n ON n.id = w.value::uuid AND n.tenant_id = o.tenant_id AND n.organization_id = o.organization_id`,
+      ${rowById('billing_items', 'description', 'w.value::uuid', 'n')}`,
     { text: ['n.description'] },
   ],
 ]
@@ -105,11 +116,9 @@ const RUN_JOIN = 'JOIN billing_runs r ON r.id = o.bill_run_id AND r.tenant_id = 
 const CYCLES = `LEFT JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(o.cycles) = 'array' THEN o.cycles ELSE '[]'::jsonb END
       ) AS c(cycle) ON true`
-// The invoice ids first, as uuids: each one is looked up by the primary key.
-// An OR or IN inside the join compares every cycle with every invoice of the organization.
 const DOCUMENT_JOIN = `${CYCLES}
       CROSS JOIN LATERAL (VALUES (o.draft_invoice_id), (NULLIF(c.cycle ->> 'invoice_id', '')::uuid)) AS d(invoice_id)
-      JOIN billing_invoices i ON i.id = d.invoice_id AND i.tenant_id = o.tenant_id AND i.organization_id = o.organization_id`
+      ${rowById('billing_invoices', 'number', 'd.invoice_id', 'i')}`
 
 /** Conditions of a search over the columns the list shows. Null = nothing was searched. */
 export async function buildRunOutcomeSearch(

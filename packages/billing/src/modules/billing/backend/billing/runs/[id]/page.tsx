@@ -148,6 +148,7 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   const [outcomesLoading, setOutcomesLoading] = React.useState(true)
   const [outcomesSearch, setOutcomesSearch] = React.useState('')
   const outcomeRequests = useLatestRequest()
+  const outcomesInFlight = React.useRef(false)
   const [retrying, setRetrying] = React.useState(false)
 
   const loadRun = React.useCallback(async () => {
@@ -173,7 +174,10 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
   // `quiet`: a background refresh (polling) keeps the table on screen instead of flashing the loading state.
   const loadOutcomes = React.useCallback(async (options?: { quiet?: boolean }) => {
     if (!runId) return
+    // The next poll refreshes: a newer request would abort a slow search again and again.
+    if (options?.quiet && outcomesInFlight.current) return
     const request = outcomeRequests.begin()
+    outcomesInFlight.current = true
     if (!options?.quiet) setOutcomesLoading(true)
     try {
       const params = new URLSearchParams({
@@ -194,7 +198,10 @@ export default function BillRunDetailPage(props: { params?: { id?: string } }) {
       // A superseded (aborted) request is not an error.
       if (request.isCurrent()) throw err
     } finally {
-      if (request.isCurrent()) setOutcomesLoading(false)
+      if (request.isCurrent()) {
+        outcomesInFlight.current = false
+        setOutcomesLoading(false)
+      }
     }
   }, [outcomeRequests, outcomesPage, outcomesSearch, runId])
 

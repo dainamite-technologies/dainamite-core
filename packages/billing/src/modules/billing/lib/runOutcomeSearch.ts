@@ -16,17 +16,13 @@ import {
  */
 
 const OUTCOME_COLUMNS: SearchColumns = {
-  table: 'billing_run_outcomes',
-  text: ['error_message'],
   ids: ['id', 'bill_run_id', 'draft_invoice_id'],
   labels: [
     {
       field: 'status',
-      options: [
-        ...BILL_RUN_OUTCOME_STATUSES.map(
-          (status) => [status, `billing.runs.outcomes.status.${status}`, status.replace(/_/g, ' ')] as const,
-        ),
-      ],
+      options: BILL_RUN_OUTCOME_STATUSES.map(
+        (status) => [status, `billing.runs.outcomes.status.${status}`, status.replace(/_/g, ' ')] as const,
+      ),
     },
   ],
 }
@@ -47,7 +43,10 @@ const RUN_COLUMNS: SearchColumns = {
   ],
 }
 
-const CYCLE_COLUMNS: SearchColumns = { text: ['i.number'], days: ["c.cycle ->> 'bill_date'"] }
+/** Matched in SQL and not as stored values: the query reads only the outcomes of the run or the account. */
+const ERROR_COLUMNS: SearchColumns = { text: ['o.error_message'] }
+const DOCUMENT_COLUMNS: SearchColumns = { text: ['i.number'] }
+const BILL_DATE_COLUMNS: SearchColumns = { days: ["c.cycle ->> 'bill_date'"] }
 
 /** Outcomes one term can match. Far above one run or one account, below the bind limit of one statement. */
 const OUTCOME_ID_LIMIT = 10_000
@@ -78,10 +77,13 @@ async function outcomeIds(from: string, conditions: SearchCondition[] | null, sc
 }
 
 const RUN_JOIN = 'JOIN billing_runs r ON r.id = o.bill_run_id AND r.tenant_id = o.tenant_id'
-const CYCLE_JOIN = `LEFT JOIN LATERAL jsonb_array_elements(
+const CYCLES = `LEFT JOIN LATERAL jsonb_array_elements(
         CASE WHEN jsonb_typeof(o.cycles) = 'array' THEN o.cycles ELSE '[]'::jsonb END
-      ) AS c(cycle) ON true
-      LEFT JOIN billing_invoices i ON i.tenant_id = o.tenant_id AND i.id::text IN (o.draft_invoice_id::text, c.cycle ->> 'invoice_id')`
+      ) AS c(cycle) ON true`
+// Compared as uuids: the primary key of the invoices serves the join.
+const DOCUMENT_JOIN = `${CYCLES}
+      JOIN billing_invoices i ON i.tenant_id = o.tenant_id
+        AND i.id IN (o.draft_invoice_id, NULLIF(c.cycle ->> 'invoice_id', '')::uuid)`
 
 /** Conditions of a search over the columns the list shows. Null = nothing was searched. */
 export async function buildRunOutcomeSearch(
@@ -94,11 +96,15 @@ export async function buildRunOutcomeSearch(
   const columns = list.billAccountId ? OUTCOME_COLUMNS : { ...OUTCOME_COLUMNS, account: 'bill_account_id' }
   const conditions = await buildListSearch(search, columns, scope, today)
   if (conditions === null) return null
-  const [run, cycles] = await Promise.all([
-    list.billRunId ? null : buildListSearch(search, RUN_COLUMNS, scope, today),
-    buildListSearch(search, CYCLE_COLUMNS, scope, today),
-  ])
-  const ids = await Promise.all([outcomeIds(RUN_JOIN, run, scope, list), outcomeIds(CYCLE_JOIN, cycles, scope, list)])
+  const lookups: Array<[string, SearchColumns]> = [
+    ['', ERROR_COLUMNS],
+    [DOCUMENT_JOIN, DOCUMENT_COLUMNS],
+    // The table of one run shows neither the run nor the bill dates.
+    ...(list.billRunId ? [] : ([[RUN_JOIN, RUN_COLUMNS], [CYCLES, BILL_DATE_COLUMNS]] as Array<[string, SearchColumns]>)),
+  ]
+  const ids = await Promise.all(
+    lookups.map(async ([from, shown]) => outcomeIds(from, await buildListSearch(search, shown, scope, today), scope, list)),
+  )
   const found = [...new Set(ids.flat())]
   if (found.length > 0) conditions.push({ field: 'id', op: 'in', value: found })
   return conditions

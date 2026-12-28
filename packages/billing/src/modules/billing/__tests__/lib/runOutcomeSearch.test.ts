@@ -21,13 +21,16 @@ async function search(term: string, list: RunOutcomeList, organizationIds: strin
 it('finds outcomes by the invoice number, narrowed to the run', async () => {
   const { conditions, queries } = await search('INV-7', { billRunId: RUN })
   expect(conditions).toContainEqual({ field: 'id', op: 'in', value: ['outcome-1'] })
-  expect(queries).toHaveLength(1)
-  expect(queries[0][1]).toEqual(['t-1', `{${ORG}}`, RUN, '%inv-7%'])
+  const [sql, params] = queries.find(([text]) => text.includes('billing_invoices'))!
+  expect(params).toEqual(['t-1', `{${ORG}}`, RUN, '%inv-7%'])
+  // Text compared with a uuid column would read every invoice of the tenant.
+  expect(sql).not.toContain('id::text')
 })
 
 it('binds every placeholder in the order of the SQL', async () => {
   const { queries } = await search('2026-12-16', { billAccountId: ACCOUNT })
-  expect(queries).toHaveLength(2)
+  // Error, document, run and bill date.
+  expect(queries).toHaveLength(4)
   for (const [sql, params] of queries) {
     expect((sql.match(/\?/g) ?? []).length).toBe(params.length)
     expect(params.slice(0, 3)).toEqual(['t-1', `{${ORG}}`, ACCOUNT])
@@ -41,6 +44,12 @@ it('searches only the columns the table shows', async () => {
   const byAccount = { field: 'bill_account_id', op: 'in', value: [ACCOUNT] }
   expect((await search('Carlos', { billRunId: RUN })).conditions).toContainEqual(byAccount)
   expect((await search('Carlos', { billAccountId: ACCOUNT })).conditions).not.toContainEqual(byAccount)
+})
+
+it('reads the error text of this run only', async () => {
+  const { queries } = await search('timeout', { billRunId: RUN })
+  const [, params] = queries.find(([sql]) => sql.includes('o.error_message'))!
+  expect(params).toEqual(['t-1', `{${ORG}}`, RUN, '%timeout%'])
 })
 
 it('reads no outcome without an organization scope, and is null without a term', async () => {

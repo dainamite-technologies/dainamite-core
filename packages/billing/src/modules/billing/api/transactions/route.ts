@@ -46,6 +46,7 @@ const billingTransactionListItemSchema = z.object({
 
 /** The columns of the transactions list, for `?search=`. */
 const TRANSACTION_SEARCH_COLUMNS: SearchColumns = {
+  table: 'billing_account_transactions',
   text: ['description', 'currency_code'],
   ids: ['id', 'bill_account_id', 'billing_item_id', 'invoice_id'],
   account: 'bill_account_id',

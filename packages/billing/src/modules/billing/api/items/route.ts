@@ -115,6 +115,7 @@ const itemCreateResponseSchema = z.object({
 
 /** The columns of the items list, for `?search=`. */
 const ITEM_SEARCH_COLUMNS: SearchColumns = {
+  table: 'billing_items',
   text: ['description', 'uom_code'],
   ids: ['id', 'bill_account_id', 'subscription_id'],
   account: 'bill_account_id',

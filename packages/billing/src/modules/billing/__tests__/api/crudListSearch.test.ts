@@ -21,28 +21,31 @@ jest.mock('@open-mercato/shared/lib/i18n/server', () => ({
 const ORG = '22222222-2222-4222-8222-222222222222'
 const ACCOUNT = '33333333-3333-4333-8333-333333333333'
 
-function filtersOf(route: string, query: Record<string, unknown>, accounts: string[] = []) {
+// A search branch repeats its first value (see `toBranch` in lib/listSearch.ts).
+function filtersOf(route: string, query: Record<string, unknown>, accounts: string[] = [], texts: string[] = []) {
   mockConfigs.length = 0
   jest.isolateModules(() => {
     jest.requireActual(`../../api/${route}/route`)
   })
-  const em = { execute: jest.fn(async () => accounts.map((id) => ({ id }))) }
+  const em = { execute: jest.fn(async (sql: string) =>
+    sql.startsWith('SELECT DISTINCT') ? texts.map((value) => ({ value })) : accounts.map((id) => ({ id })),
+  ) }
   const ctx = { container: { resolve: () => em }, auth: { tenantId: 't-1' }, organizationIds: [ORG] }
   return mockConfigs[0].list.buildFilters(query, ctx)
 }
 
 it.each([
-  ['items', 'recurring', { type: { $in: ['recurring'] } }],
-  ['topups', 'captured', { status: { $in: ['captured'] } }],
-  ['transactions', '500', { balance_after: { $in: [500, -500] } }],
-  ['statements', '500', { closing_balance: { $in: [500, -500] } }],
-  ['runs', 'dry', { dry_run: { $in: [true] } }],
+  ['items', 'recurring', { type: { $in: ['recurring', 'recurring'] } }],
+  ['topups', 'captured', { status: { $in: ['captured', 'captured'] } }],
+  ['transactions', '500', { balance_after: { $in: [500, -500, 500] } }],
+  ['statements', '500', { closing_balance: { $in: [500, -500, 500] } }],
+  ['runs', 'dry', { dry_run: { $in: [true, true] } }],
 ])('%s: search "%s" reaches a visible column', async (route, search, condition) => {
   expect((await filtersOf(route, { search })).$or).toContainEqual(condition)
 })
 
 it.each(['items', 'topups', 'transactions', 'statements'])('%s: search finds the account name', async (route) => {
-  expect((await filtersOf(route, { search: 'Carlos' }, [ACCOUNT])).$or).toContainEqual({ bill_account_id: { $in: [ACCOUNT] } })
+  expect((await filtersOf(route, { search: 'Carlos' }, [ACCOUNT])).$or).toContainEqual({ bill_account_id: { $in: [ACCOUNT, ACCOUNT] } })
 })
 
 it.each(['items', 'topups', 'transactions', 'statements', 'runs'])('%s: no search adds no condition', async (route) => {
@@ -63,10 +66,10 @@ it('items: the charge timing matches recurring items only, as the list shows it'
 
 it('items: search keeps the activeAt window', async () => {
   const activeAt = new Date('2026-12-16T00:00:00Z')
-  const filters = await filtersOf('items', { activeAt, search: 'fiber' })
+  const filters = await filtersOf('items', { activeAt, search: 'fiber' }, [], ['Home fiber'])
   expect(filters.bill_start_date).toEqual({ $lte: activeAt })
   // Both the end of the window and the search must still narrow the list.
   const text = JSON.stringify(filters)
-  expect(text).toContain('%fiber%')
+  expect(text).toContain('Home fiber')
   expect(text).toContain(JSON.stringify({ bill_end_date: { $gte: activeAt } }))
 })

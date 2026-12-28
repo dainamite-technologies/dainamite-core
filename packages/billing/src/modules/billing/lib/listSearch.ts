@@ -38,6 +38,13 @@ export type SearchCondition =
 export type SearchLabel<V extends Scalar = Scalar> = readonly [V, string, string]
 
 export type SearchColumns = {
+  /**
+   * The table of a query-engine list. The engine matches text through its token
+   * index, which misses rows written without indexing and drops terms too short
+   * to tokenize ("03"). With a table, text is matched in SQL and the engine
+   * filters by the stored values found. Hand-written SQL lists leave it out.
+   */
+  table?: string
   /** Text columns, matched as a substring. */
   text?: readonly string[]
   /** Uuid columns, matched when the term is a whole id. */
@@ -89,6 +96,35 @@ async function accountIdsByName(term: string, scope: SearchScope): Promise<strin
   return (rows ?? []).map((row) => String(row.id))
 }
 
+/** Distinct texts one term can match in a column. Far above a real list, below the bind limit of one statement. */
+const TEXT_VALUE_LIMIT = 10_000
+
+/**
+ * The stored texts of a column that contain the term. Never returned to the
+ * caller: they only narrow a list that applies its own organization scope, so
+ * a caller without an organization list (all organizations) reads the tenant.
+ */
+async function storedTexts(table: string, field: string, term: string, scope: SearchScope): Promise<string[]> {
+  if (!scope.tenantId) return []
+  const inOrganizations = scope.organizationIds.length > 0
+  const rows = (await scope.em.execute(
+    `SELECT DISTINCT t.${field} AS value FROM ${table} t
+      WHERE t.tenant_id = ?${inOrganizations ? ' AND t.organization_id = ANY(?::uuid[])' : ''} AND t.${field} ILIKE ?
+      ORDER BY 1 LIMIT ${TEXT_VALUE_LIMIT}`,
+    [scope.tenantId, ...(inOrganizations ? [`{${scope.organizationIds.join(',')}}`] : []), likePattern(term)],
+  )) as unknown as Array<{ value: string }>
+  return (rows ?? []).map((row) => row.value)
+}
+
+async function textConditions(term: string, columns: SearchColumns, scope: SearchScope): Promise<SearchCondition[]> {
+  const { table, text = [] } = columns
+  if (!table) return text.map((field) => ({ field, op: 'ilike', value: likePattern(term) }))
+  const values = await Promise.all(text.map((field) => storedTexts(table, field, term, scope)))
+  return text.flatMap((field, index): SearchCondition[] =>
+    values[index].length > 0 ? [{ field, op: 'in', value: values[index] }] : [],
+  )
+}
+
 /** Stored values whose label, in any UI language, starts with the term (or has a word that does). */
 export async function matchingValues<V extends Scalar>(term: string, options: ReadonlyArray<SearchLabel<V>>): Promise<V[]> {
   const dictionaries = await Promise.all(
@@ -120,7 +156,7 @@ export async function buildListSearch(
 ): Promise<SearchCondition[] | null> {
   const term = typeof search === 'string' ? search.trim() : ''
   if (!term) return null
-  const out: SearchCondition[] = (columns.text ?? []).map((field) => ({ field, op: 'ilike', value: likePattern(term) }))
+  const out = await textConditions(term, columns, scope)
 
   if (isUuid(term)) {
     for (const field of columns.ids ?? []) out.push({ field, op: 'in', value: [term] })
@@ -163,11 +199,22 @@ function toFilter(condition: SearchCondition): Record<string, unknown> {
   return { [condition.field]: { [`$${condition.op}`]: condition.value } }
 }
 
+/**
+ * One OR branch. The engine lifts a clause shared by every branch and drops the
+ * branch this empties, so a value list equal to one of the list's own filters
+ * (`hasOverdue` and the search both giving `id in [A]`) would lose its rows.
+ * Repeating a value keeps the two clauses apart.
+ */
+function toBranch(condition: SearchCondition): Record<string, unknown> {
+  if ('all' in condition || condition.op !== 'in') return toFilter(condition)
+  return toFilter({ ...condition, value: [...condition.value, condition.value[0]] })
+}
+
 /** Query-engine filters of a search, to spread into the list's filters. No condition = no row. */
 export function searchFilter(conditions: readonly SearchCondition[] | null): Record<string, unknown> {
   if (conditions === null) return {}
   if (conditions.length === 0) return { $and: [{ id: { $eq: NO_MATCH_ID } }] }
-  return { $or: conditions.map(toFilter) }
+  return { $or: conditions.map(toBranch) }
 }
 
 const SQL_OPS = { ilike: 'ILIKE', gte: '>=', lt: '<' } as const

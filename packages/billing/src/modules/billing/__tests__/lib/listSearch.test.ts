@@ -1,4 +1,5 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
+import { normalizeFilters } from '@open-mercato/shared/lib/query/join-utils'
 
 const dictionaries: Record<string, Record<string, string>> = {
   en: { 'x.active': 'Active', 'x.inactive': 'Inactive' },
@@ -51,6 +52,30 @@ describe('buildListSearch', () => {
     expect(execute).not.toHaveBeenCalled()
   })
 
+  it('matches text of a query-engine list by its stored values, not by the token index', async () => {
+    const { value, execute } = scope()
+    execute.mockImplementation(async (sql) => (String(sql).startsWith('SELECT DISTINCT') ? [{ value: 'Internet 300' }] : []))
+    const conditions = await buildListSearch('t 3', { table: 'billing_items', text: ['description'] }, value)
+    expect(conditions).toEqual([{ field: 'description', op: 'in', value: ['Internet 300'] }])
+    const [sql, params] = execute.mock.calls[0]
+    expect(sql).toContain('FROM billing_items t')
+    expect(params).toEqual([TENANT, `{${ORG}}`, '%t 3%'])
+  })
+
+  it('selects nothing for a short term no text holds, and reads no text without a tenant', async () => {
+    const columns: SearchColumns = { table: 'billing_items', text: ['description'] }
+    expect(await buildListSearch('03', columns, scope().value)).toEqual([])
+    const { value, execute } = scope()
+    expect(await buildListSearch('03', columns, { ...value, tenantId: null })).toEqual([])
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('searches the tenant when the caller sees all organizations', async () => {
+    const { value, execute } = scope([], [])
+    await buildListSearch('fiber', { table: 'billing_items', text: ['description'] }, value)
+    expect(execute.mock.calls[0][1]).toEqual([TENANT, '%fiber%'])
+  })
+
   it('matches a label in any UI language', async () => {
     const active = { field: 'is_active', op: 'in', value: [true] }
     expect(await buildListSearch('active', COLUMNS, scope().value)).toContainEqual(active)
@@ -78,6 +103,12 @@ describe('rendering', () => {
     })
   })
 
+  it('keeps the match when a list filter holds the same values', () => {
+    const search = searchFilter([{ field: 'amount', op: 'in', value: [206] }, { field: 'id', op: 'in', value: [ACCOUNT] }])
+    const filters = normalizeFilters({ $and: [{ id: { $in: [ACCOUNT] } }], ...search })
+    expect(new Set(filters.map((filter) => filter.orGroup).filter(Boolean)).size).toBe(2)
+  })
+
   it('selects nothing when the term fits no column', () => {
     expect(searchFilter([])).toEqual({ $and: [{ id: { $eq: NO_MATCH_ID } }] })
     expect(searchSql([])).toEqual({ sql: 'false', params: [] })
@@ -94,15 +125,16 @@ describe('buildAccountSearch', () => {
   it('still searches the other columns when the customers module fails', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
     const query = jest.fn(async () => { throw new Error('no customers') })
-    expect(await buildAccountSearch('Valderrama', scope().value, { query })).toContainEqual({ field: 'name', op: 'ilike', value: '%Valderrama%' })
+    const { value, execute } = scope()
+    execute.mockImplementation(async (sql) => (String(sql).includes('DISTINCT t.name') ? [{ value: 'Valderrama Home' }] : []))
+    expect(await buildAccountSearch('Valderrama', value, { query })).toContainEqual({ field: 'name', op: 'in', value: ['Valderrama Home'] })
     warn.mockRestore()
   })
 
   it('binds the computed money columns in the order of the SQL', async () => {
     const { value, execute } = scope()
     await buildAccountSearch('500', value, null, new Date('2026-12-28T00:00:00Z'))
-    const [sql, params] = execute.mock.calls[0] as unknown as [string, unknown[]]
-    expect(sql).toContain('UNION')
+    const [sql, params] = execute.mock.calls.find(([text]) => String(text).includes('UNION')) as unknown as [string, unknown[]]
     expect((sql.match(/\?/g) ?? []).length).toBe(params.length)
     expect(params).toEqual([TENANT, `{${ORG}}`, 500, -500, TENANT, `{${ORG}}`, 500, -500, '2026-12-28', 500, -500])
   })

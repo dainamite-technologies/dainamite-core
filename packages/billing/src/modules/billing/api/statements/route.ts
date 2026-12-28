@@ -59,6 +59,7 @@ const billingStatementListItemSchema = z.object({
 
 /** The columns of the statements list, for `?search=`. */
 const STATEMENT_SEARCH_COLUMNS: SearchColumns = {
+  table: 'billing_statements',
   text: ['currency_code'],
   ids: ['id', 'bill_account_id'],
   account: 'bill_account_id',

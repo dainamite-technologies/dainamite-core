@@ -60,6 +60,7 @@ const topupCreateResponseSchema = z.object({
 
 /** The columns of the top-ups list, for `?search=`. */
 const TOPUP_SEARCH_COLUMNS: SearchColumns = {
+  table: 'billing_topups',
   text: ['provider_key', 'currency_code'],
   ids: ['id', 'bill_account_id', 'payment_id', 'transaction_id'],
   account: 'bill_account_id',

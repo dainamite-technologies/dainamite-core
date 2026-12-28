@@ -16,6 +16,7 @@ import { isoDay, overdueSql } from './overdue'
  */
 
 const ACCOUNT_COLUMNS: SearchColumns = {
+  table: 'billing_accounts',
   text: ['name', 'currency_code'],
   ids: ['id', 'customer_id'],
   days: ['next_bill_date'],

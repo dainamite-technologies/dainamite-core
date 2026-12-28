@@ -85,7 +85,7 @@ const CYCLES = `LEFT JOIN LATERAL jsonb_array_elements(
       ) AS c(cycle) ON true`
 // Compared as uuids: the primary key of the invoices serves the join.
 const DOCUMENT_JOIN = `${CYCLES}
-      JOIN billing_invoices i ON i.tenant_id = o.tenant_id
+      JOIN billing_invoices i ON i.tenant_id = o.tenant_id AND i.organization_id = o.organization_id
         AND i.id IN (o.draft_invoice_id, NULLIF(c.cycle ->> 'invoice_id', '')::uuid)`
 
 /** Conditions of a search over the columns the list shows. Null = nothing was searched. */

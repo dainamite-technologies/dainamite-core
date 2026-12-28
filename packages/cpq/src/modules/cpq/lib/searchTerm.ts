@@ -186,6 +186,26 @@ export function parseSearchDays(term: string, today: Date = new Date()): DayRang
  * read both ways (`79.900` = 79900 or 79.9). Empty when it is not an amount.
  */
 export function parseSearchAmounts(term: string): number[] {
+  return readAmounts(term).map(({ value }) => value)
+}
+
+/** Stored amounts shown as the term: `min` inclusive, `max` exclusive, both for the amount without its sign. */
+export type AmountRange = { min: number; max: number; negative: boolean }
+
+/**
+ * The amounts a list shows as the term. A list rounds to the decimals of the
+ * currency (33796.32 pesos are "COP 33,796"), so the term finds every amount
+ * that rounds to it at the decimals it was typed with.
+ */
+export function parseSearchMoney(term: string): AmountRange[] {
+  return readAmounts(term).map(({ value, decimals }) => {
+    const half = 0.5 / 10 ** decimals
+    const edge = (amount: number) => Number(amount.toFixed(Math.min(decimals + 1, 20)))
+    return { min: edge(Math.abs(value) - half), max: edge(Math.abs(value) + half), negative: value < 0 }
+  })
+}
+
+function readAmounts(term: string): Array<{ value: number; decimals: number }> {
   // "Dec 16" is a day, not 16 in a currency "DEC".
   if (fold(term).split(/[\s,.]+/).some((word) => months().has(word))) return []
   const bare = fold(term)
@@ -195,13 +215,16 @@ export function parseSearchAmounts(term: string): number[] {
     .replace(/(?<=\d)(?:[a-z]{3}|zl)$/, '')
   if (!/^[+-]?\d[\d.,]*$/.test(bare)) return []
   const separators = bare.match(/[.,]/g) ?? []
-  const plain = (text: string) => Number(text.replace(/[.,]/g, ''))
-  const decimalAt = (index: number) => Number(`${bare.slice(0, index).replace(/[.,]/g, '')}.${bare.slice(index + 1) || '0'}`)
+  const plain = (text: string) => ({ value: Number(text.replace(/[.,]/g, '')), decimals: 0 })
+  const decimalAt = (index: number) => ({
+    value: Number(`${bare.slice(0, index).replace(/[.,]/g, '')}.${bare.slice(index + 1) || '0'}`),
+    decimals: bare.length - index - 1,
+  })
   const last = Math.max(bare.lastIndexOf('.'), bare.lastIndexOf(','))
-  let values: number[]
-  if (separators.length === 0) values = [Number(bare)]
+  let values: Array<{ value: number; decimals: number }>
+  if (separators.length === 0) values = [plain(bare)]
   else if (new Set(separators).size === 2) values = [decimalAt(last)]
   else if (separators.length > 1) values = [plain(bare)]
   else values = bare.length - last - 1 === 3 ? [plain(bare), decimalAt(last)] : [decimalAt(last)]
-  return values.filter((value) => Number.isFinite(value))
+  return values.filter(({ value }) => Number.isFinite(value))
 }

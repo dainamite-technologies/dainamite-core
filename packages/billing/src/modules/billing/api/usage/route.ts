@@ -65,7 +65,7 @@ const USAGE_SEARCH_COLUMNS: SearchColumns = {
   text: ['uom_code', 'line_description', 'source_ref'],
   ids: ['id', 'bill_account_id', 'rated_in_bill_run_id'],
   account: 'bill_account_id',
-  amounts: ['quantity'],
+  numbers: ['quantity'],
   periods: [{ start: 'period_start', end: 'period_end' }],
 }
 

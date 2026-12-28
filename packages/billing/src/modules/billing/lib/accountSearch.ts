@@ -42,9 +42,7 @@ const FUNDING_COLUMNS: SearchColumns = {
 
 const SHORTFALL_COLUMNS: SearchColumns = { amounts: ['(r.requirement - r.reserved)'] }
 
-const RECEIVABLE_COLUMNS: SearchColumns = {
-  amounts: ['SUM(i.outstanding)', `SUM(i.outstanding) FILTER (WHERE ${overdueSql('i')})`],
-}
+const RECEIVABLE_COLUMNS: SearchColumns = { amounts: ['b.due', 'b.overdue'] }
 
 /** The Billing column: the states and days of `accountBillingState`, as conditions. */
 async function billingStateConditions(term: string, today: Date): Promise<SearchCondition[]> {
@@ -103,17 +101,18 @@ async function computedColumnQueries(term: string, scope: SearchScope, today: Da
     })
   }
   if (receivable?.length) {
-    // One value list per aggregate; the overdue rule reads today first.
-    const [due, overdue] = receivable.map((condition) => searchSql([condition]))
+    const match = searchSql(receivable)
     queries.push({
-      sql: `SELECT i.bill_account_id FROM billing_invoices i
-        JOIN billing_accounts a ON a.id = i.bill_account_id AND a.tenant_id = i.tenant_id AND a.billing_mode = 'postpaid'
-        WHERE i.tenant_id = ? AND i.organization_id = ANY(?::uuid[])
-          AND i.deleted_at IS NULL AND i.test_run = false
-          AND i.status IN ('posted', 'partially_paid') AND i.document_type IN ('invoice', 'debit_memo')
-        GROUP BY i.bill_account_id
-        HAVING ${due.sql} OR ${overdue.sql}`,
-      params: [...scopeParams, ...due.params, isoDay(today), ...overdue.params],
+      sql: `SELECT b.bill_account_id FROM (
+          SELECT i.bill_account_id, SUM(i.outstanding) AS due, SUM(i.outstanding) FILTER (WHERE ${overdueSql('i')}) AS overdue
+            FROM billing_invoices i
+            JOIN billing_accounts a ON a.id = i.bill_account_id AND a.tenant_id = i.tenant_id AND a.billing_mode = 'postpaid'
+           WHERE i.tenant_id = ? AND i.organization_id = ANY(?::uuid[])
+             AND i.deleted_at IS NULL AND i.test_run = false
+             AND i.status IN ('posted', 'partially_paid') AND i.document_type IN ('invoice', 'debit_memo')
+           GROUP BY i.bill_account_id
+        ) b WHERE ${match.sql}`,
+      params: [isoDay(today), ...scopeParams, ...match.params],
     })
   }
   return queries

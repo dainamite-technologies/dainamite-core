@@ -60,7 +60,7 @@ describe('quotes', () => {
 
   it('matches totals', async () => {
     await list('79,900.00')
-    expect(em.findAndCount.mock.calls[0][1].$or).toContainEqual({ pricingSummary: { mrcTotal: 79900 } })
+    expect(em.findAndCount.mock.calls[0][1].$or).toContainEqual({ pricingSummary: { mrcTotal: { $gte: 79899.995, $lt: 79900.005 } } })
   })
 
   it('answers an empty page when the term fits nothing', async () => {

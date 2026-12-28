@@ -37,10 +37,10 @@ function filtersOf(route: string, query: Record<string, unknown>, accounts: stri
 it.each([
   ['items', 'recurring', { type: { $in: ['recurring', 'recurring'] } }],
   ['topups', 'captured', { status: { $in: ['captured', 'captured'] } }],
-  ['transactions', '500', { balance_after: { $in: [500, -500, 500] } }],
-  ['statements', '500', { closing_balance: { $in: [500, -500, 500] } }],
+  ['transactions', '500', { $and: [{ balance_after: { $gte: 499.5 } }, { balance_after: { $lt: 500.5 } }] }],
+  ['statements', '500', { $and: [{ closing_balance: { $gt: -500.5 } }, { closing_balance: { $lte: -499.5 } }] }],
   ['runs', 'dry', { dry_run: { $in: [true, true] } }],
-  ['usage', '12.5', { quantity: { $in: [12.5, -12.5, 12.5] } }],
+  ['usage', '12.5', { quantity: { $in: [12.5, 12.5] } }],
   ['usage', 'unrated', { rated_in_bill_run_id: { $exists: false } }],
   ['usage', 'rated', { rated_in_bill_run_id: { $exists: true } }],
   ['run-outcomes', 'skipped', { status: { $in: ['skipped_existing_draft', 'skipped_existing_statement', 'skipped_existing_draft'] } }],

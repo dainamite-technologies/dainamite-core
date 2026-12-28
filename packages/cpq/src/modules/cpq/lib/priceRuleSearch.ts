@@ -13,7 +13,7 @@ const PRICE_RULE_SEARCH_COLUMNS: SearchColumns = {
     { field: 'applicabilityCondition', key: 'value' },
   ],
   ids: ['id', 'productOfferingId'],
-  amounts: ['value'],
+  numbers: ['value'],
   labels: [
     {
       field: 'ruleType',

@@ -9,6 +9,7 @@ import {
   matchesLabel,
   parseSearchAmounts,
   parseSearchDays,
+  parseSearchMoney,
   searchWords,
 } from './searchTerm'
 
@@ -42,7 +43,7 @@ export type SearchCondition =
   /** Every word of the value is in the text. Only for hand-written SQL lists: a query-engine list resolves text to `in` first. */
   | { field: string; op: 'words'; value: string }
   | { field: string; op: 'in'; value: readonly Scalar[] }
-  | { field: string; op: 'gte' | 'lt'; value: string }
+  | { field: string; op: 'gt' | 'gte' | 'lt' | 'lte'; value: string | number }
   | { field: string; op: 'exists'; value: boolean }
   | { all: readonly SearchCondition[] }
 
@@ -63,8 +64,10 @@ export type SearchColumns = {
   ids?: readonly string[]
   /** The billing account id column: matches accounts by name, unless the list is narrowed to one account. */
   account?: string
-  /** Numeric columns, matched by value and without the sign. */
+  /** Money columns: found by the amount as the list shows it, rounded and without the sign. */
   amounts?: readonly string[]
+  /** Numeric columns shown with all their decimals, matched by value. */
+  numbers?: readonly string[]
   /** `date` columns. */
   days?: readonly string[]
   /** `timestamptz` columns, matched by UTC day. */
@@ -209,10 +212,15 @@ export async function buildListSearch(
     if (accountIds.length > 0) out.push({ field: columns.account, op: 'in', value: accountIds })
   }
 
-  const amounts = parseSearchAmounts(term)
-  if (amounts.length > 0) {
-    const signed = Array.from(new Set(amounts.flatMap((amount) => (amount === 0 ? [0] : [amount, -amount]))))
-    for (const field of columns.amounts ?? []) out.push({ field, op: 'in', value: signed })
+  const numbers = parseSearchAmounts(term)
+  if (numbers.length > 0) {
+    for (const field of columns.numbers ?? []) out.push({ field, op: 'in', value: numbers })
+  }
+  for (const { min, max } of parseSearchMoney(term)) {
+    for (const field of columns.amounts ?? []) {
+      out.push({ all: [{ field, op: 'gte', value: min }, { field, op: 'lt', value: max }] })
+      out.push({ all: [{ field, op: 'gt', value: -max }, { field, op: 'lte', value: -min }] })
+    }
   }
 
   for (const { from, to } of parseSearchDays(term, today)) {
@@ -261,7 +269,7 @@ export function searchFilter(conditions: readonly SearchCondition[] | null): Rec
   return { $or: conditions.map(toBranch) }
 }
 
-const SQL_OPS = { gte: '>=', lt: '<' } as const
+const SQL_OPS = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const
 
 /** The same conditions as SQL. Fields come from the list's own `SearchColumns`, never from the request. */
 export function searchSql(conditions: readonly SearchCondition[]): { sql: string; params: unknown[] } {

@@ -38,7 +38,7 @@ describe('listSubscriptions search', () => {
   })
 
   it('matches the amount, the status and the billing cycle', async () => {
-    expect((await whereOf('listSubscriptions', { search: '79,900.00' })).$or).toContainEqual({ mrcAmount: 79900 })
+    expect((await whereOf('listSubscriptions', { search: '79,900.00' })).$or).toContainEqual({ mrcAmount: { $gte: 79899.995, $lt: 79900.005 } })
     expect((await whereOf('listSubscriptions', { search: 'suspended' })).$or).toContainEqual({ status: { $in: ['suspended'] } })
     expect((await whereOf('listSubscriptions', { search: 'monthly' })).$or).toContainEqual({ billingCycle: { $in: ['monthly'] } })
   })
@@ -53,7 +53,7 @@ describe('listAssets search', () => {
   it('matches the type, the status, the price and the creation day', async () => {
     expect((await whereOf('listAssets', { search: 'physical' })).$or).toContainEqual({ assetType: { $in: ['physical'] } })
     expect((await whereOf('listAssets', { search: 'delivered' })).$or).toContainEqual({ status: { $in: ['delivered'] } })
-    expect((await whereOf('listAssets', { search: '120.50' })).$or).toContainEqual({ purchasePrice: 120.5 })
+    expect((await whereOf('listAssets', { search: '120.50' })).$or).toContainEqual({ purchasePrice: { $gte: 120.495, $lt: 120.505 } })
     expect((await whereOf('listAssets', { search: '2026-12-16' })).$or).toContainEqual({ createdAt: DAY })
   })
 })

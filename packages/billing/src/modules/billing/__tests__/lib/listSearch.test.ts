@@ -115,7 +115,9 @@ describe('buildListSearch', () => {
   })
 
   it('matches amounts with either sign, and a day in dates and periods', async () => {
-    expect(await buildListSearch('79,900.00', COLUMNS, scope().value)).toContainEqual({ field: 'amount', op: 'in', value: [79900, -79900] })
+    const byAmount = await buildListSearch('79,900.00', COLUMNS, scope().value)
+    expect(byAmount).toContainEqual({ all: [{ field: 'amount', op: 'gte', value: 79899.995 }, { field: 'amount', op: 'lt', value: 79900.005 }] })
+    expect(byAmount).toContainEqual({ all: [{ field: 'amount', op: 'gt', value: -79900.005 }, { field: 'amount', op: 'lte', value: -79899.995 }] })
     const byDay = await buildListSearch('2027-01-16', COLUMNS, scope().value)
     expect(byDay).toContainEqual({ all: [{ field: 'start', op: 'gte', value: '2027-01-16' }, { field: 'start', op: 'lt', value: '2027-01-17' }] })
     // Shown as "Dec 16 - Jan 16", stored with the end on Jan 15.
@@ -176,6 +178,7 @@ describe('buildAccountSearch', () => {
     await buildAccountSearch('500', value, null, new Date('2026-12-28T00:00:00Z'))
     const [sql, params] = execute.mock.calls.find(([text]) => String(text).includes('UNION')) as unknown as [string, unknown[]]
     expect((sql.match(/\?/g) ?? []).length).toBe(params.length)
-    expect(params).toEqual([TENANT, `{${ORG}}`, 500, -500, TENANT, `{${ORG}}`, 500, -500, '2026-12-28', 500, -500])
+    const range = [499.5, 500.5, -500.5, -499.5]
+    expect(params).toEqual([TENANT, `{${ORG}}`, ...range, '2026-12-28', TENANT, `{${ORG}}`, ...range, ...range])
   })
 })

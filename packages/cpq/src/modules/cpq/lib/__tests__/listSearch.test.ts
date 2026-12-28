@@ -39,8 +39,8 @@ describe('searchAlternatives', () => {
 
   it('reads amounts, days and status words of any UI language', async () => {
     const amount = await searchAlternatives('79,900.00', COLUMNS)
-    expect(amount).toContainEqual({ mrcAmount: 79900 })
-    expect(amount).toContainEqual({ pricingSummary: { mrcTotal: 79900 } })
+    expect(amount).toContainEqual({ mrcAmount: { $gte: 79899.995, $lt: 79900.005 } })
+    expect(amount).toContainEqual({ pricingSummary: { mrcTotal: { $gte: 79899.995, $lt: 79900.005 } } })
     expect(await searchAlternatives('Dec 16, 2026', COLUMNS)).toContainEqual({ startDate: { $gte: '2026-12-16', $lt: '2026-12-17' } })
     expect(await searchAlternatives('aktywny', COLUMNS)).toContainEqual({ status: { $in: ['active'] } })
     expect(await searchAlternatives('pending', COLUMNS)).toContainEqual({ status: { $in: ['pending_activation'] } })

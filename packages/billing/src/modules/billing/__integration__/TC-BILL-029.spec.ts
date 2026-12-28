@@ -70,13 +70,17 @@ test.describe.serial('TC-BILL-029: usage and outcome search', () => {
 
   test('items of an account, by the rate and the billing state too', async ({ request }) => {
     const item = await createItem(request, token, {
-      billAccountId: accounts.perez, type: 'one_time', billStartDate: '2020-01-05', description: 'Setup', rateJson: { amount: 321 }, taxRate: 0,
+      billAccountId: accounts.perez, type: 'one_time', billStartDate: '2020-01-05', description: 'Setup', rateJson: { amount: 321.37 }, taxRate: 0,
     })
     const later = await createItem(request, token, {
       billAccountId: accounts.perez, type: 'recurring', billStartDate: '2090-01-05', description: 'Later', rateJson: { unit_price: 654.5 }, taxRate: 0,
     })
     const found = async (term: string) => (await list(request, `items?billAccountId=${accounts.perez}&pageSize=100`, term)).map((row) => row.id)
+    // Lists in a currency without cents show 321.37 as 321.
     expect(await found('321')).toEqual([item])
+    expect(await found('321.37')).toEqual([item])
+    expect(await found('322')).toEqual([])
+    expect(await found('321.30')).toEqual([])
     expect(await found('654.50')).toEqual([later])
     expect(await found('starts')).toEqual([later])
     expect(await found('not billed yet')).toContain(item)

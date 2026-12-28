@@ -1,6 +1,6 @@
 import { loadDictionary } from '@open-mercato/shared/lib/i18n/server'
 import { tokenizeText } from '@open-mercato/shared/lib/search/tokenize'
-import { cleanSearchTerm, isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays, searchWords, wordPattern } from './searchTerm'
+import { cleanSearchTerm, isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays, parseSearchMoney, searchWords, wordPattern } from './searchTerm'
 
 /**
  * The search box of a CPQ list looks at every column the list shows (Walix
@@ -32,9 +32,11 @@ export type SearchColumns = {
   versions?: readonly string[]
   /** Uuid columns, matched when the term is a whole id. */
   ids?: readonly string[]
-  /** Numeric columns, matched by value. */
+  /** Money columns: found by the amount as the list shows it, rounded. */
   amounts?: readonly string[]
-  /** `pricingSummary` keys (jsonb), matched by value. */
+  /** Numeric columns shown with all their decimals, matched by value. */
+  numbers?: readonly string[]
+  /** `pricingSummary` keys (jsonb), money as well. */
   summaryAmounts?: readonly string[]
   /** `date` columns. */
   days?: readonly string[]
@@ -119,9 +121,11 @@ export async function searchAlternatives(term: string, columns: SearchColumns, t
   if (columns.currencyList && /^[a-z]{3}$/i.test(term)) out.push({ [columns.currencyList]: { $hasKey: term.toUpperCase() } })
   if (isUuid(term)) out.push(...(columns.ids ?? []).map((field) => ({ [field]: term })))
 
-  for (const amount of parseSearchAmounts(term)) {
-    out.push(...(columns.amounts ?? []).map((field) => ({ [field]: amount })))
-    out.push(...(columns.summaryAmounts ?? []).map((key) => ({ pricingSummary: { [key]: amount } })))
+  for (const value of parseSearchAmounts(term)) out.push(...(columns.numbers ?? []).map((field) => ({ [field]: value })))
+  for (const { min, max, negative } of parseSearchMoney(term)) {
+    const shown = negative ? { $gt: -max, $lte: -min } : { $gte: min, $lt: max }
+    out.push(...(columns.amounts ?? []).map((field) => ({ [field]: shown })))
+    out.push(...(columns.summaryAmounts ?? []).map((key) => ({ pricingSummary: { [key]: shown } })))
   }
   for (const { from, to } of parseSearchDays(term, today)) {
     out.push(...(columns.days ?? []).map((field) => ({ [field]: { $gte: from, $lt: to } })))

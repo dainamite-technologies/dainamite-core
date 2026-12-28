@@ -118,7 +118,7 @@ const crud = makeCrudRoute({
           { $lte: query.createdTo },
         )
       }
-      return { ...filters, ...searchFilter(await buildListSearch(query.search, TRANSACTION_SEARCH_COLUMNS, crudSearchScope(ctx))) }
+      return { ...filters, ...searchFilter(await buildListSearch(query.search, TRANSACTION_SEARCH_COLUMNS, crudSearchScope(ctx, query.billAccountId))) }
     },
   },
   // Append-only — no create/update/delete on this surface. Manual

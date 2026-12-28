@@ -122,7 +122,7 @@ const crud = makeCrudRoute({
       if (typeof query.status === 'string' && query.status) {
         filters.status = { $eq: query.status }
       }
-      return { ...filters, ...searchFilter(await buildListSearch(query.search, TOPUP_SEARCH_COLUMNS, crudSearchScope(ctx))) }
+      return { ...filters, ...searchFilter(await buildListSearch(query.search, TOPUP_SEARCH_COLUMNS, crudSearchScope(ctx, query.billAccountId))) }
     },
   },
   actions: {

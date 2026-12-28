@@ -29,7 +29,8 @@ export function likePattern(term: string): string {
   return `%${term.replace(/[%_\\]/g, (char) => `\\${char}`)}%`
 }
 
-function fold(text: string): string {
+/** Lower case, without accents. */
+export function fold(text: string): string {
   return text.normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l').replace(/Ł/g, 'L').toLowerCase().trim()
 }
 

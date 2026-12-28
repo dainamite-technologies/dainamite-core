@@ -54,7 +54,9 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 | An operator suspends a customer by a wrong date | High | Inline warning, confirmation dialog, server refuses without `confirmLapse` |
 | The grace changed while the dialog was open | Medium | `expectedGraceUntil`, account lock |
 | Invoice search is an OR the number index cannot serve alone; not measured at 100k accounts | Medium | Scoped by organization; measure with `scripts/perf/billing` before a tenant of that size |
-| Text of the query-engine lists is matched in SQL and passed on as stored values, at most 10,000 different texts per column | Low | Rows sharing a text count once; a term that matches more different texts shows the first 10,000 |
+| Text of the query-engine lists is matched in SQL and passed on as stored values, at most 10,000 different texts per column; money and funding state of accounts give at most 10,000 accounts | Medium | A list narrowed to one account reads only its texts. An organization with more matches (usage lines carry their quantity) sees an incomplete list for a broad term; needs a correlated condition before a tenant of that size |
+| With "All organizations" selected, names of accounts and customers and computed columns match nothing | Low | Fails closed; pick an organization |
+| Modify Period does not check for a due close that has not run (the payment path has the same gap) | Low | Run the bill run first |
 | A term too short for the token index ("03") does not find a customer by name | Low | Customer names are encrypted; account names, texts, dates and amounts are still searched |
 | Broader search returns more rows than before | Low | Labels need 3 characters and match from the start of a word |
 

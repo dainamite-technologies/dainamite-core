@@ -133,7 +133,7 @@ const crud = makeCrudRoute({
           { $lte: query.periodEndTo },
         )
       }
-      return { ...filters, ...searchFilter(await buildListSearch(query.search, STATEMENT_SEARCH_COLUMNS, crudSearchScope(ctx))) }
+      return { ...filters, ...searchFilter(await buildListSearch(query.search, STATEMENT_SEARCH_COLUMNS, crudSearchScope(ctx, query.billAccountId))) }
     },
   },
   actions: {},

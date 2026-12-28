@@ -1,6 +1,6 @@
 import type { EntityManager } from '@mikro-orm/postgresql'
 import { loadDictionary } from '@open-mercato/shared/lib/i18n/server'
-import { isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from './searchTerm'
+import { fold, isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from './searchTerm'
 
 /**
  * The search box of a billing list looks at every column the list shows
@@ -63,36 +63,56 @@ export type SearchColumns = {
   labels?: ReadonlyArray<{ field: string; options: readonly SearchLabel[]; when?: SearchCondition }>
 }
 
-export type SearchScope = { em: EntityManager; tenantId: string | null; organizationIds: readonly string[] }
+export type SearchScope = { em: EntityManager; tenantId: string | null; organizationIds: readonly string[]; billAccountId?: string }
 
-/** Scope of a CRUD list: the organizations the caller sees; none = no account matches (fail closed). */
+/**
+ * Scope of a CRUD list: the organizations the caller sees; none = no account
+ * matches (fail closed). `billAccountId` = the list's own account filter.
+ */
 export function crudSearchScope(ctx: {
   container: { resolve: <T>(name: string) => T }
   auth?: { tenantId?: string | null } | null
   organizationIds?: string[] | null
   selectedOrganizationId?: string | null
-}): SearchScope {
+}, billAccountId?: unknown): SearchScope {
   return {
     em: ctx.container.resolve<EntityManager>('em'),
     tenantId: ctx.auth?.tenantId ?? null,
     organizationIds: ctx.organizationIds ?? (ctx.selectedOrganizationId ? [ctx.selectedOrganizationId] : []),
+    billAccountId: typeof billAccountId === 'string' && billAccountId ? billAccountId : undefined,
   }
 }
 
-export const ACCOUNT_IDS_BY_NAME_SQL = `SELECT a.id
-  FROM billing_accounts a
-  WHERE a.tenant_id = ? AND a.organization_id = ANY(?::uuid[]) AND a.name ILIKE ?
-  ORDER BY a.created_at DESC
-  LIMIT ${SEARCH_ID_LIMIT}`
+/** Accented Latin letters and the plain letter `fold` turns each into. */
+const ACCENTS = Array.from({ length: 0x180 - 0xc0 }, (_, index) => String.fromCharCode(0xc0 + index))
+  .map((letter) => [letter, fold(letter)])
+  .filter(([, plain]) => /^[a-z]$/.test(plain))
+const ACCENTED = ACCENTS.map(([letter]) => letter).join('')
+const PLAIN = ACCENTS.map(([, plain]) => plain).join('')
+
+/**
+ * Every word of the term is somewhere in the column, in any order and without
+ * regard to accents or case ("perez carlos" finds "Carlos Pérez"), as the
+ * platform's token search does.
+ */
+function wordsSql(column: string, term: string): { sql: string; params: string[] } {
+  const words = fold(term).split(/\s+/).filter(Boolean)
+  return {
+    sql: words.map(() => `lower(translate(${column}, '${ACCENTED}', '${PLAIN}')) LIKE ?`).join(' AND '),
+    params: words.map(likePattern),
+  }
+}
 
 /** Accounts whose name contains the term, deleted ones included: their rows still show the name. */
 async function accountIdsByName(term: string, scope: SearchScope): Promise<string[]> {
   if (!scope.tenantId || scope.organizationIds.length === 0) return []
-  const rows = (await scope.em.execute(ACCOUNT_IDS_BY_NAME_SQL, [
-    scope.tenantId,
-    `{${scope.organizationIds.join(',')}}`,
-    likePattern(term),
-  ])) as unknown as Array<{ id: string }>
+  const match = wordsSql('a.name', term)
+  const rows = (await scope.em.execute(
+    `SELECT a.id FROM billing_accounts a
+      WHERE a.tenant_id = ? AND a.organization_id = ANY(?::uuid[]) AND ${match.sql}
+      ORDER BY a.created_at DESC LIMIT ${SEARCH_ID_LIMIT}`,
+    [scope.tenantId, `{${scope.organizationIds.join(',')}}`, ...match.params],
+  )) as unknown as Array<{ id: string }>
   return (rows ?? []).map((row) => String(row.id))
 }
 
@@ -104,22 +124,38 @@ const TEXT_VALUE_LIMIT = 10_000
  * caller: they only narrow a list that applies its own organization scope, so
  * a caller without an organization list (all organizations) reads the tenant.
  */
-async function storedTexts(table: string, field: string, term: string, scope: SearchScope): Promise<string[]> {
+async function storedTexts(
+  { table, account }: SearchColumns,
+  field: string,
+  term: string,
+  scope: SearchScope,
+): Promise<string[]> {
   if (!scope.tenantId) return []
-  const inOrganizations = scope.organizationIds.length > 0
+  const where = ['t.tenant_id = ?']
+  const params: unknown[] = [scope.tenantId]
+  if (scope.organizationIds.length > 0) {
+    where.push('t.organization_id = ANY(?::uuid[])')
+    params.push(`{${scope.organizationIds.join(',')}}`)
+  }
+  // A list narrowed to one account reads only its texts, so the limit is out of reach there.
+  if (account && scope.billAccountId) {
+    where.push(`t.${account} = ?`)
+    params.push(scope.billAccountId)
+  }
+  const match = wordsSql(`t.${field}`, term)
   const rows = (await scope.em.execute(
     `SELECT DISTINCT t.${field} AS value FROM ${table} t
-      WHERE t.tenant_id = ?${inOrganizations ? ' AND t.organization_id = ANY(?::uuid[])' : ''} AND t.${field} ILIKE ?
+      WHERE ${where.join(' AND ')} AND ${match.sql}
       ORDER BY 1 LIMIT ${TEXT_VALUE_LIMIT}`,
-    [scope.tenantId, ...(inOrganizations ? [`{${scope.organizationIds.join(',')}}`] : []), likePattern(term)],
+    [...params, ...match.params],
   )) as unknown as Array<{ value: string }>
   return (rows ?? []).map((row) => row.value)
 }
 
 async function textConditions(term: string, columns: SearchColumns, scope: SearchScope): Promise<SearchCondition[]> {
-  const { table, text = [] } = columns
-  if (!table) return text.map((field) => ({ field, op: 'ilike', value: likePattern(term) }))
-  const values = await Promise.all(text.map((field) => storedTexts(table, field, term, scope)))
+  const { text = [] } = columns
+  if (!columns.table) return text.map((field) => ({ field, op: 'ilike', value: likePattern(term) }))
+  const values = await Promise.all(text.map((field) => storedTexts(columns, field, term, scope)))
   return text.flatMap((field, index): SearchCondition[] =>
     values[index].length > 0 ? [{ field, op: 'in', value: values[index] }] : [],
   )

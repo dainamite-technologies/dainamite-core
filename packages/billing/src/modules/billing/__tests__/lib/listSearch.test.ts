@@ -43,7 +43,7 @@ describe('buildListSearch', () => {
       { field: 'description', op: 'ilike', value: '%Carlos%' },
       { field: 'bill_account_id', op: 'in', value: [ACCOUNT] },
     ])
-    expect(execute.mock.calls[0][1]).toEqual([TENANT, `{${ORG}}`, '%Carlos%'])
+    expect(execute.mock.calls[0][1]).toEqual([TENANT, `{${ORG}}`, '%carlos%'])
   })
 
   it('reads no account without an organization scope', async () => {
@@ -59,7 +59,19 @@ describe('buildListSearch', () => {
     expect(conditions).toEqual([{ field: 'description', op: 'in', value: ['Internet 300'] }])
     const [sql, params] = execute.mock.calls[0]
     expect(sql).toContain('FROM billing_items t')
-    expect(params).toEqual([TENANT, `{${ORG}}`, '%t 3%'])
+    expect(params).toEqual([TENANT, `{${ORG}}`, '%t%', '%3%'])
+  })
+
+  it('ignores accents and word order, and reads one account when the list shows one', async () => {
+    const { value, execute } = scope()
+    await buildListSearch('Pérez  Łódź', { table: 'billing_items', text: ['description'], account: 'bill_account_id' }, { ...value, billAccountId: ACCOUNT })
+    const [sql, params] = execute.mock.calls.find(([text]) => String(text).startsWith('SELECT DISTINCT')) as [string, unknown[]]
+    expect(params).toEqual([TENANT, `{${ORG}}`, ACCOUNT, '%perez%', '%lodz%'])
+    expect(sql.match(/\?/g)).toHaveLength(params.length)
+    const [, accented, plain] = /translate\([^,]+, '([^']+)', '([^']+)'\)/.exec(sql) as RegExpExecArray
+    expect(accented).toHaveLength(plain.length)
+    expect(plain[accented.indexOf('é')]).toBe('e')
+    expect(plain[accented.indexOf('Ł')]).toBe('l')
   })
 
   it('selects nothing for a short term no text holds, and reads no text without a tenant', async () => {

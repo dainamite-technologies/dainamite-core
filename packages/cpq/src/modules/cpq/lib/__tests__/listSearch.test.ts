@@ -56,3 +56,10 @@ describe('findCustomerIdsByName', () => {
     warn.mockRestore()
   })
 })
+
+it.each(['03', '$5'])('customer lookup: "%s" has no search token and matches no customer', async (term) => {
+  const query = jest.fn(async () => ({ items: [{ id: 'every-customer' }] }))
+  const container = { resolve: () => ({ query }) }
+  expect(await findCustomerIdsByName(container, term, { tenantId: 't', organizationId: 'o' })).toEqual([])
+  expect(query).not.toHaveBeenCalled()
+})

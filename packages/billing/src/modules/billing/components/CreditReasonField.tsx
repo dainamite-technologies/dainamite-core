@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { useLocale, useT } from '@open-mercato/shared/lib/i18n/context'
+import { useServicePeriodEnd } from './useBillingDisplaySettings'
 import { formatBillingDay } from '../lib/displayDate'
 import { Alert, AlertDescription } from '@open-mercato/ui/primitives/alert'
 import { Textarea } from '@open-mercato/ui/primitives/textarea'
@@ -32,6 +33,7 @@ export function CreditReasonField({
 }) {
   const t = useT()
   const locale = useLocale()
+  const periodEnd = useServicePeriodEnd()
   if (item.type !== 'recurring') return null
   const preview = previewCredit(item, newEndDate)
   const keepsBilledDays = !preview.credited && billedBeyond(item, newEndDate)
@@ -39,7 +41,7 @@ export function CreditReasonField({
     <div className="flex flex-col gap-2 text-sm">
       <span className="text-xs text-muted-foreground">
         {item.billedToDate
-          ? t('billing.items.credit.billed_through', 'Billed through {date}', { date: formatBillingDay(item.billedToDate, locale) })
+          ? t('billing.items.credit.billed_through', 'Billed through {date}', { date: periodEnd(item.billedToDate) })
           : t('billing.items.credit.not_billed', 'Not billed yet')}
       </span>
       {preview.credited ? (
@@ -50,9 +52,9 @@ export function CreditReasonField({
                 'billing.items.credit.warning',
                 'This item is billed through {billedTo}. The next invoice credits {from} – {to} ({days} days) — give the customer a reason.',
                 {
-                  billedTo: formatBillingDay(preview.to, locale),
+                  billedTo: periodEnd(preview.to),
                   from: formatBillingDay(preview.from, locale),
-                  to: formatBillingDay(preview.to, locale),
+                  to: periodEnd(preview.to),
                   days: preview.days,
                 },
               )}

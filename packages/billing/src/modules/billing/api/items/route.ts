@@ -219,7 +219,11 @@ const crud = makeCrudRoute({
           { bill_end_date: { $gte: query.activeAt } },
         ]
       }
-      return { ...filters, ...searchFilter(await buildListSearch(query.search, ITEM_SEARCH_COLUMNS, crudSearchScope(ctx))) }
+      const search = searchFilter(await buildListSearch(query.search, ITEM_SEARCH_COLUMNS, crudSearchScope(ctx)))
+      if (!filters.$or || Object.keys(search).length === 0) return { ...filters, ...search }
+      // Both the validity window and the search are an OR: keep both.
+      const { $or: window, ...rest } = filters
+      return { ...rest, $and: [{ $or: window }, search] }
     },
   },
   actions: {

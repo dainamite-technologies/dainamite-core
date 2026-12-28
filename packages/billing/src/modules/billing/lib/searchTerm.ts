@@ -46,6 +46,9 @@ export function matchesLabel(term: string, label: string): boolean {
 
 // ─── Days ────────────────────────────────────────────────────────
 
+/** The end of a range in 9999 is the year 10000, which has no `YYYY-MM-DD` form. */
+const MAX_YEAR = 9998
+
 let monthNames: Map<string, number> | null = null
 
 /** Month names as the lists print them: short and long, alone and next to a day. */
@@ -72,13 +75,14 @@ function iso(date: Date): string {
 }
 
 function dayRange(year: number, month: number, day: number): DayRange | null {
+  if (year > MAX_YEAR) return null
   const from = new Date(Date.UTC(year, month - 1, day))
   if (from.getUTCFullYear() !== year || from.getUTCMonth() !== month - 1 || from.getUTCDate() !== day) return null
   return { from: iso(from), to: iso(new Date(Date.UTC(year, month - 1, day + 1))) }
 }
 
 function monthRange(year: number, month: number): DayRange | null {
-  if (month < 1 || month > 12) return null
+  if (year > MAX_YEAR || month < 1 || month > 12) return null
   return { from: iso(new Date(Date.UTC(year, month - 1, 1))), to: iso(new Date(Date.UTC(year, month, 1))) }
 }
 
@@ -137,6 +141,8 @@ export function parseSearchDays(term: string, today: Date = new Date()): DayRang
  * read both ways (`79.900` = 79900 or 79.9). Empty when it is not an amount.
  */
 export function parseSearchAmounts(term: string): number[] {
+  // "Dec 16" is a day, not 16 in a currency "DEC".
+  if (fold(term).split(/[\s,.]+/).some((word) => months().has(word))) return []
   const bare = fold(term)
     .replace(/[$€£]/g, '')
     .replace(/\s+/g, '')

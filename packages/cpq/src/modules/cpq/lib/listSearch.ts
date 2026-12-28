@@ -1,4 +1,5 @@
 import { loadDictionary } from '@open-mercato/shared/lib/i18n/server'
+import { tokenizeText } from '@open-mercato/shared/lib/search/tokenize'
 import { isUuid, likePattern, matchesLabel, parseSearchAmounts, parseSearchDays } from './searchTerm'
 
 /**
@@ -56,6 +57,8 @@ export async function findCustomerIdsByName(
 ): Promise<string[]> {
   const term = search?.trim()
   if (!term) return []
+  // The engine drops a name filter it cannot tokenize ("03", "$5") and would answer every customer.
+  if (tokenizeText(term).hashes.length === 0) return []
   try {
     const engine = container.resolve('queryEngine') as QueryEngine
     const result = await engine.query('customers:customer_entity', {

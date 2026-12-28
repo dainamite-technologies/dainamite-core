@@ -31,14 +31,14 @@ No schema change and no migration.
 | D6 (item 3) | A confirmed passed day restores the account instead when the wallet covers the period by then | Rule 14 |
 | D7 (item 2) | Labels match in every UI language: the list cache key has no locale | CRUD cache |
 | D8 (item 2) | Not searched: plain counters (drafts, days overdue, suspended lines) and the CPQ catalog lists | Numbers without a meaning of their own; catalog out of scope |
-| D9 (item 4) | Display only, on every billing screen that shows a service period. API values stay the last service day. Raw usage records keep their own dates | Doc item 4 |
+| D9 (item 4) | Display only, on every billing screen that shows a service period. API values stay the last service day. Raw usage records keep their own dates, and the two item-form messages that say "only after that day" keep the last day, because the rule is about that day | Doc item 4 |
 
 ## API Contracts
 
 | Route | Change |
 |---|---|
 | `GET /api/billing/{accounts,items,topups,transactions,statements,runs,invoices,payments}` | `search` covers the visible columns (new on transactions and statements) |
-| `GET /api/cpq/{orders,quotes,inventory/subscriptions}` | the same |
+| `GET /api/cpq/{orders,quotes,inventory/subscriptions,inventory/assets}` | the same |
 | `POST /api/billing/accounts/{id}/funding/modify-grace` | new: `graceUntil?`, `expectedGraceUntil?`, `renewalGraceDays?` (0 to 27, null = organization default), `confirmLapse?`; answers `{ state, graceUntil, renewalGraceDays, outcome }` |
 | `GET /api/billing/accounts/{id}/funding` | adds `renewalGraceDays`, `defaultRenewalGraceDays` |
 | `GET /api/billing/display-settings` | new, any signed-in user: `{ servicePeriodEndDisplay, allowFutureProcessingDates }` |
@@ -53,6 +53,7 @@ Errors of `modify-grace`: 409 `billing.funding.grace_end_passed`, `not_in_grace`
 |---|---|---|
 | An operator suspends a customer by a wrong date | High | Inline warning, confirmation dialog, server refuses without `confirmLapse` |
 | The grace changed while the dialog was open | Medium | `expectedGraceUntil`, account lock |
+| Invoice search is an OR the number index cannot serve alone; not measured at 100k accounts | Medium | Scoped by organization; measure with `scripts/perf/billing` before a tenant of that size |
 | Broader search returns more rows than before | Low | Labels need 3 characters and match from the start of a word |
 
 ## Implementation Status

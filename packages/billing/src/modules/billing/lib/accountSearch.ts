@@ -1,7 +1,6 @@
 import { BILLING_MODES, BILL_CYCLES, FUNDING_STATES } from '../data/validators'
 import { findCustomerIdsByName, type CustomerQueryEngine } from './customerSearch'
 import {
-  SEARCH_ID_LIMIT,
   buildListSearch,
   searchSql,
   type SearchColumns,
@@ -42,6 +41,9 @@ const SHORTFALL_COLUMNS: SearchColumns = { amounts: ['(r.requirement - r.reserve
 const RECEIVABLE_COLUMNS: SearchColumns = {
   amounts: ['SUM(i.outstanding)', `SUM(i.outstanding) FILTER (WHERE ${overdueSql('i')})`],
 }
+
+/** Accounts matched by a computed column. Far above a page, below the bind limit of one statement. */
+const COMPUTED_ID_LIMIT = 10_000
 
 type IdQuery = { sql: string; params: unknown[] }
 
@@ -90,7 +92,7 @@ async function accountIdsByComputedColumns(term: string, scope: SearchScope, tod
   const queries = await computedColumnQueries(term, scope, today)
   if (queries.length === 0) return []
   const rows = (await scope.em.execute(
-    `SELECT q.bill_account_id FROM (${queries.map(({ sql }) => sql).join('\nUNION\n')}) q LIMIT ${SEARCH_ID_LIMIT}`,
+    `SELECT q.bill_account_id FROM (${queries.map(({ sql }) => sql).join('\nUNION\n')}) q ORDER BY q.bill_account_id LIMIT ${COMPUTED_ID_LIMIT}`,
     queries.flatMap(({ params }) => params),
   )) as unknown as Array<{ bill_account_id: string }>
   return (rows ?? []).map((row) => String(row.bill_account_id))

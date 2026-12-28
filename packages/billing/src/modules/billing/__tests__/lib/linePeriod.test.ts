@@ -86,6 +86,12 @@ describe('localizeDescriptionPeriod (#129)', () => {
     expect(localizeDescriptionPeriod('', day)).toBe('')
   })
 
+  it('gives the stored end to a formatter that already knows how the end is shown', () => {
+    const end = jest.fn(() => 'END')
+    expect(localizeDescriptionPeriod('Fee · 2026-11-16 – 2026-12-11', day, end)).toBe('Fee · 16/11/2026 – END')
+    expect(end.mock.calls).toEqual([['2026-12-11']])
+  })
+
   it('keeps lineServicePeriod detection working on the localized text', () => {
     const localized = localizeDescriptionPeriod('Fee · 2026-12-01 – 2026-12-14', day)
     expect(lineServicePeriod({ description: localized, servicePeriodStart: '2026-12-01', servicePeriodEnd: '2026-12-14' })).toBeNull()

@@ -60,3 +60,15 @@ it('is the same file in the cpq package', () => {
   const copy = join(__dirname, '../../../../../../cpq/src/modules/cpq/lib/searchTerm.ts')
   expect(readFileSync(copy, 'utf8')).toBe(readFileSync(join(__dirname, '../../lib/searchTerm.ts'), 'utf8'))
 })
+
+describe('edge cases found in review (Walix iteration 5)', () => {
+  it('a month and a day is a date, not an amount', () => {
+    for (const term of ['Dec 16', '16 dec', '16 gru', 'Dec 16, 2026']) expect(parseSearchAmounts(term)).toEqual([])
+    expect(parseSearchAmounts('COP 16')).toEqual([16])
+  })
+
+  it('a range that would end in the year 10000 is no date', () => {
+    expect(parseSearchDays('9999-12-31')).toEqual([])
+    expect(parseSearchDays('9999-12')).toEqual([])
+  })
+})

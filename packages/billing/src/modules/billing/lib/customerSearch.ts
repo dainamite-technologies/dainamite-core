@@ -1,3 +1,4 @@
+import { tokenizeText } from '@open-mercato/shared/lib/search/tokenize'
 import { likePattern } from './searchTerm'
 import { SEARCH_ID_LIMIT, type SearchScope } from './listSearch'
 
@@ -20,6 +21,8 @@ export async function findCustomerIdsByName(
   scope: Pick<SearchScope, 'tenantId' | 'organizationIds'>,
 ): Promise<string[]> {
   if (!queryEngine || !scope.tenantId || scope.organizationIds.length === 0) return []
+  // The engine drops a name filter it cannot tokenize ("03", "$5") and would answer every customer.
+  if (tokenizeText(term).hashes.length === 0) return []
   try {
     const result = await queryEngine.query('customers:customer_entity', {
       fields: ['id'],

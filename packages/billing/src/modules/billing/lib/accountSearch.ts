@@ -2,12 +2,15 @@ import { BILLING_MODES, BILL_CYCLES, FUNDING_STATES } from '../data/validators'
 import { findCustomerIdsByName, type CustomerQueryEngine } from './customerSearch'
 import {
   buildListSearch,
+  dayBefore,
+  matchingValues,
   searchSql,
   type SearchColumns,
   type SearchCondition,
   type SearchScope,
 } from './listSearch'
 import { isoDay, overdueSql } from './overdue'
+import { parseSearchDays } from './searchTerm'
 
 /**
  * Search of the billing accounts list. Besides its own columns the list
@@ -41,6 +44,34 @@ const SHORTFALL_COLUMNS: SearchColumns = { amounts: ['(r.requirement - r.reserve
 
 const RECEIVABLE_COLUMNS: SearchColumns = {
   amounts: ['SUM(i.outstanding)', `SUM(i.outstanding) FILTER (WHERE ${overdueSql('i')})`],
+}
+
+/** The Billing column: the states and days of `accountBillingState`, as conditions. */
+async function billingStateConditions(term: string, today: Date): Promise<SearchCondition[]> {
+  const states = await matchingValues(term, [
+    ['due', 'billing.accounts.state.due', 'Due since'],
+    ['not_billed', 'billing.accounts.state.not_billed', 'Not billed yet'],
+    ['current', 'billing.accounts.state.current', 'Billed through'],
+  ])
+  const tomorrow = isoDay(new Date(today.getTime() + 24 * 60 * 60 * 1000))
+  const active: SearchCondition = { field: 'is_active', op: 'in', value: [true] }
+  const notDue: SearchCondition[] = [
+    { field: 'next_bill_date', op: 'gte', value: tomorrow },
+    { field: 'next_bill_date', op: 'exists', value: false },
+  ]
+  const out: SearchCondition[] = []
+  if (states.includes('due')) out.push({ all: [active, { field: 'next_bill_date', op: 'lt', value: tomorrow }] })
+  for (const next of notDue) {
+    if (states.includes('not_billed')) out.push({ all: [active, next, { field: 'last_bill_date', op: 'exists', value: false }] })
+    if (states.includes('current')) out.push({ all: [active, next, { field: 'last_bill_date', op: 'exists', value: true }] })
+    for (const { from, to } of parseSearchDays(term, today)) {
+      // Shown as the last day or the day after it (`servicePeriodEndDisplay`): both find the account.
+      out.push({
+        all: [active, next, { field: 'last_bill_date', op: 'gte', value: dayBefore(from) }, { field: 'last_bill_date', op: 'lt', value: to }],
+      })
+    }
+  }
+  return out
 }
 
 /** Accounts matched by a computed column. Far above a page, below the bind limit of one statement. */
@@ -113,6 +144,7 @@ export async function buildAccountSearch(
     findCustomerIdsByName(queryEngine, term, scope),
     accountIdsByComputedColumns(term, scope, today),
   ])
+  conditions.push(...(await billingStateConditions(term, today)))
   if (customerIds.length > 0) conditions.push({ field: 'customer_id', op: 'in', value: customerIds })
   if (accountIds.length > 0) conditions.push({ field: 'id', op: 'in', value: accountIds })
   return conditions

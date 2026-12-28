@@ -74,6 +74,19 @@ describe('buildListSearch', () => {
     expect(plain[accented.indexOf('Ł')]).toBe('l')
   })
 
+  it('leaves letters without a plain form alone, and reads at most ten words', async () => {
+    const { value, execute } = scope()
+    const columns: SearchColumns = { table: 'billing_items', text: ['description'] }
+    const wordsOf = async (term: string) => {
+      execute.mockClear()
+      await buildListSearch(term, columns, value)
+      return (execute.mock.calls[0][1] as unknown[]).slice(2)
+    }
+    expect(await wordsOf('Nguyễn Сергей')).toEqual(['%nguyễn%', '%сергей%'])
+    expect(await wordsOf('\u0301')).toEqual(['%\u0301%'])
+    expect(await wordsOf('a '.repeat(50))).toHaveLength(10)
+  })
+
   it('selects nothing for a short term no text holds, and reads no text without a tenant', async () => {
     const columns: SearchColumns = { table: 'billing_items', text: ['description'] }
     expect(await buildListSearch('03', columns, scope().value)).toEqual([])

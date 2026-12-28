@@ -48,6 +48,19 @@ it('finds accounts by the last day of grace and by the next bill date', async ()
   expect(computedCalls(execute)[0][1]).toEqual([TENANT, `{${ORG}}`, '2027-01-22', '2027-01-23'])
 })
 
+it('finds accounts by the Billing column: state words, and the billed-through day in both period end modes', async () => {
+  const today = new Date('2026-12-28T10:00:00Z')
+  const active = { field: 'is_active', op: 'in', value: [true] }
+  const ahead = { field: 'next_bill_date', op: 'gte', value: '2026-12-29' }
+  const search = (term: string) => buildAccountSearch(term, scope().value, null, today)
+  expect(await search('Due since')).toContainEqual({ all: [active, { field: 'next_bill_date', op: 'lt', value: '2026-12-29' }] })
+  expect(await search('not billed')).toContainEqual({ all: [active, ahead, { field: 'last_bill_date', op: 'exists', value: false }] })
+  expect(await search('Billed through')).toContainEqual({ all: [active, ahead, { field: 'last_bill_date', op: 'exists', value: true }] })
+  expect(await search('Dec 20, 2026')).toContainEqual({
+    all: [active, ahead, { field: 'last_bill_date', op: 'gte', value: '2026-12-19' }, { field: 'last_bill_date', op: 'lt', value: '2026-12-21' }],
+  })
+})
+
 it('reads the other tables only for a term they can hold', async () => {
   const { value, execute } = scope()
   expect(await buildAccountSearch('Carlos', value, null)).not.toContainEqual(found)

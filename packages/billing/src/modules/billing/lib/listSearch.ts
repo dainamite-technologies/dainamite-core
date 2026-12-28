@@ -32,6 +32,7 @@ export type SearchCondition =
   | { field: string; op: 'ilike'; value: string }
   | { field: string; op: 'in'; value: readonly Scalar[] }
   | { field: string; op: 'gte' | 'lt'; value: string }
+  | { field: string; op: 'exists'; value: boolean }
   | { all: readonly SearchCondition[] }
 
 /** `[stored value, i18n key, English label]` */
@@ -89,6 +90,16 @@ const ACCENTS = Array.from({ length: 0x180 - 0xc0 }, (_, index) => String.fromCh
   .filter(([, plain]) => /^[a-z]$/.test(plain))
 const ACCENTED = ACCENTS.map(([letter]) => letter).join('')
 const PLAIN = ACCENTS.map(([, plain]) => plain).join('')
+const PLAIN_BY_LETTER = new Map(ACCENTS.map(([letter, plain]) => [letter, plain] as const))
+
+/** More words than a name holds only add scan conditions. */
+const MAX_WORDS = 10
+
+/** The same change in the term as `translate` makes in the column: a letter outside the table stays, on both sides. */
+function searchWords(term: string): string[] {
+  const text = Array.from(term.normalize('NFC'), (letter) => PLAIN_BY_LETTER.get(letter) ?? letter).join('')
+  return text.toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_WORDS)
+}
 
 /**
  * Every word of the term is somewhere in the column, in any order and without
@@ -96,7 +107,8 @@ const PLAIN = ACCENTS.map(([, plain]) => plain).join('')
  * platform's token search does.
  */
 function wordsSql(column: string, term: string): { sql: string; params: string[] } {
-  const words = fold(term).split(/\s+/).filter(Boolean)
+  const words = searchWords(term)
+  if (words.length === 0) return { sql: 'false', params: [] }
   return {
     sql: words.map(() => `lower(translate(${column}, '${ACCENTED}', '${PLAIN}')) LIKE ?`).join(' AND '),
     params: words.map(likePattern),
@@ -177,7 +189,7 @@ function instant(day: string): string {
   return `${day}T00:00:00.000Z`
 }
 
-function dayBefore(day: string): string {
+export function dayBefore(day: string): string {
   const date = new Date(instant(day))
   date.setUTCDate(date.getUTCDate() - 1)
   return date.toISOString().slice(0, 10)
@@ -264,6 +276,7 @@ export function searchSql(conditions: readonly SearchCondition[]): { sql: string
       params.push(...condition.value)
       return `${condition.field} IN (${condition.value.map(() => '?').join(', ')})`
     }
+    if (condition.op === 'exists') return `${condition.field} IS ${condition.value ? 'NOT NULL' : 'NULL'}`
     params.push(condition.value)
     return `${condition.field} ${SQL_OPS[condition.op]} ?`
   }

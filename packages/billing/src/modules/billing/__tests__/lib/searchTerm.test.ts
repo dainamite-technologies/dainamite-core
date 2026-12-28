@@ -6,7 +6,7 @@ const TODAY = new Date('2026-12-28T10:00:00Z')
 const DAY = [{ from: '2026-12-16', to: '2026-12-17' }]
 
 describe('parseSearchDays', () => {
-  it.each(['2026-12-16', '16.12.2026', '16. 12. 2026', '12/16/2026', '16/12/2026', 'Dec 16, 2026', 'December 16, 2026', '16 gru 2026', '16 grudnia 2026', '16. Dez. 2026', '16 dic 2026', '16 de diciembre de 2026'])(
+  it.each(['2026-12-16', '16.12.2026', '16. 12. 2026', '12/16/2026', '16/12/2026', 'Dec 16, 2026', 'December 16, 2026', '16 gru 2026', '16 grudnia 2026', '16. Dez. 2026', '16 dic 2026', '16 de diciembre de 2026', 'Dec 16, 2026, 12:53\u202fPM', '16.12.2026, 12:53', '16 dic 2026, 1:05 p. m.'])(
     'reads %s as one day',
     (term) => expect(parseSearchDays(term, TODAY)).toEqual(DAY),
   )

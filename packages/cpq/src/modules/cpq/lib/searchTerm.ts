@@ -96,14 +96,17 @@ function present(ranges: Array<DayRange | null>): DayRange[] {
   })
 }
 
+/** The time after a day, as in "Dec 28, 2026, 12:53 PM". */
+const TIME_AFTER_DAY = /,?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?\s?m\.?)?$/
+
 /**
  * The days a term names: `2026-12-16`, `2026-12`, `16.12.2026`, `12/16/2026`
  * (both orders when both are possible), `Dec 16, 2026`, `16 gru 2026`,
  * `Dec 2026`, and `Dec 16` in the years around `today`. Empty when the term
- * is not a date.
+ * is not a date. A time after the day is ignored: the whole day is found.
  */
 export function parseSearchDays(term: string, today: Date = new Date()): DayRange[] {
-  const text = fold(term)
+  const text = fold(term).replace(TIME_AFTER_DAY, '')
   const isoMatch = /^(\d{4})-(\d{1,2})(?:-(\d{1,2}))?$/.exec(text)
   if (isoMatch) {
     const [, year, month, day] = isoMatch

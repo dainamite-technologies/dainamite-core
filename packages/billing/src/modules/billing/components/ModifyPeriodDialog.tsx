@@ -92,7 +92,10 @@ export function ModifyPeriodDialog({
   const canSave = !saving && dateCheck !== 'out_of_range' && days !== undefined && (dateChanged || daysChanged)
   const day = (iso: string) => formatBillingDay(iso, locale)
 
-  const confirmSuspension = () =>
+  // The question lies on top of this dialog: clicks in it are "outside" clicks here and must not close the form.
+  const asking = React.useRef(false)
+
+  const askSuspension = () =>
     confirm({
       title: t('billing.funding.modify.confirm.title', 'Suspend the account?'),
       text: t(
@@ -103,6 +106,26 @@ export function ModifyPeriodDialog({
       confirmText: t('billing.funding.modify.confirm.button', 'Suspend account'),
       variant: 'destructive',
     })
+
+  const confirmSuspension = async (): Promise<boolean> => {
+    // Ctrl/Cmd+Enter also confirms the question. Held down, the key press that opened it would answer it.
+    const dropRepeatedEnter = (event: KeyboardEvent) => {
+      if (!event.repeat || event.key !== 'Enter') return
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    asking.current = true
+    window.addEventListener('keydown', dropRepeatedEnter, true)
+    try {
+      return await askSuspension()
+    } finally {
+      window.removeEventListener('keydown', dropRepeatedEnter, true)
+      // After the click that answered has finished.
+      setTimeout(() => {
+        asking.current = false
+      }, 0)
+    }
+  }
 
   const save = async (confirmLapse: boolean): Promise<SaveResult | null> => {
     const body = {
@@ -164,11 +187,13 @@ export function ModifyPeriodDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(next) => (!saving ? onOpenChange(next) : undefined)}>
+      <Dialog open={open} onOpenChange={(next) => (!saving && !asking.current ? onOpenChange(next) : undefined)}>
         <DialogContent
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
               event.preventDefault()
+              // The question listens on window for the same keys: this press must not reach it.
+              event.stopPropagation()
               void handleSubmit()
             }
           }}

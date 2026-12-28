@@ -52,3 +52,5 @@ Format and rules: [README.md](README.md). Newest first.
 
 - **Prepaid statements bucket the ledger by `created_at`, but period-close charges are stamped at run time.** (2026-11-18, #138)
   A catch-up or future-dated run creates charges long after (or before) their bill date. Attribute charges by `metadata.bill_date`, never by `created_at`, when computing a balance at a bill date (`sumLedgerBefore` in `prepaidPeriodClose.ts`).
+- **A dialog that opens `useConfirmDialog` from its own Ctrl/Cmd+Enter handler must stop the event there: the question listens on `window` for the same keys, so one key press opened and confirmed it.** (2026-12-28, Walix iteration 5, `components/ModifyPeriodDialog.tsx`)
+  One Ctrl+Enter on a passed date suspended the account without a question. The handler calls `stopPropagation()`, repeated Enter presses (a held key) are dropped while the question is open, and the form ignores "outside" clicks made in the question. Test destructive questions with the keyboard, not only with the mouse.

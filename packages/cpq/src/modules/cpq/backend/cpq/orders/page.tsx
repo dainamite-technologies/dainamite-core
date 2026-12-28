@@ -173,7 +173,7 @@ export default function CpqOrdersListPage() {
       columns={columns}
       filters={filters}
       pageSize={PAGE_SIZE}
-      searchPlaceholder={t('cpq.orders.search.placeholder', 'Search by order / customer id...')}
+      searchPlaceholder={t('cpq.orders.search.placeholder', 'Search orders...')}
       onRowClick={(row) => router.push(`/backend/cpq/orders/${row.id}`)}
       rowActions={(row) => (
         <RowActions

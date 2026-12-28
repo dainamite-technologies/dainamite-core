@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-15
 **Status**: Implemented
-**Last synced with code**: 2026-12-15, branch feat/walix-iteration-2-feedback (bcfb0c1d)
+**Last synced with code**: 2026-12-21, main
 **Approval**: scope set by the product owner (Kamil) on 2026-12-15 ("do all package fixes") from the Walix "Iteration #2" review of 2026-12-14; this spec records it and is reviewed with the PR.
 
 **Packages**:
@@ -103,6 +103,8 @@ inputs default to today's behavior (`BACKWARD_COMPATIBILITY.md`).
 | 2026-12-15 | Created with the implementation |
 | 2026-12-15 | Synced with code: all scope items implemented on `feat/walix-iteration-2-feedback`; status Implemented, Implementation Status table added, header action id corrected to `copy-id` |
 | 2026-12-15 | Follow-up: fixes for the operator UI test findings (U1-U5) on `fix/walix-iteration-2-ui-findings` |
+| 2026-12-15 | Follow-up: saved view filters (U6) on `fix/billing-cpq-saved-view-filters` |
+| 2026-12-21 | Weekly audit: all rows verified on main (PRs #188, #190, #192 merged) |
 
 ## Implementation Status
 

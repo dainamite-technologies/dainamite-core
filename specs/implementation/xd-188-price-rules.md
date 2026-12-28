@@ -526,6 +526,7 @@ Paths relative to `packages/cpq/src/modules/cpq/`.
 - Rule adjustments carry `origin: 'rule'` (added with manual price adjustments, `.ai/specs/2026-11-10-cpq-manual-price-adjustments.md`, PR #85) so the price waterfall can tell rule rows from manual rows.
 - G-RULE-5 still holds for the calculate-price API (`api/quotes/price/route.ts` returns `totals: { nrcTotal, mrcTotal, usageCharges }`), but quotes now have a discount summary: `pricingSummary.ruleDiscountTotal` and `manualDiscountTotal` (`services/types.ts`), added by the manual price adjustments spec. This is not Planned Enhancement 4 (no `surchargeTotal`).
 - G-RULE-6 still holds: `cpqPriceRuleCreateSchema.value` is `z.number().min(0)` with no per-type check (`data/validators.ts`).
+- **`quote_type` in the pricing context (2026-12-11, PR #180).** Every quote pricing call adds `quote_type` (`new`, `amend`, `renew`, `cancel`; `new` when missing) to the rule context before the quote context, design-time values and line configuration, so a rule can be conditioned on the quote type; an existing key of the same name still wins (`lib/pricingContext.ts`, `QUOTE_TYPE_CONTEXT_KEY`). See [Walix upstream seams](../../.ai/specs/2026-12-11-walix-upstream-seams.md), item 1. Verified 2026-12-21 on main.
 
 ## Planned Enhancements
 

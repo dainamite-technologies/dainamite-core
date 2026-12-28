@@ -1,8 +1,9 @@
 # CPQ: Dated Fulfillment Operations (installation date, device details at installation, dated amend, as-of status schedule)
 
 **Date**: 2026-12-10
-**Status**: Implemented (approved 2026-12-10, Kamil)
-**Last synced with code**: 2026-12-10, feat/prepaid-funding-and-dated-cpq (Phase 1 in 8926d907, Phase 2 in c56a7adb, Phase 3 in 286a9be4, Phase 4 in 3818b1cc, Phase 4 follow-up uncommitted; base: main ca0df5fa, cpq 1.5.0, connector 6.0.0)
+**Status**: Implemented
+**Approval**: 2026-12-10, Kamil
+**Last synced with code**: 2026-12-21, main (merged in PR #177, `061c4458`; Phase 1 in 8926d907, Phase 2 in c56a7adb, Phase 3 in 286a9be4, Phase 4 in 3818b1cc)
 **Package**: `@dainamite/cpq` (+ `@dainamite/cpq-billing-connector`: one guard and one subscriber read)
 **Jira**: none
 **Related**:
@@ -229,3 +230,4 @@ These rules complete the spec and win over the sections above where they differ.
 | 2026-12-10 | Concurrency fix: subscription and asset code allocation serialized per organization with a transaction-scoped advisory lock (parallel activations got the same `SUB-` code and a 500 on `cpq_inventory_subscriptions_code_unique`); As-built notes updated |
 | 2026-12-10 | UI integration tests `TC-CPQ-022` to `TC-CPQ-025` for the settings page, activation dialog, device details and the amend flow; Implementation Status and As-built notes updated |
 | 2026-12-14 | Rule 3 gains the opt-in `allowActivationBeforeOrderDate`; rule 7: a capture in the activation that creates the subscription joins its `created` change-log entry (`TC-CPQ-019`, `TC-CPQ-020` updated). See `2026-12-14-walix-initial-build-feedback.md` |
+| 2026-12-21 | Weekly audit: status block normalized (approval on its own line); merged in PR #177 |

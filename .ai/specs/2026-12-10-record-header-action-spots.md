@@ -2,7 +2,7 @@
 
 **Date**: 2026-12-10
 **Status**: Implemented
-**Last synced with code**: 2026-12-10, branch feat/detail-header-actions-spot db0b27ee
+**Last synced with code**: 2026-12-21, main
 
 **Packages**:
 - `@dainamite/cpq` and `@dainamite/billing`: one new injection spot per record page, plus the `DetailHeaderActions` component that renders it.
@@ -66,7 +66,7 @@ fix this from outside. Our packages own their record pages, so they can.
 | cpq | `cpq.price_rule.detail` | Activate / Deactivate 500, Edit 400, Delete 100 |
 | cpq | `cpq.pricing_table.detail` | Export 500, Import 400, Edit 300, Delete 100 |
 | cpq | `cpq.wizard_definition.detail` | none, "..." menu last |
-| billing | `billing.account.detail` | Run billing 500, Add item 400, Add usage 300, Edit 200, Soft delete 100 |
+| billing | `billing.account.detail` | Copy ID 600 (added 2026-12-15), Run billing 500, Add item 400, Add usage 300, Edit 200, Soft delete 100 |
 | billing | `billing.invoice.detail` | Post 500, PDF 400, Send 300, Credit memo 200, Debit memo 150, Delete draft 100 |
 | billing | `billing.item.detail` | Copy id 500, Change price 400, Edit 300, Delete 100 |
 | billing | `billing.payment.detail` | Assign / Allocate 500, Convert to top-up 400, Unassign 300, Ignore / Restore 200 |
@@ -102,7 +102,7 @@ adding one is a minor change.
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| 1. Spots, component, guard, docs | Done | PR #175 | 2026-12-10 | 9 cpq + 9 billing pages; review fixes: sharedState in widget context, silent reload, widget onLoad |
+| 1. Spots, component, guard, docs | Done | PR #175 (merged `e11b674a`) | 2026-12-10 | 9 cpq + 9 billing pages; review fixes: sharedState in widget context, silent reload, widget onLoad |
 
 ## As-built notes
 
@@ -110,9 +110,12 @@ adding one is a minor change.
 - Hand-made CPQ headers (offerings, specifications, price rules, pricing tables) now use `flex-wrap` on their action container, so buttons wrap on narrow screens instead of overflowing.
 - Bill run: `TestRunActions` renders two buttons and a dialog as one component, so it is one action (priority 100). `PostRunDraftsButton` is also one action.
 - Open Mercato core record pages (sales, customers) are out of scope: their action row has no spot, and injected buttons still go to `form-header:detail` below the header.
+- **Billing account Copy ID (2026-12-15).** The account page gained a Copy ID button at priority 600 (`BILLING_ACCOUNT_HEADER_ACTIONS.priorities.copyId` in `packages/billing/src/modules/billing/lib/detailHeaderActions.ts`), left of Run billing. Additive: no existing priority changed. See [Walix iteration 2](2026-12-15-walix-iteration-2-feedback.md), B2.
+- **Component handles (2026-12-11).** Each spot's row is also a UMES component handle (`section:<spot id>`), see [Walix upstream seams](2026-12-11-walix-upstream-seams.md), Item 2.
 
 ## Changelog
 
 | Date | Change |
 |------|--------|
 | 2026-12-10 | Initial spec (as-built), approved |
+| 2026-12-21 | Weekly audit: billing account spot lists Copy ID 600; As-built notes link the later seams |

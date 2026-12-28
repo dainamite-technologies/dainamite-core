@@ -1,7 +1,8 @@
 # CPQ — Manual Pricing Flexibility: Set Any Price, and Line-Level Amount Off and Set Price
 
 **Date**: 2026-11-26
-**Status**: Business spec, questions resolved (F-D1–F-D4). Next: technical design and estimate
+**Status**: Implemented
+**Last synced with code**: 2026-12-21, main
 **Owner**: Mac
 **Package**: `@dainamite/cpq` only. Billing and the connector are not affected: CPQ keeps sending the offer price.
 **Extends**: [`2026-11-10-cpq-manual-price-adjustments.md`](2026-11-10-cpq-manual-price-adjustments.md), which is implemented and archived in [`capabilities/cpq-quote-pricing.md`](capabilities/cpq-quote-pricing.md).
@@ -95,9 +96,28 @@
 | Spread cents don't add up to the typed price | Low | The remainder goes to the largest charge. Unit-tested |
 | Existing stored adjustments change meaning | Low | Charge-level types and line % are unchanged. Only new types and the lifted cap are added |
 
+## Implementation Status
+
+| Phase | Status | PR / commit | Date | Notes |
+|---|---|---|---|---|
+| 1. Pure resolver and spreading | Implemented | `9648609b`, PR #152 | 2026-11-26 | `services/priceAdjustments/resolveManualAdjustments.ts`, `services/priceAdjustments/spreadAmount.ts`; unit `services/__tests__/resolveManualAdjustments.test.ts`, `services/__tests__/spreadAmount.test.ts` |
+| 2. Validators, openApi, AI tools | Implemented | `9648609b`, PR #152 | 2026-11-26 | `data/price-adjustments.ts` (`LINE_AMOUNT_TYPES`, `CHARGE_TYPE_REQUIRED`), `ai-tools/price-adjustments-pack.ts` |
+| 3. UI | Implemented | `a4e1867c`, PR #152 | 2026-11-26 | Line Adjust price button, dialog types per level, Above standard badge (`backend/cpq/quotes/[id]/_components/`); integration `__integration__/TC-CPQ-014.spec.ts` |
+| 4. Docs | Implemented | `a4e1867c`, PR #152 | 2026-11-26 | `manuals/cpq-price-adjustments.md`, `capabilities/cpq-quote-pricing.md` ("Override above standard"), `packages/cpq/CHANGELOG.md` |
+
+Paths are relative to `packages/cpq/src/modules/cpq/` unless they start at the repo root.
+
+## As-built notes
+
+- **Status block (2026-12-21, weekly audit).** The spec still read "Business spec ... Next: technical design and estimate" although the code shipped in PR #152 (merged 2026-11-27, `8f3d9c85`). The status and this table were added from the code on main; no behaviour was re-specified.
+- **`ABOVE_STANDARD` kept in the error enum.** It is no longer raised (F-D1) but stays in the validation error codes of `data/price-adjustments.ts` so stored validation errors still parse.
+- **UI moved on after this spec.** The line action became the icon-only "Adjust price" (%) button with a shared `PriceDialog`, per [the UX feedback spec](2026-11-27-cpq-billing-phases-ux-feedback.md) section 4.1.
+- **Tiered Set charge total in the integration test** is skipped when the tenant's seed data has no volume / tiered charge that prices (`TC-CPQ-014`, step 5); it is covered by the unit tests. The full integration run of 2026-12-15 ([Walix iteration 3](2026-12-15-walix-iteration-3-feedback.md)) reports one skipped test in TC-CPQ-014.
+
 ## Changelog
 
 | Date | Change |
 |---|---|
 | 2026-11-26 | Skeleton, from the request "set any price; discounting supports only %". F-D1 moved from the ramp-deals spec (D6). Open questions C-Q1–C-Q2 |
 | 2026-11-26 | C-Q1 → F-D3 (proportional spread, bundle total). C-Q2 → F-D4 (quote-level discount later) |
+| 2026-12-21 | Weekly audit: status block, Implementation Status and As-built notes added; the spec shipped in PR #152 |

@@ -46,7 +46,7 @@ Rules:
 - **There is NO `step-<X.Y>-checks.md` and NO `step-<X.Y>-artifacts/`.** Do not create them. Per-Step chatter (individual check logs, individual NOTIFY entries, individual HANDOFF rewrites) is deliberately dropped to reduce noise.
 - `checkpoint-<N>-artifacts/` is optional — create it only when the checkpoint produced real artifacts (Playwright transcripts, screenshots, captured command output worth keeping). Never create an empty folder.
 
-See `.ai/runs/README.md` for the full contract.
+This skill is the full contract for `.ai/runs/`.
 
 ## Workflow
 

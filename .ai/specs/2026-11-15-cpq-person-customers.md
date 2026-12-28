@@ -1,8 +1,8 @@
 # CPQ — Quotes, Orders and Subscriptions for Persons (B2C)
 
-**Status**: Approved
+**Status**: In progress
 **Decision**: Approved 2026-12-01 by Kamil (delegated); Q1-Q4 as recorded in the Changelog.
-**Last synced with code**: 2026-12-01, main (bafe00d)
+**Last synced with code**: 2026-12-21, main
 
 **Date**: 2026-11-15
 **Package**: `@dainamite/cpq` (+ `@dainamite/cpq-billing-connector`, test only)
@@ -246,18 +246,20 @@ Validation: unknown values are dropped, and an empty or invalid list falls back 
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| 1. Server: snapshot propagation and customer summaries | Not started | - | - | `cpqOrderService.convertFromConfig` still creates the `SalesOrder` without `customerSnapshot`; `getOrderCustomerFields` has no live-entity fallback; `lib/customerSummaries.ts` does not exist |
-| 2. UI: picker, detail pages, list columns | Not started | - | - | No `CpqCustomerPicker`, no `lib/customerKinds.ts`; `quotes/page.tsx`, `CustomerSelectStep.tsx` and the order / subscription / asset detail pages still call `/api/customers/companies` with raw `fetch` |
-| 3. Integration test and docs | Not started | - | - | - |
+| 1. Server: snapshot propagation and customer summaries | Partly done, through other specs | PR #186, PR #190 | 2026-12-14, 2026-12-15 | Done: conversion copies the quote's customer snapshot to the `SalesOrder` (`resolveOrderCustomerReference` in `lib/salesCustomerSnapshot.ts`, used by `cpqOrderService.ts`), and `getOrderCustomerFields` falls back to the live `CustomerEntity` for the name. Quote, order, asset and subscription responses carry `customerName` / `customerKind` (`lib/customerDisplayName.ts`). Not done: `lib/customerSummaries.ts` as specified (replaced by `lib/customerDisplayName.ts`), the live fallback returns the name only (not `customerKind`), no connector test for a `person` payload. See As-built notes |
+| 2. UI: picker, detail pages, list columns | Partly done, through other specs | PR #186, PR #188 | 2026-12-14, 2026-12-15 | Done: Customer column on the quote, order and subscription lists; detail pages link the name to the person or company page (`lib/customerLinks.ts`). Not done: no `CpqCustomerPicker`, no `lib/customerKinds.ts`; `backend/cpq/quotes/page.tsx` and `workflows/steps/CustomerSelectStep.tsx` still load only `/api/customers/companies` with raw `fetch`, so a person cannot be picked in the UI |
+| 3. Integration test and docs | Not started | - | - | No `TC-CPQ-017` in `packages/cpq/src/modules/cpq/__integration__/` |
 
 ## As-built notes
 
 - 2026-12-01: The header said "Draft (ready for implementation)". The Changelog records Q1 to Q4 as accepted; approval is now recorded in the status block (Approved 2026-12-01 by Kamil, delegated). Not implemented yet.
 - 2026-12-01: The integration test id planned in Phase 3 was `TC-CPQ-013`, already used by the bundle setup test (`packages/cpq/src/modules/cpq/__integration__/TC-CPQ-013.spec.ts`, commit a09cdee). Renamed to `TC-CPQ-017`, the next free id (`TC-CPQ-001..016` exist).
 - 2026-12-01: The line references in "Current state" (e.g. `getOrderCustomerFields` at `:756`) are from 2026-11-15; the method is now at `cpqOrderService.ts:795`. The behaviour described there is unchanged.
+- 2026-12-21 (weekly audit): parts of Phases 1 and 2 shipped under other specs, not this one: the customer snapshot on converted and ARC orders ([Walix iteration 2](2026-12-15-walix-iteration-2-feedback.md), U4, `lib/salesCustomerSnapshot.ts`), `customerName` / `customerKind` on CPQ responses, the Customer column and the name links ([Walix initial build feedback](2026-12-14-walix-initial-build-feedback.md), C1; iteration 2, C2). They use `lib/customerDisplayName.ts` and `lib/customerLinks.ts` instead of the planned `lib/customerSummaries.ts` / `lib/customerKinds.ts`. The kind-aware picker (the core of this spec) is still missing. Status moved from Approved to In progress for that reason.
 
 ## Changelog
 
 - 2026-11-15 — Skeleton drafted. The backend is kind-agnostic, and the gap is UI and name resolution. Q1–Q4 raised.
 - 2026-11-15 — Q1a (resolve, no column), Q2a (kind switch), Q3 (`allowedKinds`, default both) and Q4 (defer B2C pricing, contact person, Puffin leads) accepted. Verification found that conversion does not copy `customerSnapshot` to the sales order, so the activation event never carries `customerKind` → added D5 (copy + live fallback). The full spec is written.
 - 2026-12-01 - Approved by Kamil (delegated), Q1-Q4 as recorded above. The planned integration test id changed from `TC-CPQ-013` (taken) to `TC-CPQ-017`. No implementation yet.
+- 2026-12-21 - Weekly audit: Implementation Status updated with the parts shipped through the Walix specs (PRs #186, #188, #190); status In progress; the picker and `TC-CPQ-017` remain.

@@ -1,9 +1,9 @@
 # Walix Iteration #3 feedback: grace visibility, funding label, customer Billing tab
 
 **Date**: 2026-12-15
-**Status**: In progress
+**Status**: Implemented
 **Approval**: user, 2026-12-15 (`/implement-spec` after the approval request), including D1
-**Last synced with code**: 2026-12-15, feat/billing-grace-and-customer-billing-tab
+**Last synced with code**: 2026-12-21, main
 **Packages**: `@dainamite/billing` (B1 to B4), `@dainamite/cpq` (C1)
 **Source**: Google Doc "261212 Walix Initial Build Feedback", tab "261215 Iteration #3", items 2, 3, 5, 7, 8
 **Related**: [iteration 2](2026-12-15-walix-iteration-2-feedback.md), [prepaid funding lifecycle](2026-12-10-billing-prepaid-funding-lifecycle.md)
@@ -179,9 +179,9 @@ Medium risks are settled in the As-built notes below.
 
 | Phase | Status | PR / commit | Date | Notes |
 |---|---|---|---|---|
-| 1. Grace and funding (B1, B2, B3) | Code and tests done | `feat/billing-grace-and-customer-billing-tab` | 2026-12-15 | `lib/fundingState.ts`, `lib/accountSummary.ts`, `lib/accountFundingLabel.ts`, account page, `ReservationPanel` |
-| 2. Customer Billing tab (B4) | Code and tests done | `feat/billing-grace-and-customer-billing-tab` | 2026-12-15 | `lib/customerSummary.ts`, `lib/customerAccountsFilter.ts`, `api/customers/[id]/summary`, `components/customer/`, AI tools, TC-BILL-024 updated, TC-BILL-026 new (restricted role included) |
-| 3. Subscription label (C1) | Code and tests done | `feat/billing-grace-and-customer-billing-tab` | 2026-12-15 | `lib/subscriptionItemStops.ts`, `components/SubscriptionItemStopTags.tsx`, TC-CPQ-029 new |
+| 1. Grace and funding (B1, B2, B3) | Implemented | PR #194 (`16cb2054`, merged `3ec49552`) | 2026-12-15 | `lib/fundingState.ts`, `lib/accountSummary.ts`, `lib/accountFundingLabel.ts`, account page, `ReservationPanel` |
+| 2. Customer Billing tab (B4) | Implemented | PR #194 (`16cb2054`, merged `3ec49552`) | 2026-12-15 | `lib/customerSummary.ts`, `lib/customerAccountsFilter.ts`, `api/customers/[id]/summary`, `components/customer/`, AI tools, TC-BILL-024 updated, TC-BILL-026 new (restricted role included) |
+| 3. Subscription label (C1) | Implemented | PR #194 (`16cb2054`, merged `3ec49552`) | 2026-12-15 | `lib/subscriptionItemStops.ts`, `components/SubscriptionItemStopTags.tsx`, TC-CPQ-029 new |
 
 Checks on 2026-12-15: 4,872 unit tests, type check, and the full integration suite on
 the ephemeral app (168 passed, 1 skipped: TC-CPQ-014, not part of this change).
@@ -219,3 +219,4 @@ All from 2026-12-15.
 | 2026-12-15 | Answers applied: labels for items 5 and 7, summary cards on the Billing tab (new customer summary route). Open questions replaced by Decisions |
 | 2026-12-15 | Approved by the user, D1 included |
 | 2026-12-15 | All three phases coded; Implementation Status and As-built notes added |
+| 2026-12-21 | Weekly audit: PR #194 merged to main; status Implemented, table points to the merge |

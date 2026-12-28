@@ -245,15 +245,16 @@ headers: the code wins (see "Known gaps" in the billing skill).
 |---|---|
 | Anything touching `packages/billing/` or `packages/cpq-billing-connector/` (start here) | `.ai/skills/billing/SKILL.md`, `.ai/lessons/billing.md`, `.ai/lessons/packaging.md` |
 | Bill runs, cycles, catch-up, proration, usage rating, test / dry runs, scheduled runs and billing scheduler entries | `.ai/skills/billing/bill-runs/SKILL.md`, `.ai/specs/2026-11-14-billing-cycle-semantics.md`, `specs/implementation/xd-249-billing-spec.md` (As-built notes) |
-| Invoices, posting, numbering, VAT, PDF, email, credit / debit memos, billing settings | `.ai/skills/billing/documents/SKILL.md`, `.ai/specs/2026-11-14-billing-standalone-invoice-ledger.md` |
+| Invoices, posting, numbering, VAT, PDF, email (delivery status column and filter, send-failed notification), credit / debit memos, billing settings | `.ai/skills/billing/documents/SKILL.md`, `.ai/specs/2026-11-14-billing-standalone-invoice-ledger.md` |
 | Payments, CSV import (queued job and worker, retry of a failed import, 30-day purge of failed import files), allocation, account credit | `.ai/skills/billing/payments/SKILL.md`, `.ai/specs/2026-11-14-billing-payments.md`, `.ai/specs/2026-12-08-billing-performance-100k.md` (Phases 3b and 13) |
 | Prepaid balance, top-ups, statements, credit limit | `.ai/skills/billing/prepaid/SKILL.md`, `.ai/specs/SPEC-002-2026-06-17-prepaid-billing.md` |
 | Accounts list filters and columns (needs attention, funding state, shortfall, suspended lines), account list cache clears | `.ai/skills/billing/SKILL.md` (invariant 17, "Known gaps" cache bullet), `.ai/lessons/billing.md`, `.ai/specs/2026-12-15-walix-iteration-2-feedback.md` (B1) |
+| Customer "Billing" tab (summary cards, Billing accounts / Invoices / Payments sub-tabs, `GET /api/billing/customers/{id}/summary`) | `.ai/skills/billing/SKILL.md` (invariant 19), `.ai/specs/2026-12-15-walix-iteration-3-feedback.md` (B4) |
 | Billing items: dates, change price, credit reason, timing / proration, net / gross, own billing period, line status (pause / suspend / grace), price phases | `.ai/skills/billing/item-schedules/SKILL.md`, `manuals/billing-line-period-status-phases.md` |
 | CPQ subscription events to billing, order billing setup (Billing tab), subscription "Billing account" card | `.ai/skills/billing/connector/SKILL.md`, `manuals/cpq-billing-end-to-end.md`, `.ai/skills/cpq/arc/SKILL.md` |
 | Billing performance at scale (100k accounts): chunked Bill Run commits, queued payment import, bulk usage ingest, list indexes, perf kit | `.ai/specs/2026-12-08-billing-performance-100k.md`, `scripts/perf/billing/README.md`, `.ai/lessons/mikro-orm-zod.md` |
 | Billing AI tools / agent | `.ai/skills/mcp-tools/SKILL.md`, `manuals/billing-ai-agent.md` |
-| Billing backoffice screens: optional reads behind ACL features ("Access denied" toasts), list loaders (last request wins), money format | `.ai/skills/billing/SKILL.md` (invariant 18), `.ai/lessons/billing.md` |
+| Billing backoffice screens: optional reads behind ACL features ("Access denied" toasts), list loaders (last request wins), money format, saved views keeping their filters (`BillingDataTable`) | `.ai/skills/billing/SKILL.md` (invariant 18), `.ai/lessons/billing.md` |
 | Billing UI testing | `manuals/billing-ui-testing.md` |
 
 ### Cross-cutting: where does this code live?

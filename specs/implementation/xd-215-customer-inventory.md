@@ -1061,6 +1061,7 @@ The `CpqInventoryAsset` entity uses `assetType` and `metadata` JSONB to classify
 - The detail UI is split into `backend/cpq/inventory/subscriptions/[id]/page.tsx` and `backend/cpq/inventory/assets/[id]/page.tsx` (not one `inventory/[id]` page). The customer tab widget component is `widgets/injection/customer-inventory/widget.client.tsx`.
 
 ---
+- **Later inventory changes, verified 2026-12-21 on main (owned by other specs).** CPQ settings (`CpqSettings`: `allowFutureProcessingDates`, `statusScheduleTime`, `allowActivationBeforeOrderDate`, `subscriptionNaming`), the status schedule run as of a date (`POST /api/cpq/inventory/status-schedule/run`), the activation date and device details captured at installation, unique and searchable attribute values, and the performer on every change log ([dated fulfillment](../../.ai/specs/2026-12-10-cpq-dated-fulfillment-operations.md), PR #177; [Walix initial build feedback](../../.ai/specs/2026-12-14-walix-initial-build-feedback.md), C4, C6, C7). The customer on the subscriptions list, the device history grouped per device (`lib/changeLogFulfillment.ts`), the `cpq.subscription.detail:cards` spot (`lib/detailCards.ts`), status reason labels and the activation day as start date fallback (`lib/subscriptionStartDay.ts`) ([Walix iteration 2](../../.ai/specs/2026-12-15-walix-iteration-2-feedback.md), C2 to C4, U5). The item stop label in the subscription header (`lib/subscriptionItemStops.ts`, [Walix iteration 3](../../.ai/specs/2026-12-15-walix-iteration-3-feedback.md), C1).
 
 ## Design Decisions
 

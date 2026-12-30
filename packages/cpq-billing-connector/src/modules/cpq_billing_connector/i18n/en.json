@@ -124,6 +124,7 @@
   "cpq_billing_connector.subscriptionBillingAccount.fields.nextBill": "Next bill date",
   "cpq_billing_connector.subscriptionBillingAccount.fields.overdue": "Overdue",
   "cpq_billing_connector.subscriptionBillingAccount.fields.shortfall": "Shortfall",
+  "cpq_billing_connector.subscriptionBillingAccount.fields.toReactivate": "To reactivate",
   "cpq_billing_connector.subscriptionBillingAccount.funding.funded": "Funded",
   "cpq_billing_connector.subscriptionBillingAccount.funding.grace": "Grace",
   "cpq_billing_connector.subscriptionBillingAccount.funding.lapsed": "Lapsed",

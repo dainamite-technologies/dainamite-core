@@ -20,7 +20,7 @@ import { openPage } from './uiHelpers'
  *   3. The grace day fields and the unfunded days policy show only while
  *      "Reserve funds for the open period" is on. Renewal grace 28 is refused
  *      with the localized "Enter whole days from 0 to 27" and nothing is
- *      saved; 3 / 2 days and "Waive them" are saved and reload. Turning the
+ *      saved; 3 / 2 days and "Waive the days after the grace" are saved and reload. Turning the
  *      reservation off hides the fields again.
  *
  * Setup and restore go through the API. The spec holds the organization
@@ -134,7 +134,7 @@ test.describe.serial('TC-BILL-020: billing settings page (UI)', () => {
     const reserve = page.getByRole('switch', { name: 'Reserve funds for the open period' })
     const renewal = page.getByRole('spinbutton', { name: 'Renewal grace (days)' })
     const installation = page.getByRole('spinbutton', { name: 'Installation grace (days)' })
-    const waive = page.getByRole('radio', { name: 'Waive them' })
+    const waive = page.getByRole('radio', { name: 'Waive the days after the grace' })
     await expect(reserve).not.toBeChecked()
     await expect(renewal).toBeHidden()
     await expect(installation).toBeHidden()

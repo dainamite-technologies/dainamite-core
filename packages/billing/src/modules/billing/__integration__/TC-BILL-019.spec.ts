@@ -28,11 +28,12 @@ import { acquireOrgSettingsLock, releaseOrgSettingsLock } from './orgSettingsLoc
  * The spec's worked numbers: bill day 5, 59,900.00 gross a month in
  * arrears, 0 renewal grace days. The 5 Jan close takes the whole wallet
  * (graceUntil 5 Jan, unfunded from 5 Jan) and the 6 Jan funding check
- * lapses the account. Then, on 6 Jan:
- *   - `waive`: 59,900 reactivates it: cycle day 6, next bill date 6 Feb,
- *     period 6 Jan to 5 Feb reserved, one waived window (5 Jan); the 6 Feb
- *     close debits exactly 59,900 for 6 Jan to 5 Feb.
- *   - `charge`: 59,900 is not enough (1,932.26 still needed for the
+ * lapses the account. Then:
+ *   - `waive`, paid on 11 Jan: 5 Jan was a grace day with the service on, so
+ *     it is charged (1,932.26); 6 to 10 Jan are waived. 59,900 is not enough,
+ *     1,932.26 more reactivates it: cycle day 11, next bill date 11 Feb,
+ *     period 11 Jan to 10 Feb reserved; the 11 Feb close debits 61,832.26.
+ *   - `charge`, paid on 6 Jan: 59,900 is not enough (1,932.26 still needed for the
  *     unfunded day); a second payment of 1,932.26 reactivates (available
  *     funds after the payment count, not the payment alone, BD5); the
  *     6 Feb close debits 61,832.26 with the unfunded day on its own
@@ -89,7 +90,7 @@ test.describe.serial('TC-BILL-019: reactivation (UC-B4)', () => {
     }
   })
 
-  test('waive: 59,900 on 6 Jan re-anchors the cycle and the 6 Feb close bills 59,900', async ({ request }) => {
+  test('waive: the grace day is charged, the lapsed days are not (Walix iteration 6)', async ({ request }) => {
     await putSettings(request, token, {
       prepaidFundingMode: 'reserve',
       prepaidCloseDocument: 'statement',
@@ -111,36 +112,47 @@ test.describe.serial('TC-BILL-019: reactivation (UC-B4)', () => {
         periodStart: '2027-01-06',
         periodEnd: '2027-02-05',
         window: { from: '2027-01-05', to: '2027-01-05' },
-        requirement: '59900.0000',
-        amountNeeded: '59900.0000',
+        windows: [{ from: '2027-01-05', to: '2027-01-05', reason: 'unfunded_charged' }],
+        requirement: '61832.2600',
+        amountNeeded: '61832.2600',
       })
     }
 
     const reference = `TC19-waive-${tag}`
-    const paid = await walletPayment(request, token, { accountId, amount: 59900, receivedAt: '2027-01-06', externalReference: reference })
+    const short = await walletPayment(request, token, { accountId, amount: 59900, receivedAt: '2027-01-11', externalReference: `${reference}-1` })
+    expect(short.status, JSON.stringify(short.body)).toBe(200)
+    expect(short.body.funding).toMatchObject({ state: 'lapsed' })
+    const paid = await walletPayment(request, token, { accountId, amount: 1932.26, receivedAt: '2027-01-11', externalReference: reference })
     expect(paid.status, JSON.stringify(paid.body)).toBe(200)
     expect(paid.body.funding).toEqual({
       state: 'funded',
       graceUntil: null,
       unfundedFrom: null,
-      reactivated: { restoredOn: '2027-01-06', billCycleDay: '6', nextBillDate: '2027-02-06' },
+      reactivated: { restoredOn: '2027-01-11', billCycleDay: '11', nextBillDate: '2027-02-11' },
     })
     const view = await funding(request, token, accountId)
-    expect(view).toMatchObject({ state: 'funded', lastDecisionDate: '2027-01-06', amountNeeded: '0.0000', reactivation: null })
-    expect(view.reservation).toMatchObject({ periodStart: '2027-01-06', periodEnd: '2027-02-05', requirement: '59900.0000', reserved: '59900.0000', status: 'open' })
-    expect(view.unfundedWindows).toEqual([{ from: '2027-01-05', to: '2027-01-05', reason: 'unfunded_waived' }])
-    expect(await accountRow(request, token, name)).toMatchObject({ bill_cycle_day: '6', next_bill_date: '2027-02-06', last_bill_date: '2027-01-05' })
+    expect(view).toMatchObject({ state: 'funded', lastDecisionDate: '2027-01-11', amountNeeded: '0.0000', reactivation: null })
+    expect(view.reservation).toMatchObject({ periodStart: '2027-01-11', periodEnd: '2027-02-10', requirement: '61832.2600', reserved: '61832.2600', status: 'open' })
+    expect(view.unfundedWindows).toEqual([
+      { from: '2027-01-05', to: '2027-01-05', reason: 'unfunded_charged' },
+      { from: '2027-01-06', to: '2027-01-10', reason: 'unfunded_waived' },
+    ])
+    expect(await accountRow(request, token, name)).toMatchObject({ bill_cycle_day: '11', next_bill_date: '2027-02-11', last_bill_date: '2027-01-10' })
 
-    const replay = await walletPayment(request, token, { accountId, amount: 59900, receivedAt: '2027-01-06', externalReference: reference })
+    const replay = await walletPayment(request, token, { accountId, amount: 1932.26, receivedAt: '2027-01-11', externalReference: reference })
     expect(replay.body).toMatchObject({ paymentId: paid.body.paymentId, replayed: true })
     expect(replay.body.funding).toBeUndefined()
 
-    const cycles = await realRun(request, token, accountId, '2027-02-06')
-    expect(cycles.map((cycle) => [cycle.bill_date, cycle.status, cycle.total_debit])).toEqual([['2027-02-06', 'charged', '59900.0000']])
+    const cycles = await realRun(request, token, accountId, '2027-02-11')
+    expect(cycles.map((cycle) => [cycle.bill_date, cycle.status, cycle.total_debit])).toEqual([['2027-02-11', 'charged', '61832.2600']])
     const debits = (await transactions(request, token, accountId)).filter((txn) => txn.amount.startsWith('-'))
     const refs = debits.map((txn) => `${txn.amount} ${(txn.source_ref ?? '').replace(/^recurring-[0-9a-f-]{36}-/, '')}`).sort()
-    expect(refs).toEqual(['-59900.0000 charge-2026-12-05-2027-01-04', '-59900.0000 charge-2027-01-06-2027-02-05'])
-    expect(await accountRow(request, token, name)).toMatchObject({ bill_cycle_day: '6', next_bill_date: '2027-03-06' })
+    expect(refs).toEqual([
+      '-1932.2600 charge-2027-01-05-2027-01-05',
+      '-59900.0000 charge-2026-12-05-2027-01-04',
+      '-59900.0000 charge-2027-01-11-2027-02-10',
+    ])
+    expect(await accountRow(request, token, name)).toMatchObject({ bill_cycle_day: '11', next_bill_date: '2027-03-11' })
   })
 
   test('charge: the payment must cover the unfunded day too (61,832.26), billed on its own line', async ({ request }) => {

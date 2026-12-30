@@ -12,13 +12,20 @@ import { BILLING_CACHE_RESOURCES, invalidateBillingListCache, type CacheContaine
 import { lockAccountInTransaction } from './accountLock'
 import { accountCycleSpec } from './accountCycle'
 import { getPostpaidOutstanding } from './accountStatus'
-import { accountWindowRef, loadAccountWindowRows, toWindowState, windowView, type AccountWindowView } from './accountWindows'
+import {
+  accountWindowRef,
+  loadAccountWindowRows,
+  splitUnfundedWindow,
+  toWindowState,
+  windowView,
+  type AccountWindowView,
+} from './accountWindows'
 import type { DomainEvent } from './balanceEvents'
 import { cycleDayOf } from './billCycle'
 import { isCycleDue, shiftCycles } from './billPeriod'
 import { getBillingSettings } from './billingSettings'
 import { toIsoDate, toUtcMidnight } from './dateOnly'
-import { MAX_GRACE_DAYS, isoPlusDays } from './graceDates'
+import { MAX_GRACE_DAYS, graceEndDate, isoPlusDays } from './graceDates'
 import { fromUnits, toUnits } from './money'
 import { forecastPrepaidRequirement } from './prepaidPeriodClose'
 import { assertProcessingDateAllowed, todayIsoUtc } from './processingDate'
@@ -46,7 +53,7 @@ import { findOpenReservation, lockBalanceRow, readBalance, reservationFigures } 
  *     `endGraceOfReleasedIncrease` ends it when that increase is released.
  *   - `decideRenewalAtClose` (rule 12, A4): after a close settled its period,
  *     reserve the next one; a shortfall starts renewal grace
- *     (`graceUntil = billDate + renewalGraceDays`). A lapsed account (or one
+ *     (its first day is the bill date, `graceEndDate`). A lapsed account (or one
  *     whose grace already ended) gets no renewal reservation.
  *   - `fundingBeforePayment` / `fundingAfterPayment` (rules 14, 16, 17): a
  *     wallet payment in grace that clears the shortfall restores the
@@ -57,7 +64,7 @@ import { findOpenReservation, lockBalanceRow, readBalance, reservationFigures } 
  *
  *   - `fundingAfterPayment` on a `lapsed` account (rules 18 to 21, UC-B4):
  *     a payment that leaves enough available funds for one full period
- *     (plus the unfunded window with `charge`) reactivates it with a
+ *     (plus the unfunded days that are charged) reactivates it with a
  *     re-anchored cycle (`reactivateOnPayment`).
  *
  * Every credit the spec counts as a payment runs the same hooks under the
@@ -304,7 +311,7 @@ export async function decideActivation(
   startGrace(
     account,
     funding,
-    { trigger: 'activation', triggerDate: activatedOn, graceUntil: isoPlusDays(activatedOn, graceDays), figures: view },
+    { trigger: 'activation', triggerDate: activatedOn, graceUntil: graceEndDate(activatedOn, graceDays), figures: view },
     events,
   )
   await em.flush()
@@ -316,7 +323,7 @@ export async function decideActivation(
  * `onShortfall: 'grace'`: a service added to, or upgraded on, a funded
  * account without the money for it) starts installation grace from the day
  * the change takes effect, as a first activation does (rule 13):
- * `graceUntil = graceFrom + installation grace days`. Only a `funded`
+ * `graceFrom` is the first grace day (`graceEndDate`). Only a `funded`
  * account changes; an account already in grace keeps its running grace.
  * The trigger day is never before the latest decision (rule 17). A change
  * effective later is decided `asOf` (today), so a payment made before it
@@ -353,7 +360,7 @@ export async function graceOnShortIncrease(
   startGrace(
     account,
     row,
-    { trigger: 'activation', triggerDate, graceUntil: isoPlusDays(triggerDate, graceDays), figures, decisionDate },
+    { trigger: 'activation', triggerDate, graceUntil: graceEndDate(triggerDate, graceDays), figures, decisionDate },
     events,
   )
   const graceKey = row.lastTransitionKey ?? null
@@ -406,7 +413,7 @@ export async function endGraceOfReleasedIncrease(
  *   - otherwise the next period is reserved. In `grace`, a covered period
  *     restores the account and a short one keeps the running grace; from
  *     `funded` (or no decision yet), a short one starts renewal grace with
- *     `graceUntil = billDate + renewalGraceDays` (`trigger: 'close'`).
+ *     the bill date as its first day (`graceEndDate`, `trigger: 'close'`).
  * An account without a billable item stays `not_started`.
  */
 export async function decideRenewalAtClose(
@@ -440,7 +447,7 @@ export async function decideRenewalAtClose(
     startGrace(
       account,
       funding,
-      { trigger: 'close', triggerDate: billDateIso, graceUntil: isoPlusDays(billDateIso, graceDays), figures: view },
+      { trigger: 'close', triggerDate: billDateIso, graceUntil: graceEndDate(billDateIso, graceDays), figures: view },
       events,
     )
     outcome = 'grace_started'
@@ -495,7 +502,7 @@ export async function fundingBeforePayment(
  *   - rule 14: an account in grace whose shortfall the payment cleared is
  *     `funded` again; the bill date stays;
  *   - rules 18 to 21: a `lapsed` account is reactivated when the available
- *     funds cover a full period (plus the unfunded window with `charge`),
+ *     funds cover a full period (plus the unfunded days that are charged),
  *     otherwise it stays lapsed and the decision carries the amount needed.
  */
 export async function fundingAfterPayment(
@@ -542,7 +549,9 @@ export type ReactivationQuote = {
   unfundedFrom: string | null
   /** Rule 20: `[unfundedFrom, reactivationDate - 1]`; null when empty. */
   window: { from: string; to: string } | null
-  /** What the next close would debit after the re-anchor: one full period, plus the unfunded days with `charge`. */
+  /** `window` split into the days charged and the days waived under `policy` (`splitUnfundedWindow`); oldest first. */
+  windows: AccountWindowView[]
+  /** What the next close would debit after the re-anchor: one full period, plus the charged days of `windows`. */
   requirement: string
   /** BD5: balance after the payment minus the open invoice amounts. */
   funds: string
@@ -573,7 +582,7 @@ function reanchorOn(account: BillingAccount, dateIso: string) {
 export async function quoteReactivation(
   em: EntityManager,
   account: BillingAccount,
-  row: Pick<BillingAccountFunding, 'unfundedFrom'>,
+  row: Pick<BillingAccountFunding, 'unfundedFrom' | 'graceUntil'>,
   dateIso: string,
   policy: UnfundedDaysPolicy,
   options: { locked: boolean },
@@ -581,10 +590,12 @@ export async function quoteReactivation(
   const anchor = reanchorOn(account, dateIso)
   const unfundedFrom = isoOrNull(row.unfundedFrom)
   const window = unfundedFrom && unfundedFrom <= anchor.lastBillDate ? { from: unfundedFrom, to: anchor.lastBillDate } : null
+  const windows = splitUnfundedWindow(window, isoOrNull(row.graceUntil), policy)
   const stored = await loadAccountWindowRows(em, account)
-  const windows = stored.map(toWindowState)
-  if (window && unfundedFrom && !stored.some((w) => w.sourceRef === accountWindowRef(unfundedFrom))) {
-    windows.push({ fromDate: window.from, toDate: window.to, charge: policy === 'charge' })
+  const accountWindows = stored.map(toWindowState)
+  for (const added of windows) {
+    if (stored.some((w) => w.sourceRef === accountWindowRef(added.from))) continue
+    accountWindows.push(toWindowState({ fromDate: added.from, toDate: added.to, reason: added.reason }))
   }
   const reanchored = {
     ...account,
@@ -593,7 +604,7 @@ export async function quoteReactivation(
     lastBillDate: toUtcMidnight(anchor.lastBillDate),
   } as BillingAccount
   const forecast = await forecastPrepaidRequirement(em, reanchored, {
-    accountWindows: windows,
+    accountWindows,
     resumeStatusesOn: anchor.start,
   })
   const scope = { tenantId: account.tenantId, organizationId: account.organizationId, billAccountId: account.id }
@@ -609,6 +620,7 @@ export async function quoteReactivation(
     periodEnd: isoPlusDays(anchor.nextBillDate, -1),
     unfundedFrom,
     window,
+    windows,
     requirement: fromUnits(requirement),
     funds: fromUnits(funds),
     amountNeeded: fromUnits(Math.max(0, requirement - funds)),
@@ -620,8 +632,9 @@ export async function quoteReactivation(
  * account, under the account lock:
  *   - not covered (rule 18): the account stays lapsed; the decision carries
  *     the quote (`amountNeeded`);
- *   - covered: the unfunded window is written (`unfunded_waived` with
- *     `waive`, `unfunded_charged` with `charge`, rule 20), the cycle is
+ *   - covered: the unfunded window is written (rule 20: charged with
+ *     `charge`; with `waive` its grace days are charged and the lapsed days
+ *     waived, `splitUnfundedWindow`), the cycle is
  *     re-anchored on the payment day (rule 19, A5: `lastBillDate = payment
  *     date - 1`, so the next close bills exactly one period and no
  *     alignment stub), the new period is reserved, the account is `funded`
@@ -638,8 +651,8 @@ export async function reactivateOnPayment(
   if (toUnits(quote.amountNeeded) > 0) return { row, events: [], outcome: 'unchanged', reactivation: quote }
 
   const now = new Date()
-  if (quote.window && quote.unfundedFrom) {
-    const sourceRef = accountWindowRef(quote.unfundedFrom)
+  for (const window of quote.windows) {
+    const sourceRef = accountWindowRef(window.from)
     const existing = await em.findOne(BillingAccountNoChargeWindow, {
       tenantId: account.tenantId,
       billAccountId: account.id,
@@ -651,9 +664,9 @@ export async function reactivateOnPayment(
           tenantId: account.tenantId,
           organizationId: account.organizationId,
           billAccountId: account.id,
-          fromDate: quote.window.from,
-          toDate: quote.window.to,
-          reason: policy === 'waive' ? 'unfunded_waived' : 'unfunded_charged',
+          fromDate: window.from,
+          toDate: window.to,
+          reason: window.reason,
           sourceRef,
           createdAt: now,
           updatedAt: now,
@@ -680,6 +693,7 @@ export async function reactivateOnPayment(
 
   const events: DomainEvent[] = []
   const unfundedFrom = quote.unfundedFrom
+  const waived = quote.windows.find((window) => window.reason === 'unfunded_waived')
   applyTransition(row, { state: 'funded', graceUntil: null, unfundedFrom: null, decisionDate: quote.reactivationDate, trigger: 'payment' })
   pushOnce(
     row,
@@ -692,7 +706,7 @@ export async function reactivateOnPayment(
         billCycleDay: quote.billCycleDay,
         nextBillDate: quote.nextBillDate,
         unfundedFrom,
-        ...(policy === 'waive' && quote.window ? { waivedFrom: quote.window.from, waivedTo: quote.window.to } : {}),
+        ...(waived ? { waivedFrom: waived.from, waivedTo: waived.to } : {}),
       },
     },
     events,
@@ -952,8 +966,8 @@ export type FundingStateView = Omit<FundingView, 'state'> & {
   graceDaysLeft: number | null
   /**
    * Last day of the installation grace the account would get, while it waits
-   * for its first funding decision: start of its first billable item plus the
-   * installation grace days. Null once decided, when nothing is billable, and
+   * for its first funding decision: the installation grace days counted from
+   * the start of its first billable item (`graceEndDate`). Null once decided, when nothing is billable, and
    * while the wallet covers the period.
    */
   expectedGraceUntil: string | null
@@ -989,7 +1003,7 @@ async function expectedGraceUntilOf(
   if (state !== null || account.lastBillDate) return null
   const activatesOn = await activationDateOf(em, account)
   if (!activatesOn) return null
-  return isoPlusDays(activatesOn, resolveGraceDays(account.installationGraceDays, settings.defaultInstallationGraceDays))
+  return graceEndDate(activatesOn, resolveGraceDays(account.installationGraceDays, settings.defaultInstallationGraceDays))
 }
 
 /**

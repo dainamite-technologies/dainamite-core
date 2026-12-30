@@ -378,6 +378,8 @@ export {
   SUBSCRIPTION_STATUS_ACTION_TARGET,
   SUBSCRIPTION_STATUS_ACTION_FROM,
   STATUS_CHARGE_BEHAVIORS,
+  ARC_SUBSCRIPTION_STATUSES,
+  isArcSubscriptionStatus,
   defaultChargeBehavior,
   type SubscriptionStatusAction,
   type StatusChargeBehavior,

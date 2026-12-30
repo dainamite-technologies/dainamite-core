@@ -14,13 +14,17 @@ import {
   buildBillingAccountCard,
   formatAccountMoney,
   fundingStateVariant,
+  needsFundingRead,
 } from '../../../lib/billingAccountCard'
 
 /** What `@dainamite/cpq` passes to `cpq.subscription.detail:cards` widgets (`reload` is not used here). */
 type SubscriptionCardsContext = { recordId?: string; record?: { id?: string; status?: string } | null }
 
-/** The two reads of one account; absent from the map while they run. */
-type AccountReads = { row: unknown; summary: unknown }
+/** The reads of one account (`funding` for a lapsed one only); absent from the map while they run. */
+type AccountReads = { row: unknown; summary: unknown; funding: unknown }
+
+/** A role without `billing.funding.view` keeps the card, without the reactivation amount and without a banner. */
+const QUIET_FORBIDDEN = { headers: { 'x-om-forbidden-redirect': '0' } }
 
 /**
  * "Billing account" card under the subscription's detail cards: one section
@@ -49,14 +53,15 @@ export default function SubscriptionBillingAccountWidget({ context }: InjectionW
         apiCall<unknown>(`/api/billing/accounts?id=${id}&pageSize=1`),
         apiCall<unknown>(`/api/billing/accounts/${id}/summary`),
       ])
+      const row = rowRead.status === 'fulfilled' && rowRead.value.ok ? accountRowOf(rowRead.value.result) : null
+      const summary = summaryRead.status === 'fulfilled' && summaryRead.value.ok ? summaryRead.value.result : null
+      const funding = needsFundingRead(row)
+        ? await apiCall<unknown>(`/api/billing/accounts/${id}/funding`, QUIET_FORBIDDEN)
+            .then((read) => (read.ok ? read.result : null))
+            .catch(() => null)
+        : null
       if (cancelled) return
-      setReads((current) => ({
-        ...current,
-        [account.id]: {
-          row: rowRead.status === 'fulfilled' && rowRead.value.ok ? accountRowOf(rowRead.value.result) : null,
-          summary: summaryRead.status === 'fulfilled' && summaryRead.value.ok ? summaryRead.value.result : null,
-        },
-      }))
+      setReads((current) => ({ ...current, [account.id]: { row, summary, funding } }))
     }
     apiCall<{ items?: unknown[] }>(`/api/billing/items?subscriptionId=${encodeURIComponent(subscriptionId)}&pageSize=100`)
       .then((response) => (response.ok ? billingAccountsOfItems(response.result?.items) : []))
@@ -97,7 +102,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function AccountSection({ account, reads }: { account: SubscriptionBillingAccount; reads: AccountReads | undefined }) {
   const t = useT()
   const locale = useLocale()
-  const model = buildBillingAccountCard({ account, row: reads?.row ?? null, summary: reads?.summary ?? null })
+  const model = buildBillingAccountCard({ account, row: reads?.row ?? null, summary: reads?.summary ?? null, funding: reads?.funding ?? null })
   // Same formats as the host CPQ subscription page: its money format, and its
   // dates through `formatDisplayDate` in the UI language.
   const money = (value: string) => formatAccountMoney(value, model.currency)
@@ -164,6 +169,11 @@ function AccountSection({ account, reads }: { account: SubscriptionBillingAccoun
           {model.shortfall !== null ? (
             <Field label={t('cpq_billing_connector.subscriptionBillingAccount.fields.shortfall', 'Shortfall')}>
               <span className="font-mono text-status-error-text">{money(model.shortfall)}</span>
+            </Field>
+          ) : null}
+          {model.toReactivate !== null ? (
+            <Field label={t('cpq_billing_connector.subscriptionBillingAccount.fields.toReactivate', 'To reactivate')}>
+              <span className="font-mono text-status-error-text" data-testid="cpq-billing-account-to-reactivate">{money(model.toReactivate)}</span>
             </Field>
           ) : null}
           {model.graceUntil ? (

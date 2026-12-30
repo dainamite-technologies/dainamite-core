@@ -25,6 +25,7 @@ import {
   type ScheduledStatusChange,
   type StatusRowState,
 } from '../lib/statusSchedule'
+import { STARTED_SUBSCRIPTION_STATUSES, rollUpSubscriptionStatus } from '../lib/subscriptionStatusRollup'
 import {
   CpqAssetAttributeValue,
   CpqInventorySubscription,
@@ -42,6 +43,7 @@ import {
   SUBSCRIPTION_STATUS_ACTION_FROM,
   SUBSCRIPTION_STATUS_ACTION_TARGET,
   defaultChargeBehavior,
+  isArcSubscriptionStatus,
   type StatusChargeBehavior,
   type SubscriptionStatusAction,
   INVENTORY_ASSET_TRANSITIONS,
@@ -851,8 +853,9 @@ export class DefaultCpqInventoryService {
    * scheduled stop cancels it (`cancelledScheduled` in the event). Refusals are
    * 409 with a `code` the UI translates (`StatusActionErrorCode`).
    *
-   * A subscription-wide action lists every affected item. Item-level actions
-   * need the subscription itself running (active or grace).
+   * A subscription-wide action lists every affected item. An item-level action
+   * needs a subscription that has started and not ended. After either one the
+   * subscription takes the status its items give it (`lib/subscriptionStatusRollup.ts`).
    */
   async applyStatusAction(input: ApplyStatusActionInput, scope: TenantScope): Promise<ApplyStatusActionResult> {
     const { action } = input
@@ -908,10 +911,10 @@ export class DefaultCpqInventoryService {
         deletedAt: null,
       })
       if (!item) throw { status: 404, error: 'Subscription item not found on this subscription' }
-      if (sub.status !== 'active' && sub.status !== 'grace') {
+      if (!STARTED_SUBSCRIPTION_STATUSES.includes(sub.status)) {
         throw {
           status: 409,
-          error: `Subscription is '${sub.status}': item status actions need an active subscription`,
+          error: `Subscription is '${sub.status}': item status actions need a subscription that has started and not ended`,
           details: { code: 'subscription_not_running', action, currentStatus: sub.status },
         }
       }
@@ -972,6 +975,8 @@ export class DefaultCpqInventoryService {
     }
 
     await this.em.flush()
+    // Whole-subscription actions too: they leave items stopped in another way as they are.
+    await this.rollUpStatus(sub, scope, now)
     const afterSnapshot = await this.snapshotSubscription(sub, scope)
     const log = this.createChangeLog({
       subscription: sub,
@@ -1161,6 +1166,7 @@ export class DefaultCpqInventoryService {
     }
 
     await this.em.flush()
+    await this.rollUpStatus(sub, scope, now)
     const afterSnapshot = await this.snapshotSubscription(sub, scope)
     const log = this.createChangeLog({
       subscription: sub,
@@ -1353,6 +1359,16 @@ export class DefaultCpqInventoryService {
     item.deletedAt = new Date()
     await this.em.flush()
     await this.recomputeSubscriptionAggregates(item.subscriptionId, scope)
+    const sub = await this.em.findOne(CpqInventorySubscription, {
+      id: item.subscriptionId,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+    })
+    if (sub) {
+      await this.rollUpStatus(sub, scope, new Date())
+      await this.em.flush()
+    }
     if (!isTerminalStatus(item.status)) {
       await emitCpqEvent('cpq.subscription.terminated' as never, deletionTerminatedPayload(scope, item.subscriptionId, [item.id], false) as never)
     }
@@ -1712,9 +1728,10 @@ export class DefaultCpqInventoryService {
       this.em.find(CpqInventoryAsset, assetWhere, { orderBy: { createdAt: 'desc' } }),
     ])
 
-    const activeSubscriptions = subscriptions.filter((s) => s.status === 'active').length
-    const totalMrc = subscriptions
-      .filter((s) => s.status === 'active')
+    // Grace keeps the service on (and billed), so it counts as active.
+    const inService = subscriptions.filter((s) => s.status === 'active' || s.status === 'grace')
+    const activeSubscriptions = inService.length
+    const totalMrc = inService
       .reduce((sum, s) => sum + Number(s.mrcAmount), 0)
     const activeAssets = assets.filter((a) => a.status === 'active').length
     const pendingItems = subscriptionItems.filter((i) => i.status === 'pending').length
@@ -1785,7 +1802,8 @@ export class DefaultCpqInventoryService {
     scope: TenantScope,
   ): Promise<PaginatedResult<SubscriptionListRow>> {
     const withinDays = Math.min(365, Math.max(1, filters.withinDays ?? 30))
-    const status = filters.status ?? 'active'
+    // Default: the subscriptions in service (grace keeps the service on).
+    const status = filters.status ?? { $in: ['active', 'grace'] }
     const page = Math.max(1, filters.page ?? 1)
     const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 50))
     const offset = (page - 1) * pageSize
@@ -1863,6 +1881,7 @@ export class DefaultCpqInventoryService {
     await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
 
     await this.em.flush()
+    await this.rollUpStatus(sub, scope, new Date())
 
     const afterSnapshot = await this.snapshotSubscription(sub, scope)
 
@@ -1919,6 +1938,7 @@ export class DefaultCpqInventoryService {
     await this.recomputeSubscriptionAggregatesInPlace(sub, scope)
 
     await this.em.flush()
+    await this.rollUpStatus(sub, scope, new Date())
 
     const afterSnapshot = await this.snapshotSubscription(sub, scope)
 
@@ -1983,7 +2003,7 @@ export class DefaultCpqInventoryService {
       }
     }
 
-    // Validate sources: same customer/currency/billingCycle, all in {active, suspended}.
+    // Validate sources: same customer/currency/billingCycle, all in ARC_SUBSCRIPTION_STATUSES.
     const sources = await this.em.find(CpqInventorySubscription, {
       id: { $in: input.sourceIds },
       organizationId: scope.organizationId,
@@ -2003,10 +2023,10 @@ export class DefaultCpqInventoryService {
       }
     }
     for (const s of sources) {
-      if (s.status !== 'active' && s.status !== 'suspended') {
+      if (!isArcSubscriptionStatus(s.status)) {
         throw {
           status: 409,
-          error: `Source subscription ${s.id} is in '${s.status}' status — must be active or suspended to merge`,
+          error: `Source subscription ${s.id} is in '${s.status}' status: it must be active, in grace or suspended to merge`,
         }
       }
     }
@@ -2244,7 +2264,7 @@ export class DefaultCpqInventoryService {
     }
 
     const sub = await this.requireSubscription(input.subscriptionId, scope)
-    if (sub.status !== 'active' && sub.status !== 'suspended') {
+    if (!isArcSubscriptionStatus(sub.status)) {
       throw {
         status: 409,
         error: `Cannot cancel subscription in '${sub.status}' status`,
@@ -2739,6 +2759,30 @@ export class DefaultCpqInventoryService {
     }
 
     return { lineChangeSummary: summary, topLevelSwap }
+  }
+
+  /**
+   * Walix iteration 6, item 4: sets the subscription's status from its items
+   * (`lib/subscriptionStatusRollup.ts`). The caller flushes; the item writes
+   * must be flushed before, because the items are read again.
+   */
+  private async rollUpStatus(sub: CpqInventorySubscription, scope: TenantScope, now: Date): Promise<void> {
+    if (!STARTED_SUBSCRIPTION_STATUSES.includes(sub.status)) return
+    const items = (await this.em.find(CpqInventorySubscriptionItem, {
+      subscriptionId: sub.id,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
+      deletedAt: null,
+      status: { $nin: [...INVENTORY_TERMINAL_STATUSES] },
+    })) ?? []
+    const next = rollUpSubscriptionStatus(
+      statusRowState(sub),
+      items.map((item) => ({ ...statusRowState(item), id: item.id, parentItemId: item.parentItemId ?? null })),
+    )
+    if (!next) return
+    if (next.status === 'suspended' && sub.status !== 'suspended') sub.suspendedAt = now
+    if (next.status === 'active') sub.suspendedAt = null
+    writeStatusRowState(sub, next)
   }
 
   private async recomputeSubscriptionAggregatesInPlace(

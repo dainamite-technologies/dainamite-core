@@ -14,6 +14,8 @@
 
 ---
 
+> **Changed on 2026-12-30** by [Walix iteration 6](2026-12-30-walix-iteration-6-feedback.md): the start day is the first grace day (rules 12, 13: `graceUntil` = start + max(days, 1) - 1), and `waive` charges the grace days and waives only the lapsed ones (BD6, rules 18, 20). The worked dates and amounts below keep the first version.
+
 ## TLDR
 
 **Key points:**

@@ -166,6 +166,28 @@ the `@dainamite/cpq` package, per
 
 ## Schema / API changelog (track breaking changes here)
 
+### 2026-12-30 - Walix iteration 6: a subscription takes the status of its items
+
+Data-only migration `Migration20261230100000_cpq_subscription_status_from_items`:
+`active` and `grace` subscriptions without a running item get the status, dates
+and reason of their items. Take a backup if you need the old values: `down()`
+does nothing.
+
+- **Status roll-up.** After a status action, the daily status job, an
+  item delete or an activated ARC order, the subscription takes the status in which the most of
+  it still runs: active, grace, suspended, paused. Only live top-level items
+  count; pending ones do not. An amend that adds an item to a suspended
+  subscription therefore makes it `active`. No event is sent for the roll-up.
+- **Item actions work on every started subscription** (`active`, `grace`,
+  `suspended`, `paused`). A consumer that skips them unless the subscription is
+  `active` or in `grace` must stop doing so: after a stop of all items it would
+  never resume them.
+- **Amend, renew, cancel and merge accept `grace`.** `paused` stays refused.
+- **Counts and lists.** The customer inventory summary counts subscriptions in
+  `grace` as active, in Total MRC too; a subscription whose items are all
+  suspended or paused leaves both. `GET /api/cpq/inventory/subscriptions/expiring`
+  without `status` lists `active` and `grace`.
+
 ### 2026-12-15 - Walix iteration 2 UI findings: customer snapshot, reason code labels, dates
 
 All additive; no migration.

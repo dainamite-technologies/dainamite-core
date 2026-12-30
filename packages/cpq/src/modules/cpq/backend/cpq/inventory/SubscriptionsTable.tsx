@@ -89,13 +89,13 @@ export function SubscriptionsTable() {
   // Subscriptions are lifecycle-managed: ending an active one is a terminate
   // (status action), not a delete. The API itself does not refuse deleting an
   // active subscription (a delete also ends its billing), so the UI offers
-  // Delete only from non-active states.
+  // Delete only from states without a running service (grace keeps it on).
   const rowActionsApi = useCpqRowActions<Subscription>({
     endpoint: '/api/cpq/inventory/subscriptions',
     entityName: t('cpq.inventory.subscriptions.entityName', 'subscription'),
     editHref: (row) => `/backend/cpq/inventory/subscriptions/${row.id}`,
     onReload: data.reload,
-    canDelete: (row) => row.status !== 'active',
+    canDelete: (row) => row.status !== 'active' && row.status !== 'grace',
   })
 
   const filters = React.useMemo<FilterDef[]>(

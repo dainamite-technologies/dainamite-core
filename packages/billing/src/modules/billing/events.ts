@@ -227,7 +227,8 @@ const events = [
   },
   // UC-B4 (rule 21): a payment reactivated a lapsed account with a new cycle
   // day. Payload: `restoredOn`, `billCycleDay`, `nextBillDate`,
-  // `unfundedFrom`, and `waivedFrom` / `waivedTo` with the `waive` policy.
+  // `unfundedFrom`, and `waivedFrom` / `waivedTo` (the lapsed
+  // days after the grace) with the `waive` policy, when there are any.
   {
     id: 'billing.account.funding_reactivated',
     label: 'Account Funding Reactivated',

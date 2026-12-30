@@ -89,9 +89,9 @@ describe('applyStatusAction: a future date schedules the change', () => {
     const { service } = setup('active', [{ id: 'i1', status: 'suspended' }])
     await expect(service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'pause' }, SCOPE))
       .rejects.toMatchObject({ status: 409, details: { code: 'action_not_allowed', action: 'pause', currentStatus: 'suspended' } })
-    const paused = setup('paused', [{ id: 'i1', status: 'paused' }])
-    await expect(paused.service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'pause' }, SCOPE))
-      .rejects.toMatchObject({ status: 409, details: { code: 'subscription_not_running', currentStatus: 'paused' } })
+    const ended = setup('terminated', [{ id: 'i1', status: 'active' }])
+    await expect(ended.service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'pause' }, SCOPE))
+      .rejects.toMatchObject({ status: 409, details: { code: 'subscription_not_running', currentStatus: 'terminated' } })
   })
 
   it('a whole-subscription terminate after a scheduled pause keeps the pause and schedules the end', async () => {

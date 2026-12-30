@@ -10,6 +10,16 @@ export function isoPlusDays(iso: string, days: number): string {
   return toIsoDate(addDays(toUtcMidnight(iso), days))
 }
 
+/**
+ * The last day of a grace of `graceDays` that starts on `startIso`. The start
+ * day is the first grace day (Walix iteration 6, item 3): 7 days from 24 Dec
+ * end on 30 Dec. With 0 days the start day itself is still served, because
+ * the account lapses at the next day's funding check; so 0 and 1 end alike.
+ */
+export function graceEndDate(startIso: string, graceDays: number): string {
+  return isoPlusDays(startIso, Math.max(1, graceDays) - 1)
+}
+
 /** The last days a grace that started on `unfundedFrom` may have. */
 export function graceEndBounds(unfundedFrom: string): { from: string; to: string } {
   return { from: unfundedFrom, to: isoPlusDays(unfundedFrom, MAX_GRACE_DAYS) }

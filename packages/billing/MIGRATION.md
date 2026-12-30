@@ -12,6 +12,26 @@ billing data.
 
 ---
 
+## Charged grace, grace day count (2026-12-30, Walix iteration 6)
+
+**No migration.** Two behaviour changes in funded prepaid (`reserve`):
+
+- `unfundedDaysPolicy: 'waive'` waives only the lapsed days. The grace days
+  `[unfundedFrom, graceUntil]` are charged, so the amount that reactivates an
+  account is one full period plus those days, and one episode can have two rows
+  in `billing_account_no_charge_windows` (`unfunded_charged`, then
+  `unfunded_waived`). `waivedFrom` / `waivedTo` of
+  `billing.account.funding_reactivated` are the lapsed days and are absent when
+  there are none. `charge` does not change.
+- The start day is the first grace day: `graceUntil = start + max(days, 1) - 1`.
+  A consumer that computes the date itself must do the same. A grace that
+  already runs keeps its stored last day.
+- `GET /api/billing/accounts/{id}/funding` adds `reactivation.windows`.
+- Items with `prorate: false` bill no partial period, so their grace days are
+  not charged, as before with `charge`.
+
+---
+
 ## List search, Modify Period, service period end on screens (2026-12-28, Walix iteration 5)
 
 **No migration.** Additive.

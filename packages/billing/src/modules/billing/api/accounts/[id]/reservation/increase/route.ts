@@ -43,7 +43,7 @@ export const openApi = {
         'with `shortfall` (money that must arrive first). With `onShortfall: \'grace\'` the increase is accepted ' +
         'anyway: the requirement grows by `amount`, the wallet holds what it can, and a `funded` account enters ' +
         'installation grace from `graceFrom` (default today; never before its latest funding decision) until ' +
-        '`graceFrom` + its installation grace days (event `billing.account.funding_grace_started`); the answer adds ' +
+        'the last of its installation grace days, `graceFrom` being the first (event `billing.account.funding_grace_started`); the answer adds ' +
         '`funding { state, graceUntil, graceStarted }`. Releasing such an increase ends the grace it started when ' +
         'that grace is still the latest decision and the wallet covers the period. Idempotent on `idempotencyKey` within the open period: a ' +
         'repeat returns the current figures with `replayed: true`; the same key with another amount answers 409 ' +

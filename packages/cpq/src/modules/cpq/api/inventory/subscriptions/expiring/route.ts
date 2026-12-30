@@ -9,7 +9,7 @@ import { cpqErrorDoc } from '../../../_helpers/quoteRouteOpenApi'
 /**
  * GET /api/cpq/inventory/subscriptions/expiring
  *
- * List active subscriptions whose currentTermEnd falls within the next
+ * List subscriptions in service (active or in grace) whose currentTermEnd falls within the next
  * `withinDays` days. Drives the operator's renewal triage view.
  */
 export const metadata = {
@@ -45,7 +45,7 @@ export const openApi: OpenApiRouteDoc = {
   methods: {
     GET: {
       summary: 'List subscriptions whose current term ends within N days',
-      description: 'Drives renewal triage. Defaults: `withinDays=30`, `status=active`. Rows carry `customerName` and `customerKind` (`person` or `company`; null when the customer cannot be read).',
+      description: 'Drives renewal triage. Defaults: `withinDays=30`; without `status` it lists subscriptions that are `active` or in `grace`. Rows carry `customerName` and `customerKind` (`person` or `company`; null when the customer cannot be read).',
       query: cpqExpiringSubscriptionsQuerySchema,
       responses: [{ status: 200, description: 'Paginated subscriptions' }],
       errors: [cpqErrorDoc(400, 'Validation error'), cpqErrorDoc(500, 'Internal error')],

@@ -301,12 +301,12 @@ describe('billing.reservations.increase with onShortfall grace (Walix iteration 
       requirement: '180.0000',
       reserved: '150.0000',
       shortfall: '30.0000',
-      funding: { state: 'grace', graceUntil: '2026-05-22', graceStarted: true },
+      funding: { state: 'grace', graceUntil: '2026-05-21', graceStarted: true },
     })
     expect(em.fundings[0]).toMatchObject({ state: 'grace', unfundedFrom: '2026-05-20' })
     expect(emitBillingEvent).toHaveBeenCalledWith(
       'billing.account.funding_grace_started',
-      expect.objectContaining({ triggerDate: '2026-05-20', graceUntil: '2026-05-22' }),
+      expect.objectContaining({ triggerDate: '2026-05-20', graceUntil: '2026-05-21' }),
       { persistent: true },
     )
   })

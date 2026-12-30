@@ -32,7 +32,7 @@ import { openPage } from './uiHelpers'
  *   1. 250 in the wallet: Total 250, Reserved 100, Available 150, Shortfall 0,
  *      tag Funded, no amount needed.
  *   2. A short close (100 in the wallet, renewal grace 3 days, run as of
- *      5 Jan): tag Grace, Shortfall and Amount needed 100, grace until 8 Jan
+ *      5 Jan): tag Grace, Shortfall and Amount needed 100, grace until 7 Jan
  *      with the days left; the header tag and the Overview grace days
  *      (spec 2026-12-15 iteration 3, B1 to B3).
  *   3. A first activation put in grace by the funding check as of 3 Jan
@@ -114,7 +114,7 @@ test.describe.serial('TC-BILL-021: account page in reserve mode (UI)', () => {
     accounts.push(accountId)
     const cycles = await realRun(request, token, accountId, '2027-01-05')
     expect(cycles.map((cycle) => [cycle.bill_date, cycle.status])).toEqual([['2027-01-05', 'charged']])
-    expect(await funding(request, token, accountId)).toMatchObject({ state: 'grace', graceUntil: '2027-01-08', amountNeeded: '100.0000' })
+    expect(await funding(request, token, accountId)).toMatchObject({ state: 'grace', graceUntil: '2027-01-07', amountNeeded: '100.0000' })
 
     await login(page, 'admin')
     const panel = await openReservation(page, accountId)
@@ -122,9 +122,9 @@ test.describe.serial('TC-BILL-021: account page in reserve mode (UI)', () => {
     await expect(stat(panel, 'Shortfall')).toContainText(money(100))
     await expect(stat(panel, 'Shortfall')).toContainText('Grace')
     await expect(stat(panel, 'Amount needed')).toHaveText(money(100))
-    // Counted from the latest decision (5 Jan), which is after today here.
+    // Counted from the latest decision (5 Jan, the first of the 3 grace days), which is after today here.
     await expect(stat(panel, 'Grace until')).toContainText('2027')
-    await expect(stat(panel, 'Grace until')).toContainText('3 days left')
+    await expect(stat(panel, 'Grace until')).toContainText('2 days left')
     // Iteration 3: the header says it too, and the Overview shows the grace days in force.
     await expect(page.getByText(/^Grace until .*2027$/)).toBeVisible()
     await page.getByRole('tab', { name: 'Overview', exact: true }).click()

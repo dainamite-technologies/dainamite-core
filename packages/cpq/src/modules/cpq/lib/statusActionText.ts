@@ -7,7 +7,7 @@
  */
 import type { TranslateFn } from '@open-mercato/shared/lib/i18n/context'
 import type { SubscriptionStatusAction } from './subscriptionStatusActions'
-import { NEXT_SCHEDULED_STATUS_DATE_KEY, SCHEDULED_STATUS_METADATA_KEY, addDays } from './statusSchedule'
+import { NEXT_SCHEDULED_STATUS_DATE_KEY, STATUS_REASON_CODE_METADATA_KEY, SCHEDULED_STATUS_METADATA_KEY, addDays } from './statusSchedule'
 
 export type DayFormatter = (day: string) => string
 
@@ -48,8 +48,8 @@ export function billingCycleText(t: TranslateFn, cycle: string | null | undefine
   }
 }
 
-/** Internal keys the page never lists as metadata: the scheduled status changes have their own banner. */
-const INTERNAL_METADATA_KEYS: readonly string[] = [SCHEDULED_STATUS_METADATA_KEY, NEXT_SCHEDULED_STATUS_DATE_KEY]
+/** Internal keys the page never lists as metadata: the scheduled status changes have their own banner, the reason code its own label. */
+const INTERNAL_METADATA_KEYS: readonly string[] = [SCHEDULED_STATUS_METADATA_KEY, NEXT_SCHEDULED_STATUS_DATE_KEY, STATUS_REASON_CODE_METADATA_KEY]
 
 /** The metadata entries a person may see (internal scheduling keys left out). */
 export function visibleMetadataEntries(metadata: Record<string, unknown> | null | undefined): Array<[string, unknown]> {
@@ -215,7 +215,7 @@ export function statusActionErrorText(
     case 'action_not_allowed':
       return t('cpq.inventory.statusActions.errors.notAllowed', '{action} is not possible while {target} is {status}.', { action, target, status })
     case 'subscription_not_running':
-      return t('cpq.inventory.statusActions.errors.subscriptionNotRunning', 'Items can change status only while the subscription is active or in grace; it is {status}.', { status })
+      return t('cpq.inventory.statusActions.errors.subscriptionNotRunning', 'Items can change status only on a subscription that has started and has not ended; it is {status}.', { status })
     case 'nothing_to_resume':
       return t('cpq.inventory.statusActions.errors.nothingToResume', 'Nothing to resume on that date: {target} is not stopped then.', { target })
     case 'to_before_from':

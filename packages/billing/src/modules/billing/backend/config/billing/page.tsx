@@ -837,7 +837,7 @@ export default function BillingSettingsPage() {
                   <span className="text-xs text-muted-foreground sm:col-span-2">
                     {t(
                       'billing.settings.prepaid.grace_days_help',
-                      'Days of service an unfunded account keeps after a close (renewal) or after its first item starts (installation). With 0 it lapses the next day. An account can override both.',
+                      'Days of service an unfunded account keeps after a close (renewal) or after its first item starts (installation). The first day counts: 7 days from 24 Dec end on 30 Dec. With 0 it lapses the next day. An account can override both.',
                     )}
                   </span>
                   <div className="flex flex-col gap-2 text-sm sm:col-span-2">
@@ -847,7 +847,7 @@ export default function BillingSettingsPage() {
                     <span className="text-xs text-muted-foreground">
                       {t(
                         'billing.settings.prepaid.unfunded_days_policy_help',
-                        'A lapsed account is reactivated by a payment that covers a full period. Its cycle day moves to the payment day.',
+                        'A lapsed account is reactivated by a payment that covers a full period and the unfunded days charged below. Its cycle day moves to the payment day.',
                       )}
                     </span>
                     <RadioGroup
@@ -866,10 +866,10 @@ export default function BillingSettingsPage() {
                       />
                       <RadioField
                         value="waive"
-                        label={t('billing.settings.prepaid.unfunded_days_policy.waive', 'Waive them')}
+                        label={t('billing.settings.prepaid.unfunded_days_policy.waive', 'Waive the days after the grace')}
                         description={t(
                           'billing.settings.prepaid.unfunded_days_policy.waive_help',
-                          'A payment that covers one full period reactivates the account. The days without funds are not charged.',
+                          'A payment must cover one full period and the grace days, because the service was on. The days after the grace, until the payment, are not charged.',
                         )}
                       />
                     </RadioGroup>

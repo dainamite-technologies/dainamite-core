@@ -31,7 +31,9 @@ import {
   SUBSCRIPTION_STATUS_ACTIONS,
   SUBSCRIPTION_STATUS_ACTION_FROM,
   type SubscriptionStatusAction,
+  isArcSubscriptionStatus,
 } from '../../../../../lib/subscriptionStatusActions'
+import { STARTED_SUBSCRIPTION_STATUSES } from '../../../../../lib/subscriptionStatusRollup'
 import { buildInventoryStatusLabels, inventoryStatusLabel } from '../../shared'
 import {
   arcReasonLabel,
@@ -617,13 +619,13 @@ export default function SubscriptionDetailPage(props: { params?: { id?: string }
   const startDay = subscriptionStartDay(sub)
   const flatItems = flattenItems(sub.items)
 
-  const canArc = sub.status === 'active' || sub.status === 'suspended'
-  // ARC (XD-250) works on active or suspended subscriptions; paused / grace show the buttons disabled with the reason.
-  const showArc = canArc || sub.status === 'paused' || sub.status === 'grace'
-  const arcBlockedHint = canArc ? undefined : t('cpq.inventory.subscriptions.detail.arc.blockedHint', 'Amend, renew and cancel work on active or suspended subscriptions. Resume the subscription first.')
+  const canArc = isArcSubscriptionStatus(sub.status)
+  // A paused subscription shows the ARC buttons disabled with the reason.
+  const showArc = canArc || sub.status === 'paused'
+  const arcBlockedHint = canArc ? undefined : t('cpq.inventory.subscriptions.detail.arc.blockedHint', 'Amend, renew and cancel work on subscriptions that are active, in grace or suspended. Resume the subscription first.')
   const subscriptionActions = allowedActions(sub.status, sub.scheduledStatuses)
-  // Item-level actions need the subscription itself running (D6).
-  const itemActionsEnabled = sub.status === 'active' || sub.status === 'grace'
+  // Item-level actions need a subscription that has started and not ended.
+  const itemActionsEnabled = STARTED_SUBSCRIPTION_STATUSES.includes(sub.status)
   const subStopText = stopPeriodText(t, sub, fmtDay)
   const subScheduledText = scheduledStatusText(t, sub.scheduledStatuses, fmtDay)
   const statusTransitions = ALLOWED_TRANSITIONS[sub.status] ?? []

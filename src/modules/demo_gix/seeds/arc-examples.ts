@@ -240,10 +240,10 @@ const SCENARIOS: ScenarioSeed[] = [
 
   // ── Suspended (still a valid ARC target) ─────────────────────
   {
-    scenario: 'amend on suspended sub (status not changed by ARC)',
+    scenario: 'amend on suspended sub',
     code: 'SUB-ARC-SUSPENDED',
     name: 'Suspended Demo — ARC works on suspended subs',
-    description: 'Spec § DD-ARC: amend / standalone-renew / cancel work on suspended subs without reactivating.',
+    description: 'Spec § DD-ARC: amend / standalone-renew / cancel work on suspended subs.',
     billingCycle: 'monthly',
     termMonths: 12,
     daysToExpire: 120,
@@ -255,7 +255,7 @@ const SCENARIOS: ScenarioSeed[] = [
   // These are seeded so operators can verify that the subscription detail
   // page hides the Amend / Renew / Cancel buttons when the sub is in a
   // terminal state. Spec § UI Integration line 794 — the action row only
-  // renders when status ∈ {active, suspended}.
+  // renders when status ∈ {active, grace, suspended}.
   {
     scenario: 'expired sub (ARC buttons hidden, terminal)',
     code: 'SUB-ARC-EXPIRED',

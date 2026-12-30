@@ -1161,7 +1161,7 @@
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "A payment must also cover the days from the first unfunded day to the payment day. The next invoice bills them on their own line.",
   "billing.settings.prepaid.unfunded_days_policy.waive": "Waive the days after the grace",
   "billing.settings.prepaid.unfunded_days_policy.waive_help": "A payment must cover one full period and the grace days, because the service was on. The days after the grace, until the payment, are not charged.",
-  "billing.settings.prepaid.unfunded_days_policy_help": "A lapsed account is reactivated by a payment that covers a full period. Its cycle day moves to the payment day.",
+  "billing.settings.prepaid.unfunded_days_policy_help": "A lapsed account is reactivated by a payment that covers a full period and the unfunded days charged below. Its cycle day moves to the payment day.",
   "billing.settings.prepaid.close_document": "Document at period close",
   "billing.settings.prepaid.close_document.statement": "Statement",
   "billing.settings.prepaid.close_document.statement_help": "Each close takes the charges from the balance and writes a non-fiscal consumption statement.",

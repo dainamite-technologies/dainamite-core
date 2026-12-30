@@ -38,7 +38,7 @@ export const openApi = {
         'account returns the original payment with `replayed: true` and changes nothing; without one every call records a new payment. `receivedAt` after today ' +
         'needs the `allowFutureProcessingDates` setting. Funded prepaid (`reserve` mode): a payment in grace that ' +
         'covers the shortfall restores the account; a payment on a lapsed account reactivates it when the available ' +
-        'funds (balance minus open invoices) cover one full period, plus the unfunded days with the `charge` policy.',
+        'funds (balance minus open invoices) cover one full period plus the grace days (with the `charge` policy, all unfunded days).',
       requestBody: { schema: bodySchema },
       responses: [
         {

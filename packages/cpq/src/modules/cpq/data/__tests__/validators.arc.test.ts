@@ -177,7 +177,8 @@ describe('cpqExpiringSubscriptionsQuerySchema', () => {
     expect(result.success).toBe(true)
     if (!result.success) return
     expect(result.data.withinDays).toBe(30)
-    expect(result.data.status).toBe('active')
+    // The service then lists active and grace subscriptions.
+    expect(result.data.status).toBeUndefined()
     expect(result.data.page).toBe(1)
     expect(result.data.pageSize).toBe(50)
   })

@@ -1161,7 +1161,7 @@
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "Wpłata musi pokryć także dni od pierwszego dnia bez środków do dnia wpłaty. Następna faktura nalicza je w osobnej pozycji.",
   "billing.settings.prepaid.unfunded_days_policy.waive": "Umarzaj dni po okresie karencji",
   "billing.settings.prepaid.unfunded_days_policy.waive_help": "Wpłata musi pokryć pełny okres i dni karencji, bo usługa wtedy działała. Dni po karencji, do dnia wpłaty, nie są naliczane.",
-  "billing.settings.prepaid.unfunded_days_policy_help": "Wygasłe konto reaktywuje wpłata pokrywająca pełny okres. Dzień cyklu przesuwa się na dzień wpłaty.",
+  "billing.settings.prepaid.unfunded_days_policy_help": "Wygasłe konto reaktywuje wpłata pokrywająca pełny okres i naliczane dni bez środków, zgodnie z opcją poniżej. Dzień cyklu przesuwa się na dzień wpłaty.",
   "billing.settings.prepaid.close_document": "Dokument przy zamknięciu okresu",
   "billing.settings.prepaid.close_document.statement": "Zestawienie",
   "billing.settings.prepaid.close_document.statement_help": "Każde zamknięcie pobiera opłaty z salda i tworzy niefiskalne zestawienie zużycia.",

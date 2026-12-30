@@ -32,7 +32,7 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
 | Customer-page tab | `widgets/injection/customer-inventory/` |
 | AI tools | `ai-tools/inventory-pack.ts` |
 | Status actions (D6) | `lib/subscriptionStatusActions.ts`, `cpqInventoryService.applyStatusAction`, `api/inventory/subscriptions/actions/route.ts`, AI tool `cpq.change_subscription_status` |
-| "1 of 3 items in grace period" next to a subscription status (subscription page, customer tab) | `lib/subscriptionItemStops.ts` (pure, item tree or flat list), `components/SubscriptionItemStopTags.tsx`. An item action never changes the subscription status |
+| "1 of 3 items in grace period" next to a subscription status (subscription page, customer tab) | `lib/subscriptionItemStops.ts` (pure, item tree or flat list), `components/SubscriptionItemStopTags.tsx`. Shown while the items differ; when no item runs any more the subscription takes their status (`lib/subscriptionStatusRollup.ts`) |
 | Charge billing period (D5) | `lib/chargeBillingPeriod.ts` |
 | Card spot on the subscription page (public contract) | `lib/detailCards.ts` (`CPQ_SUBSCRIPTION_DETAIL_CARDS_SPOT` = `cpq.subscription.detail:cards`, re-exported by `@dainamite/cpq/header-actions`) |
 | Change history device details grouped by asset | `lib/changeLogFulfillment.ts` (`groupFulfillmentEntries`) |

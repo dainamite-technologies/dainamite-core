@@ -612,7 +612,8 @@ export const cpqExpiringSubscriptionsQuerySchema = z.object({
   withinDays: z.coerce.number().int().min(1).max(365).optional().default(30),
   customerId: z.string().uuid().optional(),
   billingCycle: z.enum(['monthly', 'quarterly', 'annually']).optional(),
-  status: z.string().optional().default('active'),
+  // No default here: without it the service lists active and grace subscriptions.
+  status: z.string().optional(),
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(50),
 })

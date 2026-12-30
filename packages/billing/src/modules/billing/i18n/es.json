@@ -1161,7 +1161,7 @@
   "billing.settings.prepaid.unfunded_days_policy.charge_help": "Un pago debe cubrir también los días desde el primer día sin fondos hasta el día del pago. La próxima factura los cobra en una línea propia.",
   "billing.settings.prepaid.unfunded_days_policy.waive": "Condonar los días posteriores a la gracia",
   "billing.settings.prepaid.unfunded_days_policy.waive_help": "Un pago debe cubrir un periodo completo y los días de gracia, porque el servicio estaba activo. Los días posteriores a la gracia, hasta el pago, no se cobran.",
-  "billing.settings.prepaid.unfunded_days_policy_help": "Una cuenta caducada se reactiva con un pago que cubre un periodo completo. Su día de ciclo pasa al día del pago.",
+  "billing.settings.prepaid.unfunded_days_policy_help": "Una cuenta caducada se reactiva con un pago que cubre un periodo completo y los días sin fondos que se cobran según la opción de abajo. Su día de ciclo pasa al día del pago.",
   "billing.settings.prepaid.close_document": "Documento al cierre del periodo",
   "billing.settings.prepaid.close_document.statement": "Extracto",
   "billing.settings.prepaid.close_document.statement_help": "Cada cierre descuenta los cargos del saldo y genera un extracto de consumo no fiscal.",

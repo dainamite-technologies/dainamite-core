@@ -13,7 +13,7 @@ flow used for new sales. **Amend** edits items mid-term (no term change).
 **Renew** extends the term, optionally with item edits — and when run on 2+
 subscriptions at once it creates a single brand-new merged subscription.
 **Cancel** terminates one or more subscriptions with a reason code and
-optional early-termination fee. ARC works on `active` and `suspended`
+optional early-termination fee. ARC works on `active`, `grace` and `suspended`
 subscriptions; terminal-status subs (`expired`, `terminated`, `superseded`)
 are not eligible.
 
@@ -203,13 +203,13 @@ If you want a different start date or length:
 
 1. **Sidebar → `CPQ Subscriptions`.**
 2. **Click `SUB-ARC-SUSPENDED`.**
-   - **Checkpoint**: detail page. Status badge is **yellow `suspended`** (not green `active`). The three ARC buttons (`Amend` / `Renew` / `Cancel`) are still rendered in the header — spec says active+suspended are valid ARC targets.
+   - **Checkpoint**: detail page. Status badge is **yellow `suspended`** (not green `active`). The three ARC buttons (`Amend` / `Renew` / `Cancel`) are still rendered in the header — active, grace and suspended subscriptions are valid ARC targets.
 
 3. **Click `Amend`.**
    - **Checkpoint**: quote detail. Banner `AMEND • 1 target: SUB-ARC-SUSPENDED`. Quote configured normally.
 
 4. **Click the `← Back` arrow** to return to the subscription detail.
-   - **Checkpoint**: status badge is **still `suspended`** (ARC quote configuration does not flip subscription status — only activation does, and even then only for `cancel`).
+   - **Checkpoint**: status badge is **still `suspended`** (ARC quote configuration does not flip subscription status; only activation can: `cancel` ends it, and an item added by an amend runs, so the subscription becomes `active`).
 
 ✅ **Scenario 6 done.**
 
@@ -223,7 +223,7 @@ If you want a different start date or length:
 
 1. **Sidebar → `CPQ Subscriptions`.**
 2. **Click the row `SUB-ARC-EXPIRED`.**
-   - **Checkpoint**: detail page. Status badge is **gray `expired`**. The header **does NOT** show `Amend / Renew / Cancel` buttons (the action row only renders for `active` or `suspended`). The status badge dropdown is empty (no transitions allowed from terminal states).
+   - **Checkpoint**: detail page. Status badge is **gray `expired`**. The header **does NOT** show `Amend / Renew / Cancel` buttons (the action row only renders for `active`, `grace` or `suspended`). The status badge dropdown is empty (no transitions allowed from terminal states).
 
 3. **Scroll down.**
    - **Checkpoint**: items still listed (read-only). Change History section is present.
@@ -362,7 +362,7 @@ The quote status badge is **clickable** — clicking it opens a dropdown with al
 ## 11.5 — Verify the mutation
 
 13. **Sidebar → `CPQ Subscriptions` → click `SUB-ARC-AMEND-1`.**
-    - **Checkpoint**: detail page. Subscription status still `active` (amend doesn't change status — spec § DD-ARC). The `Subscription Items` section shows the same 2 items (Premium Support Tier, Extra Storage 100GB) — since we didn't actually edit lines in Scenario 1, mrcAmount is unchanged.
+    - **Checkpoint**: detail page. Subscription status still `active` (its items still run). The `Subscription Items` section shows the same 2 items (Premium Support Tier, Extra Storage 100GB) — since we didn't actually edit lines in Scenario 1, mrcAmount is unchanged.
 
 14. **Scroll to `Change History` section at the bottom.**
     - **Checkpoint**: section now reads `Change History (1)` with one entry:
@@ -435,7 +435,7 @@ This section is for developers extending or debugging ARC. Operators don't need 
 
 | Action | What the quote does | What changes on the sub at activation |
 |---|---|---|
-| Amend | Adds / removes items on existing subscription(s). Term untouched. | Items added/removed; subscription status unchanged. ChangeLog row written. |
+| Amend | Adds / removes items on existing subscription(s). Term untouched. | Items added/removed; the subscription takes the status of its items (an added item runs, so a suspended subscription becomes `active`). ChangeLog row written. |
 | Renew (standalone) | Extends term + optionally adds/removes items on a single subscription. | `currentTermStart` / `currentTermEnd` / `termMonths` updated; items mutated in place. |
 | Renew (merge) | Consolidates 2+ subscriptions into one new sub with a new term. | A **new** subscription row is created with the new term + combined items. All input subs go to `superseded` with `mergedIntoSubscriptionId` → new sub. |
 | Cancel | Terminates the subscription(s). | Subscription → `terminated`; items → `terminated`; assets → `cancelled`. |

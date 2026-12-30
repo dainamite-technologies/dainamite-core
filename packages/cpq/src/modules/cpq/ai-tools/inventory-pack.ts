@@ -210,7 +210,7 @@ export const listExpiringSubscriptionsInput = z.object({
   withinDays: z.number().int().min(1).max(365).optional().describe('Look-ahead window in days (default 30).'),
   customerId: z.string().uuid().optional().describe('Only this customer.'),
   billingCycle: billingCycle.optional().describe('Billing cycle filter.'),
-  status: subscriptionStatus.optional().describe('Subscription status (default active).'),
+  status: subscriptionStatus.optional().describe('Subscription status (default: active and grace).'),
   page: pageField,
   pageSize: pageSizeField,
 })
@@ -224,7 +224,7 @@ const listExpiringSubscriptionsTool = defineCpqApiTool<
   name: 'cpq.list_expiring_subscriptions',
   displayName: 'List expiring subscriptions',
   description:
-    'Renewal triage: list subscriptions whose current term ends within the next N days (default 30, active only). Each row names its customer (customerName, customerKind). Returns { items, total, page, pageSize, totalPages }.',
+    'Renewal triage: list subscriptions whose current term ends within the next N days (default 30; active and in grace unless a status is given). Each row names its customer (customerName, customerKind). Returns { items, total, page, pageSize, totalPages }.',
   inputSchema: listExpiringSubscriptionsInput,
   requiredFeatures: ['cpq.inventory.view'],
   toOperation: (input) => ({

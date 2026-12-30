@@ -831,7 +831,7 @@ and ended items do not decide. Amend, renew and cancel work on a subscription th
   - terminate → `cpq.subscription.terminated` `{ subscriptionId, subscriptionItemIds[], effectiveDate, reason, reasonCode?, wholeSubscription }`. `wholeSubscription` is decided when the event is sent: `true` for a whole-subscription terminate, `false` for one item (also when it ends the last item). The connector ends every billing item of the subscription only when it is `true`.
 - The legacy `POST /api/cpq/inventory/subscriptions/status` still works; moves to paused / suspended / grace, back to active from those, and to terminated now run as the matching action (and so emit the event too: before, a suspend or terminate from the inventory never reached billing).
 - UI: the subscription detail header shows the actions allowed for the current status (Resume also when a stop is scheduled); expanding an item shows "This item:" actions. Each opens a dialog (dates, billing, reason; the date defaults to the operator's local today); Cmd/Ctrl+Enter submits, Escape cancels. After saving, a message names the item or subscription and says whether the change applies now or is scheduled. A whole-subscription Resume lists the items it also resumes ("This also resumes: …"), i.e. items stopped or with a stop scheduled on their own. Dates are shown in the app locale; the change log shows the action label ("Action: Pause · Reason: …"), never the code.
-- **Terminate vs Cancel.** *Terminate* (status action) ends the service now or on a date, without a quote. *Cancel* (ARC, XD-250) starts a cancellation quote; the subscription ends when its order is activated, with a possible early termination fee. Both buttons explain this in their tooltip. Amend / Renew / Cancel work on `active` and `suspended` subscriptions; on `paused` or `grace` they are shown disabled with the reason (resume first).
+- **Terminate vs Cancel.** *Terminate* (status action) ends the service now or on a date, without a quote. *Cancel* (ARC, XD-250) starts a cancellation quote; the subscription ends when its order is activated, with a possible early termination fee. Both buttons explain this in their tooltip. Amend / Renew / Cancel work on `active`, `grace` and `suspended` subscriptions; on `paused` they are shown disabled with the reason (resume first).
 
 ### API Test 22: Pause one item with dates
 
@@ -848,7 +848,7 @@ console.log(paused.subscriptionItemIds, paused.event)
 
 **Expected** (dates after today): `effect: 'scheduled'`; the item stays `active` with `scheduledStatuses: [{ action: 'pause', fromDate: '2027-01-10', toDate: '2027-01-19', chargeBehavior: 'no_charge' }]`; `event.id` = `cpq.subscription_item.status_changed`,
 `event.payload` has `status: 'paused'`, `fromDate: '2027-01-10'`, `toDate: '2027-01-19'`, `chargeBehavior: 'no_charge'` (billing records the future period now).
-With `fromDate` today: `effect: 'now'` and the item is `paused` at once (subscription stays `active`).
+With `fromDate` today: `effect: 'now'` and the item is `paused` at once. The subscription stays `active` while another top-level item runs, and becomes `paused` when this was the last one.
 
 ### API Test 23: Resume the item
 

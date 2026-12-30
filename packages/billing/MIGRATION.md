@@ -27,6 +27,8 @@ billing data.
   A consumer that computes the date itself must do the same. A grace that
   already runs keeps its stored last day.
 - `GET /api/billing/accounts/{id}/funding` adds `reactivation.windows`.
+- Items with `prorate: false` bill no partial period, so their grace days are
+  not charged, as before with `charge`.
 
 ---
 

@@ -847,7 +847,7 @@ export default function BillingSettingsPage() {
                     <span className="text-xs text-muted-foreground">
                       {t(
                         'billing.settings.prepaid.unfunded_days_policy_help',
-                        'A lapsed account is reactivated by a payment that covers a full period. Its cycle day moves to the payment day.',
+                        'A lapsed account is reactivated by a payment that covers a full period and the unfunded days charged below. Its cycle day moves to the payment day.',
                       )}
                     </span>
                     <RadioGroup

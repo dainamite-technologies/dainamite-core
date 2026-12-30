@@ -4,6 +4,7 @@ import {
   buildBillingAccountCard,
   formatAccountMoney,
   fundingStateVariant,
+  needsFundingRead,
   toBillingDay,
 } from '../../lib/billingAccountCard'
 
@@ -48,6 +49,7 @@ describe('buildBillingAccountCard', () => {
       balanceDue: '125000.00',
       overdue: { amount: '45000.00', count: 2, late: true },
       shortfall: null,
+      toReactivate: null,
       graceUntil: null,
       nextBillDate: '2027-01-05',
       lastInvoice: { id: 'inv 1', number: 'INV-0007', href: '/backend/billing/invoices/inv%201' },
@@ -100,6 +102,25 @@ describe('buildBillingAccountCard', () => {
     const funded = buildBillingAccountCard({ account, row: { ...postpaidRow, funding_state: 'funded', shortfall: '0.00' }, summary: null })
     expect(funded.fundingState).toBe('funded')
     expect(funded.shortfall).toBeNull()
+  })
+
+  it('a lapsed account shows what reactivates it, not the lower shortfall of its period', () => {
+    const row = { ...postpaidRow, billing_mode: 'prepaid', funding_state: 'lapsed', shortfall: '59900.0000' }
+    expect(needsFundingRead(row)).toBe(true)
+    const model = buildBillingAccountCard({ account, row, summary: null, funding: { amountNeeded: '61832.2600' } })
+    expect(model.toReactivate).toBe('61832.2600')
+    expect(model.shortfall).toBeNull()
+
+    const unread = buildBillingAccountCard({ account, row, summary: null, funding: null })
+    expect(unread.toReactivate).toBeNull()
+    expect(unread.shortfall).toBe('59900.0000')
+  })
+
+  it('reads the funding of lapsed accounts only', () => {
+    const row = { ...postpaidRow, funding_state: 'grace', shortfall: '100.00' }
+    expect(needsFundingRead(row)).toBe(false)
+    expect(needsFundingRead(null)).toBe(false)
+    expect(buildBillingAccountCard({ account, row, summary: null, funding: { amountNeeded: '200.00' } }).toReactivate).toBeNull()
   })
 
   it('leaves out funding state "not_started" and unknown values (older billing sends none)', () => {

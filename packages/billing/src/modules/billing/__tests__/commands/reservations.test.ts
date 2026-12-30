@@ -306,7 +306,7 @@ describe('billing.reservations.increase with onShortfall grace (Walix iteration 
     expect(em.fundings[0]).toMatchObject({ state: 'grace', unfundedFrom: '2026-05-20' })
     expect(emitBillingEvent).toHaveBeenCalledWith(
       'billing.account.funding_grace_started',
-      expect.objectContaining({ triggerDate: '2026-05-20', graceUntil: '2026-05-22' }),
+      expect.objectContaining({ triggerDate: '2026-05-20', graceUntil: '2026-05-21' }),
       { persistent: true },
     )
   })

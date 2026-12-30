@@ -37,7 +37,7 @@ connector only sets dates and prices.
 | Subscribers (all `persistent: true`) | `CN/subscribers/cpq-subscription-{activated,amended,renewed,cancelled,merged,superseded,terminated,item-status-changed}.ts` |
 | Route | `CN/api/order-setups/[orderId]/route.ts` (GET, PUT) |
 | Billing tab widget | `CN/widgets/injection-table.ts`, `CN/widgets/injection/order-billing-setup/`, `CN/components/orderSetup/` |
-| Subscription "Billing account" card (`cpq.subscription.detail:cards`, needs `@dainamite/cpq` 1.10.0+; a header button up to 6.3.0): items read for the accounts, then per account the list row and `/summary` loaded independently | `CN/widgets/injection/subscription-billing-account/`, `CN/lib/subscriptionBillingAccounts.ts`, `CN/lib/billingAccountCard.ts` (pure display model) |
+| Subscription "Billing account" card (`cpq.subscription.detail:cards`, needs `@dainamite/cpq` 1.10.0+; a header button up to 6.3.0): items read for the accounts, then per account the list row and `/summary` loaded independently, and `/funding` for a lapsed account ("To reactivate") | `CN/widgets/injection/subscription-billing-account/`, `CN/lib/subscriptionBillingAccounts.ts`, `CN/lib/billingAccountCard.ts` (pure display model) |
 | AI tool and agent extension | `CN/ai-tools.ts` (`cpq_billing_connector.get_order_setup`), `CN/ai-agents.ts` |
 | ACL | `CN/acl.ts`: `cpq_billing_connector.order_setup.view`, `.manage` |
 

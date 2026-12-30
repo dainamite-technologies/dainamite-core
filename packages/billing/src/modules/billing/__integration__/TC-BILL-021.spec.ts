@@ -122,9 +122,9 @@ test.describe.serial('TC-BILL-021: account page in reserve mode (UI)', () => {
     await expect(stat(panel, 'Shortfall')).toContainText(money(100))
     await expect(stat(panel, 'Shortfall')).toContainText('Grace')
     await expect(stat(panel, 'Amount needed')).toHaveText(money(100))
-    // Counted from the latest decision (5 Jan), which is after today here.
+    // Counted from the latest decision (5 Jan, the first of the 3 grace days), which is after today here.
     await expect(stat(panel, 'Grace until')).toContainText('2027')
-    await expect(stat(panel, 'Grace until')).toContainText('3 days left')
+    await expect(stat(panel, 'Grace until')).toContainText('2 days left')
     // Iteration 3: the header says it too, and the Overview shows the grace days in force.
     await expect(page.getByText(/^Grace until .*2027$/)).toBeVisible()
     await page.getByRole('tab', { name: 'Overview', exact: true }).click()

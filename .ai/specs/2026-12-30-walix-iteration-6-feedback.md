@@ -35,6 +35,7 @@ One data-only CPQ migration. No billing migration, no new setting.
 | D9 (item 4) | Item actions work on any subscription that has started and not ended, otherwise a rolled-up suspension could not be ended item by item. The code `subscription_not_running` now means not started or ended | Follows from D7 |
 | D10 (item 4) | Amend, renew, cancel and merge accept `grace` too. `paused` stays refused | A rolled-up grace must not block a plan change that worked |
 | D11 (item 4) | No event for the roll-up: billing holds periods per item and got the item event | Contract C2 |
+| D12 (item 2) | For a lapsed account the connector's Billing account card shows "To reactivate" (`amountNeeded` of the funding read). The accounts list column "Shortfall" stays the shortfall of the open period: the grace days are owed on top of it and are shown on the account | One amount to ask the customer for |
 
 ## Contract changes
 
@@ -61,6 +62,7 @@ One data-only CPQ migration. No billing migration, no new setting.
 |---|---|---|
 | B1 | Done | `__tests__/lib/{graceDates,fundingReactivation}.test.ts`, `__integration__/TC-BILL-019.spec.ts` |
 | B2 | Done | `__tests__/lib/{graceDates,fundingState}.test.ts`, `__integration__/TC-BILL-018`, `021`, `027` |
+| D12 | Done | connector `__tests__/lib/billingAccountCard.test.ts` |
 | C1 | Done | `lib/__tests__/subscriptionStatusRollup.test.ts`, `services/__tests__/cpqInventoryService.statusActions.test.ts`, `__integration__/TC-CPQ-029.spec.ts` |
 | C2 | Done | `lib/__tests__/statusActionText.test.ts` |
 

@@ -11,6 +11,10 @@
  *   (open_amount, overdue_amount, overdue_count, next_bill_date,
  *   last_invoice, prepaid).
  *
+ * A lapsed account adds `GET /api/billing/accounts/{id}/funding`: what
+ * reactivates it also covers the charged grace days, so it is more than the
+ * row's `shortfall` (Walix iteration 6).
+ *
  * Either may be missing (failed read, older billing): the model keeps what
  * the other one gives. Pure, so the mapping is unit tested without React.
  */
@@ -37,8 +41,10 @@ export type BillingAccountCardModel = {
   balanceDue: string | null
   /** Shown for postpaid always, for prepaid only when something is overdue. */
   overdue: { amount: string; count: number | null; late: boolean } | null
-  /** Only when greater than zero. */
+  /** Only when greater than zero; null once `toReactivate` says what to pay. */
   shortfall: string | null
+  /** Lapsed accounts only: the payment that reactivates the account. */
+  toReactivate: string | null
   graceUntil: string | null
   nextBillDate: string | null
   lastInvoice: { id: string; number: string; href: string } | null
@@ -95,10 +101,17 @@ export function accountRowOf(listResult: unknown): Json | null {
   return Array.isArray(items) ? asObject(items[0]) : null
 }
 
+/** Whether the card needs the funding read of this account row. */
+export function needsFundingRead(row: unknown): boolean {
+  return fundingStateOf(asObject(row)?.funding_state) === 'lapsed'
+}
+
 export function buildBillingAccountCard(input: {
   account: SubscriptionBillingAccount
   row: unknown
   summary: unknown
+  /** Lapsed accounts only; null when not read or not allowed. */
+  funding?: unknown
 }): BillingAccountCardModel {
   const row = asObject(input.row)
   const summary = asObject(input.summary)
@@ -115,6 +128,8 @@ export function buildBillingAccountCard(input: {
 
   const shortfall = amount(row?.shortfall)
   const fundingState = fundingStateOf(row?.funding_state)
+  const amountNeeded = fundingState === 'lapsed' ? amount(asObject(input.funding)?.amountNeeded) : null
+  const toReactivate = amountNeeded !== null && Number(amountNeeded) > 0 ? amountNeeded : null
 
   const invoice = asObject(summary?.last_invoice)
   const invoiceId = text(invoice?.id)
@@ -131,7 +146,8 @@ export function buildBillingAccountCard(input: {
     balance: prepaidBalance !== null ? { amount: prepaidBalance, status: balanceStatusOf(prepaid?.balance_status) } : null,
     balanceDue,
     overdue: showOverdue && overdueAmount !== null ? { amount: overdueAmount, count: count(summary?.overdue_count), late } : null,
-    shortfall: shortfall !== null && Number(shortfall) > 0 ? shortfall : null,
+    shortfall: toReactivate === null && shortfall !== null && Number(shortfall) > 0 ? shortfall : null,
+    toReactivate,
     graceUntil: toBillingDay(row?.grace_until),
     nextBillDate: toBillingDay(summary?.next_bill_date) ?? toBillingDay(row?.next_bill_date),
     lastInvoice:

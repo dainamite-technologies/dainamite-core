@@ -124,6 +124,7 @@
   "cpq_billing_connector.subscriptionBillingAccount.fields.nextBill": "Nächste Abrechnung",
   "cpq_billing_connector.subscriptionBillingAccount.fields.overdue": "Überfällig",
   "cpq_billing_connector.subscriptionBillingAccount.fields.shortfall": "Fehlbetrag",
+  "cpq_billing_connector.subscriptionBillingAccount.fields.toReactivate": "Zur Reaktivierung",
   "cpq_billing_connector.subscriptionBillingAccount.funding.funded": "Gedeckt",
   "cpq_billing_connector.subscriptionBillingAccount.funding.grace": "Kulanzfrist",
   "cpq_billing_connector.subscriptionBillingAccount.funding.lapsed": "Abgelaufen",

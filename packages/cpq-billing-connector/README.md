@@ -172,7 +172,9 @@ widget `cpq_billing_connector.injection.subscription-billing-account`, features
 the subscription's billing items belong to: the name (link to the account),
 mode, active state, funding state, balance (prepaid) or balance due (postpaid),
 overdue amount and count, shortfall and grace end when billing sends them, next
-bill date and the last invoice. The account row and summary load independently:
+bill date and the last invoice. A lapsed account shows "To reactivate", the full
+payment with the charged grace days, instead of the shortfall (a third read,
+`/funding`; without `billing.funding.view` the shortfall stays). The account row and summary load independently:
 a failed read hides only what it would have shown. No billing items yet (a
 pending subscription) means no card. Up to connector 6.3.0 this was a
 "Billing account" button in the subscription header (`cpq.subscription.detail:header-actions`).

@@ -1,10 +1,10 @@
 # Walix Iteration #6 feedback: charged grace, grace day count, subscription status from its items
 
 **Date**: 2026-12-30
-**Status**: implemented, verification and release pending
+**Status**: implemented and verified, release pending
 **Approval**: user, 2026-12-30 ("iteration 6 weź napraw zgloszenia")
 **Last synced with code**: 2026-12-30, fix/walix-iteration-6
-**Packages**: `@dainamite/billing` (B1, B2), `@dainamite/cpq` (C1, C2)
+**Packages**: `@dainamite/billing` (B1, B2), `@dainamite/cpq` (C1, C2), `@dainamite/cpq-billing-connector` (D12)
 **Source**: Google Doc "261212 Walix Initial Build Feedback", tab "Iteration #6", items 1 to 4
 **Related**: [prepaid funding lifecycle](2026-12-10-billing-prepaid-funding-lifecycle.md), [iteration 5](2026-12-28-walix-iteration-5-feedback.md)
 
@@ -71,3 +71,4 @@ One data-only CPQ migration. No billing migration, no new setting.
 | Date | Change |
 |---|---|
 | 2026-12-30 | Created and implemented on `fix/walix-iteration-6` |
+| 2026-12-30 | After review: the roll-up also runs after whole-subscription actions (a whole pause leaves items stopped in another way as they are), and the expiring list without `status` really returns `active` and `grace` |

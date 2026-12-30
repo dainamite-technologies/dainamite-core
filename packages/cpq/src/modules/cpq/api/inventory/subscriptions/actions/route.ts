@@ -59,7 +59,8 @@ export const openApi: OpenApiRouteDoc = {
     POST: {
       summary: 'Pause, suspend, put in grace, resume or terminate a subscription or one item',
       description:
-        'Whole subscription (omit subscriptionItemId: every item the action applies to) or one item (the subscription must be active or in grace). ' +
+        'Whole subscription (omit subscriptionItemId: every item the action applies to) or one item (the subscription must have started and not ended). ' +
+        'After an item action the subscription takes the status of its items: active while one runs, otherwise grace, suspended or paused. ' +
         'Pause / suspend / grace take fromDate (default today), an optional inclusive toDate (null = open-ended) and chargeBehavior ' +
         '(default paused → no_charge, suspended / grace → charge). Resume sets status active from fromDate. Terminate ends the items on fromDate; ' +
         'the last item terminated also terminates the subscription. Every action except terminate emits cpq.subscription_item.status_changed; ' +
@@ -75,7 +76,7 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         cpqErrorDoc(400, 'Validation error (dates, reasonCode format, options not allowed for the action)'),
         cpqErrorDoc(404, 'Subscription or item not found'),
-        cpqErrorDoc(409, 'Action not allowed: XD-215 state machine on the action date, item action on a subscription that is not running, or nothing to resume; see `code`'),
+        cpqErrorDoc(409, 'Action not allowed: XD-215 state machine on the action date, item action on a subscription that has not started or has ended, or nothing to resume; see `code`'),
         cpqErrorDoc(500, 'Internal error'),
       ],
     },

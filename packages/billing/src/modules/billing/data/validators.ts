@@ -66,7 +66,8 @@ export type PrepaidCloseDocument = (typeof PREPAID_CLOSE_DOCUMENTS)[number]
 
 // Spec 2026-12-10 (BD6, UC-B4): the unfunded window of a reactivated account.
 // 'charge' (default) = the window days are billed at the next close, on their
-// own labeled line; 'waive' = an account no-charge window excludes them.
+// own labeled line; 'waive' = only the grace days are; an account no-charge
+// window excludes the lapsed days after them.
 export const UNFUNDED_DAYS_POLICIES = ['charge', 'waive'] as const
 /** How customer documents print the end of a service period (display only). */
 export const SERVICE_PERIOD_END_DISPLAYS = ['last_day', 'next_day'] as const

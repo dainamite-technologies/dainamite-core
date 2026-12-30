@@ -30,7 +30,7 @@ import { openPage } from './uiHelpers'
  * installation grace 2 days (organization default):
  *   1. Without `onShortfall` a short increase is still 409.
  *   2. `onShortfall: 'grace'`, `graceFrom` 20 Dec: accepted, shortfall 60,
- *      grace until 22 Dec from 20 Dec; the customer summary lists the account
+ *      grace until 21 Dec from 20 Dec; the customer summary lists the account
  *      with that grace and shortfall.
  *   3. Releasing it ends the grace: funded again, nothing in `attention`.
  *   4. A short increase paid within the grace is restored (rule 14).
@@ -131,20 +131,20 @@ test.describe.serial('TC-BILL-027: grace on a short increase, attention reasons'
       requirement: '160.0000',
       reserved: '100.0000',
       shortfall: '60.0000',
-      funding: { state: 'grace', graceUntil: '2026-12-22', graceStarted: true },
+      funding: { state: 'grace', graceUntil: '2026-12-21', graceStarted: true },
     })
     const replay = await increase(request, 60, 'k1', { onShortfall: 'grace', graceFrom: '2026-12-20' })
     expect(replay.body).toMatchObject({ replayed: true, funding: { state: 'grace', graceStarted: false } })
 
     expect(await funding(request, token, accountId)).toMatchObject({
       state: 'grace',
-      graceUntil: '2026-12-22',
+      graceUntil: '2026-12-21',
       unfundedFrom: '2026-12-20',
       amountNeeded: '60.0000',
     })
     expect(await summary(request)).toMatchObject({
       accounts: { needs_attention: 1 },
-      attention: [{ account_id: accountId, name, funding_state: 'grace', grace_until: '2026-12-22', shortfall: '60.0000', suspended_items: 0, overdue_amount: null }],
+      attention: [{ account_id: accountId, name, funding_state: 'grace', grace_until: '2026-12-21', shortfall: '60.0000', suspended_items: 0, overdue_amount: null }],
     })
   })
 
@@ -165,15 +165,15 @@ test.describe.serial('TC-BILL-027: grace on a short increase, attention reasons'
 
   test('an unpaid one lapses at the funding check after the grace', async ({ request }) => {
     const accepted = await increase(request, 40, 'k3', { onShortfall: 'grace', graceFrom: '2026-12-21' })
-    expect(accepted.body).toMatchObject({ shortfall: '40.0000', funding: { state: 'grace', graceUntil: '2026-12-23', graceStarted: true } })
-    const onLastDay = await check(request, '2026-12-23')
+    expect(accepted.body).toMatchObject({ shortfall: '40.0000', funding: { state: 'grace', graceUntil: '2026-12-22', graceStarted: true } })
+    const onLastDay = await check(request, '2026-12-22')
     expect(onLastDay.status, JSON.stringify(onLastDay.body)).toBe(200)
     expect((await funding(request, token, accountId)).state).toBe('grace')
-    const after = await check(request, '2026-12-24')
+    const after = await check(request, '2026-12-23')
     expect(after.body).toMatchObject({ lapsed: 1 })
     expect(await summary(request)).toMatchObject({
       accounts: { needs_attention: 1 },
-      attention: [{ account_id: accountId, funding_state: 'lapsed', grace_until: '2026-12-23' }],
+      attention: [{ account_id: accountId, funding_state: 'lapsed', grace_until: '2026-12-22' }],
     })
   })
 

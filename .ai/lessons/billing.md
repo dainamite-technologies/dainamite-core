@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **Grace is a service day: count it from the start day and charge it.** (2026-12-30, Walix iteration 6, `lib/graceDates.ts`, `lib/accountWindows.ts`)
+  `graceUntil = start + days` gave 8 days for a 7 day grace, and `waive` waived the grace together with the suspension. `graceEndDate` is the only place that turns days into a last day; `splitUnfundedWindow` the only one that decides which unfunded days are charged.
+
 - **A column filled in after the query (`afterList`, a joined name, a translated label) is never searchable by itself: the list's `search` must resolve it to ids or stored values first.** (2026-12-28, Walix iteration 5, `lib/listSearch.ts`, `lib/accountSearch.ts`)
   Billing Items showed the account name but `search` filtered only `description`, so "Carlos" found nothing; top-ups and runs matched only a full UUID. `buildListSearch` takes one entry per visible column: names become account / customer ids (customers through the query engine, their names are encrypted), labels become stored values (`matchingValues`, all UI languages, because the list cache does not know the caller's locale), dates and amounts are parsed. The query engine matches `$ilike` through its token index: rows written without indexing (bill runs, wallet payments) are missed, and a term too short to tokenize ("03") drops the condition, which makes the whole `$or` true. So a query-engine list names its `table` and text becomes the stored values found in SQL; never put `$ilike` in a search `$or`. Money is matched by the rounded amount (`parseSearchMoney`): COP lists show no cents, so an exact comparison never found a prorated amount copied from the screen. A new list or visible column needs an entry there. CPQ has no such engine: its `searchAlternatives` builds MikroORM conditions, text as `$re` per word. `searchTerm.ts` exists in billing and in CPQ and a test keeps the copies equal.
 

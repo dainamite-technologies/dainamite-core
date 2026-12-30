@@ -63,8 +63,13 @@ CpqInventorySubscription          commercial wrapper (term, billing cycle, curre
   `cpq.subscription_item.status_changed` (terminate:
   `cpq.subscription.terminated`) after the flush; the billing connector
   applies it. `transitionSubscriptionStatus` stays the event-free internal
-  cascade (used by ARC cancel, which emits its own event). Status actions
-  need an active subscription (409 otherwise).
+  cascade (used by ARC cancel, which emits its own event). Item
+  actions need a subscription that has started and not ended (409 otherwise).
+- **A subscription takes the status of its items**
+  (`lib/subscriptionStatusRollup.ts`, stored by `rollUpStatus`): active while
+  a top-level item runs, else grace, suspended, paused. It runs after item
+  actions, the daily job, ARC line changes and item deletes. A new path that
+  changes an item's status must call it, after a flush. It emits no event.
 - **Status planner rules (`lib/statusSchedule.ts`).** A resume cancels the
   scheduled stops dated on or after it unless `keepLaterStops: true`
   (opt-in, resume only): then only the stop in force ends and later

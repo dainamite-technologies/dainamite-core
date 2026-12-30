@@ -72,8 +72,10 @@ export const openApi = {
         'is later: 0 = the last day, negative = ended, waiting for the next funding check. `expectedGraceUntil` is the ' +
         'last day of installation grace an unfunded account would get, while it waits for its first decision. For a `lapsed` ' +
         'account `reactivation` quotes what a payment must bring to reactivate it (rule 18): `{ reactivationDate, policy, ' +
-        'billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, requirement, funds, amountNeeded }`, ' +
-        'dated today or the latest decision day when that is later; `amountNeeded` then equals it. `unfundedWindows` lists ' +
+        'billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, windows, requirement, funds, amountNeeded }`, ' +
+        'dated today or the latest decision day when that is later; `amountNeeded` then equals it. `windows` splits `window` ' +
+        'into the days charged and the days waived: `charge` charges all of them, `waive` charges the grace days through ' +
+        '`graceUntil` and waives the lapsed days after it. `unfundedWindows` lists ' +
         'the unfunded windows of past reactivations (`unfunded_waived`: not charged; `unfunded_charged`: billed on their own line).',
       responses: [{ status: 200, description: 'Funding view' }],
       errors: [

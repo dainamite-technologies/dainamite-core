@@ -230,16 +230,16 @@ describe('renewal decision at close (rule 12)', () => {
     expect(openReservations(em)).toEqual([expect.objectContaining({ periodStart: '2027-01-05', reserved: '0.0000' })])
   })
 
-  it('shortfall with 3 grace days: graceUntil = bill date + 3 (8 Jan)', async () => {
+  it('shortfall with 3 grace days: the bill date is the first, graceUntil = 7 Jan', async () => {
     const { em, acc } = world({ balance: '100.0000', renewalGraceDays: 3 })
     await close(em, acc, '2027-01-05')
-    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2027-01-08', unfundedFrom: '2027-01-05' })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2027-01-07', unfundedFrom: '2027-01-05' })
   })
 
   it('the account grace days override the organization default', async () => {
     const { em, acc } = world({ balance: '100.0000', renewalGraceDays: 3, acc: account({ renewalGraceDays: 1 }) })
     await close(em, acc, '2027-01-05')
-    expect(em.fundings[0]).toMatchObject({ graceUntil: '2027-01-06' })
+    expect(em.fundings[0]).toMatchObject({ graceUntil: '2027-01-05' })
   })
 
   it('A4: a lapsed account gets no renewal reservation and stays lapsed; the close still charges the days', async () => {
@@ -312,7 +312,7 @@ describe('payments during grace (rules 14, 16, 17)', () => {
     credit(em, 40)
     const after = await fundingAfterPayment(em as never, acc as never, before.row, '2027-01-07')
     expect(after).toMatchObject({ outcome: 'unchanged', events: [] })
-    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2027-01-08' })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2027-01-07' })
   })
 
   it('rule 16: a payment after graceUntil applies the due lapse first, with the shortfall before the payment', async () => {
@@ -511,7 +511,7 @@ describe('first activation (rule 13, BD4)', () => {
           accountId: ACCT,
           trigger: 'activation',
           triggerDate: '2026-12-20',
-          graceUntil: '2026-12-30',
+          graceUntil: '2026-12-29',
           reserved: '0.0000',
         }),
       },
@@ -560,7 +560,7 @@ describe('first activation (rule 13, BD4)', () => {
     const events = fundingEvents(result.statementEvents)
     expect(events.map((event) => event.payload.trigger)).toEqual(['activation'])
     // Still within the installation grace: the renewal keeps it, no second grace.
-    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2027-01-16', unfundedFrom: '2026-12-20' })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2027-01-15', unfundedFrom: '2026-12-20' })
   })
 })
 
@@ -572,7 +572,7 @@ describe('GET funding read model', () => {
     expect(view).toMatchObject({
       mode: 'reserve',
       state: 'grace',
-      graceUntil: '2027-01-08',
+      graceUntil: '2027-01-07',
       unfundedFrom: '2027-01-05',
       lastDecisionDate: '2027-01-05',
       amountNeeded: '100.0000',
@@ -612,8 +612,8 @@ describe('GET funding read model', () => {
       readFundingState(w.em as never, w.acc as never, { prepaidFundingMode: 'reserve', ...graceSettings(0, installation) }, { now: new Date('2026-12-15T10:00:00Z') })
 
     it('is the first billable item start plus the installation grace: own value, else the default', async () => {
-      await expect(read(newAccount({ ownInstallationGraceDays: 2 }), 5)).resolves.toMatchObject({ state: null, expectedGraceUntil: '2026-12-22', graceDaysLeft: null })
-      await expect(read(newAccount(), 5)).resolves.toMatchObject({ expectedGraceUntil: '2026-12-25' })
+      await expect(read(newAccount({ ownInstallationGraceDays: 2 }), 5)).resolves.toMatchObject({ state: null, expectedGraceUntil: '2026-12-21', graceDaysLeft: null })
+      await expect(read(newAccount(), 5)).resolves.toMatchObject({ expectedGraceUntil: '2026-12-24' })
     })
 
     it('matches the date the activation decision then stores', async () => {
@@ -676,7 +676,7 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
     expect(decision.outcome).toBe('grace_started')
     expect(em.fundings[0]).toMatchObject({
       state: 'grace',
-      graceUntil: '2026-12-22',
+      graceUntil: '2026-12-21',
       unfundedFrom: '2026-12-20',
       lastDecisionDate: '2026-12-20',
       lastTrigger: 'activation',
@@ -684,7 +684,7 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
     expect(fundingEvents(decision.events)).toEqual([
       expect.objectContaining({
         id: FUNDING_EVENTS.graceStarted,
-        payload: expect.objectContaining({ trigger: 'activation', triggerDate: '2026-12-20', graceUntil: '2026-12-22', shortfall: '60.0000' }),
+        payload: expect.objectContaining({ trigger: 'activation', triggerDate: '2026-12-20', graceUntil: '2026-12-21', shortfall: '60.0000' }),
       }),
     ])
     expect((openReservations(em)[0].increases as Row[])[0].graceKey).toBe('grace:activation:2026-12-20')
@@ -692,17 +692,17 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
 
   it("uses the account's own installation grace days over the organization default", async () => {
     const { em } = await shortIncrease({ installationGraceDays: 2, ownInstallationGraceDays: 5 })
-    expect(em.fundings[0].graceUntil).toBe('2026-12-25')
+    expect(em.fundings[0].graceUntil).toBe('2026-12-24')
   })
 
   it('never dates the grace before the latest decision (rule 17)', async () => {
     const { em } = await shortIncrease({ graceFrom: '2026-12-01' })
-    expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-05', graceUntil: '2026-12-07' })
+    expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-05', graceUntil: '2026-12-06' })
   })
 
   it('a change effective later is decided today: a payment before it is not refused (rule 17)', async () => {
     const { em } = await shortIncrease({ graceFrom: '2026-12-28' })
-    expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-28', graceUntil: '2026-12-30', lastDecisionDate: '2026-12-20' })
+    expect(em.fundings[0]).toMatchObject({ unfundedFrom: '2026-12-28', graceUntil: '2026-12-29', lastDecisionDate: '2026-12-20' })
   })
 
   it('an account closed before the switch to reserve, with no decision yet, enters grace too', async () => {
@@ -710,7 +710,7 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
     await increaseReservation(em as never, acc as never, { amount: 60, reason: 'Added service', idempotencyKey: 'k-add', allowShortfall: true })
     const decision = await graceOnShortIncrease(em as never, acc as never, graceSettings(6, 2), { idempotencyKey: 'k-add', graceFrom: '2026-12-20', asOf: '2026-12-20' })
     expect(decision.outcome).toBe('grace_started')
-    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-22' })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-21' })
   })
 
   it('an account never closed and not decided yet is left to the activation decision (rule 13)', async () => {
@@ -767,7 +767,7 @@ describe('installation grace on a short increase (Walix iteration 4)', () => {
 
   it('the funding check lapses it the day after graceUntil when still short', async () => {
     const { em } = await shortIncrease()
-    const result = await checkAccountFunding(em as never, scope, graceSettings(6, 2), ACCT, '2026-12-23')
+    const result = await checkAccountFunding(em as never, scope, graceSettings(6, 2), ACCT, '2026-12-22')
     expect(result.outcome).toBe('lapsed')
   })
 })
@@ -828,7 +828,7 @@ describe('installation grace on a short increase: edge cases (Walix iteration 4)
     await releaseReservationIncrease(em as never, acc as never, 'k-1')
     const ended = await endGraceOfReleasedIncrease(em as never, acc as never, 'k-1')
     expect(ended).toMatchObject({ outcome: 'unchanged', events: [] })
-    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-22' })
+    expect(em.fundings[0]).toMatchObject({ state: 'grace', graceUntil: '2026-12-21' })
   })
 
   it('releasing an increase that started no grace leaves a renewal grace alone', async () => {

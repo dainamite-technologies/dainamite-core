@@ -58,7 +58,7 @@ export const openApi: OpenApiRouteDoc = {
     POST: {
       summary: 'Create an ARC (amend, renew or cancel) quote pre-filled from a subscription',
       description:
-        "Creates a new quote of the given ARC type with the subscription's current items as lines. `renewTerm` sets the new contract term for renewals. The subscription must be active or suspended. " +
+        "Creates a new quote of the given ARC type with the subscription's current items as lines. `renewTerm` sets the new contract term for renewals. The subscription must be active, in grace or suspended. " +
         '`effectiveDate` (amend only, YYYY-MM-DD, spec 2026-12-10 UC-C5) is the day the amendment takes effect: not before today (no backdating), not before the subscription start, and after today only with `allowFutureProcessingDates` in the CPQ settings; omitted, the amendment takes effect on its activation day, as before. It is checked again when the order is activated.',
       requestBody: { schema: cpqCreateQuoteFromSubscriptionSchema },
       responses: [
@@ -71,7 +71,7 @@ export const openApi: OpenApiRouteDoc = {
       errors: [
         cpqErrorDoc(400, 'Validation error (also `effectiveDate` on a type other than amend)'),
         cpqErrorDoc(404, 'Subscription not found'),
-        cpqErrorDoc(409, 'Subscription not active or suspended, or concurrent modification detected'),
+        cpqErrorDoc(409, 'Subscription not active, in grace or suspended, or concurrent modification detected'),
         cpqErrorDoc(422, 'The effective date is out of range (`{ error, code: cpq.arc.effective_date_out_of_range, params: { effectiveDate, reason, processingDate?, today, subscriptionId?, subscriptionCode?, subscriptionStartDate? } }`, `reason` `before_processing_date`, `after_today` or `before_subscription_start`); nothing is created'),
         cpqErrorDoc(500, 'Internal error'),
       ],

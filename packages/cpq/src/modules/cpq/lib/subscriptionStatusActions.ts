@@ -25,6 +25,13 @@ export const SUBSCRIPTION_STATUS_ACTION_FROM: Record<SubscriptionStatusAction, I
   terminate: ['pending', 'active', 'paused', 'suspended', 'grace'],
 }
 
+/** Statuses a subscription can be amended, renewed, cancelled or merged in (ARC, XD-250). A paused one is resumed first. */
+export const ARC_SUBSCRIPTION_STATUSES: readonly InventorySubscriptionStatus[] = ['active', 'grace', 'suspended']
+
+export function isArcSubscriptionStatus(status: string): boolean {
+  return (ARC_SUBSCRIPTION_STATUSES as readonly string[]).includes(status)
+}
+
 export const STATUS_CHARGE_BEHAVIORS = ['charge', 'no_charge'] as const
 export type StatusChargeBehavior = (typeof STATUS_CHARGE_BEHAVIORS)[number]
 

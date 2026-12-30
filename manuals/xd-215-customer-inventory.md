@@ -793,11 +793,13 @@ terminated from the inventory. Each action is dated and billing follows it throu
 | `grace` | `active` (resume), `suspended`, `terminated`, `superseded` |
 | `terminated`, `expired`, `superseded` |: (terminal) |
 
-**Item status on the subscription.** An item action does not change the subscription's status: a subscription
-with one item in grace stays `active`. Its header (and the customer's Inventory tab) then shows one tag per
-stop status, for example "1 of 3 items in grace period". A bundle stopped as a whole counts as one item, a
-child stopped on its own counts separately, and ended items are not counted. Keep the subscription `active`
-in that case: amend, renew and cancel work only on an `active` or `suspended` subscription.
+**Item status on the subscription.** The subscription takes the status of its items: `active` while at least
+one runs, otherwise `grace`, `suspended` or `paused`, in this order. So a subscription whose items are all
+suspended is `suspended`, and the list and its status filter show it. While it has another status than some of
+its items, its header (and the customer's Inventory tab) shows one tag per stop status, for example "1 of 3
+items in grace period". A bundle stopped as a whole counts as one item, a child follows its parent, and pending
+and ended items do not decide. Amend, renew and cancel work on a subscription that is `active`, in `grace` or
+`suspended`.
 
 **Statuses and their billing effect (defaults):**
 
@@ -813,7 +815,7 @@ in that case: amend, renew and cancel work only on an `active` or `suspended` su
   `action` = `pause | suspend | grace | resume | terminate`. `fromDate` defaults to today (resume: the first day running again; terminate: the end date).
   `toDate` (inclusive) and `chargeBehavior` are only accepted for pause / suspend / grace.
 - **Whole subscription** (no `subscriptionItemId`): every item the action applies to moves (a suspend leaves an item already paused on its own as it is; resume runs every stopped item again; terminate ends every live item). The subscription takes the status too.
-- **One item**: only that item moves; the subscription must be `active` or `grace`. Terminating the last live item terminates the subscription.
+- **One item**: only that item moves; the subscription must have started and not ended. It then takes the status of its items (see above). Terminating the last live item terminates the subscription.
 - Every action writes a `status` entry in the change log and stores the stop period on the rows (`statusFromDate`, `statusToDate`, `statusChargeBehavior`, `statusReason`).
 - **Effective dates (review #3).** An action dated today or earlier changes the status now. An action dated after today is **scheduled**: the row keeps its status, the change waits in `metadata.scheduledStatuses` (date order; `scheduledStatuses` on the subscription and on each item in `GET /api/cpq/inventory/subscriptions?id=`), and the page shows "Pause scheduled from 1 Feb 2027". Billing gets the event at once with the future dates. A stop with an end date ends on its own: the row is `active` again the day after `statusToDate`.
 - **Daily job.** The scheduler runs `cpq-inventory-status-schedule` every day at 00:15 UTC per organization (registered by `setup.ts` for new tenants; for existing ones run `yarn mercato cpq status-schedule`, add `--run` to apply due changes at once). It applies scheduled changes whose date has come and resumes stops whose end date passed, with the same writes, a change-log entry ("Applied automatically on its date") and the same events (replays for billing). Running it twice changes nothing.
@@ -823,7 +825,7 @@ in that case: amend, renew and cancel work only on an `active` or `suspended` su
 - **Reason code (`reasonCode`, optional, any action).** A structured reason beside the free-text `reason`, for integrations that need to find their own stops without matching text, for example `prepaid.insufficient_funds`. Format: 1 to 64 letters, digits or `_ . : -`, starting with a letter or digit (namespace it with your module); anything else is 400. The row keeps the code of the period in force (`statusReasonCode` on the subscription and its items in `GET /api/cpq/inventory/subscriptions?id=`, stored in `metadata.statusReasonCode`), a scheduled change keeps its own (`scheduledStatuses[].reasonCode`), the change-log entry carries it (`lineChanges[].statusReasonCode`; the entry's own `reasonCode` stays the action), and both events send it as `reasonCode` (also on `cancelledScheduled` entries). A resume or a stop that ends on its own clears the previous code. The admin UI does not set codes; integrations and the AI tool do.
 - **Several changes.** Each action is checked against the status the row will have on its date (current status plus the earlier scheduled changes). It replaces the scheduled stops dated on or after it; a later scheduled terminate stays (pause in February and terminate in April both hold). The same action again on the same date replaces the scheduled one (it is never refused as a duplicate).
 - **Ended rows keep no schedule.** A subscription or item that ends (terminate, ARC cancel, an ARC amendment that cancels the item, merge renew `superseded`, expired) drops its scheduled changes, and the daily job skips ended rows, so a terminated subscription is never paused or resumed afterwards.
-- **Refusals** answer 409 with a `code` the page translates (never the raw text): `action_not_allowed` (with `action`, `currentStatus` = the status on the action date), `subscription_not_running` (item actions need an active or grace subscription), `nothing_to_resume`.
+- **Refusals** answer 409 with a `code` the page translates (never the raw text): `action_not_allowed` (with `action`, `currentStatus` = the status on the action date), `subscription_not_running` (item actions need a subscription that has started and not ended), `nothing_to_resume`.
 - **Events** (emitted after the write commits, consumed by the CPQ → billing connector):
   - pause / suspend / grace / resume → `cpq.subscription_item.status_changed` `{ subscriptionId, subscriptionItemIds[], status: paused | suspended | grace | active, fromDate, toDate, chargeBehavior?, reason, reasonCode?, cancelledScheduled? }`;
   - terminate → `cpq.subscription.terminated` `{ subscriptionId, subscriptionItemIds[], effectiveDate, reason, reasonCode?, wholeSubscription }`. `wholeSubscription` is decided when the event is sent: `true` for a whole-subscription terminate, `false` for one item (also when it ends the last item). The connector ends every billing item of the subscription only when it is `true`.

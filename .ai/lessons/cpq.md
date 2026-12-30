@@ -2,6 +2,9 @@
 
 Format and rules: [README.md](README.md). Newest first.
 
+- **A status kept on two levels drifts unless one is derived: the subscription's status comes from its items.** (2026-12-30, Walix iteration 6, `lib/subscriptionStatusRollup.ts`)
+  Walix suspends lines one by one, so a subscription with every item suspended stayed `active`, and iteration 3 only added a "1 of 1 items suspended" tag beside it. The list and its filter still said Active. When a derived status is stored, check every guard that reads it: item actions, ARC, the customer summary, the expiring list and Delete all assumed `active`.
+
 - **A saved view (Perspective) keeps a CPQ list's filters only through `CpqDataTable`: core drops flat `filterValues` on read and keeps only a v2 advanced-filter tree.** (2026-12-15, fix/billing-cpq-saved-view-filters, `components/CpqDataTable.tsx`, `lib/savedViewFilters.ts`)
   `CpqListView` and the inventory tables passed the FilterBar's flat values; DataTable saved them, but `perspectiveService.maybeMigrateLegacyFilterValues` (core 0.9.0 to 0.10.x) drops them whenever the view is read, so e.g. a saved "Expiring 30d" view came back unfiltered. `CpqDataTable` stores them as a tree and maps it back (same helper as billing, see `.ai/lessons/billing.md`). A list with `perspective` and `filters` must render `CpqDataTable`, not the framework `DataTable`, and must not pass its own `advancedFilter` unless it maps the tree itself.
 

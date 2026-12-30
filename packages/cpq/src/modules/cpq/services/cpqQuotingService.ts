@@ -37,6 +37,7 @@ import {
   CpqProductOffering,
   CpqProductSpecification,
 } from '../data/entities'
+import { isArcSubscriptionStatus } from '../lib/subscriptionStatusActions'
 import type { DefaultCpqPricingService } from './cpqPricingService'
 import type { DefaultCpqValidationService } from './cpqValidationService'
 import type { DefaultCpqProductService } from './cpqProductService'
@@ -2129,10 +2130,10 @@ DefaultCpqQuotingService.prototype.createQuoteFromSubscription = async function 
     deletedAt: null,
   })
   if (!sub) throw new QuotingError(404, 'Subscription not found')
-  if (sub.status !== 'active' && sub.status !== 'suspended') {
+  if (!isArcSubscriptionStatus(sub.status)) {
     throw new QuotingError(
       409,
-      `Subscription must be active or suspended (current: '${sub.status}')`,
+      `Subscription must be active, in grace or suspended (current: '${sub.status}')`,
     )
   }
 
@@ -2319,7 +2320,7 @@ DefaultCpqQuotingService.prototype.attachTargetSubscription = async function (
     return mapTargetView(em, existing, scope)
   }
 
-  // Subscription must exist and be in {active, suspended}.
+  // Subscription must exist and be in ARC_SUBSCRIPTION_STATUSES.
   const sub = await em.findOne(CpqInventorySubscription, {
     id: input.subscriptionId,
     organizationId: scope.organizationId,
@@ -2327,10 +2328,10 @@ DefaultCpqQuotingService.prototype.attachTargetSubscription = async function (
     deletedAt: null,
   })
   if (!sub) throw new QuotingError(404, 'Subscription not found')
-  if (sub.status !== 'active' && sub.status !== 'suspended') {
+  if (!isArcSubscriptionStatus(sub.status)) {
     throw new QuotingError(
       409,
-      `Subscription must be active or suspended (current: '${sub.status}')`,
+      `Subscription must be active, in grace or suspended (current: '${sub.status}')`,
     )
   }
 
@@ -2685,9 +2686,9 @@ DefaultCpqQuotingService.prototype.validateArcQuote = async function (
       errors.push(`Target subscription ${t.subscriptionId} not found`)
       continue
     }
-    if (s.status !== 'active' && s.status !== 'suspended') {
+    if (!isArcSubscriptionStatus(s.status)) {
       errors.push(
-        `Target subscription ${s.code} must be active or suspended (current: '${s.status}')`,
+        `Target subscription ${s.code} must be active, in grace or suspended (current: '${s.status}')`,
       )
     }
     if (s.customerId !== cpqConfig.customerId) {

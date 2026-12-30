@@ -61,9 +61,9 @@ export const getAccountFundingTool = defineAiTool<GetAccountFundingInput, GetAcc
     'graceDaysLeft (grace only) = days until graceUntil, 0 = last day, negative = ended, waiting for the funding check. ' +
     'expectedGraceUntil = last day of the installation grace it would get, only before the first decision. ' +
     'amountNeeded = money still to pay in. For a lapsed account, reactivation = { reactivationDate, policy (charge | ' +
-    'waive), billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, requirement, funds, amountNeeded }: ' +
+    'waive), billCycleDay, nextBillDate, periodStart, periodEnd, unfundedFrom, window, windows, requirement, funds, amountNeeded }: ' +
     'a payment of amountNeeded reactivates it, the new period starts on the payment day and the cycle day moves there; ' +
-    'with charge the unfunded days are billed on their own line at the next close, with waive they are not charged. ' +
+    'with charge the unfunded days are billed on their own line at the next close, with waive only the grace days are, and the lapsed days after graceUntil are not charged (windows = the split). ' +
     'unfundedWindows = [{ from, to, reason: unfunded_waived | unfunded_charged }]. Returns { found: false } when the ' +
     'account is missing.',
   inputSchema: getAccountFundingInput,

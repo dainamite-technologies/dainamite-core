@@ -167,18 +167,38 @@ describe('applyStatusAction: one item', () => {
     expect(emitted.mock.calls[0][1]).toMatchObject({ subscriptionItemIds: ['i2'], status: 'suspended' })
   })
 
-  it('grace on one item, then the item escalates to a suspension', async () => {
-    const { items, service } = setup('active', [{ id: 'i1', status: 'active' }])
+  it('grace on the only item, then its suspension: the subscription follows (Walix iteration 6)', async () => {
+    const { sub, items, service } = setup('active', [{ id: 'i1', status: 'active' }])
     await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'grace' }, SCOPE)
     expect(items[0]).toMatchObject({ status: 'grace', statusChargeBehavior: 'charge' })
+    expect(sub).toMatchObject({ status: 'grace', statusChargeBehavior: 'charge' })
     await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'suspend' }, SCOPE)
     expect(items[0].status).toBe('suspended')
+    expect(sub.status).toBe('suspended')
+    expect(sub.suspendedAt).toBeInstanceOf(Date)
   })
 
-  it('needs a running subscription', async () => {
-    const { service } = setup('suspended', [{ id: 'i1', status: 'suspended' }])
-    await expect(service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'resume' }, SCOPE))
-      .rejects.toMatchObject({ status: 409 })
+  it('suspending the last running item suspends the subscription; resuming one item runs it again', async () => {
+    const { sub, items, service } = setup('active', [{ id: 'i1', status: 'active' }, { id: 'i2', status: 'suspended', statusFromDate: '2027-01-02' }])
+    await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'suspend', fromDate: '2027-01-10', chargeBehavior: 'no_charge' }, SCOPE)
+    expect(sub).toMatchObject({ status: 'suspended', statusFromDate: '2027-01-10' })
+    // One event, for the item: billing holds periods per item.
+    expect(emitted).toHaveBeenCalledTimes(1)
+    await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i2', action: 'resume', fromDate: '2027-01-20' }, SCOPE)
+    expect(items.map((item) => item.status)).toEqual(['suspended', 'active'])
+    expect(sub).toMatchObject({ status: 'active', statusFromDate: '2027-01-20', suspendedAt: null })
+  })
+
+  it('terminating the last running item leaves the subscription in the status of the rest', async () => {
+    const { sub, service } = setup('active', [{ id: 'i1', status: 'active' }, { id: 'i2', status: 'suspended' }])
+    await service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'terminate' }, SCOPE)
+    expect(sub.status).toBe('suspended')
+  })
+
+  it.each(['pending', 'terminated'])('is refused on a %s subscription', async (status) => {
+    const { service } = setup(status, [{ id: 'i1', status: 'active' }])
+    await expect(service.applyStatusAction({ subscriptionId: 'sub-1', subscriptionItemId: 'i1', action: 'suspend' }, SCOPE))
+      .rejects.toMatchObject({ status: 409, details: { code: 'subscription_not_running', currentStatus: status } })
   })
 
   it('terminating one item keeps the subscription while other items run', async () => {

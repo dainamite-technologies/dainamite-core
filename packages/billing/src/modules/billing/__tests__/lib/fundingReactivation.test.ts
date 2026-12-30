@@ -1,7 +1,8 @@
 /**
  * Reactivation of a lapsed funded prepaid account (spec 2026-12-10, UC-B4,
  * rules 18 to 21, BD5, BD6, A3, A5): re-anchor on the payment day, the
- * unfunded window waived or charged on its own labeled line, the amount
+ * unfunded window charged on its own labeled line (with waive only its grace
+ * days, the lapsed days are waived), the amount
  * still needed when a payment is too small, the event once per payment day,
  * the top-up capture path, and `off` mode untouched.
  *
@@ -188,9 +189,9 @@ const iso = (value: unknown) => toIsoDate(value as Date)
 beforeEach(() => jest.clearAllMocks())
 
 describe('reactivation with waive (rules 18 to 21, BD6)', () => {
-  it('59,900 paid on 6 Jan: period 6 Jan to 5 Feb reserved, next bill date 6 Feb, a 6 Feb invoice of 59,900', async () => {
+  it('61,832.26 paid on 6 Jan: the grace day (5 Jan) is charged, period 6 Jan to 5 Feb reserved, next bill date 6 Feb', async () => {
     const w = world({ policy: 'waive' })
-    const decision = await pay(w, '59900', '2027-01-06')
+    const decision = await pay(w, '61832.26', '2027-01-06')
 
     expect(decision.outcome).toBe('reactivated')
     // Rule 19 / A5: the payment day is the new cycle day, no alignment stub.
@@ -199,12 +200,12 @@ describe('reactivation with waive (rules 18 to 21, BD6)', () => {
     expect(iso(w.acc.lastBillDate)).toBe('2027-01-05')
     // The new period is reserved; the lapsed period's row is released.
     expect(openReservations(w.em)).toEqual([
-      expect.objectContaining({ periodStart: '2027-01-06', periodEnd: '2027-02-05', requirement: '59900.0000', reserved: '59900.0000' }),
+      expect.objectContaining({ periodStart: '2027-01-06', periodEnd: '2027-02-05', requirement: '61832.2600', reserved: '61832.2600' }),
     ])
     expect(w.em.reservations.find((r) => r.id === 'res-jan')).toMatchObject({ status: 'released' })
-    // Rule 20: one waived window for the unfunded days.
+    // Rule 20: the only unfunded day is a grace day, so nothing is waived.
     expect(w.em.windows).toEqual([
-      expect.objectContaining({ fromDate: '2027-01-05', toDate: '2027-01-05', reason: 'unfunded_waived', sourceRef: 'unfunded:2027-01-05' }),
+      expect.objectContaining({ fromDate: '2027-01-05', toDate: '2027-01-05', reason: 'unfunded_charged', sourceRef: 'unfunded:2027-01-05' }),
     ])
     // Rule 21.
     expect(w.row).toMatchObject({ state: 'funded', graceUntil: null, unfundedFrom: null, lastDecisionDate: '2027-01-06', lastTrigger: 'payment' })
@@ -219,8 +220,6 @@ describe('reactivation with waive (rules 18 to 21, BD6)', () => {
           billCycleDay: '6',
           nextBillDate: '2027-02-06',
           unfundedFrom: '2027-01-05',
-          waivedFrom: '2027-01-05',
-          waivedTo: '2027-01-05',
         },
       },
     ])
@@ -229,9 +228,38 @@ describe('reactivation with waive (rules 18 to 21, BD6)', () => {
     if (result.status === 'failed') throw new Error(result.errorMessage)
     expect(result.cycles).toHaveLength(1)
     expect(w.invoices).toHaveLength(1)
-    expect(w.invoices[0]).toMatchObject({ totalGross: '59900.0000' })
-    expect(w.lines).toEqual([expect.objectContaining({ grossAmount: '59900.0000', description: 'Internet 300' })])
+    expect(w.invoices[0]).toMatchObject({ totalGross: '61832.2600' })
+    expect(w.lines.map((line) => line.grossAmount)).toEqual(['1932.2600', '59900.0000'])
     expect(iso(w.acc.nextBillDate)).toBe('2027-03-06')
+  })
+
+  it('charges the grace days and waives only the days after the grace (Walix iteration 6, item 2)', async () => {
+    // Grace 5 to 7 Jan, lapsed on 8 Jan, paid on 11 Jan: 3 days charged, 3 waived.
+    const row = lapsedRow({ graceUntil: '2027-01-07', lastDecisionDate: '2027-01-08', lastTransitionKey: 'lapsed:funding_check:2027-01-08' })
+    const w = world({ policy: 'waive', row })
+    const quote = await quoteReactivation(w.em as never, w.acc as never, w.row as never, '2027-01-11', 'waive', { locked: false })
+    expect(quote).toMatchObject({
+      window: { from: '2027-01-05', to: '2027-01-10' },
+      windows: [
+        { from: '2027-01-05', to: '2027-01-07', reason: 'unfunded_charged' },
+        { from: '2027-01-08', to: '2027-01-10', reason: 'unfunded_waived' },
+      ],
+      requirement: '65696.7700',
+    })
+
+    const short = await pay(w, '65696.76', '2027-01-11')
+    expect(short.outcome).toBe('unchanged')
+    const decision = await pay(w, '0.01', '2027-01-11')
+    expect(decision.outcome).toBe('reactivated')
+    expect(w.em.windows).toEqual([
+      expect.objectContaining({ fromDate: '2027-01-05', toDate: '2027-01-07', reason: 'unfunded_charged', sourceRef: 'unfunded:2027-01-05' }),
+      expect.objectContaining({ fromDate: '2027-01-08', toDate: '2027-01-10', reason: 'unfunded_waived', sourceRef: 'unfunded:2027-01-08' }),
+    ])
+    expect(decision.events[0].payload).toMatchObject({ unfundedFrom: '2027-01-05', waivedFrom: '2027-01-08', waivedTo: '2027-01-10' })
+
+    const result = await closeOn(w, '2027-02-11')
+    if (result.status === 'failed') throw new Error(result.errorMessage)
+    expect(w.lines.map((line) => line.grossAmount)).toEqual(['5796.7700', '59900.0000'])
   })
 })
 
@@ -361,7 +389,7 @@ describe('the account window acts on days not billed yet only (A3)', () => {
 describe('events and idempotency (rule 21)', () => {
   it('a second hook for the same payment day changes nothing and emits nothing', async () => {
     const w = world({ policy: 'waive' })
-    const first = await pay(w, '59900', '2027-01-06')
+    const first = await pay(w, '61832.26', '2027-01-06')
     expect(first.events).toHaveLength(1)
     const again = await fundingAfterPayment(w.em as never, w.acc as never, w.row as never, '2027-01-06')
     expect(again).toMatchObject({ outcome: 'unchanged', events: [] })
@@ -372,7 +400,7 @@ describe('events and idempotency (rule 21)', () => {
   it('the hook returns the event; it never emits it itself (the caller emits after the commit)', async () => {
     const { emitBillingEvent } = jest.requireMock('../../events') as { emitBillingEvent: jest.Mock }
     const w = world({ policy: 'waive' })
-    await pay(w, '59900', '2027-01-06')
+    await pay(w, '61832.26', '2027-01-06')
     expect(emitBillingEvent).not.toHaveBeenCalled()
   })
 })
@@ -399,19 +427,19 @@ describe('read model (rule 18)', () => {
     expect(w.em.windows).toEqual([])
   })
 
-  it('a reactivated account lists its waived window', async () => {
+  it('a reactivated account lists its windows', async () => {
     const w = world({ policy: 'waive' })
-    await pay(w, '59900', '2027-01-06')
+    await pay(w, '61832.26', '2027-01-06')
     const view = await readFundingState(w.em as never, w.acc as never, { prepaidFundingMode: 'reserve' })
     expect(view.state).toBe('funded')
     expect(view.reactivation).toBeNull()
-    expect(view.unfundedWindows).toEqual([{ from: '2027-01-05', to: '2027-01-05', reason: 'unfunded_waived' }])
+    expect(view.unfundedWindows).toEqual([{ from: '2027-01-05', to: '2027-01-05', reason: 'unfunded_charged' }])
   })
 
   it.each([
-    ['from the lapse day', '2027-01-06'],
-    ['from a grace day', '2027-01-05'],
-  ])('a quote with a consumer suspension (%s) still open on the payment day prices a full period', async (_label, from) => {
+    ['from the lapse day: plus the grace day', '2027-01-06', '61832.2600'],
+    ['from a grace day: that day is not charged', '2027-01-05', '59900.0000'],
+  ])('a quote with a consumer suspension still open on the payment day prices a full period (%s)', async (_label, from, requirement) => {
     const w = world({ policy: 'waive' })
     const baseFind = w.em.find.getMockImplementation()!
     w.em.find.mockImplementation((async (entity: { name?: string }, where: Row) => {
@@ -434,7 +462,7 @@ describe('read model (rule 18)', () => {
       return baseFind(entity, where)
     }) as never)
     const quote = await quoteReactivation(w.em as never, w.acc as never, w.row as never, '2027-01-06', 'waive', { locked: false })
-    expect(quote.requirement).toBe('59900.0000')
+    expect(quote.requirement).toBe(requirement)
   })
 })
 
@@ -443,7 +471,7 @@ describe('every payment path decides (top-up capture, Phase 5 gap)', () => {
     return {
       id: 'topup-1',
       status: 'pending',
-      amount: '59900.0000',
+      amount: '61832.2600',
       paymentId: 'pay-1',
       providerKey: 'stripe',
       billAccountId: ACCT,

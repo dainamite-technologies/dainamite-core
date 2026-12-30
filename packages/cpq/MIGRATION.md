@@ -173,8 +173,8 @@ Data-only migration `Migration20261230100000_cpq_subscription_status_from_items`
 and reason of their items. Take a backup if you need the old values: `down()`
 does nothing.
 
-- **Status roll-up.** After an item action, the daily status job or an
-  activated ARC order, the subscription takes the status in which the most of
+- **Status roll-up.** After a status action, the daily status job, an
+  item delete or an activated ARC order, the subscription takes the status in which the most of
   it still runs: active, grace, suspended, paused. Only live top-level items
   count; pending ones do not. An amend that adds an item to a suspended
   subscription therefore makes it `active`. No event is sent for the roll-up.

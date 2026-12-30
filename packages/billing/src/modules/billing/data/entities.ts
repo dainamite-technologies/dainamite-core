@@ -1070,7 +1070,8 @@ export class BillingAccountNoChargeWindow {
   @Property({ name: 'reason', type: 'text' })
   reason!: 'unfunded_waived' | 'unfunded_charged'
 
-  // `unfunded:<unfundedFrom>`: one window per unfunded episode of the account.
+  // `unfunded:<fromDate>`: an episode has one window, or two with the `waive`
+  // policy (the charged grace days, then the waived lapsed days).
   @Property({ name: 'source_ref', type: 'text' })
   sourceRef!: string
 

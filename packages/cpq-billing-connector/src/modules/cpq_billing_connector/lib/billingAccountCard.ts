@@ -41,7 +41,7 @@ export type BillingAccountCardModel = {
   balanceDue: string | null
   /** Shown for postpaid always, for prepaid only when something is overdue. */
   overdue: { amount: string; count: number | null; late: boolean } | null
-  /** Only when greater than zero; null once `toReactivate` says what to pay. */
+  /** Only when greater than zero; null for a lapsed account whose funding was read (`toReactivate`). */
   shortfall: string | null
   /** Lapsed accounts only: the payment that reactivates the account. */
   toReactivate: string | null
@@ -146,7 +146,7 @@ export function buildBillingAccountCard(input: {
     balance: prepaidBalance !== null ? { amount: prepaidBalance, status: balanceStatusOf(prepaid?.balance_status) } : null,
     balanceDue,
     overdue: showOverdue && overdueAmount !== null ? { amount: overdueAmount, count: count(summary?.overdue_count), late } : null,
-    shortfall: toReactivate === null && shortfall !== null && Number(shortfall) > 0 ? shortfall : null,
+    shortfall: amountNeeded === null && shortfall !== null && Number(shortfall) > 0 ? shortfall : null,
     toReactivate,
     graceUntil: toBillingDay(row?.grace_until),
     nextBillDate: toBillingDay(summary?.next_bill_date) ?? toBillingDay(row?.next_bill_date),

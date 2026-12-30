@@ -854,8 +854,8 @@ export class DefaultCpqInventoryService {
    * 409 with a `code` the UI translates (`StatusActionErrorCode`).
    *
    * A subscription-wide action lists every affected item. An item-level action
-   * needs a subscription that has started and not ended; the subscription then
-   * takes the status its items give it (`lib/subscriptionStatusRollup.ts`).
+   * needs a subscription that has started and not ended. After either one the
+   * subscription takes the status its items give it (`lib/subscriptionStatusRollup.ts`).
    */
   async applyStatusAction(input: ApplyStatusActionInput, scope: TenantScope): Promise<ApplyStatusActionResult> {
     const { action } = input
@@ -975,7 +975,8 @@ export class DefaultCpqInventoryService {
     }
 
     await this.em.flush()
-    if (itemLevel) await this.rollUpStatus(sub, scope, now)
+    // Whole-subscription actions too: they leave items stopped in another way as they are.
+    await this.rollUpStatus(sub, scope, now)
     const afterSnapshot = await this.snapshotSubscription(sub, scope)
     const log = this.createChangeLog({
       subscription: sub,

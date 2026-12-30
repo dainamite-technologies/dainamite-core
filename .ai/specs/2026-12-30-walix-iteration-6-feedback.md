@@ -63,7 +63,7 @@ One data-only CPQ migration. No billing migration, no new setting.
 | B1 | Done | `__tests__/lib/{graceDates,fundingReactivation}.test.ts`, `__integration__/TC-BILL-019.spec.ts` |
 | B2 | Done | `__tests__/lib/{graceDates,fundingState}.test.ts`, `__integration__/TC-BILL-018`, `021`, `027` |
 | D12 | Done | connector `__tests__/lib/billingAccountCard.test.ts` |
-| C1 | Done | `lib/__tests__/subscriptionStatusRollup.test.ts`, `services/__tests__/cpqInventoryService.statusActions.test.ts`, `__integration__/TC-CPQ-029.spec.ts` |
+| C1 | Done | `lib/__tests__/subscriptionStatusRollup.test.ts`, `services/__tests__/cpqInventoryService.{statusActions,statusRollup}.test.ts`, `data/__tests__/subscription-status-from-items-migration.test.ts`, `__integration__/TC-CPQ-029.spec.ts` |
 | C2 | Done | `lib/__tests__/statusActionText.test.ts` |
 
 ## Changelog

@@ -111,6 +111,9 @@ describe('buildBillingAccountCard', () => {
     expect(model.toReactivate).toBe('61832.2600')
     expect(model.shortfall).toBeNull()
 
+    const covered = buildBillingAccountCard({ account, row, summary: null, funding: { amountNeeded: '0.0000' } })
+    expect([covered.toReactivate, covered.shortfall]).toEqual([null, null])
+
     const unread = buildBillingAccountCard({ account, row, summary: null, funding: null })
     expect(unread.toReactivate).toBeNull()
     expect(unread.shortfall).toBe('59900.0000')
